@@ -249,7 +249,12 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             displayed_wins = dws.windows.clone();
         }
     } else {
-        left_content_w = ctx.measure_text("GlazeWM...", FontKind::Small11) + 8.0;
+        let label = if state.config.wm_mode == crate::config::WmMode::Builtin {
+            "FrostWM..."
+        } else {
+            "GlazeWM..."
+        };
+        left_content_w = ctx.measure_text(label, FontKind::Small11) + 8.0;
     }
 
     let visible_count = displayed_wins.len().min(max_pills);
@@ -567,9 +572,14 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             }
         }
     } else {
+        let label = if state.config.wm_mode == crate::config::WmMode::Builtin {
+            "FrostWM..."
+        } else {
+            "GlazeWM..."
+        };
         surf.draw_text(
             ctx,
-            "GlazeWM...",
+            label,
             D2D_RECT_F {
                 left: lx,
                 top: 0.0,
