@@ -1,0 +1,346 @@
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lang {
+    En,
+    Vi,
+}
+
+pub struct Strings {
+    pub ws_prev_tip: &'static str,
+    pub wm_resume_tip: &'static str,
+    pub mode_exit_tip: &'static str,
+    pub tiling_toggle_tip: &'static str,
+    pub more_windows_tip: &'static str,
+    pub open_calendar_tip: &'static str,
+    pub media_prev_tip: &'static str,
+    pub media_pause_tip: &'static str,
+    pub media_play_tip: &'static str,
+    pub media_next_tip: &'static str,
+    pub bt_on_tip: &'static str,
+    pub bt_off_tip: &'static str,
+    pub bt_toggle_tip: &'static str,
+    pub wallpapers_tip: &'static str,
+    pub control_tip: &'static str,
+    pub notif_tip: &'static str,
+    pub tray_collapse_tip: &'static str,
+    pub cpu_tip: &'static str,
+    pub vol_tip: &'static str,
+    pub app_fallback: &'static str,
+    pub today: &'static str,
+    pub dow_headers: [&'static str; 7],
+    pub control_title: &'static str,
+    pub quick_controls: &'static str,
+    pub dnd: &'static str,
+    pub dark: &'static str,
+    pub light: &'static str,
+    pub screenshot: &'static str,
+    pub notifications: &'static str,
+    pub settings: &'static str,
+    pub windows_mode: &'static str,
+    pub bt_status_on: &'static str,
+    pub bt_status_off: &'static str,
+    pub bt_label: &'static str,
+    pub brightness_label: &'static str,
+    pub playback_label: &'static str,
+    pub mic_label: &'static str,
+    pub power_plan_label: &'static str,
+    pub power_section: &'static str,
+    pub lock: &'static str,
+    pub sleep: &'static str,
+    pub restart: &'static str,
+    pub shutdown: &'static str,
+    pub confirm: &'static str,
+    pub sys_title: &'static str,
+    pub no_windows: &'static str,
+    pub wp_all: &'static str,
+    pub wp_search_placeholder: &'static str,
+    pub wp_empty_hint: &'static str,
+    pub toast_bt_on: &'static str,
+    pub toast_bt_off: &'static str,
+    pub toast_bt_err: &'static str,
+    pub toast_bt_missing: &'static str,
+    pub toast_dnd_on: &'static str,
+    pub toast_dnd_off: &'static str,
+    pub toast_theme: &'static str,
+    pub toast_wp_missing: &'static str,
+    pub toast_wp_webp_err: &'static str,
+    pub toast_wp_png_err: &'static str,
+    pub toast_wp_api_err: &'static str,
+}
+
+static EN: Strings = Strings {
+    ws_prev_tip: "Previous workspace (Alt+D)",
+    wm_resume_tip: "Resume GlazeWM",
+    mode_exit_tip: "Exit binding mode",
+    tiling_toggle_tip: "Toggle tiling direction (Alt+V)",
+    more_windows_tip: "View all open windows",
+    open_calendar_tip: "Open calendar",
+    media_prev_tip: "Previous track",
+    media_pause_tip: "Pause",
+    media_play_tip: "Play",
+    media_next_tip: "Next track",
+    bt_on_tip: "Bluetooth: On",
+    bt_off_tip: "Bluetooth: Off",
+    bt_toggle_tip: "Toggle Bluetooth",
+    wallpapers_tip: "Wallpapers (Alt+W)",
+    control_tip: "Control Center",
+    notif_tip: "Notifications (Win+A)",
+    tray_collapse_tip: "Collapse system tray",
+    cpu_tip: "CPU & open windows",
+    vol_tip: "Click: Mute · Scroll: ±5%",
+    app_fallback: "App",
+    today: "Today",
+    dow_headers: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+    control_title: "Control Center",
+    quick_controls: "QUICK CONTROLS",
+    dnd: "DND",
+    dark: "Dark",
+    light: "Light",
+    screenshot: "Capture",
+    notifications: "Alerts",
+    settings: "Settings",
+    windows_mode: "Windows",
+    bt_status_on: "Bluetooth · On",
+    bt_status_off: "Bluetooth · Off",
+    bt_label: "Bluetooth",
+    brightness_label: "DISPLAY BRIGHTNESS",
+    playback_label: "OUTPUT DEVICE",
+    mic_label: "MICROPHONE",
+    power_plan_label: "POWER PLAN",
+    power_section: "POWER (CLICK TWICE TO CONFIRM)",
+    lock: "Lock",
+    sleep: "Sleep",
+    restart: "Reboot",
+    shutdown: "Power",
+    confirm: "Sure?",
+    sys_title: "System & Open Windows",
+    no_windows: "No open windows",
+    wp_all: "All",
+    wp_search_placeholder: "Search wallpapers...",
+    wp_empty_hint: "No images found. Add .png, .jpg, or .webp files to:",
+    toast_bt_on: "Bluetooth enabled",
+    toast_bt_off: "Bluetooth disabled",
+    toast_bt_err: "Bluetooth error",
+    toast_bt_missing: "Bluetooth adapter not found",
+    toast_dnd_on: "Do Not Disturb on",
+    toast_dnd_off: "Do Not Disturb off",
+    toast_theme: "Theme toggled",
+    toast_wp_missing: "Image file not found",
+    toast_wp_webp_err: "Failed to decode WEBP",
+    toast_wp_png_err: "Failed to save PNG",
+    toast_wp_api_err: "Windows API failed to set wallpaper",
+};
+
+static VI: Strings = Strings {
+    ws_prev_tip: "Workspace trước (Alt+D)",
+    wm_resume_tip: "Tiếp tục GlazeWM",
+    mode_exit_tip: "Thoát chế độ",
+    tiling_toggle_tip: "Đổi hướng tiling (Alt+V)",
+    more_windows_tip: "Xem tất cả cửa sổ",
+    open_calendar_tip: "Mở lịch",
+    media_prev_tip: "Bài trước",
+    media_pause_tip: "Tạm dừng",
+    media_play_tip: "Phát",
+    media_next_tip: "Bài tiếp",
+    bt_on_tip: "Bluetooth: Đang bật",
+    bt_off_tip: "Bluetooth: Đang tắt",
+    bt_toggle_tip: "Bật/tắt Bluetooth",
+    wallpapers_tip: "Hình nền (Alt+W)",
+    control_tip: "Control Center",
+    notif_tip: "Thông báo Windows (Win+A)",
+    tray_collapse_tip: "Thu gọn khay hệ thống",
+    cpu_tip: "CPU & danh sách cửa sổ",
+    vol_tip: "Click: Mute · Cuộn: ±5%",
+    app_fallback: "App",
+    today: "Hôm nay",
+    dow_headers: ["T2", "T3", "T4", "T5", "T6", "T7", "CN"],
+    control_title: "Control Center",
+    quick_controls: "ĐIỀU KHIỂN NHANH",
+    dnd: "DND",
+    dark: "Dark",
+    light: "Light",
+    screenshot: "Chụp MH",
+    notifications: "Thông báo",
+    settings: "Cài đặt",
+    windows_mode: "Windows",
+    bt_status_on: "Bluetooth · Đang bật",
+    bt_status_off: "Bluetooth · Đang tắt",
+    bt_label: "Bluetooth",
+    brightness_label: "ĐỘ SÁNG MÀN HÌNH LAPTOP",
+    playback_label: "LOA / TAI NGHE",
+    mic_label: "MICROPHONE",
+    power_plan_label: "POWER PLAN",
+    power_section: "NGUỒN (BẤM 2 LẦN ĐỂ XÁC NHẬN)",
+    lock: "Khóa",
+    sleep: "Ngủ",
+    restart: "Reset",
+    shutdown: "Tắt",
+    confirm: "Chắc?",
+    sys_title: "Hệ thống & Cửa sổ đang mở",
+    no_windows: "Không có cửa sổ nào đang mở",
+    wp_all: "Tất cả",
+    wp_search_placeholder: "Tìm tên ảnh...",
+    wp_empty_hint: "Không tìm thấy ảnh. Hãy thêm .png, .jpg, .webp vào:",
+    toast_bt_on: "Đã bật Bluetooth",
+    toast_bt_off: "Đã tắt Bluetooth",
+    toast_bt_err: "Bluetooth lỗi",
+    toast_bt_missing: "Không tìm thấy Bluetooth",
+    toast_dnd_on: "Đã bật DND",
+    toast_dnd_off: "Đã tắt DND",
+    toast_theme: "Đã đổi giao diện",
+    toast_wp_missing: "Không tìm thấy file ảnh",
+    toast_wp_webp_err: "Lỗi đọc WEBP",
+    toast_wp_png_err: "Lỗi chuyển PNG",
+    toast_wp_api_err: "Windows API không đặt được hình nền",
+};
+
+pub fn strings(lang: Lang) -> &'static Strings {
+    match lang {
+        Lang::En => &EN,
+        Lang::Vi => &VI,
+    }
+}
+
+pub fn dow_short(lang: Lang, w_day_of_week: u16) -> &'static str {
+    match lang {
+        Lang::En => match w_day_of_week {
+            0 => "Sun",
+            1 => "Mon",
+            2 => "Tue",
+            3 => "Wed",
+            4 => "Thu",
+            5 => "Fri",
+            6 => "Sat",
+            _ => "",
+        },
+        Lang::Vi => match w_day_of_week {
+            0 => "CN",
+            1 => "T2",
+            2 => "T3",
+            3 => "T4",
+            4 => "T5",
+            5 => "T6",
+            6 => "T7",
+            _ => "",
+        },
+    }
+}
+
+pub fn dow_long(lang: Lang, w_day_of_week: u16) -> &'static str {
+    match lang {
+        Lang::En => match w_day_of_week {
+            0 => "Sunday",
+            1 => "Monday",
+            2 => "Tuesday",
+            3 => "Wednesday",
+            4 => "Thursday",
+            5 => "Friday",
+            6 => "Saturday",
+            _ => "",
+        },
+        Lang::Vi => match w_day_of_week {
+            0 => "Chủ nhật",
+            1 => "Thứ hai",
+            2 => "Thứ ba",
+            3 => "Thứ tư",
+            4 => "Thứ năm",
+            5 => "Thứ sáu",
+            6 => "Thứ bảy",
+            _ => "",
+        },
+    }
+}
+
+pub fn format_date_long(lang: Lang, dow: u16, day: u16, month: u16, year: u16) -> String {
+    const EN_MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December",
+    ];
+    match lang {
+        Lang::En => {
+            let m = EN_MONTHS
+                .get(month.saturating_sub(1) as usize)
+                .copied()
+                .unwrap_or("");
+            format!("{}, {} {:02}, {}", dow_long(lang, dow), m, day, year)
+        }
+        Lang::Vi => format!(
+            "{}, {:02} tháng {}, {}",
+            dow_long(lang, dow),
+            day,
+            month,
+            year
+        ),
+    }
+}
+
+pub fn format_month_year(lang: Lang, month: u32, year: i32) -> String {
+    const EN_MONTHS: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December",
+    ];
+    match lang {
+        Lang::En => {
+            let m = EN_MONTHS
+                .get(month.saturating_sub(1) as usize)
+                .copied()
+                .unwrap_or("");
+            format!("{m} {year}")
+        }
+        Lang::Vi => format!("Tháng {month}, {year}"),
+    }
+}
+
+pub fn format_open_windows(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::En => format!("OPEN WINDOWS ({count})"),
+        Lang::Vi => format!("CỬA SỔ ĐANG MỞ ({count})"),
+    }
+}
+
+pub fn format_wp_title(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::En => format!("Wallpapers ({count})"),
+        Lang::Vi => format!("Hình nền ({count} ảnh)"),
+    }
+}
+
+pub fn format_load_more(lang: Lang, rem: usize) -> String {
+    match lang {
+        Lang::En => format!("Load more ({rem} remaining)"),
+        Lang::Vi => format!("Xem thêm ({rem} ảnh còn lại)"),
+    }
+}
+
+pub fn format_tray_tip(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::En => format!("System tray ({count})"),
+        Lang::Vi => format!("Khay hệ thống ({count})"),
+    }
+}
+
+pub fn format_wp_applied(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::En => format!("Wallpaper set: {name}"),
+        Lang::Vi => format!("Đã đổi hình nền: {name}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn en_and_vi_strings_non_empty() {
+        for lang in [Lang::En, Lang::Vi] {
+            let s = strings(lang);
+            assert!(!s.control_title.is_empty());
+            assert!(!s.wp_all.is_empty());
+            assert!(!s.today.is_empty());
+            assert!(!format_month_year(lang, 12, 2026).is_empty());
+            assert!(!format_date_long(lang, 0, 20, 12, 2026).is_empty());
+            assert!(!format_wp_applied(lang, "sky.png").is_empty());
+        }
+        assert_eq!(strings(Lang::En).wp_all, "All");
+        assert_eq!(strings(Lang::Vi).wp_all, "Tất cả");
+    }
+}

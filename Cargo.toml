@@ -1,0 +1,65 @@
+[package]
+name = "frostbar"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-lightweight native Rust status bar and popup shell for Windows 10/11 + GlazeWM"
+license = "MIT"
+repository = "https://github.com/minhnguyenndtm/frostbar"
+keywords = ["windows", "glazewm", "statusbar", "direct2d", "systray"]
+categories = ["os::windows-apis", "gui"]
+
+[[bin]]
+name = "frostbar"
+path = "src/main.rs"
+
+[dependencies]
+systray-util = "0.2.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+tokio = { version = "=1.45.1", features = ["rt", "sync", "time"] }
+windows-core = "0.58"
+windows = { version = "0.58", features = [
+    "Devices_Radios",
+    "Foundation",
+    "Foundation_Collections",
+    "Foundation_Numerics",
+    "Media_Control",
+    "Win32_Devices_FunctionDiscovery",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_WinSock",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_Rpc",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+    "Win32_System_Wmi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

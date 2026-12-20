@@ -1,0 +1,10 @@
+{
+  "language": "en",
+  "font_family": "JetBrainsMono NF",
+  "wallpaper_dir": "",
+  "hide_taskbar": true,
+  "glazewm_port": 6123,
+  "bar_height": 32,
+  "bar_offset_y": 6,
+  "visualizer_enabled": true
+}

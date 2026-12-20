@@ -1,0 +1,272 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::RwLock;
+
+use systray_util::StableId;
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+use crate::config::Config;
+use crate::i18n::Lang;
+
+pub const WM_APP_DIRTY: u32 = WM_APP + 1;
+pub const WM_OPEN_WALLPAPERS: u32 = WM_APP + 2;
+
+pub const DIRTY_GLAZEWM: usize = 1 << 0;
+pub const DIRTY_SYSINFO: usize = 1 << 1;
+pub const DIRTY_AUDIO: usize = 1 << 2;
+pub const DIRTY_MEDIA: usize = 1 << 3;
+pub const DIRTY_SYSTRAY: usize = 1 << 4;
+pub const DIRTY_SYSSTATE: usize = 1 << 5;
+pub const DIRTY_WALLPAPERS: usize = 1 << 6;
+pub const DIRTY_VIZ: usize = 1 << 7;
+pub const DIRTY_TOAST: usize = 1 << 8;
+
+#[derive(Clone, Debug, Default)]
+pub struct GlazeWindow {
+    pub id: String,
+    pub handle: isize,
+    pub title: String,
+    pub process_name: String,
+    pub has_focus: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GlazeWorkspace {
+    pub name: String,
+    pub display_name: Option<String>,
+    pub has_focus: bool,
+    pub is_displayed: bool,
+    pub windows: Vec<GlazeWindow>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GlazeMonitor {
+    pub id: String,
+    pub device_name: String,
+    pub x: i32,
+    pub y: i32,
+    pub has_focus: bool,
+    pub workspaces: Vec<GlazeWorkspace>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GlazeState {
+    pub connected: bool,
+    pub paused: bool,
+    pub tiling_direction: String,
+    pub binding_modes: Vec<(String, Option<String>)>,
+    pub monitors: Vec<GlazeMonitor>,
+    pub prev_workspace: Option<String>,
+    pub last_focused_ws: Option<String>,
+}
+
+impl GlazeState {
+    pub fn find_monitor_idx(&self, device_name: &str, x: i32, y: i32) -> Option<usize> {
+        if !device_name.is_empty() {
+            if let Some(i) = self
+                .monitors
+                .iter()
+                .position(|m| m.device_name.eq_ignore_ascii_case(device_name))
+            {
+                return Some(i);
+            }
+        }
+        self.monitors
+            .iter()
+            .position(|m| (m.x - x).abs() <= 4 && (m.y - y).abs() <= 4)
+    }
+
+    pub fn focused_monitor(&self) -> Option<&GlazeMonitor> {
+        self.monitors
+            .iter()
+            .find(|m| m.has_focus || m.workspaces.iter().any(|w| w.has_focus))
+    }
+
+    pub fn total_windows(&self) -> usize {
+        self.monitors
+            .iter()
+            .flat_map(|m| &m.workspaces)
+            .map(|w| w.windows.len())
+            .sum()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkKind {
+    Offline,
+    Ethernet,
+    Vpn,
+    Wifi,
+}
+
+impl Default for NetworkKind {
+    fn default() -> Self {
+        Self::Offline
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SysInfoState {
+    pub cpu_usage: f32,
+    pub mem_usage: f32,
+    pub mem_used_gb: f32,
+    pub mem_total_gb: f32,
+    pub history: VecDeque<(u8, u8)>, // (cpu, ram) max 60 samples
+    pub has_battery: bool,
+    pub battery_pct: u8,
+    pub is_charging: bool,
+    pub net_kind: NetworkKind,
+    pub net_ssid: String,
+    pub wifi_signal: u8,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AudioDevice {
+    pub id: String,
+    pub name: String,
+    pub volume: u8,
+    pub is_muted: bool,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AudioState {
+    pub playback: Vec<AudioDevice>,
+    pub recording: Vec<AudioDevice>,
+    pub default_playback_id: String,
+    pub default_recording_id: String,
+}
+
+impl AudioState {
+    pub fn default_playback(&self) -> Option<&AudioDevice> {
+        self.playback
+            .iter()
+            .find(|d| d.is_default || d.id == self.default_playback_id)
+            .or_else(|| self.playback.first())
+    }
+
+    pub fn default_recording(&self) -> Option<&AudioDevice> {
+        self.recording
+            .iter()
+            .find(|d| d.is_default || d.id == self.default_recording_id)
+            .or_else(|| self.recording.first())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MediaState {
+    pub title: String,
+    pub artist: String,
+    pub is_playing: bool,
+    pub can_prev: bool,
+    pub can_next: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct PowerPlan {
+    pub guid: String,
+    pub name: String,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ControlState {
+    pub brightness: Option<u8>,
+    pub dark_mode: bool,
+    pub dnd: bool,
+    pub bluetooth: Option<bool>,
+    pub power_plans: Vec<PowerPlan>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TrayItem {
+    pub id: StableId,
+    pub id_key: String,
+    pub tooltip: String,
+    pub window_handle: Option<isize>,
+    pub image_hash: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Premultiplied BGRA pixels ready for Direct2D
+    pub bgra: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ToastMessage {
+    pub text: String,
+    pub is_error: bool,
+    pub expires_at: std::time::Instant,
+}
+
+pub struct AppState {
+    pub config: Config,
+    pub lang: Lang,
+    pub ipc_hwnd: AtomicU64,
+    pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
+    pub glaze: RwLock<GlazeState>,
+    pub sysinfo: RwLock<SysInfoState>,
+    pub audio: RwLock<AudioState>,
+    pub media: RwLock<MediaState>,
+    pub control: RwLock<ControlState>,
+    pub tray: RwLock<Vec<TrayItem>>,
+    pub toast: RwLock<Option<ToastMessage>>,
+}
+
+impl AppState {
+    pub fn new(config: Config) -> Self {
+        let lang = config.lang();
+        Self {
+            config,
+            lang,
+            ipc_hwnd: AtomicU64::new(0),
+            viz_bars: AtomicU64::new(0),
+            glaze: RwLock::new(GlazeState {
+                tiling_direction: "horizontal".into(),
+                ..Default::default()
+            }),
+            sysinfo: RwLock::new(SysInfoState::default()),
+            audio: RwLock::new(AudioState::default()),
+            media: RwLock::new(MediaState::default()),
+            control: RwLock::new(ControlState {
+                dark_mode: true,
+                ..Default::default()
+            }),
+            tray: RwLock::new(Vec::new()),
+            toast: RwLock::new(None),
+        }
+    }
+
+    pub fn set_ipc_hwnd(&self, hwnd: HWND) {
+        self.ipc_hwnd.store(hwnd.0 as usize as u64, Ordering::Release);
+    }
+
+    pub fn notify(&self, flag: usize) {
+        let raw = self.ipc_hwnd.load(Ordering::Acquire) as usize;
+        if raw != 0 {
+            unsafe {
+                let _ = PostMessageW(HWND(raw as _), WM_APP_DIRTY, WPARAM(flag), LPARAM(0));
+            }
+        }
+    }
+
+    pub fn set_viz_bars(&self, bars: [u8; 8]) {
+        let packed = u64::from_le_bytes(bars);
+        self.viz_bars.store(packed, Ordering::Relaxed);
+    }
+
+    pub fn get_viz_bars(&self) -> [u8; 8] {
+        self.viz_bars.load(Ordering::Relaxed).to_le_bytes()
+    }
+
+    pub fn set_toast(&self, text: impl Into<String>, is_error: bool, ms: u64) {
+        if let Ok(mut guard) = self.toast.write() {
+            *guard = Some(ToastMessage {
+                text: text.into(),
+                is_error,
+                expires_at: std::time::Instant::now() + std::time::Duration::from_millis(ms),
+            });
+        }
+        self.notify(DIRTY_TOAST);
+    }
+}
