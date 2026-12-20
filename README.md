@@ -18,20 +18,28 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 | Audio visualizer (`cava`) | ~3 MB | 0 MB (built-in WASAPI FFT) |
 | **Total** | **~887 MB** | **~17.5 MB (~98% less RAM)** |
 
+## Screenshots
+
+![frostbar status bar](./docs/assets/bar.png)
+
+| Calendar | Control Center | Wallpaper Gallery |
+| :---: | :---: | :---: |
+| ![Calendar popup](./docs/assets/popup-calendar.png) | ![Control Center popup](./docs/assets/popup-control.png) | ![Wallpaper Gallery popup](./docs/assets/popup-wallpapers.png) |
+
 ## Features
 
-- **Multi-monitor floating 3-island bar** (supports negative monitor coordinates and normal z-order so fullscreen apps cover it)
-- **GlazeWM v3 live IPC** via WebSocket: workspace pills (click / scroll / previous dot), `PAUSED` & binding mode badges, tiling direction toggle, focused window pills, and `--toggle-desktop` (`Win+D`)
+- **Multi-monitor floating 3-island bar** with **Per-Monitor DPI v2**, negative monitor coordinates, dynamic vertical centering (`bar_height` `24–48`), and normal z-order so fullscreen apps cover it
+- **GlazeWM v3 live IPC** via WebSocket: workspace pills (click / scroll / previous dot), `PAUSED` & binding mode badges, tiling direction toggle, focused window pills, auto-reconnect, and `--toggle-desktop` (`Win+D`)
 - **Built-in System Tray** (`systray-util`): expandable horizontal strip with mouse-wheel scroll, hover tooltips, left/middle/right clicks, and dead-HWND pruning
-- **Built-in WASAPI loopback visualizer**: 256-pt pure-Rust radix-2 FFT, 8 bars, auto-sleeps on silence, recovers automatically on playback device change
-- **Native System Info**: CPU, RAM (60s sparkline history), Battery (charging indicator), Wi-Fi SSID/signal or Ethernet/VPN status, SMTC media controls
+- **Built-in WASAPI loopback visualizer**: 256-pt pure-Rust radix-2 FFT, 8 bars (Float32 / PCM 16/24/32-bit + `NaN` guard), auto-sleeps on silence, recovers automatically on playback device change
+- **Native System Info**: CPU, RAM (60s sparkline history), Battery (charging indicator), Wi-Fi SSID/signal or Ethernet/VPN status, SMTC media controls (with `VK_MEDIA_*` fallback)
 - **4 native Direct2D popups** (one shared window, memory released immediately on close):
   - **Calendar**: live clock, month navigation, Today shortcut
-  - **Control Center**: DND, Dark/Light theme, Screenshot, Action Center (`Win+A`), Settings, switch back to Windows mode, Bluetooth radio toggle (WinRT), laptop Brightness slider (WMI), Output/Mic volume & device switchers (CoreAudio), Power Plans, and 2-click confirmed power actions
+  - **Control Center**: DND, Dark/Light theme, Screenshot, Action Center (`Win+A`), Settings, switch back to Windows mode, Bluetooth radio toggle (WinRT), laptop Brightness slider (WMI), Output/Mic volume & **real Windows default endpoint switching (`IPolicyConfig`)**, Power Plans, and 2-click confirmed power actions
   - **System & Windows**: 60s CPU/RAM area sparklines + scrollable window list grouped by workspace
-  - **Wallpaper Gallery**: scans your wallpaper folder recursively, search & folder filter pills, lazy disk-cached `256×144` JPEG thumbnails (36-item in-RAM LRU cleared on close), automatic `.webp → .png` conversion when applying
+  - **Wallpaper Gallery**: scans your wallpaper folder recursively, **Unicode/IME & `Ctrl+V` search**, folder filter pills, lazy disk-cached `256×144` JPEG thumbnails (36-item in-RAM LRU cleared on close), automatic `.webp → .png` conversion when applying
 - **Built-in Explorer-only Taskbar Guard**: hides Windows taskbar while GlazeWM runs and restores it safely on exit
-- **Bilingual UI**: English (default) and Vietnamese via `config.json`
+- **Bilingual UI & Nerd Font Auto-Probe**: English (default) and Vietnamese via `config.json`, auto-probes installed Nerd Fonts with a one-time warning toast if missing, single **`~1.73 MiB`** release executable
 
 ## Prerequisites
 
@@ -97,6 +105,12 @@ Uninstall (restores the native Windows taskbar and leaves GlazeWM config untouch
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
 ```
+
+## Testing & Attribution
+
+- Quality gates, integration suites, and live E2E checklist: [docs/TEST_PLAN.md](./docs/TEST_PLAN.md) (`16` automated Rust tests + `14/14` live mouse E2E checks)
+- Release workflow: [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md)
+- Third-party credits: [NOTICE](./NOTICE)
 
 ## License
 

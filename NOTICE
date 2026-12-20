@@ -1,0 +1,26 @@
+NOTICE
+======
+
+frostbar is licensed under the MIT License (see LICENSE).
+
+This project uses or draws inspiration from the following open-source projects
+and libraries:
+
+- glzr-io/zebar & systray-util 0.2.0 (MIT License, Glzr Software Pte. Ltd.)
+  Used for Windows system tray monitoring and interaction; inspiration for the
+  floating-island status bar and popup layout.
+
+- glzr-io/glazewm
+  Companion tiling window manager and WebSocket IPC v3 protocol target.
+
+- Rust crates (direct dependencies in Cargo.toml):
+  - windows & windows-core (MIT OR Apache-2.0, Microsoft)
+  - tungstenite (MIT OR Apache-2.0)
+  - image (MIT OR Apache-2.0)
+  - tokio (MIT)
+  - serde & serde_json (MIT OR Apache-2.0)
+  Transitive crate dependencies and versions are tracked in Cargo.lock.
+
+- Fonts:
+  - JetBrainsMono Nerd Font (SIL Open Font License / Nerd Fonts project)
+    External prerequisite; not bundled in this repository.

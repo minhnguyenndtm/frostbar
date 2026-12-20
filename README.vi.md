@@ -18,20 +18,28 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 | Sóng nhạc (`cava`) | ~3 MB | 0 MB (WASAPI FFT tích hợp) |
 | **Tổng** | **~887 MB** | **~17.5 MB (giảm ~98% RAM)** |
 
+## Giao diện
+
+![Thanh bar frostbar](./docs/assets/bar.png)
+
+| Lịch | Control Center | Kho hình nền |
+| :---: | :---: | :---: |
+| ![Popup Lịch](./docs/assets/popup-calendar.png) | ![Popup Control Center](./docs/assets/popup-control.png) | ![Popup Hình nền](./docs/assets/popup-wallpapers.png) |
+
 ## Tính năng chính
 
-- **Thanh bar 3 đảo nổi trên nhiều màn hình** (hỗ trợ tọa độ âm, z-order thường để app fullscreen tự đè lên)
-- **Kết nối trực tiếp GlazeWM v3** qua WebSocket: pill workspace (click / cuộn / chấm tím workspace trước), badge `PAUSED` & binding mode, nút đổi hướng chia cửa sổ, pill cửa sổ, và `--toggle-desktop` (`Win+D`)
+- **Thanh bar 3 đảo nổi trên nhiều màn hình**: hỗ trợ **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên
+- **Kết nối trực tiếp GlazeWM v3** qua WebSocket: pill workspace (click / cuộn / chấm tím workspace trước), badge `PAUSED` & binding mode, nút đổi hướng chia cửa sổ, pill cửa sổ, tự reconnect, và `--toggle-desktop` (`Win+D`)
 - **System Tray gốc của Windows** (`systray-util`): bung ngang giới hạn rộng, cuộn chuột ngang, tooltip khi di chuột, click trái/giữa/phải và tự dọn icon chết
-- **Sóng nhạc WASAPI loopback**: FFT radix-2 256 điểm thuần Rust, 8 cột, tự ngủ khi im lặng, tự phục hồi khi đổi thiết bị phát
-- **Thông số hệ thống native**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, điều khiển nhạc SMTC
+- **Sóng nhạc WASAPI loopback**: FFT radix-2 256 điểm thuần Rust, 8 cột (Float32 / PCM 16/24/32-bit + chặn `NaN`), tự ngủ khi im lặng, tự phục hồi khi đổi thiết bị phát
+- **Thông số hệ thống native**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, điều khiển nhạc SMTC (có fallback `VK_MEDIA_*`)
 - **4 popup Direct2D dùng chung 1 cửa sổ** (tự xả bộ nhớ ngay khi đóng):
   - **Lịch**: đồng hồ trực tiếp, chuyển tháng, nút *Hôm nay*
-  - **Control Center**: DND, Dark/Light, Chụp MH, Thông báo (`Win+A`), Cài đặt, chuyển về Windows, bật/tắt Bluetooth (WinRT), thanh trượt độ sáng (WMI), âm lượng & chọn thiết bị Loa/Mic (CoreAudio), Power Plan, và 4 nút nguồn xác nhận 2 lần bấm
+  - **Control Center**: DND, Dark/Light, Chụp MH, Thông báo (`Win+A`), Cài đặt, chuyển về Windows, bật/tắt Bluetooth (WinRT), thanh trượt độ sáng (WMI), âm lượng & **đổi thật thiết bị Loa/Mic mặc định của Windows (`IPolicyConfig`)**, Power Plan, và 4 nút nguồn xác nhận 2 lần bấm
   - **Hệ thống & Cửa sổ**: biểu đồ vùng CPU/RAM 60s + danh sách cửa sổ nhóm theo workspace
-  - **Hình nền**: quét thư mục ảnh đệ quy, tìm kiếm & lọc theo thư mục con, cache thumbnail JPEG `256×144` trên ổ cứng (tối đa 36 ảnh trong RAM, đóng popup là xả sạch), tự chuyển `.webp → .png` khi đặt hình nền
+  - **Hình nền**: quét thư mục ảnh đệ quy, **tìm kiếm hỗ trợ Unicode/IME & dán `Ctrl+V`**, lọc theo thư mục con, cache thumbnail JPEG `256×144` trên ổ cứng (tối đa 36 ảnh trong RAM, đóng popup là xả sạch), tự chuyển `.webp → .png` khi đặt hình nền
 - **Ẩn Taskbar thông minh**: chỉ ẩn `Shell_TrayWnd` của `explorer.exe` khi GlazeWM chạy và tự khôi phục khi thoát
-- **Song ngữ**: tiếng Anh (mặc định) và tiếng Việt qua `config.json`
+- **Song ngữ & Tự dò Nerd Font**: tiếng Anh (mặc định) và tiếng Việt qua `config.json`, tự dò Nerd Font đã cài và hiện cảnh báo 1 lần nếu thiếu; file chạy release **`~1.73 MiB`**
 
 ## Yêu cầu
 
@@ -96,6 +104,12 @@ Gỡ cài đặt (khôi phục taskbar gốc, giữ nguyên config GlazeWM):
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
 ```
+
+## Kiểm thử & Ghi công
+
+- Quality gates, integration tests và checklist E2E: [docs/TEST_PLAN.md](./docs/TEST_PLAN.md) (`16` test tự động Rust + `14/14` kiểm thử chuột thật live)
+- Quy trình phát hành: [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md)
+- Ghi công mã nguồn mở: [NOTICE](./NOTICE)
 
 ## Giấy phép
 
