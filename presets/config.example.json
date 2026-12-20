@@ -6,5 +6,29 @@
   "glazewm_port": 6123,
   "bar_height": 32,
   "bar_offset_y": 6,
-  "visualizer_enabled": true
+  "visualizer_enabled": true,
+  "wm_mode": "builtin",
+  "wm": {
+    "inner_gap": 8,
+    "outer_top": 46,
+    "outer_right": 8,
+    "outer_bottom": 8,
+    "outer_left": 8,
+    "scale_with_dpi": true,
+    "cursor_jump": true,
+    "workspaces": ["1", "2", "3", "4", "5", "6"],
+    "terminal": "wt",
+    "extra_ignore_processes": [],
+    "extra_floating_processes": []
+  },
+  "borders": {
+    "enabled": null,
+    "width": 2,
+    "offset": -1,
+    "radius": "auto",
+    "active_colors": ["#7DCFFF", "#38BDF8", "#818CF8"],
+    "active_angle_deg": 45.0,
+    "inactive_color": "#1E293B88",
+    "show_inactive": true
+  }
 }

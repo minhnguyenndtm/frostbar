@@ -128,6 +128,7 @@ if (-not (Test-Path -LiteralPath $cfgDst -PathType Leaf)) {
         bar_height = 32
         bar_offset_y = 6
         visualizer_enabled = $true
+        wm_mode = 'builtin'
     } | ConvertTo-Json -Depth 3
     [System.IO.File]::WriteAllText($cfgDst, $defaultCfg + "`n", (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "[OK] Created $cfgDst" -ForegroundColor Green

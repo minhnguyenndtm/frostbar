@@ -162,7 +162,18 @@ $glazeCmd = Get-Command glazewm -ErrorAction SilentlyContinue
 $glazeCli = Resolve-FirstPath @('C:\Program Files\glzr.io\GlazeWM\cli\glazewm.exe', $(if ($glazeCmd) { $glazeCmd.Source } else { '' }))
 $glazeExe = Resolve-FirstPath @('C:\Program Files\glzr.io\GlazeWM\glazewm.exe', $glazeCli)
 $frostExe = Join-Path $env:USERPROFILE '.config\frostbar\frostbar.exe'
+$frostCfgPath = Join-Path $env:USERPROFILE '.config\frostbar\config.json'
 $tackyExe = "$env:LOCALAPPDATA\Programs\tacky-borders\tacky-borders.exe"
+
+$wmMode = 'builtin'
+if (Test-Path -LiteralPath $frostCfgPath -PathType Leaf) {
+    try {
+        $cfgObj = Get-Content -LiteralPath $frostCfgPath -Raw | ConvertFrom-Json
+        if ($cfgObj.wm_mode -and ($cfgObj.wm_mode.ToString().ToLowerInvariant() -eq 'glazewm')) {
+            $wmMode = 'glazewm'
+        }
+    } catch {}
+}
 
 $isActive = [bool]((Get-Process -Name 'glazewm' -ErrorAction SilentlyContinue) -or (Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue))
 $target = if ($Mode -eq 'Toggle') {
@@ -180,38 +191,53 @@ if ($target -eq 'Desktop') {
     [FrostTaskbarHelper]::SetAutoHide($true)
     [FrostTaskbarHelper]::SetVisible($false)
 
-    $startedGlaze = $false
-    if ((Test-Path -LiteralPath $glazeExe) -and -not (Get-Process -Name 'glazewm' -ErrorAction SilentlyContinue)) {
-        if ($glazeExe -eq $glazeCli) {
-            Start-App -FilePath $glazeExe -Arguments 'start'
-        } else {
-            Start-App -FilePath $glazeExe
+    if ($wmMode -eq 'glazewm') {
+        $startedGlaze = $false
+        if ((Test-Path -LiteralPath $glazeExe) -and -not (Get-Process -Name 'glazewm' -ErrorAction SilentlyContinue)) {
+            if ($glazeExe -eq $glazeCli) {
+                Start-App -FilePath $glazeExe -Arguments 'start'
+            } else {
+                Start-App -FilePath $glazeExe
+            }
+            $startedGlaze = $true
         }
-        $startedGlaze = $true
-    }
-    if ($startedGlaze) {
-        # Give GlazeWM startup_commands time to spawn frostbar / tacky-borders first to prevent duplicates.
-        Start-Sleep -Milliseconds 1500
-        [FrostTaskbarHelper]::SetVisible($false)
-    }
+        if ($startedGlaze) {
+            # Give GlazeWM startup_commands time to spawn frostbar / tacky-borders first to prevent duplicates.
+            Start-Sleep -Milliseconds 1500
+            [FrostTaskbarHelper]::SetVisible($false)
+        }
 
-    if ((Test-Path -LiteralPath $frostExe) -and -not (Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue)) {
-        Start-App -FilePath $frostExe
+        if ((Test-Path -LiteralPath $frostExe) -and -not (Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue)) {
+            Start-App -FilePath $frostExe
+        }
+        if ((Test-Path -LiteralPath $tackyExe) -and -not (Get-Process -Name 'tacky-borders' -ErrorAction SilentlyContinue)) {
+            Start-App -FilePath $tackyExe
+        }
+        Show-Notification -Title 'frostbar' -Body 'GlazeWM + frostbar active.'
+    } else {
+        if ((Test-Path -LiteralPath $frostExe) -and -not (Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue)) {
+            Start-App -FilePath $frostExe
+        }
+        Show-Notification -Title 'frostbar' -Body 'frostbar All-in-One active.'
     }
-    if ((Test-Path -LiteralPath $tackyExe) -and -not (Get-Process -Name 'tacky-borders' -ErrorAction SilentlyContinue)) {
-        Start-App -FilePath $tackyExe
-    }
-
-    Show-Notification -Title 'frostbar' -Body 'GlazeWM + frostbar active.'
 } else {
     $procs = @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue)
+    $forced = $false
     if ($procs.Count -gt 0) {
         [void][FrostTaskbarHelper]::SendFrostBarClose()
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        while ($sw.ElapsedMilliseconds -lt 2000 -and @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue).Count -gt 0) {
+        while ($sw.ElapsedMilliseconds -lt 2500 -and @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue).Count -gt 0) {
             Start-Sleep -Milliseconds 80
         }
-        Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue | Stop-Process -Force
+        $leftover = @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue)
+        if ($leftover.Count -gt 0) {
+            $leftover | Stop-Process -Force
+            $forced = $true
+        }
+    }
+
+    if ($forced -and (Test-Path -LiteralPath $frostExe)) {
+        & $frostExe --restore-windows 2>$null
     }
 
     if (Test-Path -LiteralPath $glazeCli) {
@@ -224,5 +250,5 @@ if ($target -eq 'Desktop') {
     [FrostTaskbarHelper]::SetVisible($true)
     [FrostTaskbarHelper]::SetAutoHide($false)
 
-    Show-Notification -Title 'frostbar' -Body 'Stopped GlazeWM and frostbar. Native taskbar restored.'
+    Show-Notification -Title 'frostbar' -Body 'Stopped frostbar. Native taskbar restored.'
 }

@@ -1,8 +1,8 @@
 # frostbar
 
-Ultra-lightweight native Rust status bar and popup shell for **Windows 10/11 + [GlazeWM](https://github.com/glzr-io/glazewm)**.
+Ultra-lightweight **all-in-one native Rust** desktop shell (status bar + 4 popups + built-in BSP tiling WM + Direct2D window borders) for **Windows 10/11**.
 
-Rendered directly with **Win32 + Direct2D / DirectWrite** — no Electron, no WebView2, no Node.js bridge, no PowerShell polling.
+Rendered directly with **Win32 + Direct2D / DirectWrite** — no Electron, no WebView2, no Node.js bridge, no PowerShell polling, and no separate GlazeWM or `tacky-borders` install required (`wm_mode: "glazewm"` fallback remains available).
 
 **English** | [Tiếng Việt](./README.vi.md)
 
@@ -29,7 +29,7 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 ## Features
 
 - **Multi-monitor floating 3-island bar** with **Per-Monitor DPI v2**, negative monitor coordinates, dynamic vertical centering (`bar_height` `24–48`), and normal z-order so fullscreen apps cover it
-- **GlazeWM v3 live IPC** via WebSocket: workspace pills (click / scroll / previous dot), `PAUSED` & binding mode badges, tiling direction toggle, focused window pills, auto-reconnect, and `--toggle-desktop` (`Win+D`)
+- **Built-in BSP Tiling Window Manager & Borders (`wm_mode: "builtin"`, default)**: zero external WM needed — split-tree tiling with DPI-scaled gaps, workspaces `1..6` + `0 Desk`, global hotkeys (`Alt+H/J/K/L`, `Alt+1..6`, `Alt+R` resize mode, `Alt+Shift+R` reload, `Win+D`, `Alt+W`), wildcard ignore/floating rules, safe `--restore-windows` recovery, and Direct2D gradient window borders (non-topmost click-through, auto corner radius on Win10/11). Legacy `wm_mode: "glazewm"` WebSocket IPC remains available as a fallback.
 - **Built-in System Tray** (`systray-util`): expandable horizontal strip with mouse-wheel scroll, hover tooltips, left/middle/right clicks, and dead-HWND pruning
 - **Built-in WASAPI loopback visualizer**: 256-pt pure-Rust radix-2 FFT, 8 bars (Float32 / PCM 16/24/32-bit + `NaN` guard), auto-sleeps on silence, recovers automatically on playback device change
 - **Native System Info**: CPU, RAM (60s sparkline history), Battery (charging indicator), Wi-Fi SSID/signal or Ethernet/VPN status, SMTC media controls (with `VK_MEDIA_*` fallback)
@@ -44,8 +44,8 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 ## Prerequisites
 
 - Windows 10 or Windows 11 (x86_64)
-- [GlazeWM v3](https://github.com/glzr-io/glazewm)
 - [JetBrainsMono Nerd Font](https://www.nerdfonts.com/) installed locally (or set another Nerd Font in `config.json`)
+- *(Optional fallback only)* [GlazeWM v3](https://github.com/glzr-io/glazewm) if setting `"wm_mode": "glazewm"`
 
 ## Quick Install
 
@@ -85,11 +85,15 @@ See [presets/config.example.json](./presets/config.example.json):
 | `bar_height` | number | `32` | Bar height in px (`24–48`) |
 | `bar_offset_y` | number | `6` | Top margin in px (`0–32`) |
 | `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer |
+| `wm_mode` | `"builtin"` \| `"glazewm"` | `"builtin"` | Window manager backend (`builtin` needs no external GlazeWM) |
+| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `terminal`, extra ignore/floating rules |
+| `borders` | object | Frost Midnight | Border overlay `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ## CLI Flags
 
 - `frostbar.exe --toggle-desktop` — toggle empty `0 Desk` workspace on all monitors (used by `Win+D`)
 - `frostbar.exe --open-wallpapers` — open the wallpaper gallery on the focused monitor (used by `Alt+W`)
+- `frostbar.exe --restore-windows` — emergency recovery: unhide any tracked windows and restore the native Explorer taskbar
 - `frostbar.exe --version` — write version string to `%TEMP%\frostbar-version.txt` and exit
 
 ## Switch Mode & Uninstall

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — All-in-One (`v0.2.0-dev`)
+
+### Added
+- **Built-in BSP Split-Tree Tiling WM (`src/wm/`)** — runs directly inside `frostbar.exe` with no separate GlazeWM installation required:
+  - Pure-Rust BSP split-tree layout (`src/wm/tree.rs`) with configurable inner/outer gaps, DPI scaling, workspaces `1..6` + `0 Desk`, multi-monitor support, floating/fullscreen/minimize, and `WmCommand::parse`.
+  - Zero-dependency wildcard window rules (`src/wm/rules.rs`) matching shell/IME/Office/PiP ignores and floating utilities.
+  - Win32 runtime (`src/wm/win32.rs`) via `SetWinEventHook` + `DeferWindowPos` with `DWMWA_EXTENDED_FRAME_BOUNDS` invisible-border compensation, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` workspace switching (show target → focus → hide old), persisted recovery ledger (`%TEMP%\frostbar-hidden-windows.json`), panic restore hook, and periodic dead-HWND pruning.
+  - Low-level global hotkeys (`src/wm/hotkeys.rs`, `WH_KEYBOARD_LL`) matching the GlazeWM preset keymap (`Alt+H/J/K/L`, `Alt+Shift+...`, `Alt+R` resize mode, `Alt+1..6`, `Win+D`, `Alt+W`, `Alt+Shift+R` reload config) with `GetAsyncKeyState` modifier reading and VK `0xE8` menu-mask injection.
+- **Built-in Direct2D Window Border Engine (`src/borders.rs`)** — replaces `tacky-borders` with non-topmost click-through `FrostBarBorder` overlays using `D2D1` linear-gradient strokes, Windows 10/11 auto corner radius detection, and immediate surface release on hide/shutdown.
+- **Dual-backend `WmSender`** — defaults to `wm_mode: "builtin"` while retaining `"glazewm"` fallback in `config.json`.
+- **Emergency recovery CLI**: `frostbar.exe --restore-windows` unhides any windows tracked by the built-in WM and restores the Explorer taskbar.
+- **18 new automated tests** across `tests/f11_wm_tree.rs` (12), `tests/f12_hotkeys.rs` (3), and `tests/f13_borders.rs` (3).
+
+### Changed
+- `presets/config.example.json` and `scripts/{install,switch-mode,uninstall}.ps1` now default to All-in-One `builtin` mode while preserving `glazewm` fallback and invoking `--restore-windows` on forced shutdown/uninstall.
+
 ## v0.1.0 — 2026-12-20
 
 Initial public release of **frostbar**, replacing multi-process WebView2 bars with a single native Rust executable (~17.5 MB Private RAM, ~1.73 MiB binary).

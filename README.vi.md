@@ -1,8 +1,8 @@
 # frostbar
 
-Thanh trạng thái và bộ popup siêu nhẹ viết bằng **Rust thuần** cho **Windows 10/11 + [GlazeWM](https://github.com/glzr-io/glazewm)**.
+Desktop shell **all-in-one viết bằng Rust thuần** (thanh trạng thái + 4 popup + tiling WM BSP nội bộ + viền cửa sổ Direct2D) cho **Windows 10/11**.
 
-Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ.
+Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ, không cần cài riêng GlazeWM hay `tacky-borders` (vẫn giữ fallback `wm_mode: "glazewm"`).
 
 [English](./README.md) | **Tiếng Việt**
 
@@ -29,7 +29,7 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 ## Tính năng chính
 
 - **Thanh bar 3 đảo nổi trên nhiều màn hình**: hỗ trợ **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên
-- **Kết nối trực tiếp GlazeWM v3** qua WebSocket: pill workspace (click / cuộn / chấm tím workspace trước), badge `PAUSED` & binding mode, nút đổi hướng chia cửa sổ, pill cửa sổ, tự reconnect, và `--toggle-desktop` (`Win+D`)
+- **Tiling WM BSP & Viền cửa sổ tích hợp sẵn (`wm_mode: "builtin"`, mặc định)**: không cần cài WM ngoài — cây chia BSP với gap theo DPI, workspace `1..6` + `0 Desk`, phím tắt toàn cục (`Alt+H/J/K/L`, `Alt+1..6`, `Alt+R` resize, `Alt+Shift+R` reload, `Win+D`, `Alt+W`), rules ignore/floating, cứu hộ `--restore-windows`, và viền màu gradient Direct2D (non-topmost click-through, tự nhận bo góc Win10/11). Vẫn giữ fallback WebSocket `wm_mode: "glazewm"`.
 - **System Tray gốc của Windows** (`systray-util`): bung ngang giới hạn rộng, cuộn chuột ngang, tooltip khi di chuột, click trái/giữa/phải và tự dọn icon chết
 - **Sóng nhạc WASAPI loopback**: FFT radix-2 256 điểm thuần Rust, 8 cột (Float32 / PCM 16/24/32-bit + chặn `NaN`), tự ngủ khi im lặng, tự phục hồi khi đổi thiết bị phát
 - **Thông số hệ thống native**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, điều khiển nhạc SMTC (có fallback `VK_MEDIA_*`)
@@ -44,8 +44,8 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 ## Yêu cầu
 
 - Windows 10 hoặc Windows 11 (x86_64)
-- [GlazeWM v3](https://github.com/glzr-io/glazewm)
 - Đã cài [JetBrainsMono Nerd Font](https://www.nerdfonts.com/) (hoặc đổi font khác trong `config.json`)
+- *(Tùy chọn fallback)* [GlazeWM v3](https://github.com/glzr-io/glazewm) nếu đặt `"wm_mode": "glazewm"`
 
 ## Cài đặt nhanh
 
@@ -84,11 +84,15 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | `bar_height` | number | `32` | Chiều cao thanh bar (px, `24–48`) |
 | `bar_offset_y` | number | `6` | Khoảng cách mép trên màn hình (px, `0–32`) |
 | `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI |
+| `wm_mode` | `"builtin"` \| `"glazewm"` | `"builtin"` | Backend quản lý cửa sổ (`builtin` không cần cài GlazeWM) |
+| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `terminal`, thêm rule ignore/floating |
+| `borders` | object | Frost Midnight | Viền cửa sổ: `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ## Cờ dòng lệnh (CLI)
 
 - `frostbar.exe --toggle-desktop` — bật/tắt workspace trống `0 Desk` trên mọi màn hình (phím `Win+D`)
 - `frostbar.exe --open-wallpapers` — mở popup hình nền trên màn hình đang focus (phím `Alt+W`)
+- `frostbar.exe --restore-windows` — cứu hộ khẩn cấp: hiện lại mọi cửa sổ đang bị WM ẩn và khôi phục taskbar Explorer
 - `frostbar.exe --version` — ghi phiên bản vào `%TEMP%\frostbar-version.txt` rồi thoát
 
 ## Chuyển chế độ & Gỡ cài đặt

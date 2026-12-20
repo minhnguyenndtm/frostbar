@@ -343,9 +343,14 @@ fn config_backward_compatible_defaults() {
     let mut cfg: Config = serde_json::from_str(old_json).unwrap();
     cfg.normalize();
     assert_eq!(cfg.language, "vi");
-    assert_eq!(cfg.wm_mode, WmMode::Glazewm);
+    assert_eq!(cfg.wm_mode, WmMode::Builtin);
     assert_eq!(cfg.wm.inner_gap, 8);
     assert_eq!(cfg.wm.outer_top, 46);
     assert_eq!(cfg.borders.width, 2);
-    assert!(!cfg.borders_enabled());
+    assert!(cfg.borders_enabled());
+
+    let glaze_json = r#"{"wm_mode":"glazewm"}"#;
+    let glaze_cfg: Config = serde_json::from_str(glaze_json).unwrap();
+    assert_eq!(glaze_cfg.wm_mode, WmMode::Glazewm);
+    assert!(!glaze_cfg.borders_enabled());
 }

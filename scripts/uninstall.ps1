@@ -86,15 +86,21 @@ public static class FrostUninstallTaskbar {
 }
 "@
 
-# Gracefully close frostbar via FrostBarIpc WM_CLOSE so it restores the native Windows taskbar
+# Gracefully close frostbar via FrostBarIpc WM_CLOSE so it restores windows & native taskbar
+$installDir = Join-Path $env:USERPROFILE '.config\frostbar'
+$frostExe = Join-Path $installDir 'frostbar.exe'
 $procs = @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue)
 if ($procs.Count -gt 0) {
     [void][FrostUninstallTaskbar]::SendFrostBarClose()
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    while ($sw.ElapsedMilliseconds -lt 800 -and @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue).Count -gt 0) {
+    while ($sw.ElapsedMilliseconds -lt 2000 -and @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue).Count -gt 0) {
         Start-Sleep -Milliseconds 80
     }
     Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue | Stop-Process -Force
+}
+
+if (Test-Path -LiteralPath $frostExe -PathType Leaf) {
+    & $frostExe --restore-windows 2>$null
 }
 
 # Ensure Explorer-only Windows taskbar is visible and not auto-hidden
@@ -107,7 +113,6 @@ if (Test-Path -LiteralPath $startupLnk) {
     Write-Host "[OK] Removed $startupLnk" -ForegroundColor Green
 }
 
-$installDir = Join-Path $env:USERPROFILE '.config\frostbar'
 if (Test-Path -LiteralPath $installDir) {
     if ($KeepConfig) {
         Get-ChildItem -LiteralPath $installDir -Exclude 'config.json' | Remove-Item -Recurse -Force
