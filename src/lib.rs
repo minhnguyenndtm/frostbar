@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod audio;
+pub mod borders;
 pub mod config;
 pub mod glazewm;
 pub mod i18n;

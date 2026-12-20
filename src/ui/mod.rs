@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::actions::{ActionSender, SysAction};
 use crate::audio::AudioSender;
+use crate::borders::BorderManager;
 use crate::i18n::strings;
 use crate::media::MediaSender;
 use crate::state::AppState;
@@ -334,6 +335,7 @@ pub struct UiShell {
     pub popup_hwnd: HWND,
     pub popup: PopupState,
     pub tooltip: TooltipWindow,
+    pub borders: BorderManager,
     pub ctx: D2DContext,
     pub svc: Services,
     pub last_pos: (i32, i32),
@@ -370,11 +372,33 @@ impl UiShell {
             popup_hwnd,
             popup: PopupState::default(),
             tooltip,
+            borders: BorderManager::new(hinstance),
             svc,
             last_pos: (0, 0),
         };
         shell.rebuild_bars();
         Ok(shell)
+    }
+
+    pub fn sync_borders(&mut self) {
+        let targets = self
+            .svc
+            .state
+            .borders
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let cfg = self
+            .svc
+            .state
+            .live_borders_cfg
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| self.svc.state.config.borders.clone());
+        let enabled = cfg
+            .enabled
+            .unwrap_or(self.svc.state.config.wm_mode == crate::config::WmMode::Builtin);
+        self.borders.sync(&self.ctx, &targets, &cfg, enabled);
     }
 
     pub fn rebuild_bars(&mut self) {
@@ -909,6 +933,7 @@ impl UiShell {
     }
 
     pub fn shutdown(&mut self) {
+        self.borders.destroy_all();
         self.close_popup();
         self.tooltip.destroy();
         for mut b in self.bars.drain(..) {

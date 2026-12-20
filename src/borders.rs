@@ -1,0 +1,370 @@
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::sync::OnceLock;
+
+use windows::core::w;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, IsWindow, LoadCursorW,
+    RegisterClassW, SetWindowPos, GW_HWNDPREV, HWND_TOP, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TRANSPARENT, WS_POPUP,
+};
+
+use crate::config::BorderConfig;
+use crate::state::BorderTarget;
+use crate::surface::{D2DContext, LayeredSurface};
+
+const MAX_BORDER_OVERLAYS: usize = 12;
+
+/// Parses `#RRGGBB` or `#RRGGBBAA` into a Direct2D color.
+pub fn parse_hex_color(input: &str) -> Option<D2D1_COLOR_F> {
+    let hex = input.trim().strip_prefix('#').unwrap_or(input.trim());
+    match hex.len() {
+        6 => {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            Some(D2D1_COLOR_F {
+                r: r as f32 / 255.0,
+                g: g as f32 / 255.0,
+                b: b as f32 / 255.0,
+                a: 1.0,
+            })
+        }
+        8 => {
+            let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+            let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+            let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+            let a = u8::from_str_radix(&hex[6..8], 16).ok()?;
+            Some(D2D1_COLOR_F {
+                r: r as f32 / 255.0,
+                g: g as f32 / 255.0,
+                b: b as f32 / 255.0,
+                a: a as f32 / 255.0,
+            })
+        }
+        _ => None,
+    }
+}
+
+pub fn is_windows_11() -> bool {
+    static IS_WIN11: OnceLock<bool> = OnceLock::new();
+    *IS_WIN11.get_or_init(|| unsafe {
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        let mut buf = [0u16; 64];
+        let mut size = (buf.len() * 2) as u32;
+        let mut kind = REG_SZ;
+        let ok = RegQueryValueExW(
+            hkey,
+            w!("CurrentBuildNumber"),
+            None,
+            Some(&mut kind),
+            Some(buf.as_mut_ptr() as *mut u8),
+            Some(&mut size),
+        )
+        .is_ok();
+        let _ = RegCloseKey(hkey);
+        if !ok {
+            return false;
+        }
+        let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let s = String::from_utf16_lossy(&buf[..len]);
+        s.trim().parse::<u32>().is_ok_and(|build| build >= 22000)
+    })
+}
+
+pub fn resolve_border_radius(radius_cfg: &str, corner_override: Option<f32>, win11: bool) -> f32 {
+    let trimmed = radius_cfg.trim();
+    if trimmed.eq_ignore_ascii_case("auto") {
+        corner_override.unwrap_or(if win11 { 8.0 } else { 0.0 })
+    } else {
+        trimmed
+            .trim_end_matches("px")
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(if win11 { 8.0 } else { 0.0 })
+    }
+}
+
+/// Computes the physical overlay window rect `(x, y, width, height)` for a target frame.
+/// Positive `offset_px` expands outward; negative pulls inward over the frame edge.
+pub fn compute_border_overlay_rect(
+    frame: [i32; 4],
+    width_px: i32,
+    offset_px: i32,
+) -> (i32, i32, i32, i32) {
+    let pad = (width_px.max(1) + offset_px).max(0);
+    let x = frame[0] - pad;
+    let y = frame[1] - pad;
+    let r = frame[2] + pad;
+    let b = frame[3] + pad;
+    (x, y, (r - x).max(1), (b - y).max(1))
+}
+
+fn config_hash(cfg: &BorderConfig) -> u64 {
+    let mut h = DefaultHasher::new();
+    cfg.width.hash(&mut h);
+    cfg.offset.hash(&mut h);
+    cfg.radius.hash(&mut h);
+    cfg.active_colors.hash(&mut h);
+    cfg.active_angle_deg.to_bits().hash(&mut h);
+    cfg.inactive_color.hash(&mut h);
+    cfg.show_inactive.hash(&mut h);
+    h.finish()
+}
+
+unsafe extern "system" fn border_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RenderKey {
+    phys_w: i32,
+    phys_h: i32,
+    dpi_bits: u32,
+    is_focused: bool,
+    radius_bits: u32,
+    cfg_hash: u64,
+}
+
+struct BorderOverlay {
+    hwnd: HWND,
+    surface: Option<LayeredSurface>,
+    last_key: Option<RenderKey>,
+    last_pos: (i32, i32),
+}
+
+impl Drop for BorderOverlay {
+    fn drop(&mut self) {
+        self.surface = None;
+        if !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            self.hwnd = HWND::default();
+        }
+    }
+}
+
+pub struct BorderManager {
+    hinstance: HINSTANCE,
+    class_registered: bool,
+    overlays: HashMap<isize, BorderOverlay>,
+}
+
+impl BorderManager {
+    pub fn new(hinstance: HINSTANCE) -> Self {
+        Self {
+            hinstance,
+            class_registered: false,
+            overlays: HashMap::new(),
+        }
+    }
+
+    fn ensure_class(&mut self) {
+        if self.class_registered {
+            return;
+        }
+        unsafe {
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(border_wnd_proc),
+                hInstance: self.hinstance,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                lpszClassName: w!("FrostBarBorder"),
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+        }
+        self.class_registered = true;
+    }
+
+    pub fn sync(
+        &mut self,
+        ctx: &D2DContext,
+        targets: &[BorderTarget],
+        cfg: &BorderConfig,
+        enabled: bool,
+    ) {
+        if !enabled || targets.is_empty() {
+            self.destroy_all();
+            return;
+        }
+
+        let win11 = is_windows_11();
+        let cfg_hash = config_hash(cfg);
+        let active_colors: Vec<D2D1_COLOR_F> = cfg
+            .active_colors
+            .iter()
+            .filter_map(|s| parse_hex_color(s))
+            .collect();
+        let inactive_color = parse_hex_color(&cfg.inactive_color).unwrap_or(D2D1_COLOR_F {
+            r: 0.12,
+            g: 0.16,
+            b: 0.23,
+            a: 0.53,
+        });
+
+        let filtered: Vec<&BorderTarget> = targets
+            .iter()
+            .filter(|t| t.is_focused || cfg.show_inactive)
+            .take(MAX_BORDER_OVERLAYS)
+            .collect();
+
+        // Destroy overlays for windows that are no longer targeted.
+        let keep: Vec<isize> = filtered.iter().map(|t| t.hwnd).collect();
+        self.overlays.retain(|k, _| keep.contains(k));
+
+        if filtered.is_empty() {
+            return;
+        }
+        self.ensure_class();
+
+        for target in filtered {
+            let target_hwnd = HWND(target.hwnd as _);
+            if !unsafe { IsWindow(target_hwnd).as_bool() } {
+                self.overlays.remove(&target.hwnd);
+                continue;
+            }
+
+            let dpi = target.dpi.max(48.0);
+            let scale = (dpi / 96.0).max(0.5);
+            let width_px = ((cfg.width as f32) * scale).round().max(1.0) as i32;
+            let offset_px = ((cfg.offset as f32) * scale).round() as i32;
+            let (ox, oy, phys_w, phys_h) =
+                compute_border_overlay_rect(target.rect, width_px, offset_px);
+            let logical_w = ((phys_w as f32) / scale).ceil().max(1.0) as i32;
+            let logical_h = ((phys_h as f32) / scale).ceil().max(1.0) as i32;
+            let radius = resolve_border_radius(&cfg.radius, target.corner_radius, win11);
+
+            let entry = self.overlays.entry(target.hwnd).or_insert_with(|| {
+                let hwnd = unsafe {
+                    CreateWindowExW(
+                        WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+                        w!("FrostBarBorder"),
+                        w!(""),
+                        WS_POPUP,
+                        ox,
+                        oy,
+                        phys_w,
+                        phys_h,
+                        HWND::default(),
+                        None,
+                        self.hinstance,
+                        None,
+                    )
+                    .unwrap_or_default()
+                };
+                BorderOverlay {
+                    hwnd,
+                    surface: None,
+                    last_key: None,
+                    last_pos: (ox, oy),
+                }
+            });
+
+            if entry.hwnd.0.is_null() {
+                continue;
+            }
+
+            let key = RenderKey {
+                phys_w,
+                phys_h,
+                dpi_bits: dpi.to_bits(),
+                is_focused: target.is_focused,
+                radius_bits: radius.to_bits(),
+                cfg_hash,
+            };
+
+            let need_redraw = entry.last_key != Some(key) || entry.surface.is_none();
+            if need_redraw {
+                if let Some(surf) = entry.surface.as_mut() {
+                    if surf.width != logical_w
+                        || surf.height != logical_h
+                        || (surf.dpi - dpi).abs() >= 0.01
+                    {
+                        let _ = surf.resize(logical_w, logical_h, dpi);
+                    }
+                } else {
+                    entry.surface = LayeredSurface::new(ctx, logical_w, logical_h, dpi).ok();
+                }
+
+                if let Some(surf) = entry.surface.as_mut() {
+                    surf.begin();
+                    let stroke_w = cfg.width.max(1) as f32;
+                    let draw_rect = D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: (phys_w as f32) / scale,
+                        bottom: (phys_h as f32) / scale,
+                    };
+                    if target.is_focused {
+                        let fallback = [D2D1_COLOR_F {
+                            r: 0.49,
+                            g: 0.81,
+                            b: 1.0,
+                            a: 1.0,
+                        }];
+                        let cols = if active_colors.is_empty() {
+                            &fallback[..]
+                        } else {
+                            &active_colors[..]
+                        };
+                        surf.stroke_rounded_rect_gradient(
+                            draw_rect,
+                            radius,
+                            cols,
+                            cfg.active_angle_deg,
+                            stroke_w,
+                        );
+                    } else {
+                        surf.stroke_rounded_rect(draw_rect, radius, inactive_color, stroke_w, None);
+                    }
+                    let _ = surf.end_and_present(entry.hwnd, ox, oy);
+                    entry.last_key = Some(key);
+                    entry.last_pos = (ox, oy);
+                }
+            }
+
+            // Keep overlay immediately above the target window (non-topmost AboveWindow).
+            unsafe {
+                let prev = GetWindow(target_hwnd, GW_HWNDPREV).unwrap_or_default();
+                let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                let insert_after = if prev == entry.hwnd {
+                    flags |= SWP_NOZORDER;
+                    HWND::default()
+                } else if prev.0.is_null() {
+                    HWND_TOP
+                } else {
+                    prev
+                };
+                if need_redraw || entry.last_pos != (ox, oy) || (flags & SWP_NOZORDER).0 == 0 {
+                    let _ = SetWindowPos(entry.hwnd, insert_after, ox, oy, phys_w, phys_h, flags);
+                    entry.last_pos = (ox, oy);
+                }
+            }
+        }
+    }
+
+    pub fn destroy_all(&mut self) {
+        self.overlays.clear();
+    }
+}

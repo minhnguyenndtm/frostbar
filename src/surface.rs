@@ -458,6 +458,73 @@ impl LayeredSurface {
         }
     }
 
+    pub fn stroke_rounded_rect_gradient(
+        &self,
+        rect: D2D_RECT_F,
+        radius: f32,
+        colors: &[D2D1_COLOR_F],
+        angle_deg: f32,
+        stroke_width: f32,
+    ) {
+        if colors.is_empty() {
+            return;
+        }
+        if colors.len() == 1 {
+            self.stroke_rounded_rect(rect, radius, colors[0], stroke_width, None);
+            return;
+        }
+        let half = (stroke_width * 0.5).max(0.5);
+        let rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: rect.left + half,
+                top: rect.top + half,
+                right: (rect.right - half).max(rect.left + half),
+                bottom: (rect.bottom - half).max(rect.top + half),
+            },
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let denom = (colors.len() - 1) as f32;
+        let stops: Vec<D2D1_GRADIENT_STOP> = colors
+            .iter()
+            .enumerate()
+            .map(|(i, &color)| D2D1_GRADIENT_STOP {
+                position: (i as f32) / denom,
+                color,
+            })
+            .collect();
+        let cx = (rect.left + rect.right) * 0.5;
+        let cy = (rect.top + rect.bottom) * 0.5;
+        let hw = (rect.right - rect.left) * 0.5;
+        let hh = (rect.bottom - rect.top) * 0.5;
+        let rad = angle_deg.to_radians();
+        let dx = rad.cos();
+        let dy = rad.sin();
+        let extent = (hw * dx.abs() + hh * dy.abs()).max(1.0);
+        let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: D2D_POINT_2F {
+                x: cx - dx * extent,
+                y: cy - dy * extent,
+            },
+            endPoint: D2D_POINT_2F {
+                x: cx + dx * extent,
+                y: cy + dy * extent,
+            },
+        };
+        unsafe {
+            if let Ok(col) = self.target.CreateGradientStopCollection(
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                if let Ok(grad) = self.target.CreateLinearGradientBrush(&props, None, &col) {
+                    self.target
+                        .DrawRoundedRectangle(&rr, &grad, stroke_width, None);
+                }
+            }
+        }
+    }
+
     pub fn fill_gradient_rounded_rect(
         &self,
         rect: D2D_RECT_F,

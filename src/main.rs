@@ -6,9 +6,9 @@ use std::time::Instant;
 
 use frostbar::config::{Config, WmMode};
 use frostbar::state::{
-    AppState, DIRTY_AUDIO, DIRTY_GLAZEWM, DIRTY_MEDIA, DIRTY_SYSINFO, DIRTY_SYSSTATE,
-    DIRTY_SYSTRAY, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, WM_APP_DIRTY, WM_OPEN_WALLPAPERS,
-    WM_TOGGLE_DESKTOP,
+    AppState, DIRTY_AUDIO, DIRTY_BORDERS, DIRTY_GLAZEWM, DIRTY_MEDIA, DIRTY_SYSINFO,
+    DIRTY_SYSSTATE, DIRTY_SYSTRAY, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, WM_APP_DIRTY,
+    WM_OPEN_WALLPAPERS, WM_TOGGLE_DESKTOP,
 };
 use frostbar::surface::rect_contains;
 use frostbar::ui::{HitAction, PopupKind, Services, UiShell};
@@ -133,6 +133,9 @@ fn handle_dirty(flags: usize) {
             | DIRTY_VIZ;
         if flags & bar_flags != 0 {
             sh.render_all_bars();
+        }
+        if flags & DIRTY_BORDERS != 0 {
+            sh.sync_borders();
         }
         if let Some(kind) = sh.popup.kind {
             let need_popup = match kind {
