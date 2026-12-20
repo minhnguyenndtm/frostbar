@@ -92,18 +92,13 @@ impl GlazeState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NetworkKind {
+    #[default]
     Offline,
     Ethernet,
     Vpn,
     Wifi,
-}
-
-impl Default for NetworkKind {
-    fn default() -> Self {
-        Self::Offline
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -238,7 +233,8 @@ impl AppState {
     }
 
     pub fn set_ipc_hwnd(&self, hwnd: HWND) {
-        self.ipc_hwnd.store(hwnd.0 as usize as u64, Ordering::Release);
+        self.ipc_hwnd
+            .store(hwnd.0 as usize as u64, Ordering::Release);
     }
 
     pub fn notify(&self, flag: usize) {

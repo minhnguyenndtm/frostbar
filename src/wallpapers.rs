@@ -1,11 +1,16 @@
 use std::collections::{HashSet, VecDeque};
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::UNIX_EPOCH;
 
+use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
+use image::codecs::png::PngDecoder;
+use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
-use image::ImageReader;
+use image::{DynamicImage, ExtendedColorType};
 
 use crate::state::{AppState, DIRTY_WALLPAPERS};
 use crate::surface::rgba_to_premul_bgra;
@@ -36,20 +41,20 @@ pub struct ThumbData {
     pub bgra: Vec<u8>,
 }
 
-struct LruCache {
+pub struct LruCache {
     cap: usize,
     entries: VecDeque<(u64, Arc<ThumbData>)>,
 }
 
 impl LruCache {
-    fn new(cap: usize) -> Self {
+    pub fn new(cap: usize) -> Self {
         Self {
             cap,
             entries: VecDeque::new(),
         }
     }
 
-    fn get(&mut self, key: u64) -> Option<Arc<ThumbData>> {
+    pub fn get(&mut self, key: u64) -> Option<Arc<ThumbData>> {
         let pos = self.entries.iter().position(|(k, _)| *k == key)?;
         let item = self.entries.remove(pos)?;
         let data = item.1.clone();
@@ -57,7 +62,7 @@ impl LruCache {
         Some(data)
     }
 
-    fn insert(&mut self, key: u64, data: Arc<ThumbData>) {
+    pub fn insert(&mut self, key: u64, data: Arc<ThumbData>) {
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
             self.entries.remove(pos);
         }
@@ -67,13 +72,16 @@ impl LruCache {
         self.entries.push_back((key, data));
     }
 
-    fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.entries.clear();
     }
 
-    #[cfg(test)]
-    fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }
 
@@ -190,7 +198,12 @@ fn scan_dir(root: &Path) -> WallpaperCatalog {
     let mut items = Vec::new();
     let mut folder_set = HashSet::new();
 
-    fn walk(root: &Path, dir: &Path, items: &mut Vec<WallpaperItem>, folders: &mut HashSet<String>) {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        items: &mut Vec<WallpaperItem>,
+        folders: &mut HashSet<String>,
+    ) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
         };
@@ -249,23 +262,56 @@ fn scan_dir(root: &Path) -> WallpaperCatalog {
     WallpaperCatalog { folders, items }
 }
 
+/// Decode PNG, JPEG, or WebP directly without pulling in `image`'s all-format dispatch tables.
+pub fn decode_supported_image(path: &Path) -> Option<DynamicImage> {
+    let mut file = File::open(path).ok()?;
+    let mut magic = [0u8; 12];
+    let n = file.read(&mut magic).ok()?;
+    file.seek(SeekFrom::Start(0)).ok()?;
+    let reader = BufReader::new(file);
+
+    if n >= 8 && magic[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        DynamicImage::from_decoder(PngDecoder::new(reader).ok()?).ok()
+    } else if n >= 3 && magic[..3] == [0xFF, 0xD8, 0xFF] {
+        DynamicImage::from_decoder(JpegDecoder::new(reader).ok()?).ok()
+    } else if n >= 12 && &magic[0..4] == b"RIFF" && &magic[8..12] == b"WEBP" {
+        DynamicImage::from_decoder(WebPDecoder::new(reader).ok()?).ok()
+    } else {
+        None
+    }
+}
+
 fn load_or_build_thumb(thumb_dir: &Path, item: &WallpaperItem) -> Option<ThumbData> {
     let cache_path = thumb_dir.join(format!("{:016x}.jpg", item.cache_key));
-    let img = if cache_path.exists() {
-        ImageReader::open(&cache_path).ok()?.decode().ok()?
+    let cached = if cache_path.exists() {
+        let decoded = File::open(&cache_path)
+            .ok()
+            .and_then(|f| JpegDecoder::new(BufReader::new(f)).ok())
+            .and_then(|d| DynamicImage::from_decoder(d).ok());
+        if decoded.is_none() {
+            // Remove corrupt/truncated cache entry so it rebuilds from source.
+            let _ = std::fs::remove_file(&cache_path);
+        }
+        decoded
     } else {
-        let src = ImageReader::open(&item.full_path)
-            .ok()?
-            .with_guessed_format()
-            .ok()?
-            .decode()
-            .ok()?;
+        None
+    };
+
+    let img = if let Some(img) = cached {
+        img
+    } else {
+        let src = decode_supported_image(&item.full_path)?;
         let resized = src.resize_to_fill(THUMB_W, THUMB_H, FilterType::Triangle);
         let rgb = resized.to_rgb8();
         let mut buf = Vec::new();
-        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 80);
+        let mut enc = JpegEncoder::new_with_quality(&mut buf, 80);
         if enc
-            .encode(rgb.as_raw(), rgb.width(), rgb.height(), image::ExtendedColorType::Rgb8)
+            .encode(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                ExtendedColorType::Rgb8,
+            )
             .is_ok()
         {
             let _ = std::fs::write(&cache_path, &buf);
@@ -281,29 +327,4 @@ fn load_or_build_thumb(thumb_dir: &Path, item: &WallpaperItem) -> Option<ThumbDa
         height: h,
         bgra,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn thumbnail_lru_respects_cap_and_clears() {
-        let mut lru = LruCache::new(MAX_RAM_THUMBS);
-        for i in 0..(MAX_RAM_THUMBS as u64 + 10) {
-            lru.insert(
-                i,
-                Arc::new(ThumbData {
-                    width: 1,
-                    height: 1,
-                    bgra: vec![0, 0, 0, 255],
-                }),
-            );
-        }
-        assert_eq!(lru.len(), MAX_RAM_THUMBS);
-        assert!(lru.get(0).is_none());
-        assert!(lru.get(MAX_RAM_THUMBS as u64 + 9).is_some());
-        lru.clear();
-        assert_eq!(lru.len(), 0);
-    }
 }

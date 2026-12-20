@@ -63,7 +63,7 @@ pub fn spawn(state: Arc<AppState>) -> TraySender {
                                     // If window is dead, prune icon immediately
                                     if let Ok(mut guard) = state.tray.write() {
                                         let before = guard.len();
-                                        guard.retain(|it| it.id != id || it.window_handle.is_some_and(is_valid_hwnd));
+                                        guard.retain(|it| it.id != id || it.window_handle.is_none_or(is_valid_hwnd));
                                         if guard.len() != before {
                                             drop(guard);
                                             state.notify(DIRTY_SYSTRAY);

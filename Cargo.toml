@@ -8,6 +8,10 @@ repository = "https://github.com/minhnguyenndtm/frostbar"
 keywords = ["windows", "glazewm", "statusbar", "direct2d", "systray"]
 categories = ["os::windows-apis", "gui"]
 
+[lib]
+name = "frostbar"
+path = "src/lib.rs"
+
 [[bin]]
 name = "frostbar"
 path = "src/main.rs"
@@ -40,6 +44,7 @@ windows = { version = "0.58", features = [
     "Win32_NetworkManagement_WiFi",
     "Win32_Networking_WinSock",
     "Win32_System_Com",
+    "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
@@ -50,6 +55,7 @@ windows = { version = "0.58", features = [
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_System_Wmi",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",

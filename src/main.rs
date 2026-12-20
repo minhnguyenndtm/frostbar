@@ -1,50 +1,47 @@
 #![windows_subsystem = "windows"]
 
-mod actions;
-mod audio;
-mod config;
-mod glazewm;
-mod i18n;
-mod media;
-mod state;
-mod surface;
-mod sysinfo;
-mod systray;
-mod taskbar;
-mod theme;
-mod ui;
-mod visualizer;
-mod wallpapers;
-
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Instant;
 
-use windows::core::w;
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_BACK, VK_ESCAPE,
-    VK_RETURN,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, KillTimer,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, CREATESTRUCTW,
-    MSG, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_ENDSESSION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSW,
-};
-const WM_MOUSELEAVE: u32 = 0x02A3;
-
-use crate::config::Config;
-use crate::state::{
+use frostbar::config::Config;
+use frostbar::state::{
     AppState, DIRTY_AUDIO, DIRTY_GLAZEWM, DIRTY_MEDIA, DIRTY_SYSINFO, DIRTY_SYSSTATE,
     DIRTY_SYSTRAY, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, WM_APP_DIRTY, WM_OPEN_WALLPAPERS,
 };
-use crate::surface::rect_contains;
-use crate::ui::{HitAction, PopupKind, Services, UiShell};
+use frostbar::surface::rect_contains;
+use frostbar::ui::{HitAction, PopupKind, Services, UiShell};
+use frostbar::{
+    actions, audio, glazewm, media, sysinfo, systray, taskbar, ui, visualizer, wallpapers,
+};
+use windows::core::w;
+use windows::Win32::Foundation::{
+    GetLastError, ERROR_ALREADY_EXISTS, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
+};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_BACK,
+    VK_CONTROL, VK_ESCAPE, VK_RETURN,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
+    KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+    TranslateMessage, CREATESTRUCTW, IDC_ARROW, MSG, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_CLOSE,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSW,
+};
+
+const WM_MOUSELEAVE: u32 = 0x02A3;
+const WM_DPICHANGED: u32 = 0x02E0;
+const CF_UNICODETEXT: u32 = 13;
+const MAX_WP_QUERY_CHARS: usize = 120;
 
 const TIMER_GUARD: usize = 1;
 const TIMER_CLOCK: usize = 2;
@@ -56,9 +53,11 @@ thread_local! {
     static LAST_MINUTE: RefCell<u16> = const { RefCell::new(99) };
 }
 
+/// Re-entrancy safe access to UiShell. Prevents RefCell double-borrow panics when
+/// synchronous Win32 messages (e.g. WM_ACTIVATE during ShowWindow(SW_HIDE)) fire.
 fn with_shell<R>(f: impl FnOnce(&mut UiShell) -> R) -> Option<R> {
     SHELL.with(|cell| {
-        let mut borrow = cell.borrow_mut();
+        let mut borrow = cell.try_borrow_mut().ok()?;
         borrow.as_mut().map(f)
     })
 }
@@ -72,7 +71,53 @@ fn hi_i16(lp: LPARAM) -> f32 {
 }
 
 fn wheel_delta(wp: WPARAM) -> i32 {
-    ((wp.0 as usize >> 16) & 0xFFFF) as i16 as i32
+    ((wp.0 >> 16) & 0xFFFF) as i16 as i32
+}
+
+fn popup_scale(sh: &UiShell) -> f32 {
+    sh.popup.monitor.as_ref().map(|m| m.scale()).unwrap_or(1.0)
+}
+
+fn append_sanitized_query(query: &mut String, text: &str) {
+    let cur = query.chars().count();
+    if cur >= MAX_WP_QUERY_CHARS {
+        return;
+    }
+    for ch in text.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if query.chars().count() >= MAX_WP_QUERY_CHARS {
+            break;
+        }
+        query.push(ch);
+    }
+}
+
+fn read_clipboard_text(hwnd: HWND) -> Option<String> {
+    unsafe {
+        if OpenClipboard(hwnd).is_err() {
+            return None;
+        }
+        let result = (|| {
+            let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+            let hglobal = HGLOBAL(handle.0);
+            let ptr = GlobalLock(hglobal) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let mut len = 0usize;
+            while len < 512 && *ptr.add(len) != 0 {
+                len += 1;
+            }
+            let slice = std::slice::from_raw_parts(ptr, len);
+            let text = String::from_utf16_lossy(slice);
+            let _ = GlobalUnlock(hglobal);
+            Some(text)
+        })();
+        let _ = CloseClipboard();
+        result
+    }
 }
 
 fn handle_dirty(flags: usize) {
@@ -113,12 +158,7 @@ fn track_leave(hwnd: HWND) {
     }
 }
 
-unsafe extern "system" fn ipc_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_APP_DIRTY => {
             handle_dirty(wp.0);
@@ -128,7 +168,7 @@ unsafe extern "system" fn ipc_wnd_proc(
             with_shell(|sh| sh.open_wallpapers_on_focused_monitor());
             LRESULT(0)
         }
-        WM_DISPLAYCHANGE => {
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
             with_shell(|sh| {
                 sh.close_popup();
                 sh.rebuild_bars();
@@ -137,19 +177,14 @@ unsafe extern "system" fn ipc_wnd_proc(
         }
         WM_TIMER => match wp.0 {
             TIMER_GUARD => {
-                let (hide_tb, connected) = with_shell(|sh| {
+                let (hide_tb, connected, port) = with_shell(|sh| {
                     let hide = sh.svc.state.config.hide_taskbar;
-                    let conn = sh
-                        .svc
-                        .state
-                        .glaze
-                        .read()
-                        .ok()
-                        .is_some_and(|g| g.connected);
-                    (hide, conn)
+                    let port = sh.svc.state.config.glazewm_port;
+                    let conn = sh.svc.state.glaze.read().ok().is_some_and(|g| g.connected);
+                    (hide, conn, port)
                 })
-                .unwrap_or((false, false));
-                if connected || taskbar::is_glazewm_running() {
+                .unwrap_or((false, false, 6123));
+                if connected || taskbar::is_glazewm_running(port) {
                     GLAZE_MISSING_TICKS.with(|c| *c.borrow_mut() = 0);
                     if hide_tb {
                         taskbar::set_explorer_taskbar_visible(false);
@@ -219,7 +254,7 @@ unsafe extern "system" fn ipc_wnd_proc(
                 LRESULT(0)
             }
             TIMER_BRIGHT => {
-                with_shell(|sh| sh.flush_pending_brightness());
+                with_shell(|sh| sh.flush_pending_brightness(false));
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -241,23 +276,28 @@ unsafe extern "system" fn ipc_wnd_proc(
     }
 }
 
-unsafe extern "system" fn bar_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_DPICHANGED => {
+            with_shell(|sh| {
+                sh.close_popup();
+                sh.rebuild_bars();
+            });
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             track_leave(hwnd);
-            let x = lo_i16(lp);
-            let y = hi_i16(lp);
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
             with_shell(|sh| {
                 let Some(idx) = sh.find_bar_idx(hwnd) else {
                     return;
                 };
                 let (changed, tip_info) = {
                     let bw = &mut sh.bars[idx];
+                    let scale = bw.monitor.scale();
+                    let x = raw_x / scale;
+                    let y = raw_y / scale;
                     let prev = bw.hover_pt;
                     bw.hover_pt = Some((x, y));
                     let changed = prev.is_none_or(|(px, py)| {
@@ -268,12 +308,14 @@ unsafe extern "system" fn bar_wnd_proc(
                     });
                     let tip = UiShell::hit_test(&bw.hits, x, y).and_then(|h| {
                         h.tooltip.clone().map(|t| {
-                            let sx = bw.monitor.left + (h.rect.left as i32);
+                            let sx = bw.monitor.left + (h.rect.left * scale).round() as i32;
                             let sy = bw.monitor.top
-                                + sh.svc.state.config.bar_offset_y
-                                + sh.svc.state.config.bar_height
-                                + 4;
-                            (t, sx, sy)
+                                + (((sh.svc.state.config.bar_offset_y
+                                    + sh.svc.state.config.bar_height
+                                    + 4) as f32)
+                                    * scale)
+                                    .round() as i32;
+                            (t, sx, sy, bw.monitor.dpi)
                         })
                     });
                     (changed, tip)
@@ -281,8 +323,12 @@ unsafe extern "system" fn bar_wnd_proc(
                 if changed {
                     sh.render_bar_for_hwnd(hwnd);
                 }
-                if let Some((text, sx, sy)) = tip_info {
-                    sh.tooltip.show(&sh.ctx, &text, sx, sy);
+                if sh.popup.kind.is_none() {
+                    if let Some((text, sx, sy, dpi)) = tip_info {
+                        sh.tooltip.show(&sh.ctx, &text, sx, sy, dpi);
+                    } else {
+                        sh.tooltip.hide();
+                    }
                 } else {
                     sh.tooltip.hide();
                 }
@@ -300,8 +346,8 @@ unsafe extern "system" fn bar_wnd_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
-            let x = lo_i16(lp);
-            let y = hi_i16(lp);
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
             let is_right = msg == WM_RBUTTONDOWN;
             let is_middle = msg == WM_MBUTTONDOWN;
             with_shell(|sh| {
@@ -310,6 +356,9 @@ unsafe extern "system" fn bar_wnd_proc(
                 };
                 let (action_opt, mon) = {
                     let bw = &sh.bars[idx];
+                    let scale = bw.monitor.scale();
+                    let x = raw_x / scale;
+                    let y = raw_y / scale;
                     let act = UiShell::hit_test(&bw.hits, x, y).map(|h| h.action.clone());
                     (act, bw.monitor.clone())
                 };
@@ -348,9 +397,12 @@ unsafe extern "system" fn bar_wnd_proc(
                 };
                 let (lx, ly, tray_r, ws_r, vol_r) = {
                     let bw = &sh.bars[idx];
+                    let scale = bw.monitor.scale();
+                    let bar_y = bw.monitor.top
+                        + ((sh.svc.state.config.bar_offset_y as f32) * scale).round() as i32;
                     (
-                        (pt.x - bw.monitor.left) as f32,
-                        (pt.y - (bw.monitor.top + sh.svc.state.config.bar_offset_y)) as f32,
+                        (pt.x - bw.monitor.left) as f32 / scale,
+                        (pt.y - bar_y) as f32 / scale,
                         bw.tray_scroll_rect,
                         bw.ws_scroll_rect,
                         bw.vol_scroll_rect,
@@ -358,8 +410,8 @@ unsafe extern "system" fn bar_wnd_proc(
                 };
                 if tray_r.is_some_and(|r| rect_contains(r, lx, ly)) {
                     let bw = &mut sh.bars[idx];
-                    bw.tray_scroll_x = (bw.tray_scroll_x - delta * 0.45)
-                        .clamp(0.0, bw.tray_max_scroll_x);
+                    bw.tray_scroll_x =
+                        (bw.tray_scroll_x - delta * 0.45).clamp(0.0, bw.tray_max_scroll_x);
                     sh.render_bar_for_hwnd(hwnd);
                 } else if ws_r.is_some_and(|r| rect_contains(r, lx, ly)) {
                     if delta > 0.0 {
@@ -370,12 +422,8 @@ unsafe extern "system" fn bar_wnd_proc(
                 } else if vol_r.is_some_and(|r| rect_contains(r, lx, ly)) {
                     let step: i32 = if delta > 0.0 { 5 } else { -5 };
                     let target = sh.svc.state.audio.read().ok().and_then(|a| {
-                        a.default_playback().map(|d| {
-                            (
-                                d.id.clone(),
-                                (d.volume as i32 + step).clamp(0, 100) as u8,
-                            )
-                        })
+                        a.default_playback()
+                            .map(|d| (d.id.clone(), (d.volume as i32 + step).clamp(0, 100) as u8))
                     });
                     if let Some((id, next_vol)) = target {
                         sh.svc.audio.set_volume(id, next_vol);
@@ -388,12 +436,7 @@ unsafe extern "system" fn bar_wnd_proc(
     }
 }
 
-unsafe extern "system" fn popup_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: WPARAM,
-    lp: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn popup_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_ACTIVATE => {
             if (wp.0 as u16) == WA_INACTIVE as u16 {
@@ -407,9 +450,12 @@ unsafe extern "system" fn popup_wnd_proc(
         }
         WM_MOUSEMOVE => {
             track_leave(hwnd);
-            let x = lo_i16(lp);
-            let y = hi_i16(lp);
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
             with_shell(|sh| {
+                let scale = popup_scale(sh);
+                let x = raw_x / scale;
+                let y = raw_y / scale;
                 if sh.popup.dragging_slider.is_some() {
                     sh.update_slider_at(x);
                     return;
@@ -436,9 +482,12 @@ unsafe extern "system" fn popup_wnd_proc(
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
-            let x = lo_i16(lp);
-            let y = hi_i16(lp);
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
             with_shell(|sh| {
+                let scale = popup_scale(sh);
+                let x = raw_x / scale;
+                let y = raw_y / scale;
                 let hit = UiShell::hit_test(&sh.popup.hits, x, y).map(|h| h.action.clone());
                 let Some(action) = hit else {
                     if sh.popup.wp_search_focused {
@@ -464,7 +513,7 @@ unsafe extern "system" fn popup_wnd_proc(
             with_shell(|sh| {
                 if sh.popup.dragging_slider.take().is_some() {
                     let _ = ReleaseCapture();
-                    sh.flush_pending_brightness();
+                    sh.flush_pending_brightness(true);
                 }
             });
             LRESULT(0)
@@ -477,6 +526,7 @@ unsafe extern "system" fn popup_wnd_proc(
             };
             with_shell(|sh| {
                 let kind = sh.popup.kind;
+                let scale = popup_scale(sh);
                 match kind {
                     Some(PopupKind::System) => {
                         sh.popup.sys_scroll_y = (sh.popup.sys_scroll_y - delta * 0.45)
@@ -484,14 +534,15 @@ unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     }
                     Some(PopupKind::Wallpapers) => {
-                        let lx = (pt.x - sh.last_pos.0) as f32;
-                        let ly = (pt.y - sh.last_pos.1) as f32;
+                        let lx = (pt.x - sh.last_pos.0) as f32 / scale;
+                        let ly = (pt.y - sh.last_pos.1) as f32 / scale;
                         if sh
                             .popup
                             .wp_folder_strip_rect
                             .is_some_and(|r: D2D_RECT_F| rect_contains(r, lx, ly))
                         {
-                            sh.popup.wp_folder_scroll_x = (sh.popup.wp_folder_scroll_x - delta * 0.5)
+                            sh.popup.wp_folder_scroll_x = (sh.popup.wp_folder_scroll_x
+                                - delta * 0.5)
                                 .clamp(0.0, sh.popup.wp_folder_max_scroll_x);
                         } else {
                             sh.popup.wp_scroll_y = (sh.popup.wp_scroll_y - delta * 0.6)
@@ -506,17 +557,33 @@ unsafe extern "system" fn popup_wnd_proc(
         }
         WM_KEYDOWN => {
             let vk = wp.0 as u16;
+            let ctrl_down = GetKeyState(VK_CONTROL.0 as i32) < 0;
             with_shell(|sh| {
                 if vk == VK_ESCAPE.0 {
                     sh.close_popup();
-                } else if vk == VK_BACK.0 && sh.popup.wp_search_focused {
-                    sh.popup.wp_query.pop();
-                    sh.popup.wp_limit = 24;
-                    sh.popup.wp_scroll_y = 0.0;
-                    sh.render_popup();
-                } else if vk == VK_RETURN.0 && sh.popup.wp_search_focused {
-                    sh.popup.wp_search_focused = false;
-                    sh.render_popup();
+                } else if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused
+                {
+                    if vk == b'V' as u16 && ctrl_down {
+                        if let Some(text) = read_clipboard_text(hwnd) {
+                            append_sanitized_query(&mut sh.popup.wp_query, &text);
+                            sh.popup.wp_limit = 24;
+                            sh.popup.wp_scroll_y = 0.0;
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 && ctrl_down {
+                        sh.popup.wp_query.clear();
+                        sh.popup.wp_limit = 24;
+                        sh.popup.wp_scroll_y = 0.0;
+                        sh.render_popup();
+                    } else if vk == VK_BACK.0 {
+                        sh.popup.wp_query.pop();
+                        sh.popup.wp_limit = 24;
+                        sh.popup.wp_scroll_y = 0.0;
+                        sh.render_popup();
+                    } else if vk == VK_RETURN.0 {
+                        sh.popup.wp_search_focused = false;
+                        sh.render_popup();
+                    }
                 }
             });
             LRESULT(0)
@@ -524,8 +591,24 @@ unsafe extern "system" fn popup_wnd_proc(
         WM_CHAR => {
             with_shell(|sh| {
                 if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused {
-                    if let Some(ch) = char::from_u32(wp.0 as u32) {
-                        if !ch.is_control() {
+                    let unit = wp.0 as u32;
+                    // Handle UTF-16 surrogate pairs emitted by IME / emojis cleanly.
+                    let ch_opt = if (0xD800..=0xDBFF).contains(&unit) {
+                        sh.popup.wp_high_surrogate = Some(unit as u16);
+                        None
+                    } else if (0xDC00..=0xDFFF).contains(&unit) {
+                        sh.popup.wp_high_surrogate.take().and_then(|hi| {
+                            let code = 0x10000 + (((hi as u32 - 0xD800) << 10) | (unit - 0xDC00));
+                            char::from_u32(code)
+                        })
+                    } else {
+                        sh.popup.wp_high_surrogate = None;
+                        char::from_u32(unit)
+                    };
+                    if let Some(ch) = ch_opt {
+                        if !ch.is_control()
+                            && sh.popup.wp_query.chars().count() < MAX_WP_QUERY_CHARS
+                        {
                             sh.popup.wp_query.push(ch);
                             sh.popup.wp_limit = 24;
                             sh.popup.wp_scroll_y = 0.0;
@@ -542,15 +625,20 @@ unsafe extern "system" fn popup_wnd_proc(
 
 fn register_classes(hinstance: HINSTANCE) {
     unsafe {
-        let classes: [(_, unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT); 3] = [
+        let classes: [(
+            _,
+            unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+        ); 3] = [
             (w!("FrostBarIpc"), ipc_wnd_proc),
             (w!("FrostBar"), bar_wnd_proc),
             (w!("FrostBarPopup"), popup_wnd_proc),
         ];
+        let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
         for (name, proc_fn) in classes {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc_fn),
                 hInstance: hinstance,
+                hCursor: cursor,
                 lpszClassName: name,
                 ..Default::default()
             };
@@ -560,6 +648,11 @@ fn register_classes(hinstance: HINSTANCE) {
 }
 
 fn main() {
+    // Enable Per-Monitor DPI v2 without requiring windres/build.rs on GNU toolchains.
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
         let msg = format!("frostbar {}", env!("CARGO_PKG_VERSION"));
@@ -658,6 +751,17 @@ fn main() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+
+    SHELL.with(|cell| {
+        if let Ok(mut b) = cell.try_borrow_mut() {
+            if let Some(mut sh) = b.take() {
+                sh.shutdown();
+            }
+        }
+    });
+    unsafe {
+        let _ = DestroyWindow(ipc_hwnd);
     }
 
     if hide_taskbar {

@@ -153,10 +153,8 @@ pub fn render(
         let tw = ctx.measure_text(&popup.wp_query, FontKind::Small11);
         let cx = (search_r.left + 10.0 + tw).min(search_r.right - 8.0);
         surf.draw_line(
-            cx,
-            search_r.top + 6.0,
-            cx,
-            search_r.bottom - 6.0,
+            (cx, search_r.top + 6.0),
+            (cx, search_r.bottom - 6.0),
             theme::ACCENT_CYAN,
             1.4,
             None,
@@ -182,7 +180,14 @@ pub fn render(
             },
         );
         surf.stroke_rounded_rect(r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
-        surf.draw_text(ctx, icon, r, FontKind::Icon13, theme::TEXT, TextAlign::Center);
+        surf.draw_text(
+            ctx,
+            icon,
+            r,
+            FontKind::Icon13,
+            theme::TEXT,
+            TextAlign::Center,
+        );
         popup.hits.push(HitRect {
             rect: r,
             action: act,
@@ -297,7 +302,7 @@ pub fn render(
     let grid_w = grid_rect.right - grid_rect.left - 8.0; // space for scrollbar
     let card_w = (grid_w - grid_gap * 2.0) / 3.0;
     let card_h = (card_w * 9.0 / 16.0).round();
-    let rows = (shown_count + 2) / 3;
+    let rows = shown_count.div_ceil(3);
     let has_more = filtered.len() > shown_count;
     let content_h = (rows as f32) * (card_h + grid_gap) + if has_more { 38.0 } else { 0.0 };
     let view_h = grid_rect.bottom - grid_rect.top;
@@ -373,7 +378,14 @@ pub fn render(
         if let Some(b) = bmp {
             surf.draw_bitmap(&b, cr);
         } else {
-            surf.draw_text(ctx, "...", cr, FontKind::Small11, theme::TEXT_MUTED, TextAlign::Center);
+            surf.draw_text(
+                ctx,
+                "...",
+                cr,
+                FontKind::Small11,
+                theme::TEXT_MUTED,
+                TextAlign::Center,
+            );
         }
 
         // Bottom filename overlay
@@ -409,7 +421,14 @@ pub fn render(
                 bottom: cr.top + 19.0,
             };
             surf.fill_rounded_rect(br, 4.0, theme::WP_WEBP_BG);
-            surf.draw_text(ctx, "WEBP", br, FontKind::Small10Semi, theme::DARK_TEXT, TextAlign::Center);
+            surf.draw_text(
+                ctx,
+                "WEBP",
+                br,
+                FontKind::Small10Semi,
+                theme::DARK_TEXT,
+                TextAlign::Center,
+            );
         }
 
         let bdr = if is_hover(cr) {
@@ -495,6 +514,7 @@ pub fn render(
             right: w - 12.0,
             bottom: h - 12.0,
         };
+        surf.fill_rounded_rect(tr, 7.0, theme::rgba(9, 14, 26, 0.96));
         surf.fill_rounded_rect(
             tr,
             7.0,

@@ -65,6 +65,7 @@ pub struct Strings {
     pub toast_wp_webp_err: &'static str,
     pub toast_wp_png_err: &'static str,
     pub toast_wp_api_err: &'static str,
+    pub toast_font_missing: &'static str,
 }
 
 static EN: Strings = Strings {
@@ -128,6 +129,7 @@ static EN: Strings = Strings {
     toast_wp_webp_err: "Failed to decode WEBP",
     toast_wp_png_err: "Failed to save PNG",
     toast_wp_api_err: "Windows API failed to set wallpaper",
+    toast_font_missing: "Nerd Font not found — install JetBrainsMono NF",
 };
 
 static VI: Strings = Strings {
@@ -191,6 +193,7 @@ static VI: Strings = Strings {
     toast_wp_webp_err: "Lỗi đọc WEBP",
     toast_wp_png_err: "Lỗi chuyển PNG",
     toast_wp_api_err: "Windows API không đặt được hình nền",
+    toast_font_missing: "Thiếu Nerd Font — hãy cài JetBrainsMono NF",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {
@@ -252,8 +255,18 @@ pub fn dow_long(lang: Lang, w_day_of_week: u16) -> &'static str {
 
 pub fn format_date_long(lang: Lang, dow: u16, day: u16, month: u16, year: u16) -> String {
     const EN_MONTHS: [&str; 12] = [
-        "January", "February", "March", "April", "May", "June", "July", "August", "September",
-        "October", "November", "December",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     match lang {
         Lang::En => {
@@ -275,8 +288,18 @@ pub fn format_date_long(lang: Lang, dow: u16, day: u16, month: u16, year: u16) -
 
 pub fn format_month_year(lang: Lang, month: u32, year: i32) -> String {
     const EN_MONTHS: [&str; 12] = [
-        "January", "February", "March", "April", "May", "June", "July", "August", "September",
-        "October", "November", "December",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     match lang {
         Lang::En => {
@@ -322,25 +345,5 @@ pub fn format_wp_applied(lang: Lang, name: &str) -> String {
     match lang {
         Lang::En => format!("Wallpaper set: {name}"),
         Lang::Vi => format!("Đã đổi hình nền: {name}"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn en_and_vi_strings_non_empty() {
-        for lang in [Lang::En, Lang::Vi] {
-            let s = strings(lang);
-            assert!(!s.control_title.is_empty());
-            assert!(!s.wp_all.is_empty());
-            assert!(!s.today.is_empty());
-            assert!(!format_month_year(lang, 12, 2026).is_empty());
-            assert!(!format_date_long(lang, 0, 20, 12, 2026).is_empty());
-            assert!(!format_wp_applied(lang, "sky.png").is_empty());
-        }
-        assert_eq!(strings(Lang::En).wp_all, "All");
-        assert_eq!(strings(Lang::Vi).wp_all, "Tất cả");
     }
 }

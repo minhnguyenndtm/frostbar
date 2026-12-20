@@ -126,7 +126,6 @@ pub mod icons {
     pub const POWER: &str = "\u{F0425}";
     pub const CHEV_DOWN: &str = "\u{F0140}";
 
-    #[cfg(test)]
     pub const ALL: &[(&str, &str)] = &[
         ("SWAP_H", SWAP_H),
         ("SWAP_V", SWAP_V),
@@ -181,58 +180,4 @@ pub mod icons {
         ("POWER", POWER),
         ("CHEV_DOWN", CHEV_DOWN),
     ];
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use windows::core::PCWSTR;
-    use windows::Win32::Graphics::DirectWrite::{
-        DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
-    };
-
-    #[test]
-    fn all_icons_exist_in_jetbrains_mono_nf() {
-        unsafe {
-            let factory: IDWriteFactory =
-                DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).expect("DWriteCreateFactory");
-            let mut collection = None;
-            factory
-                .GetSystemFontCollection(&mut collection, false)
-                .expect("GetSystemFontCollection");
-            let collection = collection.expect("system font collection");
-            let wide: Vec<u16> = FONT_FAMILY.encode_utf16().chain(std::iter::once(0)).collect();
-            let mut idx = 0u32;
-            let mut exists = false.into();
-            collection
-                .FindFamilyName(PCWSTR(wide.as_ptr()), &mut idx, &mut exists)
-                .expect("FindFamilyName");
-            assert!(exists.as_bool(), "Font '{}' not installed", FONT_FAMILY);
-
-            let family = collection.GetFontFamily(idx).expect("GetFontFamily");
-            let font = family
-                .GetFirstMatchingFont(
-                    DWRITE_FONT_WEIGHT_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    DWRITE_FONT_STYLE_NORMAL,
-                )
-                .expect("GetFirstMatchingFont");
-
-            let mut missing = Vec::new();
-            for (name, glyph) in icons::ALL {
-                let ch = glyph.chars().next().unwrap() as u32;
-                let has = font.HasCharacter(ch).expect("HasCharacter");
-                if !has.as_bool() {
-                    missing.push(format!("{name} (U+{ch:04X})"));
-                }
-            }
-            assert!(
-                missing.is_empty(),
-                "Missing glyphs in {}: {}",
-                FONT_FAMILY,
-                missing.join(", ")
-            );
-        }
-    }
 }

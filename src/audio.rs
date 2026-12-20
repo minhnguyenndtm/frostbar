@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{PCWSTR, PWSTR};
+use windows::core::{interface, IUnknown, IUnknown_Vtbl, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eCapture, eMultimedia, eRender, EDataFlow, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator,
-    DEVICE_STATE_ACTIVE,
+    eCapture, eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDevice,
+    IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
@@ -17,9 +17,58 @@ use windows::Win32::System::Com::{
 
 use crate::state::{AppState, AudioDevice, AudioState, DIRTY_AUDIO};
 
+const CLSID_POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
+
+// Undocumented Windows COM interface used to switch default audio endpoints.
+// Slot order matches IPolicyConfig on Windows 10/11 (SetDefaultEndpoint is slot 13).
+#[interface("f8679f50-850a-41cf-9c72-430f290290c8")]
+unsafe trait IPolicyConfig: IUnknown {
+    fn get_mix_format(&self, device_name: PCWSTR, pp_format: *mut *mut std::ffi::c_void)
+        -> HRESULT;
+    fn get_device_format(
+        &self,
+        device_name: PCWSTR,
+        default_flag: i32,
+        pp_format: *mut *mut std::ffi::c_void,
+    ) -> HRESULT;
+    fn reset_device_format(&self, device_name: PCWSTR) -> HRESULT;
+    fn set_device_format(
+        &self,
+        device_name: PCWSTR,
+        p_endpoint_format: *const std::ffi::c_void,
+        p_mix_format: *const std::ffi::c_void,
+    ) -> HRESULT;
+    fn get_processing_period(
+        &self,
+        device_name: PCWSTR,
+        default_flag: i32,
+        pmft_default: *mut i64,
+        pmft_minimum: *mut i64,
+    ) -> HRESULT;
+    fn set_processing_period(&self, device_name: PCWSTR, pmft_period: *const i64) -> HRESULT;
+    fn get_share_mode(&self, device_name: PCWSTR, p_mode: *mut std::ffi::c_void) -> HRESULT;
+    fn set_share_mode(&self, device_name: PCWSTR, mode: *const std::ffi::c_void) -> HRESULT;
+    fn get_property_value(
+        &self,
+        device_name: PCWSTR,
+        fx_store: i32,
+        key: *const std::ffi::c_void,
+        pv: *mut std::ffi::c_void,
+    ) -> HRESULT;
+    fn set_property_value(
+        &self,
+        device_name: PCWSTR,
+        fx_store: i32,
+        key: *const std::ffi::c_void,
+        pv: *const std::ffi::c_void,
+    ) -> HRESULT;
+    fn set_default_endpoint(&self, device_id: PCWSTR, role: ERole) -> HRESULT;
+}
+
 pub enum AudioCmd {
     SetVolume(String, u8),
     SetMute(String, bool),
+    SetDefault(String),
 }
 
 #[derive(Clone)]
@@ -33,6 +82,9 @@ impl AudioSender {
     }
     pub fn set_mute(&self, device_id: String, mute: bool) {
         let _ = self.tx.send(AudioCmd::SetMute(device_id, mute));
+    }
+    pub fn set_default(&self, device_id: String) {
+        let _ = self.tx.send(AudioCmd::SetDefault(device_id));
     }
 }
 
@@ -53,9 +105,10 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                         match cmd {
                             AudioCmd::SetVolume(id, vol) => set_device_volume(&en, &id, vol),
                             AudioCmd::SetMute(id, mute) => set_device_mute(&en, &id, mute),
+                            AudioCmd::SetDefault(id) => set_default_endpoint_all_roles(&id),
                         }
                     }
-                    if had_cmd || tick % 5 == 0 {
+                    if had_cmd || tick.is_multiple_of(5) {
                         let next = snapshot(&en);
                         let changed = if let Ok(mut guard) = state.audio.write() {
                             let same = guard.default_playback_id == next.default_playback_id
@@ -196,4 +249,16 @@ unsafe fn set_device_mute(en: &IMMDeviceEnumerator, id: &str, mute: bool) {
         return;
     };
     let _ = ep.SetMute(mute, std::ptr::null());
+}
+
+unsafe fn set_default_endpoint_all_roles(id: &str) {
+    let Ok(policy): Result<IPolicyConfig, _> =
+        CoCreateInstance(&CLSID_POLICY_CONFIG_CLIENT, None, CLSCTX_ALL)
+    else {
+        return;
+    };
+    let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+    for role in [eConsole, eMultimedia, eCommunications] {
+        let _ = policy.set_default_endpoint(PCWSTR(wide.as_ptr()), role);
+    }
 }

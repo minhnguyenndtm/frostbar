@@ -34,8 +34,18 @@ pub fn render(
     let hover = popup.hover_pt;
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
-    let ctrl = state.control.read().ok().map(|c| c.clone()).unwrap_or_default();
-    let audio = state.audio.read().ok().map(|a| a.clone()).unwrap_or_default();
+    let ctrl = state
+        .control
+        .read()
+        .ok()
+        .map(|c| c.clone())
+        .unwrap_or_default();
+    let audio = state
+        .audio
+        .read()
+        .ok()
+        .map(|a| a.clone())
+        .unwrap_or_default();
     let toast = state.toast.read().ok().and_then(|t| {
         t.as_ref()
             .filter(|m| Instant::now() < m.expires_at)
@@ -102,7 +112,14 @@ pub fn render(
         },
     );
     surf.stroke_rounded_rect(close_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
-    surf.draw_text(ctx, icons::CLOSE, close_r, FontKind::Icon13, theme::TEXT, TextAlign::Center);
+    surf.draw_text(
+        ctx,
+        icons::CLOSE,
+        close_r,
+        FontKind::Icon13,
+        theme::TEXT,
+        TextAlign::Center,
+    );
     popup.hits.push(HitRect {
         rect: close_r,
         action: HitAction::ClosePopup,
@@ -150,19 +167,32 @@ pub fn render(
     let tile_h = 44.0;
     let tiles = [
         (
-            if ctrl.dnd { icons::BELL_OFF } else { icons::BELL },
+            if ctrl.dnd {
+                icons::BELL_OFF
+            } else {
+                icons::BELL
+            },
             s.dnd,
             ctrl.dnd,
             HitAction::ToggleDnd,
         ),
         (
-            if ctrl.dark_mode { icons::MOON } else { icons::SUN },
+            if ctrl.dark_mode {
+                icons::MOON
+            } else {
+                icons::SUN
+            },
             if ctrl.dark_mode { s.dark } else { s.light },
             ctrl.dark_mode,
             HitAction::ToggleTheme,
         ),
         (icons::CROP, s.screenshot, false, HitAction::Screenshot),
-        (icons::BELL, s.notifications, false, HitAction::Notifications),
+        (
+            icons::BELL,
+            s.notifications,
+            false,
+            HitAction::Notifications,
+        ),
         (icons::COG, s.settings, false, HitAction::Settings),
         (icons::WIN, s.windows_mode, false, HitAction::SwitchWindows),
     ];
@@ -862,6 +892,7 @@ pub fn render(
             right: w - 12.0,
             bottom: h - 12.0,
         };
+        surf.fill_rounded_rect(tr, 7.0, theme::rgba(9, 14, 26, 0.96));
         surf.fill_rounded_rect(
             tr,
             7.0,

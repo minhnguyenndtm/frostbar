@@ -16,18 +16,20 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_TOPMOST,
-    SWP_NOACTIVATE, SW_HIDE, SW_SHOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    AllowSetForegroundWindow, BringWindowToTop, CreateWindowExW, DestroyWindow,
+    SetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE,
+    SW_SHOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::actions::{ActionSender, SysAction};
 use crate::audio::AudioSender;
 use crate::glazewm::GlazeSender;
+use crate::i18n::strings;
 use crate::media::MediaSender;
 use crate::state::AppState;
-use crate::surface::{rect_contains, D2DContext, LayeredSurface, TooltipWindow};
+use crate::surface::{rect_contains, scale_px, D2DContext, LayeredSurface, TooltipWindow};
 use crate::systray::TraySender;
 use crate::wallpapers::{WallpaperItem, WallpaperManager};
 
@@ -128,6 +130,7 @@ pub struct MonitorInfo {
     pub right: i32,
     pub bottom: i32,
     pub is_primary: bool,
+    pub dpi: f32,
 }
 
 impl MonitorInfo {
@@ -136,6 +139,15 @@ impl MonitorInfo {
     }
     pub fn height(&self) -> i32 {
         self.bottom - self.top
+    }
+    pub fn scale(&self) -> f32 {
+        (self.dpi / 96.0).max(0.5)
+    }
+    pub fn logical_width(&self) -> i32 {
+        ((self.width() as f32) / self.scale()).round().max(1.0) as i32
+    }
+    pub fn logical_height(&self) -> i32 {
+        ((self.height() as f32) / self.scale()).round().max(1.0) as i32
     }
 }
 
@@ -158,6 +170,15 @@ pub fn enum_monitors() -> Vec<MonitorInfo> {
             let device_name = String::from_utf16_lossy(&mi.szDevice[..len]);
             let r = mi.monitorInfo.rcMonitor;
             let is_primary = (mi.monitorInfo.dwFlags & 1) != 0;
+            let mut dx = 96u32;
+            let mut dy = 96u32;
+            let dpi = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok()
+                && dx >= 48
+            {
+                dx as f32
+            } else {
+                96.0
+            };
             out.push(MonitorInfo {
                 device_name,
                 left: r.left,
@@ -165,6 +186,7 @@ pub fn enum_monitors() -> Vec<MonitorInfo> {
                 right: r.right,
                 bottom: r.bottom,
                 is_primary,
+                dpi,
             });
         }
         BOOL(1)
@@ -185,6 +207,7 @@ pub fn enum_monitors() -> Vec<MonitorInfo> {
 pub struct BarWindow {
     pub hwnd: HWND,
     pub monitor: MonitorInfo,
+    tray_bmps: HashMap<String, (u64, ID2D1Bitmap)>,
     pub surface: LayeredSurface,
     pub hits: Vec<HitRect>,
     pub tray_scroll_rect: Option<D2D_RECT_F>,
@@ -194,7 +217,6 @@ pub struct BarWindow {
     pub tray_scroll_x: f32,
     pub tray_max_scroll_x: f32,
     pub hover_pt: Option<(f32, f32)>,
-    tray_bmps: HashMap<String, (u64, ID2D1Bitmap)>,
 }
 
 impl BarWindow {
@@ -212,7 +234,8 @@ impl BarWindow {
             }
         }
         let bmp = self.surface.create_bitmap_bgra(w, h, bgra)?;
-        self.tray_bmps.insert(id_key.to_string(), (hash, bmp.clone()));
+        self.tray_bmps
+            .insert(id_key.to_string(), (hash, bmp.clone()));
         Some(bmp)
     }
 
@@ -227,6 +250,7 @@ pub struct PopupState {
     pub monitor: Option<MonitorInfo>,
     pub opened_at: Instant,
     pub last_closed: Option<(PopupKind, Instant)>,
+    pub wp_bmps: HashMap<u64, ID2D1Bitmap>,
     pub surface: Option<LayeredSurface>,
     pub hits: Vec<HitRect>,
     pub hover_pt: Option<(f32, f32)>,
@@ -254,7 +278,7 @@ pub struct PopupState {
     pub wp_folder_scroll_x: f32,
     pub wp_folder_max_scroll_x: f32,
     pub wp_folder_strip_rect: Option<D2D_RECT_F>,
-    pub wp_bmps: HashMap<u64, ID2D1Bitmap>,
+    pub wp_high_surrogate: Option<u16>,
 }
 
 impl Default for PopupState {
@@ -289,6 +313,7 @@ impl Default for PopupState {
             wp_folder_max_scroll_x: 0.0,
             wp_folder_strip_rect: None,
             wp_bmps: HashMap::new(),
+            wp_high_surrogate: None,
         }
     }
 }
@@ -305,11 +330,11 @@ pub struct Services {
 
 pub struct UiShell {
     pub hinstance: HINSTANCE,
-    pub ctx: D2DContext,
     pub bars: Vec<BarWindow>,
     pub popup_hwnd: HWND,
     pub popup: PopupState,
     pub tooltip: TooltipWindow,
+    pub ctx: D2DContext,
     pub svc: Services,
     pub last_pos: (i32, i32),
 }
@@ -334,6 +359,10 @@ impl UiShell {
                 None,
             )?
         };
+        if !ctx.nerd_font_found {
+            svc.state
+                .set_toast(strings(svc.state.lang).toast_font_missing, true, 6000);
+        }
         let mut shell = Self {
             hinstance,
             ctx,
@@ -358,10 +387,12 @@ impl UiShell {
         let bar_offset_y = self.svc.state.config.bar_offset_y;
         let bar_height = self.svc.state.config.bar_height;
         for mon in monitors {
+            let scale = mon.scale();
             let x = mon.left;
-            let y = mon.top + bar_offset_y;
-            let w = mon.width().max(200);
-            let h = bar_height;
+            let y = mon.top + ((bar_offset_y as f32) * scale).round() as i32;
+            let phys_w = mon.width().max(200);
+            let phys_h = scale_px(bar_height, mon.dpi);
+            let logical_w = mon.logical_width().max(200);
             let hwnd = unsafe {
                 CreateWindowExW(
                     WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
@@ -370,8 +401,8 @@ impl UiShell {
                     WS_POPUP,
                     x,
                     y,
-                    w,
-                    h,
+                    phys_w,
+                    phys_h,
                     HWND::default(),
                     None,
                     self.hinstance,
@@ -379,7 +410,7 @@ impl UiShell {
                 )
             };
             let Ok(hwnd) = hwnd else { continue };
-            let Ok(surface) = LayeredSurface::new(&self.ctx, w, h) else {
+            let Ok(surface) = LayeredSurface::new(&self.ctx, logical_w, bar_height, mon.dpi) else {
                 unsafe {
                     let _ = DestroyWindow(hwnd);
                 }
@@ -423,33 +454,38 @@ impl UiShell {
         self.bars.iter().position(|b| b.hwnd == hwnd)
     }
 
-    pub fn popup_dims_and_pos(kind: PopupKind, mon: &MonitorInfo) -> (i32, i32, i32, i32) {
-        match kind {
-            PopupKind::Calendar => {
-                let (w, h) = (300, 316);
-                let x = mon.left + (mon.width() - w) / 2;
-                let y = mon.top + 44;
-                (x, y, w, h)
+    /// Returns `(screen_x, screen_y, logical_w, logical_h, phys_w, phys_h)`.
+    pub fn popup_dims_and_pos(
+        kind: PopupKind,
+        mon: &MonitorInfo,
+        bar_offset_y: i32,
+        bar_height: i32,
+    ) -> (i32, i32, i32, i32, i32, i32) {
+        let scale = mon.scale();
+        let top_gap = ((bar_offset_y + bar_height + 6) as f32 * scale).round() as i32;
+        let edge_pad = (8.0 * scale).round() as i32;
+        let (lw, lh) = match kind {
+            PopupKind::Calendar => (300, 316),
+            PopupKind::Control => (344, 540),
+            PopupKind::System => (420, 460),
+            PopupKind::Wallpapers => (
+                780.min((mon.logical_width() - 24).max(200)),
+                540.min((mon.logical_height() - 60).max(200)),
+            ),
+        };
+        let pw = scale_px(lw, mon.dpi);
+        let ph = scale_px(lh, mon.dpi);
+        let (x, y) = match kind {
+            PopupKind::Calendar => (mon.left + (mon.width() - pw) / 2, mon.top + top_gap),
+            PopupKind::Control | PopupKind::System => {
+                (mon.right - pw - edge_pad, mon.top + top_gap)
             }
-            PopupKind::Control => {
-                let (w, h) = (344, 540);
-                let x = mon.right - w - 8;
-                let y = mon.top + 44;
-                (x, y, w, h)
-            }
-            PopupKind::System => {
-                let (w, h) = (420, 460);
-                let x = mon.right - w - 8;
-                let y = mon.top + 44;
-                (x, y, w, h)
-            }
-            PopupKind::Wallpapers => {
-                let (w, h) = (780.min(mon.width() - 24), 540.min(mon.height() - 60));
-                let x = mon.left + (mon.width() - w) / 2;
-                let y = mon.top + (mon.height() - h) / 2;
-                (x, y, w, h)
-            }
-        }
+            PopupKind::Wallpapers => (
+                mon.left + (mon.width() - pw) / 2,
+                mon.top + (mon.height() - ph) / 2,
+            ),
+        };
+        (x, y, lw, lh, pw, ph)
     }
 
     pub fn open_popup(&mut self, kind: PopupKind, mon: MonitorInfo) {
@@ -468,7 +504,9 @@ impl UiShell {
         }
 
         self.tooltip.hide();
-        let (x, y, w, h) = Self::popup_dims_and_pos(kind, &mon);
+        let cfg = &self.svc.state.config;
+        let (x, y, lw, lh, pw, ph) =
+            Self::popup_dims_and_pos(kind, &mon, cfg.bar_offset_y, cfg.bar_height);
         self.last_pos = (x, y);
 
         match kind {
@@ -490,11 +528,12 @@ impl UiShell {
                 self.popup.wp_limit = 24;
                 self.popup.wp_scroll_y = 0.0;
                 self.popup.wp_search_focused = false;
+                self.popup.wp_high_surrogate = None;
                 let _ = self.svc.wallpapers.scan(false);
             }
         }
 
-        self.popup.surface = LayeredSurface::new(&self.ctx, w, h).ok();
+        self.popup.surface = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
         self.popup.kind = Some(kind);
         self.popup.monitor = Some(mon);
         self.popup.opened_at = Instant::now();
@@ -503,8 +542,10 @@ impl UiShell {
 
         self.render_popup();
         unsafe {
-            let _ = SetWindowPos(self.popup_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            let _ = SetWindowPos(self.popup_hwnd, HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE);
             let _ = ShowWindow(self.popup_hwnd, SW_SHOW);
+            let _ = BringWindowToTop(self.popup_hwnd);
             let _ = SetForegroundWindow(self.popup_hwnd);
         }
     }
@@ -547,6 +588,7 @@ impl UiShell {
         self.popup.hover_pt = None;
         self.popup.dragging_slider = None;
         self.popup.wp_search_focused = false;
+        self.popup.wp_high_surrogate = None;
         self.popup.wp_bmps.clear();
         // Release popup DIB & wallpaper RAM immediately when hidden
         self.popup.surface = None;
@@ -560,7 +602,9 @@ impl UiShell {
         let (Some(kind), Some(mon)) = (self.popup.kind, self.popup.monitor.clone()) else {
             return;
         };
-        let (x, y, _w, _h) = Self::popup_dims_and_pos(kind, &mon);
+        let cfg = &self.svc.state.config;
+        let (x, y, _lw, _lh, _pw, _ph) =
+            Self::popup_dims_and_pos(kind, &mon, cfg.bar_offset_y, cfg.bar_height);
         self.last_pos = (x, y);
         if self.popup.surface.is_none() {
             return;
@@ -568,13 +612,34 @@ impl UiShell {
         self.popup.hits.clear();
         match kind {
             PopupKind::Calendar => {
-                popup_calendar::render(&self.ctx, self.popup_hwnd, self.svc.state.lang, &mut self.popup, x, y);
+                popup_calendar::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    self.svc.state.lang,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
             }
             PopupKind::Control => {
-                popup_control::render(&self.ctx, self.popup_hwnd, &self.svc.state, &mut self.popup, x, y);
+                popup_control::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
             }
             PopupKind::System => {
-                popup_system::render(&self.ctx, self.popup_hwnd, &self.svc.state, &mut self.popup, x, y);
+                popup_system::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
             }
             PopupKind::Wallpapers => {
                 popup_wallpapers::render(
@@ -590,7 +655,13 @@ impl UiShell {
         }
     }
 
-    pub fn handle_action(&mut self, action: HitAction, mon: Option<MonitorInfo>, is_right: bool, is_middle: bool) {
+    pub fn handle_action(
+        &mut self,
+        action: HitAction,
+        mon: Option<MonitorInfo>,
+        is_right: bool,
+        is_middle: bool,
+    ) {
         match action {
             HitAction::FocusWorkspace(name) => {
                 self.svc.glaze.send(format!("focus --workspace {name}"));
@@ -632,8 +703,13 @@ impl UiShell {
             HitAction::MediaNext => self.svc.media.next(),
             HitAction::TogglePlaybackMute => {
                 let target = self.svc.state.audio.read().ok().and_then(|a| {
-                    let dev = if !self.popup.selected_out_id.is_empty() && self.popup.kind == Some(PopupKind::Control) {
-                        a.playback.iter().find(|d| d.id == self.popup.selected_out_id).or_else(|| a.default_playback())
+                    let dev = if !self.popup.selected_out_id.is_empty()
+                        && self.popup.kind == Some(PopupKind::Control)
+                    {
+                        a.playback
+                            .iter()
+                            .find(|d| d.id == self.popup.selected_out_id)
+                            .or_else(|| a.default_playback())
                     } else {
                         a.default_playback()
                     };
@@ -657,11 +733,13 @@ impl UiShell {
                 }
             }
             HitAction::SelectPlaybackDevice(id) => {
+                self.svc.audio.set_default(id.clone());
                 self.popup.selected_out_id = id;
                 self.popup.show_out_menu = false;
                 self.render_popup();
             }
             HitAction::SelectRecordingDevice(id) => {
+                self.svc.audio.set_default(id.clone());
                 self.popup.selected_in_id = id;
                 self.popup.show_in_menu = false;
                 self.render_popup();
@@ -730,7 +808,8 @@ impl UiShell {
                 self.popup.dragging_slider = Some((kind, rect));
             }
             HitAction::CalShiftMonth(delta) => {
-                let mut total = self.popup.cal_year * 12 + (self.popup.cal_month as i32 - 1) + delta;
+                let mut total =
+                    self.popup.cal_year * 12 + (self.popup.cal_month as i32 - 1) + delta;
                 if total < 0 {
                     total = 0;
                 }
@@ -764,7 +843,9 @@ impl UiShell {
                 self.render_popup();
             }
             HitAction::WpApply(item) => {
-                self.svc.actions.send(SysAction::SetWallpaper(item.full_path));
+                self.svc
+                    .actions
+                    .send(SysAction::SetWallpaper(item.full_path));
             }
             HitAction::WpLoadMore => {
                 self.popup.wp_limit += 24;
@@ -784,7 +865,8 @@ impl UiShell {
                 if let Ok(mut c) = self.svc.state.control.write() {
                     c.brightness = Some(pct);
                 }
-                self.popup.pending_brightness = Some((pct, Instant::now() + Duration::from_millis(80)));
+                self.popup.pending_brightness =
+                    Some((pct, Instant::now() + Duration::from_millis(80)));
                 self.render_popup();
             }
             SliderKind::PlaybackVol => {
@@ -826,9 +908,28 @@ impl UiShell {
         }
     }
 
-    pub fn flush_pending_brightness(&mut self) {
+    pub fn shutdown(&mut self) {
+        self.close_popup();
+        self.tooltip.destroy();
+        for mut b in self.bars.drain(..) {
+            b.tray_bmps.clear();
+            let hwnd = b.hwnd;
+            drop(b);
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
+        if !self.popup_hwnd.0.is_null() {
+            unsafe {
+                let _ = DestroyWindow(self.popup_hwnd);
+            }
+            self.popup_hwnd = HWND::default();
+        }
+    }
+
+    pub fn flush_pending_brightness(&mut self, force: bool) {
         if let Some((val, due)) = self.popup.pending_brightness {
-            if Instant::now() >= due {
+            if force || Instant::now() >= due {
                 self.popup.pending_brightness = None;
                 self.svc.actions.send(SysAction::SetBrightness(val));
             }

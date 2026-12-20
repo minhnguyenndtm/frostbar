@@ -9,12 +9,11 @@ use std::thread;
 
 use windows::core::{w, BSTR, GUID, PCWSTR, VARIANT};
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
-use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, HWND, LocalFree, LPARAM, WPARAM};
+use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
     COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
 };
-use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::Power::{
     PowerEnumerate, PowerGetActiveScheme, PowerReadFriendlyName, PowerSetActiveScheme,
     SetSuspendState, ACCESS_SCHEME,
@@ -23,6 +22,7 @@ use windows::Win32::System::Registry::{
     RegCreateKeyExW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE,
     REG_DWORD, REG_OPTION_NON_VOLATILE, RRF_RT_REG_DWORD,
 };
+use windows::Win32::System::Rpc::{RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE};
 use windows::Win32::System::Wmi::{
     IWbemClassObject, IWbemLocator, IWbemServices, WbemLocator, WBEM_FLAG_FORWARD_ONLY,
     WBEM_FLAG_RETURN_IMMEDIATELY, WBEM_INFINITE,
@@ -101,7 +101,9 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                                     2000,
                                 );
                             }
-                            Err(e) => state.set_toast(format!("{}: {e}", s.toast_bt_err), true, 2500),
+                            Err(e) => {
+                                state.set_toast(format!("{}: {e}", s.toast_bt_err), true, 2500)
+                            }
                         }
                     }
                     SysAction::ToggleDnd => {
@@ -186,7 +188,9 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         }
                     }
                     SysAction::SetWallpaper(path) => match apply_wallpaper(&path, state.lang) {
-                        Ok(name) => state.set_toast(format_wp_applied(state.lang, &name), false, 2200),
+                        Ok(name) => {
+                            state.set_toast(format_wp_applied(state.lang, &name), false, 2200)
+                        }
                         Err(e) => state.set_toast(e, true, 2800),
                     },
                 }
@@ -262,15 +266,8 @@ fn write_reg_dword(subkey: &str, name: &str, val: u32) -> bool {
         return false;
     }
     let bytes = val.to_le_bytes();
-    let set_res = unsafe {
-        RegSetValueExW(
-            hkey,
-            PCWSTR(name_w.as_ptr()),
-            0,
-            REG_DWORD,
-            Some(&bytes),
-        )
-    };
+    let set_res =
+        unsafe { RegSetValueExW(hkey, PCWSTR(name_w.as_ptr()), 0, REG_DWORD, Some(&bytes)) };
     let _ = unsafe { windows::Win32::System::Registry::RegCloseKey(hkey) };
     set_res == ERROR_SUCCESS
 }
@@ -287,20 +284,22 @@ fn toggle_theme() -> bool {
     let next_val = if currently_light { 0u32 } else { 1u32 };
     write_reg_dword(THEME_KEY, "AppsUseLightTheme", next_val);
     write_reg_dword(THEME_KEY, "SystemUsesLightTheme", next_val);
-    // Non-blocking broadcast so Windows updates without freezing our thread
-    let param = wide_null("ImmersiveColorSet");
-    let mut result = 0usize;
-    unsafe {
-        let _ = SendMessageTimeoutW(
-            HWND_BROADCAST,
-            WM_SETTINGCHANGE,
-            WPARAM(0),
-            LPARAM(param.as_ptr() as isize),
-            SMTO_ABORTIFHUNG,
-            300,
-            Some(&mut result),
-        );
-    }
+    // Non-blocking broadcast off the actions worker thread so slow windows never stall toggles.
+    std::thread::spawn(|| {
+        let param = wide_null("ImmersiveColorSet");
+        let mut result = 0usize;
+        unsafe {
+            let _ = SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                LPARAM(param.as_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                300,
+                Some(&mut result),
+            );
+        }
+    });
     next_val == 0
 }
 
@@ -364,11 +363,18 @@ fn toggle_bluetooth(missing_msg: &str) -> Result<bool, String> {
 }
 
 unsafe fn init_wmi() -> Option<IWbemServices> {
-    let locator: IWbemLocator =
-        CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).ok()?;
+    let locator: IWbemLocator = CoCreateInstance(&WbemLocator, None, CLSCTX_INPROC_SERVER).ok()?;
     let ns = BSTR::from("ROOT\\WMI");
     let svc = locator
-        .ConnectServer(&ns, &BSTR::default(), &BSTR::default(), &BSTR::default(), 0, &BSTR::default(), None)
+        .ConnectServer(
+            &ns,
+            &BSTR::default(),
+            &BSTR::default(),
+            &BSTR::default(),
+            0,
+            &BSTR::default(),
+            None,
+        )
         .ok()?;
     let _ = CoSetProxyBlanket(
         &svc,
@@ -396,7 +402,11 @@ fn get_brightness_wmi(wmi: &Option<IWbemServices>) -> Option<u8> {
             .ok()?;
         let mut objs: [Option<IWbemClassObject>; 1] = [None];
         let mut returned = 0u32;
-        if enum_obj.Next(WBEM_INFINITE, &mut objs, &mut returned).is_err() || returned == 0 {
+        if enum_obj
+            .Next(WBEM_INFINITE, &mut objs, &mut returned)
+            .is_err()
+            || returned == 0
+        {
             return None;
         }
         let obj = objs[0].as_ref()?;
@@ -423,7 +433,11 @@ fn set_brightness_wmi(wmi: &Option<IWbemServices>, val: u8) -> bool {
         };
         let mut objs: [Option<IWbemClassObject>; 1] = [None];
         let mut returned = 0u32;
-        if enum_obj.Next(WBEM_INFINITE, &mut objs, &mut returned).is_err() || returned == 0 {
+        if enum_obj
+            .Next(WBEM_INFINITE, &mut objs, &mut returned)
+            .is_err()
+            || returned == 0
+        {
             return false;
         }
         let Some(inst) = objs[0].as_ref() else {
@@ -564,7 +578,9 @@ fn read_power_plans() -> Vec<PowerPlan> {
                 ) == ERROR_SUCCESS
                 {
                     let u16s: Vec<u16> = buf
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|c| u16::from_le_bytes([c[0], c[1]]))
                         .take_while(|&c| c != 0)
                         .collect();
@@ -595,17 +611,28 @@ fn set_power_plan(guid_str: &str) -> bool {
 }
 
 fn shell_open(target: &str) {
-    let t = wide_null(target);
-    unsafe {
-        let _ = ShellExecuteW(
-            HWND::default(),
-            w!("open"),
-            PCWSTR(t.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            SW_SHOWNORMAL,
-        );
-    }
+    let target = target.to_string();
+    // ShellExecuteW recommends STA (COINIT_APARTMENTTHREADED).
+    let _ = thread::Builder::new()
+        .name("shell-open".into())
+        .spawn(move || {
+            let t = wide_null(&target);
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+                );
+                let _ = ShellExecuteW(
+                    HWND::default(),
+                    w!("open"),
+                    PCWSTR(t.as_ptr()),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    SW_SHOWNORMAL,
+                );
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        });
 }
 
 fn send_win_a() {
@@ -646,15 +673,10 @@ fn switch_to_windows_mode() {
     let Ok(profile) = std::env::var("USERPROFILE") else {
         return;
     };
-    let primary = PathBuf::from(&profile)
+    let script = PathBuf::from(&profile)
         .join(".config")
         .join("frostbar")
         .join("switch-mode.ps1");
-    let fallback = PathBuf::from(&profile)
-        .join(".config")
-        .join("win11-linux-rice")
-        .join("Switch-DesktopMode.ps1");
-    let script = if primary.exists() { primary } else { fallback };
     if !script.exists() {
         return;
     }
@@ -689,14 +711,29 @@ fn apply_wallpaper(path: &PathBuf, lang: Lang) -> Result<String, String> {
         .unwrap_or_default();
 
     let target_path = if ext == "webp" {
-        let img = image::open(path).map_err(|e| format!("{}: {e}", s.toast_wp_webp_err))?;
+        use image::ImageEncoder;
+        let file =
+            std::fs::File::open(path).map_err(|e| format!("{}: {e}", s.toast_wp_webp_err))?;
+        let dec = image::codecs::webp::WebPDecoder::new(std::io::BufReader::new(file))
+            .map_err(|e| format!("{}: {e}", s.toast_wp_webp_err))?;
+        let img = image::DynamicImage::from_decoder(dec)
+            .map_err(|e| format!("{}: {e}", s.toast_wp_webp_err))?;
         let base = std::env::var("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|_| std::env::temp_dir())
             .join("frostbar");
         let _ = std::fs::create_dir_all(&base);
         let out_png = base.join("current-wallpaper.png");
-        img.save_with_format(&out_png, image::ImageFormat::Png)
+        let rgb = img.to_rgb8();
+        let out_file =
+            std::fs::File::create(&out_png).map_err(|e| format!("{}: {e}", s.toast_wp_png_err))?;
+        image::codecs::png::PngEncoder::new(std::io::BufWriter::new(out_file))
+            .write_image(
+                rgb.as_raw(),
+                rgb.width(),
+                rgb.height(),
+                image::ExtendedColorType::Rgb8,
+            )
             .map_err(|e| format!("{}: {e}", s.toast_wp_png_err))?;
         out_png
     } else {

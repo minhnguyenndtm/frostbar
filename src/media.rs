@@ -4,10 +4,15 @@ use std::thread;
 use std::time::Duration;
 
 use windows::Media::Control::{
+    GlobalSystemMediaTransportControlsSession as MediaSession,
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
 };
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
+    VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+};
 
 use crate::state::{AppState, MediaState, DIRTY_MEDIA};
 
@@ -44,7 +49,7 @@ pub fn spawn(state: Arc<AppState>) -> MediaSender {
             let mut tick = 0u32;
 
             loop {
-                if manager_opt.is_none() && tick % 20 == 0 {
+                if manager_opt.is_none() && tick.is_multiple_of(20) {
                     manager_opt = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
                         .ok()
                         .and_then(|op| op.get().ok());
@@ -53,30 +58,10 @@ pub fn spawn(state: Arc<AppState>) -> MediaSender {
                 let mut force_poll = false;
                 while let Ok(cmd) = rx.try_recv() {
                     force_poll = true;
-                    if let Some(mgr) = &manager_opt {
-                        if let Ok(sess) = mgr.GetCurrentSession() {
-                            match cmd {
-                                MediaCmd::Prev => {
-                                    if let Ok(op) = sess.TrySkipPreviousAsync() {
-                                        let _ = op.get();
-                                    }
-                                }
-                                MediaCmd::TogglePlayPause => {
-                                    if let Ok(op) = sess.TryTogglePlayPauseAsync() {
-                                        let _ = op.get();
-                                    }
-                                }
-                                MediaCmd::Next => {
-                                    if let Ok(op) = sess.TrySkipNextAsync() {
-                                        let _ = op.get();
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    dispatch_cmd(&manager_opt, cmd);
                 }
 
-                if force_poll || tick % 5 == 0 {
+                if force_poll || tick.is_multiple_of(5) {
                     let next = read_media_state(&manager_opt);
                     let changed = if let Ok(mut guard) = state.media.write() {
                         let same = guard.title == next.title
@@ -108,13 +93,105 @@ pub fn spawn(state: Arc<AppState>) -> MediaSender {
     MediaSender { tx }
 }
 
+/// Prefer any actively playing SMTC session before falling back to GetCurrentSession().
+fn active_session(
+    manager_opt: &Option<GlobalSystemMediaTransportControlsSessionManager>,
+) -> Option<MediaSession> {
+    let mgr = manager_opt.as_ref()?;
+    if let Ok(sessions) = mgr.GetSessions() {
+        let count = sessions.Size().unwrap_or(0);
+        for i in 0..count {
+            if let Ok(sess) = sessions.GetAt(i) {
+                let playing = sess
+                    .GetPlaybackInfo()
+                    .and_then(|info| info.PlaybackStatus())
+                    .is_ok_and(|s| {
+                        s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+                    });
+                if playing {
+                    return Some(sess);
+                }
+            }
+        }
+    }
+    mgr.GetCurrentSession().ok()
+}
+
+fn dispatch_cmd(
+    manager_opt: &Option<GlobalSystemMediaTransportControlsSessionManager>,
+    cmd: MediaCmd,
+) {
+    let handled = if let Some(sess) = active_session(manager_opt) {
+        match cmd {
+            MediaCmd::Prev => sess
+                .TrySkipPreviousAsync()
+                .and_then(|op| op.get())
+                .unwrap_or(false),
+            MediaCmd::Next => sess
+                .TrySkipNextAsync()
+                .and_then(|op| op.get())
+                .unwrap_or(false),
+            MediaCmd::TogglePlayPause => {
+                let is_playing = sess
+                    .GetPlaybackInfo()
+                    .and_then(|info| info.PlaybackStatus())
+                    .is_ok_and(|s| {
+                        s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+                    });
+                let direct = if is_playing {
+                    sess.TryPauseAsync()
+                        .and_then(|op| op.get())
+                        .unwrap_or(false)
+                } else {
+                    sess.TryPlayAsync().and_then(|op| op.get()).unwrap_or(false)
+                };
+                if direct {
+                    true
+                } else {
+                    sess.TryTogglePlayPauseAsync()
+                        .and_then(|op| op.get())
+                        .unwrap_or(false)
+                }
+            }
+        }
+    } else {
+        false
+    };
+
+    if !handled {
+        // Fallback for browsers/players whose SMTC handler rejects async calls.
+        let vk = match cmd {
+            MediaCmd::Prev => VK_MEDIA_PREV_TRACK,
+            MediaCmd::TogglePlayPause => VK_MEDIA_PLAY_PAUSE,
+            MediaCmd::Next => VK_MEDIA_NEXT_TRACK,
+        };
+        send_media_key(vk);
+    }
+}
+
+fn send_media_key(vk: VIRTUAL_KEY) {
+    let make = |flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: 0,
+                dwFlags: KEYBD_EVENT_FLAGS(flags),
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let inputs = [make(0), make(KEYEVENTF_KEYUP.0)];
+    unsafe {
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
 fn read_media_state(
     manager_opt: &Option<GlobalSystemMediaTransportControlsSessionManager>,
 ) -> MediaState {
-    let Some(mgr) = manager_opt else {
-        return MediaState::default();
-    };
-    let Ok(sess) = mgr.GetCurrentSession() else {
+    let Some(sess) = active_session(manager_opt) else {
         return MediaState::default();
     };
     let (title, artist) = match sess.TryGetMediaPropertiesAsync().and_then(|op| op.get()) {
@@ -126,9 +203,9 @@ fn read_media_state(
     };
     let (is_playing, can_prev, can_next) = match sess.GetPlaybackInfo() {
         Ok(info) => {
-            let playing = info
-                .PlaybackStatus()
-                .is_ok_and(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+            let playing = info.PlaybackStatus().is_ok_and(|s| {
+                s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+            });
             let (prev, next) = match info.Controls() {
                 Ok(c) => (
                     c.IsPreviousEnabled().unwrap_or(false),

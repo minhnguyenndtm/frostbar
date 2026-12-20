@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
+use crate::theme;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -21,7 +22,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: "en".into(),
-            font_family: "JetBrainsMono NF".into(),
+            font_family: theme::FONT_FAMILY.into(),
             wallpaper_dir: String::new(),
             hide_taskbar: true,
             glazewm_port: 6123,
@@ -51,14 +52,14 @@ impl Config {
         cfg
     }
 
-    fn normalize(&mut self) {
+    pub fn normalize(&mut self) {
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
         if self.glazewm_port == 0 {
             self.glazewm_port = 6123;
         }
         if self.font_family.trim().is_empty() {
-            self.font_family = "JetBrainsMono NF".into();
+            self.font_family = theme::FONT_FAMILY.into();
         }
     }
 
@@ -109,32 +110,4 @@ fn replace_ci(input: &str, needle: &str, replacement: &str) -> String {
     }
     out.push_str(&input[pos..]);
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_partial_json_and_expands_paths() {
-        let mut cfg: Config =
-            serde_json::from_str(r#"{"language":"vi","bar_height":99,"glazewm_port":0}"#)
-                .expect("parse partial config");
-        cfg.normalize();
-        assert_eq!(cfg.lang(), Lang::Vi);
-        assert_eq!(cfg.bar_height, 48);
-        assert_eq!(cfg.glazewm_port, 6123);
-        assert_eq!(cfg.font_family, "JetBrainsMono NF");
-        assert!(cfg.hide_taskbar);
-        assert!(cfg.visualizer_enabled);
-
-        let def = Config::default();
-        assert_eq!(def.lang(), Lang::En);
-
-        let expanded = expand_path("~/Pictures/Wallpapers");
-        if let Ok(profile) = std::env::var("USERPROFILE") {
-            assert!(expanded.starts_with(&profile));
-            assert!(expand_path("%userprofile%\\Walls").starts_with(&profile));
-        }
-    }
 }

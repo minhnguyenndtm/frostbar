@@ -1,8 +1,8 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 
-use windows::core::{w, PWSTR};
-use windows::Win32::Foundation::{BOOL, CloseHandle, HWND, LPARAM};
+use windows::core::PWSTR;
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -118,7 +118,7 @@ pub fn set_explorer_taskbar_visible(visible: bool) {
     }
 }
 
-pub fn is_glazewm_running() -> bool {
+pub fn is_glazewm_running(port: u16) -> bool {
     let mut found = false;
     unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let cls = window_class(hwnd);
@@ -136,16 +136,14 @@ pub fn is_glazewm_running() -> bool {
         return true;
     }
 
-    // Reliable fallback: check GlazeWM IPC mutex / TCP port 6123
+    // Reliable fallback: check configured GlazeWM IPC TCP port
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
-    let addr: SocketAddr = "127.0.0.1:6123".parse().unwrap();
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok()
 }
 
 pub fn restore_on_exit() {
     set_explorer_taskbar_visible(true);
     set_explorer_taskbar_autohide(false);
-    // Keep unused import clean
-    let _ = w!("");
 }

@@ -9,9 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tungstenite::{client, Message, WebSocket};
 
-use crate::state::{
-    AppState, GlazeMonitor, GlazeWindow, GlazeWorkspace, DIRTY_GLAZEWM,
-};
+use crate::state::{AppState, GlazeMonitor, GlazeWindow, GlazeWorkspace, DIRTY_GLAZEWM};
 
 const SUB_CMD: &str = "sub -e workspace_activated workspace_deactivated workspace_updated focus_changed focused_container_moved window_managed window_unmanaged binding_modes_changed pause_changed tiling_direction_changed monitor_added monitor_updated monitor_removed";
 
@@ -41,8 +39,12 @@ fn connect_ws(port: u16) -> Option<WebSocket<TcpStream>> {
     let addr = format!("127.0.0.1:{port}").parse().ok()?;
     let stream = TcpStream::connect_timeout(&addr, Duration::from_millis(800)).ok()?;
     stream.set_nodelay(true).ok()?;
-    stream.set_read_timeout(Some(Duration::from_millis(50))).ok()?;
-    stream.set_write_timeout(Some(Duration::from_millis(800))).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(50)))
+        .ok()?;
+    stream
+        .set_write_timeout(Some(Duration::from_millis(800)))
+        .ok()?;
     let url = format!("ws://127.0.0.1:{port}");
     let (ws, _) = client(url, stream).ok()?;
     Some(ws)
@@ -74,7 +76,7 @@ fn run_loop(state: Arc<AppState>, port: u16, rx: mpsc::Receiver<String>) {
             // Send queued user commands first
             while let Ok(cmd) = rx.try_recv() {
                 let msg = format!("c {cmd}");
-                if ws.send(Message::Text(msg.into())).is_err() {
+                if ws.send(Message::Text(msg)).is_err() {
                     disconnected = true;
                     break;
                 }
@@ -93,7 +95,10 @@ fn run_loop(state: Arc<AppState>, port: u16, rx: mpsc::Receiver<String>) {
             match ws.read() {
                 Ok(Message::Text(txt)) => {
                     if let Ok(val) = serde_json::from_str::<Value>(txt.as_str()) {
-                        let msg_type = val.get("messageType").and_then(|v| v.as_str()).unwrap_or("");
+                        let msg_type = val
+                            .get("messageType")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
                         if msg_type == "client_response" {
                             if handle_query_response(&state, &val) {
                                 state.notify(DIRTY_GLAZEWM);
@@ -262,7 +267,11 @@ pub fn parse_monitors_value(data: &Value) -> Option<Vec<GlazeMonitor>> {
     let arr = data.get("monitors")?.as_array()?;
     let mut monitors = Vec::with_capacity(arr.len());
     for m in arr {
-        let id = m.get("id").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let id = m
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
         let device_name = m
             .get("deviceName")
             .and_then(|v| v.as_str())
@@ -315,11 +324,11 @@ pub fn parse_monitors_value(data: &Value) -> Option<Vec<GlazeMonitor>> {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct DesktopToggleState {
+pub struct DesktopToggleState {
     #[serde(rename = "focusedMonitorId")]
-    focused_monitor_id: Option<String>,
+    pub focused_monitor_id: Option<String>,
     #[serde(default)]
-    workspaces: std::collections::HashMap<String, String>,
+    pub workspaces: std::collections::HashMap<String, String>,
 }
 
 fn desk_name(i: usize) -> String {
@@ -331,10 +340,13 @@ fn desk_name(i: usize) -> String {
 }
 
 fn is_desk(name: &str) -> bool {
-    name == "0" || name.strip_prefix("0-").is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    name == "0"
+        || name
+            .strip_prefix("0-")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn compute_toggle_commands(
+pub fn compute_toggle_commands(
     monitors: &[GlazeMonitor],
     prev: &DesktopToggleState,
 ) -> (Option<DesktopToggleState>, Vec<String>) {
@@ -457,82 +469,10 @@ pub fn run_toggle_desktop(port: u16) {
         }
     }
     for cmd in cmds {
-        let _ = ws.send(Message::Text(format!("c {cmd}").into()));
+        let _ = ws.send(Message::Text(format!("c {cmd}")));
     }
     // Wait briefly for responses to flush
     let _ = ws.flush();
     thread::sleep(Duration::from_millis(60));
     let _ = ws.close(None);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn parse_monitors_and_toggle_desktop_logic() {
-        let sample = json!({
-            "monitors": [
-                {
-                    "id": "m0",
-                    "deviceName": "\\\\.\\DISPLAY2",
-                    "x": -1080, "y": -1080, "width": 1920, "height": 1080,
-                    "hasFocus": true,
-                    "children": [
-                        {
-                            "type": "workspace", "id": "w1", "name": "1",
-                            "hasFocus": true, "isDisplayed": true,
-                            "children": [
-                                {
-                                    "type": "split",
-                                    "children": [
-                                        {
-                                            "type": "window", "id": "win1", "handle": 123,
-                                            "title": "Editor", "processName": "code",
-                                            "hasFocus": true, "state": { "type": "tiling" }
-                                        }
-                                    ]
-                                }
-                            ]
-                        },
-                        { "type": "workspace", "id": "w0", "name": "0", "hasFocus": false, "isDisplayed": false, "children": [] }
-                    ]
-                },
-                {
-                    "id": "m1",
-                    "deviceName": "\\\\.\\DISPLAY1",
-                    "x": 0, "y": 0, "width": 1366, "height": 768,
-                    "hasFocus": false,
-                    "children": [
-                        { "type": "workspace", "id": "w5", "name": "5", "hasFocus": false, "isDisplayed": true, "children": [] },
-                        { "type": "workspace", "id": "w02", "name": "0-2", "hasFocus": false, "isDisplayed": false, "children": [] }
-                    ]
-                }
-            ]
-        });
-
-        let mut monitors = parse_monitors_value(&sample).expect("parse monitors");
-        assert_eq!(monitors.len(), 2);
-        assert_eq!(monitors[0].workspaces[0].windows.len(), 1);
-        assert_eq!(monitors[0].workspaces[0].windows[0].process_name, "code");
-        assert_eq!(monitors[0].x, -1080);
-
-        let (saved, cmds) = compute_toggle_commands(&monitors, &DesktopToggleState::default());
-        assert!(saved.is_some());
-        assert_eq!(cmds, vec!["focus --workspace 0-2", "focus --workspace 0"]);
-
-        // Simulate both monitors now on 0 / 0-2 -> restore back to 5 then 1
-        monitors[0].workspaces[0].is_displayed = false;
-        monitors[0].workspaces[1].is_displayed = true;
-        monitors[1].workspaces[0].is_displayed = false;
-        monitors[1].workspaces[1].is_displayed = true;
-
-        let (saved2, restore_cmds) = compute_toggle_commands(&monitors, &saved.unwrap());
-        assert!(saved2.is_none());
-        assert_eq!(
-            restore_cmds,
-            vec!["focus --workspace 5", "focus --workspace 1"]
-        );
-    }
 }

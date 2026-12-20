@@ -152,7 +152,14 @@ pub fn render(
         },
     );
     surf.stroke_rounded_rect(prev_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
-    surf.draw_text(ctx, icons::CHEV_L, prev_r, FontKind::Icon13, theme::TEXT, TextAlign::Center);
+    surf.draw_text(
+        ctx,
+        icons::CHEV_L,
+        prev_r,
+        FontKind::Icon13,
+        theme::TEXT,
+        TextAlign::Center,
+    );
     popup.hits.push(HitRect {
         rect: prev_r,
         action: HitAction::CalShiftMonth(-1),
@@ -175,7 +182,14 @@ pub fn render(
         },
     );
     surf.stroke_rounded_rect(next_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
-    surf.draw_text(ctx, icons::CHEV_R, next_r, FontKind::Icon13, theme::TEXT, TextAlign::Center);
+    surf.draw_text(
+        ctx,
+        icons::CHEV_R,
+        next_r,
+        FontKind::Icon13,
+        theme::TEXT,
+        TextAlign::Center,
+    );
     popup.hits.push(HitRect {
         rect: next_r,
         action: HitAction::CalShiftMonth(1),
@@ -198,7 +212,14 @@ pub fn render(
         },
     );
     surf.stroke_rounded_rect(today_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
-    surf.draw_text(ctx, s.today, today_r, FontKind::Small10, theme::TEXT, TextAlign::Center);
+    surf.draw_text(
+        ctx,
+        s.today,
+        today_r,
+        FontKind::Small10,
+        theme::TEXT,
+        TextAlign::Center,
+    );
     popup.hits.push(HitRect {
         rect: today_r,
         action: HitAction::CalToday,

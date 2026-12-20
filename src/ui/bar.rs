@@ -6,13 +6,28 @@ use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
 use crate::theme::{self, icons};
 use crate::ui::{local_systemtime, BarWindow, HitAction, HitRect, PopupKind};
 
+/// Centered vertical (top, bottom) coordinates within a bar of logical height `bar_h`.
+/// At `bar_h = 32.0`, this matches the original pixel layout exactly.
+pub fn vband(bar_h: f32, box_h: f32) -> (f32, f32) {
+    let top = ((bar_h - box_h) * 0.5).max(1.0);
+    let bottom = (top + box_h).min(bar_h - 1.0);
+    (top, bottom)
+}
+
 pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let lang = state.lang;
     let s = strings(lang);
-    let w = bw.monitor.width() as f32;
+    let w = bw.surface.width as f32;
     let h = state.config.bar_height as f32;
     let bar_x = bw.monitor.left;
-    let bar_y = bw.monitor.top + state.config.bar_offset_y;
+    let bar_y =
+        bw.monitor.top + ((state.config.bar_offset_y as f32) * bw.monitor.scale()).round() as i32;
+    let (v26_t, v26_b) = vband(h, 26.0);
+    let (v24_t, v24_b) = vband(h, 24.0);
+    let (v22_t, v22_b) = vband(h, 22.0);
+    let (v20_t, v20_b) = vband(h, 20.0);
+    let (v16_t, v16_b) = vband(h, 16.0);
+    let (v14_t, v14_b) = vband(h, 14.0);
 
     bw.hits.clear();
     bw.tray_scroll_rect = None;
@@ -23,16 +38,36 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
     // Snapshot state briefly so we never hold locks during Direct2D drawing
-    let glaze = state.glaze.read().ok().map(|g| g.clone()).unwrap_or_default();
-    let sys = state.sysinfo.read().ok().map(|s| s.clone()).unwrap_or_default();
+    let glaze = state
+        .glaze
+        .read()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let sys = state
+        .sysinfo
+        .read()
+        .ok()
+        .map(|s| s.clone())
+        .unwrap_or_default();
     let audio_def = state
         .audio
         .read()
         .ok()
         .and_then(|a| a.default_playback().cloned());
-    let media = state.media.read().ok().map(|m| m.clone()).unwrap_or_default();
+    let media = state
+        .media
+        .read()
+        .ok()
+        .map(|m| m.clone())
+        .unwrap_or_default();
     let bt_on = state.control.read().ok().and_then(|c| c.bluetooth);
-    let tray_items = state.tray.read().ok().map(|t| t.clone()).unwrap_or_default();
+    let tray_items = state
+        .tray
+        .read()
+        .ok()
+        .map(|t| t.clone())
+        .unwrap_or_default();
     let viz_bars = state.get_viz_bars();
 
     // Prune unused tray bitmaps
@@ -42,7 +77,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     // Pre-upload tray bitmaps
     let tray_bmps: Vec<_> = tray_items
         .iter()
-        .map(|it| bw.get_or_upload_tray_bmp(&it.id_key, it.image_hash, it.width, it.height, &it.bgra))
+        .map(|it| {
+            bw.get_or_upload_tray_bmp(&it.id_key, it.image_hash, it.width, it.height, &it.bgra)
+        })
         .collect();
 
     let gl_mon = glaze
@@ -87,7 +124,11 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         + 1.0
         + gap
         + viz_w
-        + if has_media { gap + 1.0 + gap + media_w } else { 0.0 };
+        + if has_media {
+            gap + 1.0 + gap + media_w
+        } else {
+            0.0
+        };
     let center_x = ((w - center_w) * 0.5).round();
     let center_rect = D2D_RECT_F {
         left: center_x,
@@ -115,7 +156,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     };
     let ssid_max = if w <= 1440.0 { 72.0 } else { 105.0 };
     let ssid_w = if !sys.net_ssid.is_empty() {
-        4.0 + ctx.measure_text(&sys.net_ssid, FontKind::Small11).min(ssid_max)
+        4.0 + ctx
+            .measure_text(&sys.net_ssid, FontKind::Small11)
+            .min(ssid_max)
     } else {
         0.0
     };
@@ -150,13 +193,21 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         bw.tray_scroll_x = 0.0;
     }
     let tray_block_w = if tray_count > 0 {
-        gap + 1.0 + gap + (if tray_strip_w > 0.0 { tray_strip_w + 4.0 } else { 0.0 }) + 22.0
+        gap + 1.0
+            + gap
+            + (if tray_strip_w > 0.0 {
+                tray_strip_w + 4.0
+            } else {
+                0.0
+            })
+            + 22.0
     } else {
         0.0
     };
     let actions_w = gap + 1.0 + gap + 4.0 * 22.0 + 3.0 * 3.0;
 
-    let mut right_w = pad_x * 2.0 + vol_w + net_w + cpu_w + ram_w + bat_w + tray_block_w + actions_w + 20.0;
+    let mut right_w =
+        pad_x * 2.0 + vol_w + net_w + cpu_w + ram_w + bat_w + tray_block_w + actions_w + 20.0;
     let max_right_w = (w - center_rect.right - theme::BAR_PAD_X * 2.0 - 4.0).max(200.0);
     if right_w > max_right_w {
         right_w = max_right_w;
@@ -189,7 +240,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             left_content_w += gap + 56.0;
         }
         for (_, disp) in &glaze.binding_modes {
-            left_content_w += gap + ctx.measure_text(disp.as_deref().unwrap_or("mode"), FontKind::Small11) + 16.0;
+            left_content_w +=
+                gap + ctx.measure_text(disp.as_deref().unwrap_or("mode"), FontKind::Small11) + 16.0;
         }
         left_content_w += gap + 24.0; // tiling dir button
 
@@ -253,9 +305,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             let ww = ws_widths[i];
             let r = D2D_RECT_F {
                 left: lx,
-                top: 5.0,
+                top: v22_t,
                 right: lx + ww,
-                bottom: 27.0,
+                bottom: v22_b,
             };
             let is_prev = !ws.has_focus
                 && glaze
@@ -265,7 +317,13 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             let hovered = is_hover(r);
 
             if ws.has_focus {
-                surf.fill_gradient_rounded_rect(r, 6.0, theme::WS_FOCUSED_A, theme::WS_FOCUSED_B, false);
+                surf.fill_gradient_rounded_rect(
+                    r,
+                    6.0,
+                    theme::WS_FOCUSED_A,
+                    theme::WS_FOCUSED_B,
+                    false,
+                );
                 surf.stroke_rounded_rect(r, 6.0, theme::WS_FOCUSED_BORDER, 1.0, None);
             } else if hovered {
                 surf.fill_rounded_rect(r, 6.0, theme::WS_HOVER_BG);
@@ -324,13 +382,20 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             lx += gap;
             let pr = D2D_RECT_F {
                 left: lx,
-                top: 5.0,
+                top: v22_t,
                 right: lx + 56.0,
-                bottom: 27.0,
+                bottom: v22_b,
             };
             surf.fill_rounded_rect(pr, 6.0, theme::PAUSED_BG);
             surf.stroke_rounded_rect(pr, 6.0, theme::PAUSED_BORDER, 1.0, None);
-            surf.draw_text(ctx, "PAUSED", pr, FontKind::Small10Semi, theme::ACCENT_WARN, TextAlign::Center);
+            surf.draw_text(
+                ctx,
+                "PAUSED",
+                pr,
+                FontKind::Small10Semi,
+                theme::ACCENT_WARN,
+                TextAlign::Center,
+            );
             bw.hits.push(HitRect {
                 rect: pr,
                 action: HitAction::TogglePause,
@@ -345,13 +410,20 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             let bw_w = ctx.measure_text(label, FontKind::Small11) + 14.0;
             let br = D2D_RECT_F {
                 left: lx,
-                top: 5.0,
+                top: v22_t,
                 right: lx + bw_w,
-                bottom: 27.0,
+                bottom: v22_b,
             };
             surf.fill_rounded_rect(br, 6.0, theme::BINDING_BG);
             surf.stroke_rounded_rect(br, 6.0, theme::BINDING_BORDER, 1.0, None);
-            surf.draw_text(ctx, label, br, FontKind::Small11, theme::TEXT_BRIGHT, TextAlign::Center);
+            surf.draw_text(
+                ctx,
+                label,
+                br,
+                FontKind::Small11,
+                theme::TEXT_BRIGHT,
+                TextAlign::Center,
+            );
             bw.hits.push(HitRect {
                 rect: br,
                 action: HitAction::DisableBindingMode(name.clone()),
@@ -363,9 +435,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         lx += gap;
         let dr = D2D_RECT_F {
             left: lx,
-            top: 5.0,
+            top: v22_t,
             right: lx + 24.0,
-            bottom: 27.0,
+            bottom: v22_b,
         };
         surf.fill_rounded_rect(
             dr,
@@ -382,7 +454,14 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         } else {
             icons::SWAP_V
         };
-        surf.draw_text(ctx, dir_icon, dr, FontKind::Icon13, theme::ACCENT_CYAN, TextAlign::Center);
+        surf.draw_text(
+            ctx,
+            dir_icon,
+            dr,
+            FontKind::Icon13,
+            theme::ACCENT_CYAN,
+            TextAlign::Center,
+        );
         bw.hits.push(HitRect {
             rect: dr,
             action: HitAction::ToggleTilingDir,
@@ -395,9 +474,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             surf.fill_rect(
                 D2D_RECT_F {
                     left: lx,
-                    top: 9.0,
+                    top: v14_t,
                     right: lx + 1.0,
-                    bottom: 23.0,
+                    bottom: v14_b,
                 },
                 theme::DIVIDER,
             );
@@ -407,9 +486,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                 let pw = pill_widths[idx];
                 let pr = D2D_RECT_F {
                     left: lx,
-                    top: 6.0,
+                    top: v20_t,
                     right: lx + pw,
-                    bottom: 26.0,
+                    bottom: v20_b,
                 };
                 if win.has_focus {
                     surf.fill_rounded_rect(pr, 5.0, theme::PILL_FOCUSED_BG);
@@ -458,9 +537,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             if extra_count > 0 {
                 let er = D2D_RECT_F {
                     left: lx,
-                    top: 6.0,
+                    top: v20_t,
                     right: lx + 26.0,
-                    bottom: 26.0,
+                    bottom: v20_b,
                 };
                 surf.fill_rounded_rect(
                     er,
@@ -508,9 +587,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let mut cx = center_rect.left + pad_x;
     let date_r = D2D_RECT_F {
         left: cx,
-        top: 4.0,
+        top: v24_t,
         right: cx + date_w,
-        bottom: 28.0,
+        bottom: v24_b,
     };
     if is_hover(date_r) {
         surf.fill_rounded_rect(date_r, 6.0, theme::WS_HOVER_BG);
@@ -551,9 +630,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     surf.fill_rect(
         D2D_RECT_F {
             left: cx,
-            top: 9.0,
+            top: v14_t,
             right: cx + 1.0,
-            bottom: 23.0,
+            bottom: v14_b,
         },
         theme::DIVIDER,
     );
@@ -586,9 +665,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         surf.fill_rect(
             D2D_RECT_F {
                 left: cx,
-                top: 9.0,
+                top: v14_t,
                 right: cx + 1.0,
-                bottom: 23.0,
+                bottom: v14_b,
             },
             theme::DIVIDER,
         );
@@ -597,14 +676,21 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         if media.can_prev {
             let pr = D2D_RECT_F {
                 left: cx,
-                top: 6.0,
+                top: v20_t,
                 right: cx + 20.0,
-                bottom: 26.0,
+                bottom: v20_b,
             };
             if is_hover(pr) {
                 surf.fill_rounded_rect(pr, 5.0, theme::WS_HOVER_BG);
             }
-            surf.draw_text(ctx, icons::PREV, pr, FontKind::Icon13, theme::ACCENT_CYAN, TextAlign::Center);
+            surf.draw_text(
+                ctx,
+                icons::PREV,
+                pr,
+                FontKind::Icon13,
+                theme::ACCENT_CYAN,
+                TextAlign::Center,
+            );
             bw.hits.push(HitRect {
                 rect: pr,
                 action: HitAction::MediaPrev,
@@ -614,9 +700,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         }
         let play_r = D2D_RECT_F {
             left: cx,
-            top: 6.0,
+            top: v20_t,
             right: cx + 20.0,
-            bottom: 26.0,
+            bottom: v20_b,
         };
         if is_hover(play_r) {
             surf.fill_rounded_rect(play_r, 5.0, theme::WS_HOVER_BG);
@@ -636,30 +722,51 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         bw.hits.push(HitRect {
             rect: play_r,
             action: HitAction::MediaToggle,
-            tooltip: Some(if media.is_playing { s.media_pause_tip } else { s.media_play_tip }.into()),
+            tooltip: Some(
+                if media.is_playing {
+                    s.media_pause_tip
+                } else {
+                    s.media_play_tip
+                }
+                .into(),
+            ),
         });
         cx += 20.0;
 
         let title_r = D2D_RECT_F {
             left: cx + 2.0,
-            top: 4.0,
+            top: v24_t,
             right: cx + media_title_w + 4.0,
-            bottom: 28.0,
+            bottom: v24_b,
         };
-        surf.draw_text(ctx, &media.title, title_r, FontKind::Small11, theme::TEXT, TextAlign::Left);
+        surf.draw_text(
+            ctx,
+            &media.title,
+            title_r,
+            FontKind::Small11,
+            theme::TEXT,
+            TextAlign::Left,
+        );
         cx += media_title_w + 6.0;
 
         if media.can_next {
             let nr = D2D_RECT_F {
                 left: cx,
-                top: 6.0,
+                top: v20_t,
                 right: cx + 20.0,
-                bottom: 26.0,
+                bottom: v20_b,
             };
             if is_hover(nr) {
                 surf.fill_rounded_rect(nr, 5.0, theme::WS_HOVER_BG);
             }
-            surf.draw_text(ctx, icons::NEXT, nr, FontKind::Icon13, theme::ACCENT_CYAN, TextAlign::Center);
+            surf.draw_text(
+                ctx,
+                icons::NEXT,
+                nr,
+                FontKind::Icon13,
+                theme::ACCENT_CYAN,
+                TextAlign::Center,
+            );
             bw.hits.push(HitRect {
                 rect: nr,
                 action: HitAction::MediaNext,
@@ -722,9 +829,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         rx -= 22.0;
         let ar = D2D_RECT_F {
             left: rx,
-            top: 5.0,
+            top: v22_t,
             right: rx + 22.0,
-            bottom: 27.0,
+            bottom: v22_b,
         };
         let hov = is_hover(ar);
         if hov {
@@ -750,9 +857,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     surf.fill_rect(
         D2D_RECT_F {
             left: rx - 1.0,
-            top: 9.0,
+            top: v14_t,
             right: rx,
-            bottom: 23.0,
+            bottom: v14_b,
         },
         theme::DIVIDER,
     );
@@ -763,9 +870,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         rx -= 22.0;
         let tr = D2D_RECT_F {
             left: rx,
-            top: 5.0,
+            top: v22_t,
             right: rx + 22.0,
-            bottom: 27.0,
+            bottom: v22_b,
         };
         if is_hover(tr) {
             surf.fill_rounded_rect(tr, 6.0, theme::WS_HOVER_BG);
@@ -798,9 +905,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             let strip_left = strip_right - tray_strip_w;
             let strip_rect = D2D_RECT_F {
                 left: strip_left,
-                top: 3.0,
+                top: v26_t,
                 right: strip_right,
-                bottom: 29.0,
+                bottom: v26_b,
             };
             bw.tray_scroll_rect = Some(strip_rect);
             surf.push_clip(strip_rect);
@@ -811,9 +918,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                 }
                 let ir = D2D_RECT_F {
                     left: ix + 1.0,
-                    top: 5.0,
+                    top: v22_t,
                     right: ix + 23.0,
-                    bottom: 27.0,
+                    bottom: v22_b,
                 };
                 if is_hover(ir) {
                     surf.fill_rounded_rect(ir, 5.0, theme::WS_HOVER_BG);
@@ -823,9 +930,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                         bmp,
                         D2D_RECT_F {
                             left: ix + 4.0,
-                            top: 8.0,
+                            top: v16_t,
                             right: ix + 20.0,
-                            bottom: 24.0,
+                            bottom: v16_b,
                         },
                     );
                 }
@@ -856,9 +963,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         surf.fill_rect(
             D2D_RECT_F {
                 left: rx - 1.0,
-                top: 9.0,
+                top: v14_t,
                 right: rx,
-                bottom: 23.0,
+                bottom: v14_b,
             },
             theme::DIVIDER,
         );
@@ -870,9 +977,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         rx -= bat_w;
         let br = D2D_RECT_F {
             left: rx,
-            top: 4.0,
+            top: v24_t,
             right: rx + bat_w,
-            bottom: 28.0,
+            bottom: v24_b,
         };
         let bat_col = if sys.is_charging {
             theme::ACCENT_TEAL
@@ -942,9 +1049,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     rx -= ram_w;
     let ram_r = D2D_RECT_F {
         left: rx,
-        top: 4.0,
+        top: v24_t,
         right: rx + ram_w,
-        bottom: 28.0,
+        bottom: v24_b,
     };
     if is_hover(ram_r) {
         surf.fill_rounded_rect(ram_r, 6.0, theme::WS_HOVER_BG);
@@ -987,7 +1094,10 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     bw.hits.push(HitRect {
         rect: ram_r,
         action: HitAction::OpenPopup(PopupKind::System),
-        tooltip: Some(format!("RAM {:.1}/{:.1} GB", sys.mem_used_gb, sys.mem_total_gb)),
+        tooltip: Some(format!(
+            "RAM {:.1}/{:.1} GB",
+            sys.mem_used_gb, sys.mem_total_gb
+        )),
     });
     rx -= 4.0;
 
@@ -995,9 +1105,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     rx -= cpu_w;
     let cpu_r = D2D_RECT_F {
         left: rx,
-        top: 4.0,
+        top: v24_t,
         right: rx + cpu_w,
-        bottom: 28.0,
+        bottom: v24_b,
     };
     if is_hover(cpu_r) {
         surf.fill_rounded_rect(cpu_r, 6.0, theme::WS_HOVER_BG);
@@ -1048,9 +1158,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     rx -= net_w;
     let net_r = D2D_RECT_F {
         left: rx,
-        top: 4.0,
+        top: v24_t,
         right: rx + net_w,
-        bottom: 28.0,
+        bottom: v24_b,
     };
     let nicon = match sys.net_kind {
         NetworkKind::Ethernet => icons::ETHERNET,
@@ -1103,9 +1213,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         rx -= vol_w;
         let vr = D2D_RECT_F {
             left: rx,
-            top: 4.0,
+            top: v24_t,
             right: rx + vol_w,
-            bottom: 28.0,
+            bottom: v24_b,
         };
         if is_hover(vr) {
             surf.fill_rounded_rect(vr, 6.0, theme::WS_HOVER_BG);

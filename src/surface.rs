@@ -1,5 +1,7 @@
 use std::collections::HashMap;
+use std::mem::ManuallyDrop;
 
+use windows::core::w;
 use windows::core::{Interface, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -11,15 +13,15 @@ use windows::Win32::Graphics::Direct2D::{
     ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND,
     D2D1_DASH_STYLE_CUSTOM, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
     D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
-    D2D1_GAMMA_2_2, D2D1_LINE_JOIN_ROUND, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
     D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWriteTextFormat,
-    IDWriteTextLayout, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
     DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
     DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
     DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
@@ -28,16 +30,15 @@ use windows::Win32::Graphics::DirectWrite::{
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
-    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
-    DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
+    HBITMAP, HDC, HGDIOBJ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, RegisterClassW, SetWindowPos, ShowWindow,
-    UpdateLayeredWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW, RegisterClassW, SetWindowPos,
+    ShowWindow, UpdateLayeredWindow, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SW_HIDE,
+    SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::w;
 
 use crate::theme;
 
@@ -63,20 +64,96 @@ pub enum FontKind {
     Title13,
 }
 
+pub const NERD_FONT_CANDIDATES: &[&str] = &[
+    theme::FONT_FAMILY,
+    "JetBrainsMono Nerd Font",
+    "JetBrainsMono NFM",
+    "CaskaydiaCove NF",
+    "FiraCode NF",
+    "MesloLGS NF",
+    "Hack NF",
+];
+
+pub fn build_font_probe_list(requested: &str) -> Vec<String> {
+    let mut out = Vec::with_capacity(NERD_FONT_CANDIDATES.len() + 1);
+    let trimmed = requested.trim();
+    if !trimmed.is_empty() {
+        out.push(trimmed.to_string());
+    }
+    for &cand in NERD_FONT_CANDIDATES {
+        if !out.iter().any(|x| x.eq_ignore_ascii_case(cand)) {
+            out.push(cand.to_string());
+        }
+    }
+    out
+}
+
+pub fn scale_px(logical: i32, dpi: f32) -> i32 {
+    let scale = (dpi / 96.0).max(0.5);
+    ((logical as f32) * scale).round().max(1.0) as i32
+}
+
+unsafe fn resolve_nerd_font(dwrite: &IDWriteFactory, requested: &str) -> (String, bool) {
+    let candidates = build_font_probe_list(requested);
+    let fallback = candidates
+        .first()
+        .cloned()
+        .unwrap_or_else(|| theme::FONT_FAMILY.to_string());
+
+    let mut collection = None;
+    if dwrite
+        .GetSystemFontCollection(&mut collection, false)
+        .is_err()
+    {
+        return (fallback, false);
+    }
+    let Some(collection) = collection else {
+        return (fallback, false);
+    };
+
+    // Probe for CPU Nerd Font glyph (U+F4BC) so we catch non-NF fonts or typos.
+    for cand in &candidates {
+        let wide: Vec<u16> = cand.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut idx = 0u32;
+        let mut exists = false.into();
+        if collection
+            .FindFamilyName(PCWSTR(wide.as_ptr()), &mut idx, &mut exists)
+            .is_ok()
+            && exists.as_bool()
+        {
+            if let Ok(family) = collection.GetFontFamily(idx) {
+                if let Ok(font) = family.GetFirstMatchingFont(
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                ) {
+                    if font.HasCharacter(0xF4BC).is_ok_and(|b| b.as_bool()) {
+                        return (cand.clone(), true);
+                    }
+                }
+            }
+        }
+    }
+    (fallback, false)
+}
+
 pub struct D2DContext {
-    pub d2d: ID2D1Factory,
-    pub dwrite: IDWriteFactory,
     formats: HashMap<FontKind, IDWriteTextFormat>,
     pub dashed_stroke: ID2D1StrokeStyle,
     pub round_stroke: ID2D1StrokeStyle,
+    pub dwrite: IDWriteFactory,
+    pub d2d: ID2D1Factory,
+    pub resolved_font: String,
+    pub nerd_font_found: bool,
 }
 
 impl D2DContext {
     pub fn new(font_family: &str) -> windows::core::Result<Self> {
         unsafe {
-            let d2d: ID2D1Factory =
-                D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+
+            let (resolved_font, nerd_font_found) = resolve_nerd_font(&dwrite, font_family);
 
             let mut formats = HashMap::new();
             let specs = [
@@ -92,7 +169,7 @@ impl D2DContext {
                 (FontKind::Val16, 16.0, DWRITE_FONT_WEIGHT_BOLD),
                 (FontKind::Title13, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
             ];
-            let family_w: Vec<u16> = font_family
+            let family_w: Vec<u16> = resolved_font
                 .encode_utf16()
                 .chain(std::iter::once(0))
                 .collect();
@@ -140,6 +217,8 @@ impl D2DContext {
                 formats,
                 dashed_stroke,
                 round_stroke,
+                resolved_font,
+                nerd_font_found,
             })
         }
     }
@@ -175,22 +254,37 @@ pub struct LayeredSurface {
     hdc: HDC,
     dib: HBITMAP,
     old_obj: HGDIOBJ,
-    pub target: ID2D1DCRenderTarget,
-    brush: ID2D1SolidColorBrush,
+    pub target: ManuallyDrop<ID2D1DCRenderTarget>,
+    brush: ManuallyDrop<ID2D1SolidColorBrush>,
+    /// Logical DIP width used by UI layouts.
     pub width: i32,
+    /// Logical DIP height used by UI layouts.
     pub height: i32,
+    /// Physical backing DIB width in device pixels.
+    pub phys_width: i32,
+    /// Physical backing DIB height in device pixels.
+    pub phys_height: i32,
+    pub dpi: f32,
 }
 
 impl LayeredSurface {
-    pub fn new(ctx: &D2DContext, width: i32, height: i32) -> windows::core::Result<Self> {
-        let w = width.max(1);
-        let h = height.max(1);
+    pub fn new(
+        ctx: &D2DContext,
+        logical_width: i32,
+        logical_height: i32,
+        dpi: f32,
+    ) -> windows::core::Result<Self> {
+        let lw = logical_width.max(1);
+        let lh = logical_height.max(1);
+        let safe_dpi = dpi.max(48.0);
+        let pw = scale_px(lw, safe_dpi);
+        let ph = scale_px(lh, safe_dpi);
         unsafe {
             let screen_dc = GetDC(HWND::default());
             let hdc = CreateCompatibleDC(screen_dc);
             ReleaseDC(HWND::default(), screen_dc);
 
-            let (dib, old_obj) = create_dib(hdc, w, h);
+            let (dib, old_obj) = create_dib(hdc, pw, ph);
 
             let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
@@ -198,8 +292,8 @@ impl LayeredSurface {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                 },
-                dpiX: 96.0,
-                dpiY: 96.0,
+                dpiX: safe_dpi,
+                dpiY: safe_dpi,
                 usage: D2D1_RENDER_TARGET_USAGE_NONE,
                 minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
             };
@@ -210,8 +304,8 @@ impl LayeredSurface {
             let rc = windows::Win32::Foundation::RECT {
                 left: 0,
                 top: 0,
-                right: w,
-                bottom: h,
+                right: pw,
+                bottom: ph,
             };
             target.BindDC(hdc, &rc)?;
             let brush = target.CreateSolidColorBrush(&theme::TEXT, None)?;
@@ -220,33 +314,57 @@ impl LayeredSurface {
                 hdc,
                 dib,
                 old_obj,
-                target,
-                brush,
-                width: w,
-                height: h,
+                target: ManuallyDrop::new(target),
+                brush: ManuallyDrop::new(brush),
+                width: lw,
+                height: lh,
+                phys_width: pw,
+                phys_height: ph,
+                dpi: safe_dpi,
             })
         }
     }
 
-    pub fn resize(&mut self, width: i32, height: i32) -> windows::core::Result<()> {
-        let w = width.max(1);
-        let h = height.max(1);
-        if w == self.width && h == self.height {
+    pub fn resize(
+        &mut self,
+        logical_width: i32,
+        logical_height: i32,
+        dpi: f32,
+    ) -> windows::core::Result<()> {
+        let lw = logical_width.max(1);
+        let lh = logical_height.max(1);
+        let safe_dpi = dpi.max(48.0);
+        let pw = scale_px(lw, safe_dpi);
+        let ph = scale_px(lh, safe_dpi);
+        if lw == self.width
+            && lh == self.height
+            && pw == self.phys_width
+            && ph == self.phys_height
+            && (safe_dpi - self.dpi).abs() < 0.01
+        {
             return Ok(());
         }
         unsafe {
-            let (new_dib, _) = create_dib(self.hdc, w, h);
-            if !self.dib.0.is_null() {
-                let _ = DeleteObject(HGDIOBJ(self.dib.0));
+            if pw != self.phys_width || ph != self.phys_height {
+                let (new_dib, _) = create_dib(self.hdc, pw, ph);
+                if !self.dib.0.is_null() {
+                    let _ = DeleteObject(HGDIOBJ(self.dib.0));
+                }
+                self.dib = new_dib;
             }
-            self.dib = new_dib;
-            self.width = w;
-            self.height = h;
+            self.width = lw;
+            self.height = lh;
+            self.phys_width = pw;
+            self.phys_height = ph;
+            if (safe_dpi - self.dpi).abs() >= 0.01 {
+                self.dpi = safe_dpi;
+                self.target.SetDpi(safe_dpi, safe_dpi);
+            }
             let rc = windows::Win32::Foundation::RECT {
                 left: 0,
                 top: 0,
-                right: w,
-                bottom: h,
+                right: pw,
+                bottom: ph,
             };
             self.target.BindDC(self.hdc, &rc)?;
         }
@@ -271,8 +389,8 @@ impl LayeredSurface {
             let screen_dc = GetDC(HWND::default());
             let dst_pt = POINT { x, y };
             let size = SIZE {
-                cx: self.width,
-                cy: self.height,
+                cx: self.phys_width,
+                cy: self.phys_height,
             };
             let src_pt = POINT { x: 0, y: 0 };
             let blend = BLENDFUNCTION {
@@ -311,7 +429,7 @@ impl LayeredSurface {
             radiusY: radius,
         };
         unsafe {
-            self.target.FillRoundedRectangle(&rr, &self.brush);
+            self.target.FillRoundedRectangle(&rr, &*self.brush);
         }
     }
 
@@ -335,7 +453,8 @@ impl LayeredSurface {
             radiusY: radius,
         };
         unsafe {
-            self.target.DrawRoundedRectangle(&rr, &self.brush, width, style);
+            self.target
+                .DrawRoundedRectangle(&rr, &*self.brush, width, style);
         }
     }
 
@@ -358,10 +477,11 @@ impl LayeredSurface {
             },
         ];
         unsafe {
-            let Ok(collection) =
-                self.target
-                    .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-            else {
+            let Ok(collection) = self.target.CreateGradientStopCollection(
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) else {
                 self.fill_rounded_rect(rect, radius, color_a);
                 return;
             };
@@ -382,7 +502,10 @@ impl LayeredSurface {
                     }
                 },
             };
-            let Ok(grad) = self.target.CreateLinearGradientBrush(&props, None, &collection) else {
+            let Ok(grad) = self
+                .target
+                .CreateLinearGradientBrush(&props, None, &collection)
+            else {
                 self.fill_rounded_rect(rect, radius, color_a);
                 return;
             };
@@ -403,7 +526,7 @@ impl LayeredSurface {
             radiusY: r,
         };
         unsafe {
-            self.target.FillEllipse(&el, &self.brush);
+            self.target.FillEllipse(&el, &*self.brush);
         }
     }
 
@@ -415,23 +538,21 @@ impl LayeredSurface {
             radiusY: r,
         };
         unsafe {
-            self.target.DrawEllipse(&el, &self.brush, width, None);
+            self.target.DrawEllipse(&el, &*self.brush, width, None);
         }
     }
 
     pub fn fill_rect(&self, rect: D2D_RECT_F, color: D2D1_COLOR_F) {
         self.set_color(color);
         unsafe {
-            self.target.FillRectangle(&rect, &self.brush);
+            self.target.FillRectangle(&rect, &*self.brush);
         }
     }
 
     pub fn draw_line(
         &self,
-        x1: f32,
-        y1: f32,
-        x2: f32,
-        y2: f32,
+        p1: (f32, f32),
+        p2: (f32, f32),
         color: D2D1_COLOR_F,
         width: f32,
         style: Option<&ID2D1StrokeStyle>,
@@ -439,9 +560,9 @@ impl LayeredSurface {
         self.set_color(color);
         unsafe {
             self.target.DrawLine(
-                D2D_POINT_2F { x: x1, y: y1 },
-                D2D_POINT_2F { x: x2, y: y2 },
-                &self.brush,
+                D2D_POINT_2F { x: p1.0, y: p1.1 },
+                D2D_POINT_2F { x: p2.0, y: p2.1 },
+                &*self.brush,
                 width,
                 style,
             );
@@ -482,8 +603,7 @@ impl LayeredSurface {
                 delimiter: 0,
                 delimiterCount: 0,
             };
-            let sign: Option<IDWriteInlineObject> =
-                ctx.dwrite.CreateEllipsisTrimmingSign(fmt).ok();
+            let sign: Option<IDWriteInlineObject> = ctx.dwrite.CreateEllipsisTrimmingSign(fmt).ok();
             let _ = layout.SetTrimming(&trim, sign.as_ref());
             self.set_color(color);
             self.target.DrawTextLayout(
@@ -492,7 +612,7 @@ impl LayeredSurface {
                     y: rect.top,
                 },
                 &layout,
-                &self.brush,
+                &*self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
             );
         }
@@ -567,10 +687,8 @@ impl LayeredSurface {
         for frac in [0.25f32, 0.50, 0.75] {
             let y = rect.top + h * frac;
             self.draw_line(
-                rect.left,
-                y,
-                rect.right,
-                y,
+                (rect.left, y),
+                (rect.right, y),
                 theme::rgba(148, 163, 184, 0.14),
                 1.0,
                 Some(&ctx.dashed_stroke),
@@ -623,12 +741,8 @@ impl LayeredSurface {
                 x: rect.right,
                 y: rect.bottom,
             });
-            line_sink.EndFigure(
-                windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_OPEN,
-            );
-            area_sink.EndFigure(
-                windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED,
-            );
+            line_sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_OPEN);
+            area_sink.EndFigure(windows::Win32::Graphics::Direct2D::Common::D2D1_FIGURE_END_CLOSED);
             let _ = line_sink.Close();
             let _ = area_sink.Close();
 
@@ -642,10 +756,11 @@ impl LayeredSurface {
                     color: fill_bottom,
                 },
             ];
-            if let Ok(col) =
-                self.target
-                    .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-            {
+            if let Ok(col) = self.target.CreateGradientStopCollection(
+                &stops,
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            ) {
                 let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                     startPoint: D2D_POINT_2F {
                         x: rect.left,
@@ -662,7 +777,7 @@ impl LayeredSurface {
             }
             self.set_color(stroke_color);
             self.target
-                .DrawGeometry(&line_geo, &self.brush, 2.0, &ctx.round_stroke);
+                .DrawGeometry(&line_geo, &*self.brush, 2.0, &ctx.round_stroke);
             let _ = line_geo.cast::<windows::core::IUnknown>();
         }
     }
@@ -671,6 +786,8 @@ impl LayeredSurface {
 impl Drop for LayeredSurface {
     fn drop(&mut self) {
         unsafe {
+            ManuallyDrop::drop(&mut self.brush);
+            ManuallyDrop::drop(&mut self.target);
             if !self.hdc.0.is_null() {
                 if !self.old_obj.0.is_null() {
                     SelectObject(self.hdc, self.old_obj);
@@ -726,12 +843,17 @@ impl TooltipWindow {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(tooltip_wnd_proc),
                 hInstance: hinstance,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
                 lpszClassName: cls,
                 ..Default::default()
             };
             let _ = RegisterClassW(&wc);
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOPMOST,
+                WS_EX_LAYERED
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST,
                 cls,
                 w!(""),
                 WS_POPUP,
@@ -753,7 +875,7 @@ impl TooltipWindow {
         }
     }
 
-    pub fn show(&mut self, ctx: &D2DContext, text: &str, screen_x: i32, screen_y: i32) {
+    pub fn show(&mut self, ctx: &D2DContext, text: &str, screen_x: i32, screen_y: i32, dpi: f32) {
         if text.is_empty() {
             self.hide();
             return;
@@ -764,15 +886,16 @@ impl TooltipWindow {
             .clamp(36.0, max_w)
             .ceil() as i32;
         let h = 24i32;
+        let safe_dpi = dpi.max(48.0);
 
         if self.surface.is_none() {
-            self.surface = LayeredSurface::new(ctx, w, h).ok();
+            self.surface = LayeredSurface::new(ctx, w, h, safe_dpi).ok();
         }
         let Some(surf) = self.surface.as_mut() else {
             return;
         };
-        if surf.width != w || surf.height != h {
-            let _ = surf.resize(w, h);
+        if surf.width != w || surf.height != h || (surf.dpi - safe_dpi).abs() >= 0.01 {
+            let _ = surf.resize(w, h, safe_dpi);
         }
 
         if self.last_text != text || !self.visible {
@@ -802,14 +925,16 @@ impl TooltipWindow {
             self.last_text = text.to_string();
         }
 
+        let pw = surf.phys_width;
+        let ph = surf.phys_height;
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
                 HWND_TOPMOST,
                 screen_x,
                 screen_y,
-                w,
-                h,
+                pw,
+                ph,
                 SWP_NOACTIVATE,
             );
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -828,6 +953,17 @@ impl TooltipWindow {
             self.surface = None;
         }
     }
+
+    pub fn destroy(&mut self) {
+        self.hide();
+        self.surface = None;
+        if !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            self.hwnd = HWND::default();
+        }
+    }
 }
 
 pub fn rect_contains(r: D2D_RECT_F, x: f32, y: f32) -> bool {
@@ -836,7 +972,12 @@ pub fn rect_contains(r: D2D_RECT_F, x: f32, y: f32) -> bool {
 
 pub fn rgba_to_premul_bgra(rgba: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; rgba.len()];
-    for (src, dst) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
+    for (src, dst) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(out.as_chunks_mut::<4>().0.iter_mut())
+    {
         let a = src[3] as u32;
         dst[0] = ((src[2] as u32 * a + 127) / 255) as u8;
         dst[1] = ((src[1] as u32 * a + 127) / 255) as u8;

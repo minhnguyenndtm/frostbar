@@ -44,7 +44,7 @@ pub fn spawn(state: Arc<AppState>) {
 
                 let (mem_pct, used_gb, total_gb) = read_memory();
                 let (has_bat, bat_pct, charging) = read_battery();
-                let net_opt = if tick % 3 == 0 {
+                let net_opt = if tick.is_multiple_of(3) {
                     Some(read_network())
                 } else {
                     None
@@ -55,7 +55,8 @@ pub fn spawn(state: Arc<AppState>) {
                     s.mem_usage = mem_pct;
                     s.mem_used_gb = used_gb;
                     s.mem_total_gb = total_gb;
-                    s.history.push_back((cpu.round() as u8, mem_pct.round() as u8));
+                    s.history
+                        .push_back((cpu.round() as u8, mem_pct.round() as u8));
                     if s.history.len() > 60 {
                         s.history.pop_front();
                     }
@@ -101,7 +102,11 @@ fn read_memory() -> (f32, f32, f32) {
             let used = total - (mem.ullAvailPhys as f64);
             let pct = (used / total * 100.0) as f32;
             const GIB: f64 = 1073741824.0;
-            return (pct.clamp(0.0, 100.0), (used / GIB) as f32, (total / GIB) as f32);
+            return (
+                pct.clamp(0.0, 100.0),
+                (used / GIB) as f32,
+                (total / GIB) as f32,
+            );
         }
     }
     (0.0, 0.0, 0.0)
@@ -153,7 +158,8 @@ fn read_wifi_info() -> Option<(String, u8)> {
                 if q == ERROR_SUCCESS.0 && !data_ptr.is_null() {
                     let conn = &*(data_ptr as *const WLAN_CONNECTION_ATTRIBUTES);
                     let ssid_len = conn.wlanAssociationAttributes.dot11Ssid.uSSIDLength as usize;
-                    let ssid_bytes = &conn.wlanAssociationAttributes.dot11Ssid.ucSSID[..ssid_len.min(32)];
+                    let ssid_bytes =
+                        &conn.wlanAssociationAttributes.dot11Ssid.ucSSID[..ssid_len.min(32)];
                     let ssid = String::from_utf8_lossy(ssid_bytes).trim().to_string();
                     let signal = conn.wlanAssociationAttributes.wlanSignalQuality.min(100) as u8;
                     WlanFreeMemory(data_ptr);

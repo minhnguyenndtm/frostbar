@@ -24,8 +24,18 @@ pub fn render(
     let hover = popup.hover_pt;
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
-    let sys = state.sysinfo.read().ok().map(|s| s.clone()).unwrap_or_default();
-    let glaze = state.glaze.read().ok().map(|g| g.clone()).unwrap_or_default();
+    let sys = state
+        .sysinfo
+        .read()
+        .ok()
+        .map(|s| s.clone())
+        .unwrap_or_default();
+    let glaze = state
+        .glaze
+        .read()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
     let cpu_hist: Vec<u8> = sys.history.iter().map(|&(c, _)| c).collect();
     let mem_hist: Vec<u8> = sys.history.iter().map(|&(_, m)| m).collect();
 
@@ -82,7 +92,14 @@ pub fn render(
         },
     );
     surf.stroke_rounded_rect(close_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
-    surf.draw_text(ctx, icons::CLOSE, close_r, FontKind::Icon13, theme::TEXT, TextAlign::Center);
+    surf.draw_text(
+        ctx,
+        icons::CLOSE,
+        close_r,
+        FontKind::Icon13,
+        theme::TEXT,
+        TextAlign::Center,
+    );
     popup.hits.push(HitRect {
         rect: close_r,
         action: HitAction::ClosePopup,
@@ -301,10 +318,22 @@ pub fn render(
                 if row_r.bottom >= list_rect.top && row_r.top <= list_rect.bottom {
                     if win.has_focus {
                         surf.fill_rounded_rect(row_r, 7.0, theme::rgba(56, 189, 248, 0.14));
-                        surf.stroke_rounded_rect(row_r, 7.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+                        surf.stroke_rounded_rect(
+                            row_r,
+                            7.0,
+                            theme::rgba(125, 207, 255, 0.60),
+                            1.0,
+                            None,
+                        );
                     } else if is_hover(row_r) {
                         surf.fill_rounded_rect(row_r, 7.0, theme::CARD_HOVER);
-                        surf.stroke_rounded_rect(row_r, 7.0, theme::rgba(125, 207, 255, 0.38), 1.0, None);
+                        surf.stroke_rounded_rect(
+                            row_r,
+                            7.0,
+                            theme::rgba(125, 207, 255, 0.38),
+                            1.0,
+                            None,
+                        );
                     } else {
                         surf.fill_rounded_rect(row_r, 7.0, theme::rgba(15, 23, 42, 0.55));
                         surf.stroke_rounded_rect(row_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
