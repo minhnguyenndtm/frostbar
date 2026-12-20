@@ -6,12 +6,12 @@
 - [ ] Xanh đủ 4 Quality Gates trên nhánh phát hành (xem `docs/TEST_PLAN.md`):
   - `cargo fmt --check` (`0` diff)
   - `cargo clippy --all-targets -j 1 -- -D warnings` (`0` warning/error)
-  - `cargo test -j 1` (`6/6` trên máy có `JetBrainsMono NF`; bản CI skip test icon font)
+  - `cargo test -j 1` (`38/38` trên máy có `JetBrainsMono NF`; bản CI skip test icon font)
   - `cargo build --release -j 1` (`target\release\frostbar.exe < 4 MiB`)
 - [ ] Kiểm tra không còn dữ liệu cá nhân (tên người dùng, đường dẫn máy, token, ảnh dính app riêng tư) trong repo/docs/presets.
 - [ ] Đồng bộ version across `Cargo.toml`, `CHANGELOG.md`, `README.md`, `README.vi.md` (nếu có ghi version).
 - [ ] Đảm bảo `NOTICE` và `LICENSE` đầy đủ; không lọt file AI workflow local (`GEMINI.md`, `HANDOFF.md`, `.ai-workflow/`) vào Git.
-- [ ] Hoàn tất đủ 7 nhóm test tay thực địa trong `docs/TEST_PLAN.md` (ghi rõ giới hạn nếu có, ví dụ `96 DPI`).
+- [ ] Hoàn tất Live E2E (`L01–L16` cho All-in-One + `--restore-windows` + 7 nhóm trong `docs/TEST_PLAN.md`; ghi rõ giới hạn phần cứng nếu có).
 - [ ] Tạo commit sạch và gắn tag `git tag vX.Y.Z`, sau đó push nhánh & tag lên remote.
 
 ## 2. Post-CI Verification (GitHub Actions)

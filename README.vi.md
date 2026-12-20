@@ -2,44 +2,72 @@
 
 Desktop shell **all-in-one viết bằng Rust thuần** (thanh trạng thái + 4 popup + tiling WM BSP nội bộ + viền cửa sổ Direct2D) cho **Windows 10/11**.
 
-Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ, không cần cài riêng GlazeWM hay `tacky-borders` (vẫn giữ fallback `wm_mode: "glazewm"`).
+Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ, và **không cần cài riêng GlazeWM hay `tacky-borders`** (vẫn giữ fallback `wm_mode: "glazewm"`).
 
 [English](./README.md) | **Tiếng Việt**
 
-## Vì sao nên dùng frostbar?
+## Vì sao chọn frostbar v0.2.0?
 
 Đo thực tế trên Windows 10 Pro 22H2 (2 màn hình, 8 GB RAM):
 
-| Thành phần | Bộ thanh bar WebView2 cũ | frostbar |
-|---|---:|---:|
-| Bar + 4 popup + systray | ~829 MB Private (14 tiến trình) | **~17.5 MB Private (1 tiến trình)** |
-| Bridge cục bộ (`node`) | ~39 MB | 0 MB (tích hợp sẵn) |
-| Taskbar guard | ~16 MB | 0 MB (tích hợp sẵn) |
-| Sóng nhạc (`cava`) | ~3 MB | 0 MB (WASAPI FFT tích hợp) |
-| **Tổng** | **~887 MB** | **~17.5 MB (giảm ~98% RAM)** |
+| Thành phần | Bộ WebView2 + WM/viền rời | `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar v0.2.0 All-in-One** |
+|---|---:|---:|---:|
+| Bar + 4 popup + systray | ~829 MB Private (14 tiến trình) | ~18.8 MB (1 tiến trình) | **Tích hợp sẵn** |
+| Bridge + taskbar guard + sóng nhạc | ~58 MB (3 tiến trình) | Tích hợp sẵn | **Tích hợp sẵn** |
+| Tiling WM (`GlazeWM`) | ~5.4 MB (1 tiến trình) | ~5.4 MB (1 tiến trình) | **Tích hợp sẵn (BSP)** |
+| Viền cửa sổ (`tacky-borders`) | ~12.8 MB (1 tiến trình) | ~12.8 MB (1 tiến trình) | **Tích hợp sẵn (Direct2D)** |
+| **Tổng** | **~905 MB (19 tiến trình)** | **~37.0 MB (3 tiến trình)** | **~24.1 MB (1 tiến trình)** |
 
 ## Giao diện
 
+### Desktop All-in-One (Chia ô BSP + Viền gradient Frost Midnight)
+
+![Desktop All-in-One frostbar v0.2.0](./docs/assets/hero-desktop.png)
+
+### Thanh trạng thái (Workspace, badge `resize`, nút hướng chia, sóng nhạc, tray, thông số)
+
 ![Thanh bar frostbar](./docs/assets/bar.png)
 
-| Lịch | Control Center | Kho hình nền |
-| :---: | :---: | :---: |
-| ![Popup Lịch](./docs/assets/popup-calendar.png) | ![Popup Control Center](./docs/assets/popup-control.png) | ![Popup Hình nền](./docs/assets/popup-wallpapers.png) |
+### 4 Popup dùng chung 1 cửa sổ (tự xả RAM ngay khi đóng)
+
+| Lịch | Control Center |
+| :---: | :---: |
+| ![Popup Lịch](./docs/assets/popup-calendar.png) | ![Popup Control Center](./docs/assets/popup-control.png) |
+
+| Hệ thống & Cửa sổ mở | Kho hình nền |
+| :---: | :---: |
+| ![Popup Hệ thống và Cửa sổ](./docs/assets/popup-system.png) | ![Popup Hình nền](./docs/assets/popup-wallpapers.png) |
 
 ## Tính năng chính
 
-- **Thanh bar 3 đảo nổi trên nhiều màn hình**: hỗ trợ **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên
-- **Tiling WM BSP & Viền cửa sổ tích hợp sẵn (`wm_mode: "builtin"`, mặc định)**: không cần cài WM ngoài — cây chia BSP với gap theo DPI, workspace `1..6` + `0 Desk`, phím tắt toàn cục (`Alt+H/J/K/L`, `Alt+1..6`, `Alt+R` resize, `Alt+Shift+R` reload, `Win+D`, `Alt+W`), rules ignore/floating, cứu hộ `--restore-windows`, và viền màu gradient Direct2D (non-topmost click-through, tự nhận bo góc Win10/11). Vẫn giữ fallback WebSocket `wm_mode: "glazewm"`.
-- **System Tray gốc của Windows** (`systray-util`): bung ngang giới hạn rộng, cuộn chuột ngang, tooltip khi di chuột, click trái/giữa/phải và tự dọn icon chết
-- **Sóng nhạc WASAPI loopback**: FFT radix-2 256 điểm thuần Rust, 8 cột (Float32 / PCM 16/24/32-bit + chặn `NaN`), tự ngủ khi im lặng, tự phục hồi khi đổi thiết bị phát
-- **Thông số hệ thống native**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, điều khiển nhạc SMTC (có fallback `VK_MEDIA_*`)
-- **4 popup Direct2D dùng chung 1 cửa sổ** (tự xả bộ nhớ ngay khi đóng):
-  - **Lịch**: đồng hồ trực tiếp, chuyển tháng, nút *Hôm nay*
-  - **Control Center**: DND, Dark/Light, Chụp MH, Thông báo (`Win+A`), Cài đặt, chuyển về Windows, bật/tắt Bluetooth (WinRT), thanh trượt độ sáng (WMI), âm lượng & **đổi thật thiết bị Loa/Mic mặc định của Windows (`IPolicyConfig`)**, Power Plan, và 4 nút nguồn xác nhận 2 lần bấm
-  - **Hệ thống & Cửa sổ**: biểu đồ vùng CPU/RAM 60s + danh sách cửa sổ nhóm theo workspace
-  - **Hình nền**: quét thư mục ảnh đệ quy, **tìm kiếm hỗ trợ Unicode/IME & dán `Ctrl+V`**, lọc theo thư mục con, cache thumbnail JPEG `256×144` trên ổ cứng (tối đa 36 ảnh trong RAM, đóng popup là xả sạch), tự chuyển `.webp → .png` khi đặt hình nền
-- **Ẩn Taskbar thông minh**: chỉ ẩn `Shell_TrayWnd` của `explorer.exe` khi GlazeWM chạy và tự khôi phục khi thoát
-- **Song ngữ & Tự dò Nerd Font**: tiếng Anh (mặc định) và tiếng Việt qua `config.json`, tự dò Nerd Font đã cài và hiện cảnh báo 1 lần nếu thiếu; file chạy release **`~1.73 MiB`**
+- **Tiling WM BSP tích hợp sẵn (`wm_mode: "builtin"`, mặc định)**: cây chia ngang/dọc với gap theo DPI, workspace `1..6` + `0 Desk`, **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, floating/fullscreen/minimize, rules ignore/floating, tải lại nóng `Alt+Shift+R`, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`.
+- **Viền cửa sổ Direct2D tích hợp sẵn**: overlay `FrostBarBorder` non-topmost click-through với viền chuyển màu Frost Midnight cho cửa sổ đang chọn, viền mờ cho cửa sổ nền, tự nhận bo góc Win10 (`0px`) / Win11 (`8px`), tự ẩn khi fullscreen, tối đa 12 overlay và xả DIB ngay khi ẩn.
+- **Thanh bar 3 đảo nổi trên nhiều màn hình**: **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên.
+- **System Tray gốc của Windows** (`systray-util`): bung ngang, cuộn chuột ngang, tooltip, click trái/giữa/phải và tự dọn icon chết.
+- **Sóng nhạc WASAPI loopback**: FFT radix-2 256 điểm thuần Rust, 8 cột (Float32 / PCM 16/24/32-bit + chặn `NaN`), tự ngủ khi im lặng, tự phục hồi khi đổi thiết bị phát.
+- **Thông số hệ thống native**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, điều khiển nhạc SMTC (có fallback `VK_MEDIA_*`).
+- **4 popup Direct2D**: Lịch, Control Center (DND, Dark/Light, Chụp MH, Thông báo, Bluetooth WinRT, độ sáng WMI, **đổi thật Loa/Mic mặc định qua `IPolicyConfig`**, Power Plan, 4 nút nguồn xác nhận 2 lần bấm), Hệ thống & Cửa sổ mở, và Hình nền (tìm kiếm Unicode/IME & dán `Ctrl+V`, cache JPEG `256×144`, tối đa 36 ảnh trong RAM, tự chuyển `.webp → .png`).
+- **Song ngữ, Tự dò Nerd Font & Ẩn Taskbar thông minh**: tiếng Anh (mặc định) và tiếng Việt, file release **`~1.93 MiB`**. Vẫn giữ fallback `wm_mode: "glazewm"` nếu cần.
+
+## Phím tắt mặc định (chế độ `builtin`)
+
+| Phím tắt | Chức năng |
+|---|---|
+| `Alt + 1..6` | Chuyển workspace (`Alt+A`/`S`/`D`: trước / sau / gần nhất) |
+| `Alt + Shift + 1..6` | Đẩy cửa sổ sang workspace khác (tự bay chéo màn hình) |
+| `Alt + H / J / K / L` *(hoặc mũi tên)* | Đổi focus trái / dưới / trên / phải |
+| `Alt + Shift + H / J / K / L` *(hoặc mũi tên)* | Hoán đổi vị trí cửa sổ |
+| `Alt + U / I / O / P` | Chỉnh nhanh rộng / cao (`±2%`) |
+| `Alt + R` | Vào chế độ `resize` (`H/J/K/L`, `Esc`/`Enter` để thoát) |
+| `Alt + V` | Đổi hướng chia cửa sổ (ngang / dọc) |
+| `Alt + Shift + Space` / `Alt + T` | Chuyển cửa sổ nổi giữa màn / về chia ô |
+| `Alt + F` / `Alt + M` | Toàn màn hình / thu nhỏ |
+| `Alt + C` / `Alt + Shift + Q` | Đổi focus vòng tròn / đóng cửa sổ đang chọn |
+| `Alt + Enter` | Mở terminal (`wm.terminal`, mặc định `wt`) |
+| `Alt + W` | Mở popup kho hình nền trên màn đang đứng |
+| `Win + D` | Bật/tắt workspace trống `0 Desk` trên mọi màn hình |
+| `Alt + Shift + P` | Tạm dừng / tiếp tục WM & phím tắt |
+| `Alt + Shift + R` / `Alt + Shift + E` | Tải lại `config.json` / thoát sạch `frostbar` |
 
 ## Yêu cầu
 
@@ -55,20 +83,20 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 2. Mở PowerShell trong thư mục vừa giải nén:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ApplyGlazeConfig -Language vi
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Language vi
 ```
 
-Thêm `-AutoStart` nếu muốn tự chạy cùng Windows.
+Thêm `-AutoStart` để tự chạy cùng Windows, hoặc `-ApplyGlazeConfig` nếu muốn dùng chế độ dự phòng GlazeWM.
 
 ### Cách 2: Tự build từ mã nguồn
 
 ```powershell
 git clone https://github.com/minhnguyenndtm/frostbar.git
 cd frostbar
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -ApplyGlazeConfig -Language vi
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Language vi
 ```
 
-> **Lưu ý (toolchain GNU & máy 8 GB RAM):** `Cargo.lock` đang ghim các bản crate không dùng `raw-dylib` (`tokio 1.45.1`, `tungstenite 0.24`, `uuid 1.11`, `windows-sys 0.52/0.59`) để build sạch trên `x86_64-pc-windows-gnu` mà không cần `dlltool.exe`. Nên giữ cờ `-j 1` khi build trên máy ít RAM.
+> **Lưu ý (toolchain GNU & máy 8 GB RAM):** `Cargo.lock` đang ghim các bản crate pre-`raw-dylib` để build sạch trên `x86_64-pc-windows-gnu` mà không cần `dlltool.exe`. Nên giữ cờ `-j 1` khi build trên máy ít RAM.
 
 ## Cấu hình (`%USERPROFILE%\.config\frostbar\config.json`)
 
@@ -79,14 +107,36 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | `language` | `"en"` \| `"vi"` | `"en"` | Ngôn ngữ giao diện |
 | `font_family` | string | `"JetBrainsMono NF"` | Tên font Nerd Font đã cài |
 | `wallpaper_dir` | string | `""` | Thư mục hình nền (để trống = `%USERPROFILE%\Pictures\Wallpapers`; hỗ trợ `~/` và `%USERPROFILE%`) |
-| `hide_taskbar` | bool | `true` | Tự ẩn taskbar Explorer khi GlazeWM chạy |
-| `glazewm_port` | number | `6123` | Cổng WebSocket IPC của GlazeWM |
+| `hide_taskbar` | bool | `true` | Tự ẩn taskbar Explorer khi `frostbar` chạy |
 | `bar_height` | number | `32` | Chiều cao thanh bar (px, `24–48`) |
 | `bar_offset_y` | number | `6` | Khoảng cách mép trên màn hình (px, `0–32`) |
 | `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI |
 | `wm_mode` | `"builtin"` \| `"glazewm"` | `"builtin"` | Backend quản lý cửa sổ (`builtin` không cần cài GlazeWM) |
-| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors` (vd: `{"1":"secondary","5":"primary"}`), `terminal`, thêm rule ignore/floating |
+| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, thêm rule ignore/floating |
 | `borders` | object | Frost Midnight | Viền cửa sổ: `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
+| `glazewm_port` | number | `6123` | Cổng WebSocket IPC (chỉ dùng khi `wm_mode: "glazewm"`) |
+
+### Ghim workspace vào từng màn hình
+
+Hỗ trợ `"primary"`, `"secondary"`, chỉ số màn hình (`"0"`, `"1"`), hoặc tên thiết bị (`"DISPLAY2"`, `"\\\\.\\DISPLAY2"`). Khi rút màn phụ, workspace tự quay về `primary`.
+
+```json
+{
+  "wm_mode": "builtin",
+  "wm": {
+    "workspace_monitors": {
+      "1": "secondary",
+      "2": "secondary",
+      "3": "secondary",
+      "4": "secondary",
+      "5": "primary",
+      "6": "primary"
+    }
+  }
+}
+```
+
+Nhấn `Alt + Shift + R` để áp dụng ngay không cần khởi động lại `frostbar`.
 
 ## Cờ dòng lệnh (CLI)
 
@@ -97,13 +147,13 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 
 ## Chuyển chế độ & Gỡ cài đặt
 
-Chuyển qua lại giữa GlazeWM + frostbar và taskbar gốc của Windows:
+Chuyển qua lại giữa `frostbar` và taskbar gốc của Windows:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.config\frostbar\switch-mode.ps1" -Mode Toggle
 ```
 
-Gỡ cài đặt (khôi phục taskbar gốc, giữ nguyên config GlazeWM):
+Gỡ cài đặt (khôi phục cửa sổ đang ẩn và taskbar gốc):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
@@ -111,7 +161,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
 
 ## Kiểm thử & Ghi công
 
-- Quality gates, integration tests và checklist E2E: [docs/TEST_PLAN.md](./docs/TEST_PLAN.md) (`16` test tự động Rust + `14/14` kiểm thử chuột thật live)
+- Quality gates, integration tests và checklist E2E: [docs/TEST_PLAN.md](./docs/TEST_PLAN.md) (`38` test tự động Rust + `16/16` live E2E phím/tiling trên máy thật)
 - Quy trình phát hành: [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md)
 - Ghi công mã nguồn mở: [NOTICE](./NOTICE)
 

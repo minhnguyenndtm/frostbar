@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased — All-in-One (`v0.2.0-dev`)
+## v0.2.0 — 2026-12-21
+
+**All-in-One native Rust desktop shell release** — a single **`~1.93 MiB`** executable (**`~24 MB` Private RAM**) replacing `frostbar` + `GlazeWM` + `tacky-borders` with zero new dependencies (`wm_mode: "glazewm"` fallback retained).
 
 ### Added
 - **Built-in BSP Split-Tree Tiling WM (`src/wm/`)** — runs directly inside `frostbar.exe` with no separate GlazeWM installation required:

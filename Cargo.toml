@@ -1,11 +1,11 @@
 [package]
 name = "frostbar"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Ultra-lightweight native Rust status bar and popup shell for Windows 10/11 + GlazeWM"
+description = "All-in-one ultra-lightweight native Rust desktop shell (status bar, popups, BSP tiling WM, Direct2D borders) for Windows 10/11"
 license = "MIT"
 repository = "https://github.com/minhnguyenndtm/frostbar"
-keywords = ["windows", "glazewm", "statusbar", "direct2d", "systray"]
+keywords = ["windows", "tiling-wm", "statusbar", "direct2d", "systray"]
 categories = ["os::windows-apis", "gui"]
 
 [lib]
