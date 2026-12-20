@@ -19,6 +19,66 @@ $switchDst = Join-Path $installDir 'switch-mode.ps1'
 
 New-Item -ItemType Directory -Path $installDir -Force | Out-Null
 
+function Stop-FrostBarGracefully {
+    param([int]$WaitMs = 2000)
+    $procs = @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue)
+    if ($procs.Count -eq 0) { return $false }
+
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class FrostInstallStop {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+    public static bool SendClose() {
+        IntPtr h = FindWindow("FrostBarIpc", null);
+        if (h == IntPtr.Zero) return false;
+        return PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+}
+"@ -ErrorAction SilentlyContinue
+
+    [void][FrostInstallStop]::SendClose()
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.ElapsedMilliseconds -lt $WaitMs) {
+        if (@(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue).Count -eq 0) {
+            return $true
+        }
+        Start-Sleep -Milliseconds 80
+    }
+    Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue | Stop-Process -Force
+    return $true
+}
+
+function Start-DetachedProcess {
+    param([string]$FilePath)
+    $cmd = "`"$FilePath`""
+    try {
+        $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd }
+        if ($res.ReturnValue -eq 0) { return }
+    } catch {}
+    Start-Process -FilePath $FilePath
+}
+
+function Test-HasNerdFont {
+    $regPaths = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts',
+        'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts'
+    )
+    foreach ($rp in $regPaths) {
+        if (-not (Test-Path -LiteralPath $rp)) { continue }
+        $props = (Get-ItemProperty -LiteralPath $rp -ErrorAction SilentlyContinue).PSObject.Properties
+        foreach ($p in $props) {
+            if ($p.Name -match '(Nerd Font|\bNF\b|\bNFM\b|JetBrainsMono.*NF|CaskaydiaCove|FiraCode.*NF|MesloLGS.*NF|Hack.*NF)') {
+                return $true
+            }
+        }
+    }
+    return $false
+}
+
 # Resolve or build frostbar.exe
 if (-not $ExePath) {
     $releaseBin = Join-Path $repoRoot 'target\release\frostbar.exe'
@@ -43,15 +103,12 @@ if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
     throw "Executable not found: $ExePath"
 }
 
-# Stop existing frostbar gracefully before replacing
-$wasRunning = @(Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue).Count -gt 0
-if ($wasRunning) {
-    Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue | ForEach-Object {
-        try { [void]$_.CloseMainWindow() } catch {}
-    }
-    Start-Sleep -Milliseconds 400
-    Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue | Stop-Process -Force
+if (-not (Test-HasNerdFont)) {
+    Write-Host '[WARN] No Nerd Font detected. Install JetBrainsMono Nerd Font (or another Nerd Font) so bar icons render properly.' -ForegroundColor Yellow
 }
+
+# Stop existing frostbar gracefully before replacing
+$wasRunning = Stop-FrostBarGracefully
 
 Copy-Item -LiteralPath $ExePath -Destination $exeDst -Force
 Write-Host "[OK] Installed $exeDst" -ForegroundColor Green
@@ -112,7 +169,7 @@ if ($AutoStart) {
 }
 
 if ($wasRunning) {
-    Start-Process -FilePath $exeDst
+    Start-DetachedProcess -FilePath $exeDst
     Write-Host '[OK] Restarted frostbar.exe' -ForegroundColor Green
 } else {
     Write-Host "Done. Start frostbar with: `"$switchDst`" -Mode Desktop" -ForegroundColor Cyan
