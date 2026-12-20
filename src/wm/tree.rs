@@ -508,10 +508,11 @@ impl WmTree {
                 let existing = self
                     .workspaces
                     .values()
-                    .find(|w| {
+                    .filter(|w| {
                         w.monitor_id == mon.id
                             && !self.displayed_ws.values().any(|dw| dw == &w.name)
                     })
+                    .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
                     .map(|w| w.name.clone());
                 let chosen = existing.unwrap_or_else(|| {
                     // Pick an unused numeric name if primary already owns "1".
@@ -1280,13 +1281,15 @@ impl WmTree {
                     .or_else(|| {
                         self.workspaces
                             .values()
-                            .find(|w| w.monitor_id == mon.id && !is_desk_name(&w.name))
+                            .filter(|w| w.monitor_id == mon.id && !is_desk_name(&w.name))
+                            .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
                             .map(|w| w.name.clone())
                     })
                     .or_else(|| {
                         self.workspaces
                             .values()
-                            .find(|w| !is_desk_name(&w.name))
+                            .filter(|w| !is_desk_name(&w.name))
+                            .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
                             .map(|w| w.name.clone())
                     });
                 if let Some(name) = target {

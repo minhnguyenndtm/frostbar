@@ -26,12 +26,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, CreateWindowExW, DefWindowProcW, DeferWindowPos, DestroyWindow,
     DispatchMessageW, EndDeferWindowPos, EnumWindows, GetClassNameW, GetForegroundWindow,
     GetMessageW, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW,
-    PostQuitMessage, RegisterClassW, SetCursorPos, SetForegroundWindow, SetWindowPos, ShowWindow,
-    TranslateMessage, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, MSG, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOWNORMAL, WM_APP, WM_CLOSE, WNDCLASSW, WS_CHILD, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer,
+    PostMessageW, PostQuitMessage, RegisterClassW, SetCursorPos, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, MSG,
+    SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_TIMER, WNDCLASSW,
+    WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 
 use crate::config::{Config, WmConfig};
@@ -43,6 +43,7 @@ use crate::wm::tree::{MonitorRect, Rect, WindowMode, WmTree};
 use crate::wm::WmCommand;
 
 const WM_WM_WAKE: u32 = WM_APP + 20;
+const TIMER_PRUNE: usize = 1;
 
 const OBJID_WINDOW: i32 = 0;
 const CHILDID_SELF: i32 = 0;
@@ -349,15 +350,19 @@ fn evaluate_window_eligibility(
     if raw == 0 || ignored_uipi.contains(&raw) {
         return None;
     }
+    let style;
     unsafe {
         if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
             return None;
         }
-        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
         if (style & WS_CHILD.0) != 0 {
             return None;
         }
         let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if (ex_style & (WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0)) != 0 {
+            return None;
+        }
         let is_tool = (ex_style & WS_EX_TOOLWINDOW.0) != 0;
         let is_app = (ex_style & WS_EX_APPWINDOW.0) != 0;
         if is_tool && !is_app {
@@ -379,7 +384,7 @@ fn evaluate_window_eligibility(
     }
     let cls = get_window_class(hwnd);
     let title = get_window_title(hwnd);
-    let action = evaluate_rules(
+    let mut action = evaluate_rules(
         &WindowMatchInfo {
             process: &proc_name,
             class: &cls,
@@ -389,6 +394,9 @@ fn evaluate_window_eligibility(
     );
     if action == RuleAction::Ignore {
         return None;
+    }
+    if action == RuleAction::Tiling && (style & WS_THICKFRAME.0) == 0 {
+        action = RuleAction::Floating;
     }
 
     let rect = extended_frame_rect(hwnd)
@@ -813,9 +821,17 @@ impl WmRuntime {
             }
             EVENT_SYSTEM_FOREGROUND => {
                 if self.tree.windows.contains_key(&raw) {
-                    if !is_hidden_by_us(raw) && self.tree.set_focus(raw) {
-                        self.publish_state();
-                        self.publish_borders();
+                    if !is_hidden_by_us(raw) {
+                        let prev_ws = self.tree.focused_workspace_name();
+                        if self.tree.set_focus(raw) {
+                            let next_ws = self.tree.focused_workspace_name();
+                            if prev_ws != next_ws {
+                                self.apply_layout(false, false);
+                            } else {
+                                self.publish_state();
+                                self.publish_borders();
+                            }
+                        }
                     }
                 } else if let Some((action, title, proc_name, rect)) =
                     evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
@@ -880,6 +896,29 @@ impl WmRuntime {
         }
     }
 
+    fn prune_dead_windows(&mut self) {
+        let dead: Vec<isize> = self
+            .tree
+            .windows
+            .keys()
+            .copied()
+            .filter(|&raw| !unsafe { IsWindow(HWND(raw as _)).as_bool() })
+            .collect();
+        let mut changed = false;
+        for raw in dead {
+            unmark_hidden(raw);
+            self.last_placed_rects.remove(&raw);
+            changed |= self.tree.remove_window(raw);
+        }
+        if let Ok(mut s) = hidden_set().lock() {
+            s.retain(|&raw| unsafe { IsWindow(HWND(raw as _)).as_bool() });
+        }
+        if changed {
+            persist_hidden_windows();
+            self.apply_layout(false, false);
+        }
+    }
+
     fn drain_commands(&mut self) -> bool {
         let mut quit = false;
         while let Ok(cmd) = self.rx.try_recv() {
@@ -916,7 +955,12 @@ impl WmRuntime {
                 }
             }
             WmCommand::ShellExec(command) => {
-                spawn_shell_exec(command);
+                let resolved = if command == "__TERMINAL__" {
+                    self.cfg.terminal.clone()
+                } else {
+                    command
+                };
+                spawn_shell_exec(resolved);
             }
             WmCommand::ReloadConfig => {
                 let fresh = Config::load();
@@ -1104,6 +1148,16 @@ unsafe extern "system" fn wm_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             }
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == TIMER_PRUNE => {
+            WM_RT.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(rt) = b.as_mut() {
+                        rt.prune_dead_windows();
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
@@ -1134,6 +1188,9 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
         resize_mode: resize_mode.clone(),
         paused: paused.clone(),
     };
+    let hk_sender = sender.clone();
+    let hk_resize = resize_mode.clone();
+    let hk_paused = paused.clone();
 
     let _ = thread::Builder::new()
         .name("frostbar-wm".into())
@@ -1202,12 +1259,17 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 }
             }
 
+            let _ = SetTimer(hwnd, TIMER_PRUNE, 2000, None);
+            let hk_handle = crate::wm::hotkeys::spawn(hk_sender, hk_resize, hk_paused);
+
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
 
+            let _ = KillTimer(hwnd, TIMER_PRUNE);
+            hk_handle.stop();
             for h in hooks {
                 let _ = UnhookWinEvent(h);
             }
