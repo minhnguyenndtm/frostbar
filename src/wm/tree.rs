@@ -1,0 +1,1499 @@
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::WmConfig;
+use crate::state::{GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl Rect {
+    pub fn width(self) -> i32 {
+        (self.right - self.left).max(0)
+    }
+    pub fn height(self) -> i32 {
+        (self.bottom - self.top).max(0)
+    }
+    pub fn center(self) -> (i32, i32) {
+        (self.left + self.width() / 2, self.top + self.height() / 2)
+    }
+    pub fn contains_point(self, x: i32, y: i32) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+    pub fn centered(self, w: i32, h: i32) -> Self {
+        let cw = w.min(self.width()).max(120);
+        let ch = h.min(self.height()).max(80);
+        let left = self.left + (self.width() - cw) / 2;
+        let top = self.top + (self.height() - ch) / 2;
+        Self {
+            left,
+            top,
+            right: left + cw,
+            bottom: top + ch,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MonitorRect {
+    pub id: String,
+    pub device_name: String,
+    pub rect: Rect,
+    pub dpi: f32,
+    pub is_primary: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SplitDir {
+    #[default]
+    Horizontal,
+    Vertical,
+}
+
+impl SplitDir {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SplitDir::Horizontal => "horizontal",
+            SplitDir::Vertical => "vertical",
+        }
+    }
+
+    pub fn toggled(self) -> Self {
+        match self {
+            SplitDir::Horizontal => SplitDir::Vertical,
+            SplitDir::Vertical => SplitDir::Horizontal,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowMode {
+    Tiling,
+    Floating(Rect),
+    Fullscreen,
+    Minimized,
+}
+
+#[derive(Clone, Debug)]
+pub struct ManagedWindow {
+    pub hwnd: isize,
+    pub title: String,
+    pub process_name: String,
+    pub workspace_id: String,
+    pub mode: WindowMode,
+    pub prev_non_fs_mode: Option<WindowMode>,
+    pub prev_non_min_mode: Option<WindowMode>,
+}
+
+#[derive(Clone, Debug)]
+pub enum BspNode {
+    Leaf(isize),
+    Split {
+        dir: SplitDir,
+        ratio: f32,
+        first: Box<BspNode>,
+        second: Box<BspNode>,
+    },
+}
+
+impl BspNode {
+    pub fn insert_after(&mut self, target: isize, new_hwnd: isize, dir: SplitDir) -> bool {
+        match self {
+            BspNode::Leaf(h) if *h == target => {
+                let first = Box::new(BspNode::Leaf(*h));
+                let second = Box::new(BspNode::Leaf(new_hwnd));
+                *self = BspNode::Split {
+                    dir,
+                    ratio: 0.5,
+                    first,
+                    second,
+                };
+                true
+            }
+            BspNode::Leaf(_) => false,
+            BspNode::Split { first, second, .. } => {
+                first.insert_after(target, new_hwnd, dir)
+                    || second.insert_after(target, new_hwnd, dir)
+            }
+        }
+    }
+
+    pub fn insert_rightmost(&mut self, new_hwnd: isize, dir: SplitDir) {
+        match self {
+            BspNode::Leaf(h) => {
+                let first = Box::new(BspNode::Leaf(*h));
+                let second = Box::new(BspNode::Leaf(new_hwnd));
+                *self = BspNode::Split {
+                    dir,
+                    ratio: 0.5,
+                    first,
+                    second,
+                };
+            }
+            BspNode::Split { second, .. } => second.insert_rightmost(new_hwnd, dir),
+        }
+    }
+
+    /// Removes `target`. Returns `true` if the node itself should be deleted.
+    pub fn remove(node_opt: &mut Option<BspNode>, target: isize) -> bool {
+        let Some(node) = node_opt.take() else {
+            return false;
+        };
+        match node {
+            BspNode::Leaf(h) => {
+                if h == target {
+                    *node_opt = None;
+                    true
+                } else {
+                    *node_opt = Some(BspNode::Leaf(h));
+                    false
+                }
+            }
+            BspNode::Split {
+                dir,
+                ratio,
+                first,
+                second,
+            } => {
+                let mut f = Some(*first);
+                let mut s = Some(*second);
+                if Self::remove(&mut f, target) {
+                    *node_opt = s;
+                    true
+                } else if Self::remove(&mut s, target) {
+                    *node_opt = f;
+                    true
+                } else {
+                    *node_opt = Some(BspNode::Split {
+                        dir,
+                        ratio,
+                        first: Box::new(f.expect("first present")),
+                        second: Box::new(s.expect("second present")),
+                    });
+                    false
+                }
+            }
+        }
+    }
+
+    pub fn swap_leaves(&mut self, a: isize, b: isize) {
+        match self {
+            BspNode::Leaf(h) => {
+                if *h == a {
+                    *h = b;
+                } else if *h == b {
+                    *h = a;
+                }
+            }
+            BspNode::Split { first, second, .. } => {
+                first.swap_leaves(a, b);
+                second.swap_leaves(a, b);
+            }
+        }
+    }
+
+    pub fn collect_leaves(&self, out: &mut Vec<isize>) {
+        match self {
+            BspNode::Leaf(h) => out.push(*h),
+            BspNode::Split { first, second, .. } => {
+                first.collect_leaves(out);
+                second.collect_leaves(out);
+            }
+        }
+    }
+
+    pub fn contains(&self, target: isize) -> bool {
+        match self {
+            BspNode::Leaf(h) => *h == target,
+            BspNode::Split { first, second, .. } => {
+                first.contains(target) || second.contains(target)
+            }
+        }
+    }
+
+    pub fn layout(&self, area: Rect, inner_gap: i32, out: &mut Vec<(isize, Rect)>) {
+        match self {
+            BspNode::Leaf(h) => out.push((*h, area)),
+            BspNode::Split {
+                dir,
+                ratio,
+                first,
+                second,
+            } => {
+                let r = ratio.clamp(0.15, 0.85);
+                let g = inner_gap.max(0);
+                match dir {
+                    SplitDir::Horizontal => {
+                        let avail = (area.width() - g).max(2);
+                        let w1 = ((avail as f32) * r).round() as i32;
+                        let w1 = w1.clamp(1, avail - 1);
+                        let r1 = Rect {
+                            left: area.left,
+                            top: area.top,
+                            right: area.left + w1,
+                            bottom: area.bottom,
+                        };
+                        let r2 = Rect {
+                            left: area.left + w1 + g,
+                            top: area.top,
+                            right: area.right,
+                            bottom: area.bottom,
+                        };
+                        first.layout(r1, inner_gap, out);
+                        second.layout(r2, inner_gap, out);
+                    }
+                    SplitDir::Vertical => {
+                        let avail = (area.height() - g).max(2);
+                        let h1 = ((avail as f32) * r).round() as i32;
+                        let h1 = h1.clamp(1, avail - 1);
+                        let r1 = Rect {
+                            left: area.left,
+                            top: area.top,
+                            right: area.right,
+                            bottom: area.top + h1,
+                        };
+                        let r2 = Rect {
+                            left: area.left,
+                            top: area.top + h1 + g,
+                            right: area.right,
+                            bottom: area.bottom,
+                        };
+                        first.layout(r1, inner_gap, out);
+                        second.layout(r2, inner_gap, out);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adjusts the closest ancestor split matching `dir` that contains `target`.
+    pub fn resize_ancestor(&mut self, target: isize, dir: SplitDir, delta: f32) -> bool {
+        match self {
+            BspNode::Leaf(_) => false,
+            BspNode::Split {
+                dir: split_dir,
+                ratio,
+                first,
+                second,
+            } => {
+                let in_first = first.contains(target);
+                let in_second = !in_first && second.contains(target);
+                if !in_first && !in_second {
+                    return false;
+                }
+                let handled = if in_first {
+                    first.resize_ancestor(target, dir, delta)
+                } else {
+                    second.resize_ancestor(target, dir, delta)
+                };
+                if handled {
+                    return true;
+                }
+                if *split_dir == dir {
+                    let sign = if in_first { 1.0 } else { -1.0 };
+                    *ratio = (*ratio + delta * sign).clamp(0.15, 0.85);
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Workspace {
+    pub name: String,
+    pub display_name: Option<String>,
+    pub monitor_id: String,
+    pub keep_alive: bool,
+    pub root: Option<BspNode>,
+    pub floating_order: Vec<isize>,
+    pub last_focused: Option<isize>,
+}
+
+impl Workspace {
+    pub fn new(
+        name: String,
+        display_name: Option<String>,
+        monitor_id: String,
+        keep_alive: bool,
+    ) -> Self {
+        Self {
+            name,
+            display_name,
+            monitor_id,
+            keep_alive,
+            root: None,
+            floating_order: Vec::new(),
+            last_focused: None,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.root.is_none() && self.floating_order.is_empty()
+    }
+
+    pub fn all_hwnds(&self) -> Vec<isize> {
+        let mut out = Vec::new();
+        if let Some(root) = &self.root {
+            root.collect_leaves(&mut out);
+        }
+        out.extend(self.floating_order.iter().copied());
+        out
+    }
+
+    pub fn contains_hwnd(&self, hwnd: isize) -> bool {
+        self.root.as_ref().is_some_and(|r| r.contains(hwnd)) || self.floating_order.contains(&hwnd)
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct DesktopToggleState {
+    pub focused_monitor_id: Option<String>,
+    #[serde(default)]
+    pub workspaces: HashMap<String, String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct WindowPlacement {
+    pub hwnd: isize,
+    pub rect: Rect,
+    pub visible: bool,
+    pub is_floating: bool,
+    pub is_fullscreen: bool,
+    pub is_minimized: bool,
+    pub monitor_dpi: f32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LayoutPlan {
+    pub placements: Vec<WindowPlacement>,
+    pub show_hwnds: Vec<isize>,
+    pub hide_hwnds: Vec<isize>,
+    pub focus_hwnd: Option<isize>,
+}
+
+pub fn desk_name(i: usize) -> String {
+    if i == 0 {
+        "0".to_string()
+    } else {
+        format!("0-{}", i + 1)
+    }
+}
+
+pub fn is_desk_name(name: &str) -> bool {
+    name == "0"
+        || name
+            .strip_prefix("0-")
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn natural_ws_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    match (a.parse::<u32>(), b.parse::<u32>()) {
+        (Ok(na), Ok(nb)) => na.cmp(&nb),
+        _ => a.cmp(b),
+    }
+}
+
+pub struct WmTree {
+    pub monitors: Vec<MonitorRect>,
+    pub displayed_ws: HashMap<String, String>, // monitor_id -> workspace_name
+    pub workspaces: HashMap<String, Workspace>,
+    pub windows: HashMap<isize, ManagedWindow>,
+    pub focused_monitor_idx: usize,
+    pub focused_hwnd: Option<isize>,
+    pub tiling_direction: SplitDir,
+    pub paused: bool,
+    pub binding_mode: Option<String>,
+    pub prev_workspace: Option<String>,
+    pub desktop_toggle: DesktopToggleState,
+    configured_workspaces: Vec<String>,
+}
+
+impl WmTree {
+    pub fn new(monitors: Vec<MonitorRect>, cfg: &WmConfig) -> Self {
+        let mut tree = Self {
+            monitors: Vec::new(),
+            displayed_ws: HashMap::new(),
+            workspaces: HashMap::new(),
+            windows: HashMap::new(),
+            focused_monitor_idx: 0,
+            focused_hwnd: None,
+            tiling_direction: SplitDir::Horizontal,
+            paused: false,
+            binding_mode: None,
+            prev_workspace: None,
+            desktop_toggle: DesktopToggleState::default(),
+            configured_workspaces: cfg.workspaces.clone(),
+        };
+        tree.sync_monitors(monitors);
+        tree
+    }
+
+    pub fn update_configured_workspaces(&mut self, names: &[String]) {
+        self.configured_workspaces = names.to_vec();
+        if let Some(primary_id) = self.primary_monitor_id().map(str::to_string) {
+            for name in names {
+                if !self.workspaces.contains_key(name) {
+                    self.workspaces.insert(
+                        name.clone(),
+                        Workspace::new(name.clone(), None, primary_id.clone(), true),
+                    );
+                }
+            }
+        }
+    }
+
+    fn primary_monitor_id(&self) -> Option<&str> {
+        self.monitors
+            .iter()
+            .find(|m| m.is_primary)
+            .or_else(|| self.monitors.first())
+            .map(|m| m.id.as_str())
+    }
+
+    pub fn sync_monitors(&mut self, monitors: Vec<MonitorRect>) {
+        if monitors.is_empty() {
+            return;
+        }
+        let prev_focused_id = self
+            .monitors
+            .get(self.focused_monitor_idx)
+            .map(|m| m.id.clone());
+
+        self.monitors = monitors;
+        let primary_id = self
+            .primary_monitor_id()
+            .expect("non-empty monitors")
+            .to_string();
+
+        // Ensure configured keep-alive workspaces exist.
+        for name in &self.configured_workspaces {
+            self.workspaces
+                .entry(name.clone())
+                .or_insert_with(|| Workspace::new(name.clone(), None, primary_id.clone(), true));
+        }
+
+        // Reassign workspaces whose monitor disappeared.
+        let valid_ids: Vec<String> = self.monitors.iter().map(|m| m.id.clone()).collect();
+        for ws in self.workspaces.values_mut() {
+            if !valid_ids.contains(&ws.monitor_id) {
+                ws.monitor_id = primary_id.clone();
+            }
+        }
+        self.displayed_ws.retain(|mid, _| valid_ids.contains(mid));
+
+        // Ensure every monitor has a displayed workspace.
+        for mon in &self.monitors {
+            let needs_ws = self
+                .displayed_ws
+                .get(&mon.id)
+                .is_none_or(|wn| !self.workspaces.contains_key(wn));
+            if needs_ws {
+                let existing = self
+                    .workspaces
+                    .values()
+                    .find(|w| {
+                        w.monitor_id == mon.id
+                            && !self.displayed_ws.values().any(|dw| dw == &w.name)
+                    })
+                    .map(|w| w.name.clone());
+                let chosen = existing.unwrap_or_else(|| {
+                    // Pick an unused numeric name if primary already owns "1".
+                    let mut n = 1usize;
+                    loop {
+                        let cand = n.to_string();
+                        if !self.workspaces.contains_key(&cand) {
+                            self.workspaces.insert(
+                                cand.clone(),
+                                Workspace::new(cand.clone(), None, mon.id.clone(), true),
+                            );
+                            break cand;
+                        }
+                        n += 1;
+                    }
+                });
+                self.displayed_ws.insert(mon.id.clone(), chosen);
+            }
+        }
+
+        self.focused_monitor_idx = prev_focused_id
+            .and_then(|id| self.monitors.iter().position(|m| m.id == id))
+            .or_else(|| self.monitors.iter().position(|m| m.is_primary))
+            .unwrap_or(0);
+    }
+
+    pub fn focused_monitor(&self) -> Option<&MonitorRect> {
+        self.monitors.get(self.focused_monitor_idx)
+    }
+
+    pub fn focused_workspace_name(&self) -> Option<String> {
+        let mid = &self.focused_monitor()?.id;
+        self.displayed_ws.get(mid).cloned()
+    }
+
+    pub fn monitor_idx_for_rect(&self, rect: Rect) -> usize {
+        let (cx, cy) = rect.center();
+        if let Some(i) = self
+            .monitors
+            .iter()
+            .position(|m| m.rect.contains_point(cx, cy))
+        {
+            return i;
+        }
+        self.focused_monitor_idx
+            .min(self.monitors.len().saturating_sub(1))
+    }
+
+    pub fn usable_area(&self, mon: &MonitorRect, cfg: &WmConfig) -> Rect {
+        let scale = if cfg.scale_with_dpi {
+            (mon.dpi / 96.0).max(0.5)
+        } else {
+            1.0
+        };
+        let top = ((cfg.outer_top as f32) * scale).round() as i32;
+        let right = ((cfg.outer_right as f32) * scale).round() as i32;
+        let bottom = ((cfg.outer_bottom as f32) * scale).round() as i32;
+        let left = ((cfg.outer_left as f32) * scale).round() as i32;
+        Rect {
+            left: mon.rect.left + left,
+            top: mon.rect.top + top,
+            right: (mon.rect.right - right).max(mon.rect.left + left + 100),
+            bottom: (mon.rect.bottom - bottom).max(mon.rect.top + top + 80),
+        }
+    }
+
+    pub fn scaled_inner_gap(&self, mon: &MonitorRect, cfg: &WmConfig) -> i32 {
+        let scale = if cfg.scale_with_dpi {
+            (mon.dpi / 96.0).max(0.5)
+        } else {
+            1.0
+        };
+        ((cfg.inner_gap as f32) * scale).round() as i32
+    }
+
+    pub fn add_window(
+        &mut self,
+        hwnd: isize,
+        title: String,
+        process_name: String,
+        current_rect: Rect,
+        floating: bool,
+        workspace_override: Option<&str>,
+    ) -> bool {
+        if self.windows.contains_key(&hwnd) {
+            return false;
+        }
+        let ws_name = if let Some(name) = workspace_override {
+            name.to_string()
+        } else {
+            let midx = self.monitor_idx_for_rect(current_rect);
+            let mid = self
+                .monitors
+                .get(midx)
+                .map(|m| m.id.clone())
+                .unwrap_or_default();
+            self.displayed_ws
+                .get(&mid)
+                .cloned()
+                .or_else(|| self.focused_workspace_name())
+                .unwrap_or_else(|| "1".into())
+        };
+
+        if !self.workspaces.contains_key(&ws_name) {
+            let mid = self
+                .focused_monitor()
+                .map(|m| m.id.clone())
+                .unwrap_or_default();
+            self.workspaces.insert(
+                ws_name.clone(),
+                Workspace::new(ws_name.clone(), None, mid, true),
+            );
+        }
+
+        let mode = if floating {
+            WindowMode::Floating(current_rect)
+        } else {
+            WindowMode::Tiling
+        };
+
+        let insert_target = self.focused_hwnd.filter(|fh| {
+            self.workspaces
+                .get(&ws_name)
+                .is_some_and(|ws| ws.root.as_ref().is_some_and(|r| r.contains(*fh)))
+        });
+
+        if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+            if floating {
+                ws.floating_order.push(hwnd);
+            } else if let Some(ref mut root) = ws.root {
+                let inserted = insert_target
+                    .is_some_and(|t| root.insert_after(t, hwnd, self.tiling_direction));
+                if !inserted {
+                    root.insert_rightmost(hwnd, self.tiling_direction);
+                }
+            } else {
+                ws.root = Some(BspNode::Leaf(hwnd));
+            }
+            ws.last_focused = Some(hwnd);
+        }
+
+        self.windows.insert(
+            hwnd,
+            ManagedWindow {
+                hwnd,
+                title,
+                process_name,
+                workspace_id: ws_name,
+                mode,
+                prev_non_fs_mode: None,
+                prev_non_min_mode: None,
+            },
+        );
+        self.focused_hwnd = Some(hwnd);
+        true
+    }
+
+    pub fn remove_window(&mut self, hwnd: isize) -> bool {
+        let Some(win) = self.windows.remove(&hwnd) else {
+            return false;
+        };
+        let mut prune_ws = false;
+        let mut fallback_focus = None;
+        if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+            BspNode::remove(&mut ws.root, hwnd);
+            ws.floating_order.retain(|&h| h != hwnd);
+            if ws.last_focused == Some(hwnd) {
+                ws.last_focused = ws.all_hwnds().first().copied();
+            }
+            fallback_focus = ws.last_focused;
+            let is_displayed = self.displayed_ws.values().any(|d| d == &win.workspace_id);
+            prune_ws = !ws.keep_alive && ws.is_empty() && !is_displayed;
+        }
+        if prune_ws {
+            self.workspaces.remove(&win.workspace_id);
+        }
+        if self.focused_hwnd == Some(hwnd) {
+            self.focused_hwnd = fallback_focus;
+        }
+        true
+    }
+
+    pub fn update_title(&mut self, hwnd: isize, title: String) -> bool {
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            if w.title != title {
+                w.title = title;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn update_floating_rect(&mut self, hwnd: isize, rect: Rect) {
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            if matches!(w.mode, WindowMode::Floating(_)) {
+                w.mode = WindowMode::Floating(rect);
+            }
+        }
+    }
+
+    pub fn set_focus(&mut self, hwnd: isize) -> bool {
+        let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
+            return false;
+        };
+        let Some(mon_id) = self
+            .workspaces
+            .get(&ws_name)
+            .map(|ws| ws.monitor_id.clone())
+        else {
+            return false;
+        };
+        if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+            ws.last_focused = Some(hwnd);
+        }
+        if let Some(midx) = self.monitors.iter().position(|m| m.id == mon_id) {
+            self.focused_monitor_idx = midx;
+        }
+        if self.displayed_ws.get(&mon_id).map(String::as_str) != Some(ws_name.as_str()) {
+            self.focus_workspace(&ws_name);
+        }
+        self.focused_hwnd = Some(hwnd);
+        true
+    }
+
+    pub fn toggle_tiling_dir(&mut self) {
+        self.tiling_direction = self.tiling_direction.toggled();
+    }
+
+    pub fn toggle_pause(&mut self) {
+        self.paused = !self.paused;
+    }
+
+    pub fn set_binding_mode(&mut self, mode: Option<String>) {
+        self.binding_mode = mode;
+    }
+
+    pub fn toggle_floating(&mut self, centered: bool, cfg: &WmConfig) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        let mon_rect = self
+            .workspaces
+            .get(&win.workspace_id)
+            .and_then(|ws| self.monitors.iter().find(|m| m.id == ws.monitor_id))
+            .map(|m| self.usable_area(m, cfg))
+            .unwrap_or(Rect {
+                left: 0,
+                top: 46,
+                right: 1280,
+                bottom: 720,
+            });
+
+        match win.mode {
+            WindowMode::Tiling => {
+                let float_rect = if centered {
+                    mon_rect.centered(
+                        (mon_rect.width() as f32 * 0.65).round() as i32,
+                        (mon_rect.height() as f32 * 0.7).round() as i32,
+                    )
+                } else {
+                    mon_rect.centered(
+                        (mon_rect.width() as f32 * 0.6).round() as i32,
+                        (mon_rect.height() as f32 * 0.6).round() as i32,
+                    )
+                };
+                if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+                    BspNode::remove(&mut ws.root, hwnd);
+                    if !ws.floating_order.contains(&hwnd) {
+                        ws.floating_order.push(hwnd);
+                    }
+                }
+                if let Some(w) = self.windows.get_mut(&hwnd) {
+                    w.mode = WindowMode::Floating(float_rect);
+                }
+                true
+            }
+            WindowMode::Floating(_) => {
+                if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+                    ws.floating_order.retain(|&h| h != hwnd);
+                    if let Some(ref mut root) = ws.root {
+                        root.insert_rightmost(hwnd, self.tiling_direction);
+                    } else {
+                        ws.root = Some(BspNode::Leaf(hwnd));
+                    }
+                }
+                if let Some(w) = self.windows.get_mut(&hwnd) {
+                    w.mode = WindowMode::Tiling;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn set_tiling(&mut self) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        if matches!(win.mode, WindowMode::Tiling) {
+            return false;
+        }
+        if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+            ws.floating_order.retain(|&h| h != hwnd);
+            if !ws.root.as_ref().is_some_and(|r| r.contains(hwnd)) {
+                if let Some(ref mut root) = ws.root {
+                    root.insert_rightmost(hwnd, self.tiling_direction);
+                } else {
+                    ws.root = Some(BspNode::Leaf(hwnd));
+                }
+            }
+        }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            w.mode = WindowMode::Tiling;
+            w.prev_non_fs_mode = None;
+            w.prev_non_min_mode = None;
+        }
+        true
+    }
+
+    pub fn toggle_fullscreen(&mut self) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(w) = self.windows.get_mut(&hwnd) else {
+            return false;
+        };
+        if matches!(w.mode, WindowMode::Fullscreen) {
+            let restore = w.prev_non_fs_mode.take().unwrap_or(WindowMode::Tiling);
+            w.mode = restore;
+        } else {
+            w.prev_non_fs_mode = Some(w.mode);
+            w.mode = WindowMode::Fullscreen;
+        }
+        true
+    }
+
+    pub fn set_minimized(&mut self, hwnd: isize, minimized: bool) -> bool {
+        let Some(w) = self.windows.get_mut(&hwnd) else {
+            return false;
+        };
+        if minimized && !matches!(w.mode, WindowMode::Minimized) {
+            w.prev_non_min_mode = Some(w.mode);
+            w.mode = WindowMode::Minimized;
+            return true;
+        }
+        if !minimized && matches!(w.mode, WindowMode::Minimized) {
+            let restore = w.prev_non_min_mode.take().unwrap_or(WindowMode::Tiling);
+            w.mode = restore;
+            return true;
+        }
+        false
+    }
+
+    pub fn toggle_minimized_focused(&mut self) -> Option<(isize, bool)> {
+        let hwnd = self.focused_hwnd?;
+        let currently_min = matches!(self.windows.get(&hwnd)?.mode, WindowMode::Minimized);
+        self.set_minimized(hwnd, !currently_min);
+        Some((hwnd, !currently_min))
+    }
+
+    pub fn resize_focused(&mut self, dw_pct: f32, dh_pct: f32) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&ws_name) else {
+            return false;
+        };
+        let Some(root) = ws.root.as_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        if dw_pct.abs() > f32::EPSILON {
+            changed |= root.resize_ancestor(hwnd, SplitDir::Horizontal, dw_pct / 100.0);
+        }
+        if dh_pct.abs() > f32::EPSILON {
+            changed |= root.resize_ancestor(hwnd, SplitDir::Vertical, dh_pct / 100.0);
+        }
+        changed
+    }
+
+    fn current_tiled_rects(&self, ws_name: &str, cfg: &WmConfig) -> Vec<(isize, Rect)> {
+        let Some(ws) = self.workspaces.get(ws_name) else {
+            return Vec::new();
+        };
+        let Some(mon) = self.monitors.iter().find(|m| m.id == ws.monitor_id) else {
+            return Vec::new();
+        };
+        let area = self.usable_area(mon, cfg);
+        let gap = self.scaled_inner_gap(mon, cfg);
+        let mut out = Vec::new();
+        if let Some(root) = &ws.root {
+            root.layout(area, gap, &mut out);
+        }
+        out
+    }
+
+    fn find_neighbor(rects: &[(isize, Rect)], focused: isize, dir: Direction) -> Option<isize> {
+        let &(_, cur) = rects.iter().find(|(h, _)| *h == focused)?;
+        let (cx, cy) = cur.center();
+        let mut best: Option<(i64, isize)> = None;
+        for &(h, r) in rects {
+            if h == focused {
+                continue;
+            }
+            let (nx, ny) = r.center();
+            let dx = nx - cx;
+            let dy = ny - cy;
+            let valid = match dir {
+                Direction::Left => dx < -2,
+                Direction::Right => dx > 2,
+                Direction::Up => dy < -2,
+                Direction::Down => dy > 2,
+            };
+            if !valid {
+                continue;
+            }
+            let (primary, secondary) = match dir {
+                Direction::Left | Direction::Right => (dx.abs() as i64, dy.abs() as i64),
+                Direction::Up | Direction::Down => (dy.abs() as i64, dx.abs() as i64),
+            };
+            let score = primary * 4 + secondary * 6;
+            if best.is_none_or(|(bs, _)| score < bs) {
+                best = Some((score, h));
+            }
+        }
+        best.map(|(_, h)| h)
+    }
+
+    fn find_monitor_neighbor(&self, dir: Direction) -> Option<usize> {
+        let cur = self.monitors.get(self.focused_monitor_idx)?;
+        let (cx, cy) = cur.rect.center();
+        let mut best: Option<(i64, usize)> = None;
+        for (i, m) in self.monitors.iter().enumerate() {
+            if i == self.focused_monitor_idx {
+                continue;
+            }
+            let (nx, ny) = m.rect.center();
+            let dx = nx - cx;
+            let dy = ny - cy;
+            let valid = match dir {
+                Direction::Left => dx < -10,
+                Direction::Right => dx > 10,
+                Direction::Up => dy < -10,
+                Direction::Down => dy > 10,
+            };
+            if !valid {
+                continue;
+            }
+            let score = (dx.abs() as i64) + (dy.abs() as i64);
+            if best.is_none_or(|(bs, _)| score < bs) {
+                best = Some((score, i));
+            }
+        }
+        best.map(|(_, i)| i)
+    }
+
+    pub fn focus_direction(&mut self, dir: Direction, cfg: &WmConfig) -> bool {
+        if let Some(hwnd) = self.focused_hwnd {
+            if let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) {
+                let rects = self.current_tiled_rects(&ws_name, cfg);
+                if let Some(target) = Self::find_neighbor(&rects, hwnd, dir) {
+                    self.focused_hwnd = Some(target);
+                    if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                        ws.last_focused = Some(target);
+                    }
+                    return true;
+                }
+            }
+        }
+        if let Some(next_mon) = self.find_monitor_neighbor(dir) {
+            self.focused_monitor_idx = next_mon;
+            let mid = self.monitors[next_mon].id.clone();
+            if let Some(ws_name) = self.displayed_ws.get(&mid).cloned() {
+                self.focused_hwnd = self
+                    .workspaces
+                    .get(&ws_name)
+                    .and_then(|ws| ws.last_focused.or_else(|| ws.all_hwnds().first().copied()));
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn move_direction(&mut self, dir: Direction, cfg: &WmConfig) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
+            return false;
+        };
+        let rects = self.current_tiled_rects(&ws_name, cfg);
+        if let Some(target) = Self::find_neighbor(&rects, hwnd, dir) {
+            if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                if let Some(root) = ws.root.as_mut() {
+                    root.swap_leaves(hwnd, target);
+                    return true;
+                }
+            }
+        }
+        if let Some(next_mon) = self.find_monitor_neighbor(dir) {
+            let mid = self.monitors[next_mon].id.clone();
+            if let Some(target_ws) = self.displayed_ws.get(&mid).cloned() {
+                return self.move_window_to_workspace(hwnd, &target_ws, true);
+            }
+        }
+        false
+    }
+
+    pub fn cycle_focus(&mut self) -> bool {
+        let Some(ws_name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let list = self
+            .workspaces
+            .get(&ws_name)
+            .map(|ws| ws.all_hwnds())
+            .unwrap_or_default();
+        if list.len() < 2 {
+            return false;
+        }
+        let next = match self
+            .focused_hwnd
+            .and_then(|h| list.iter().position(|&x| x == h))
+        {
+            Some(i) => list[(i + 1) % list.len()],
+            None => list[0],
+        };
+        self.focused_hwnd = Some(next);
+        if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+            ws.last_focused = Some(next);
+        }
+        true
+    }
+
+    pub fn focus_workspace(&mut self, target_name: &str) -> bool {
+        let cur_ws = self.focused_workspace_name();
+        let target_name = target_name.trim();
+        if target_name.is_empty() {
+            return false;
+        }
+        if !self.workspaces.contains_key(target_name) {
+            let mid = self
+                .focused_monitor()
+                .map(|m| m.id.clone())
+                .unwrap_or_default();
+            let display = if is_desk_name(target_name) {
+                Some("0 Desk".to_string())
+            } else {
+                None
+            };
+            self.workspaces.insert(
+                target_name.to_string(),
+                Workspace::new(
+                    target_name.to_string(),
+                    display,
+                    mid,
+                    !is_desk_name(target_name),
+                ),
+            );
+        }
+
+        let target_mon_id = self.workspaces[target_name].monitor_id.clone();
+        let prev_displayed = self.displayed_ws.get(&target_mon_id).cloned();
+
+        // Update prev workspace tracking before switching.
+        if let Some(cur) = cur_ws {
+            if cur != target_name {
+                self.prev_workspace = Some(cur);
+            }
+        }
+
+        self.displayed_ws
+            .insert(target_mon_id.clone(), target_name.to_string());
+        if let Some(midx) = self.monitors.iter().position(|m| m.id == target_mon_id) {
+            self.focused_monitor_idx = midx;
+        }
+
+        // Remove empty non-keep-alive workspace that just became hidden.
+        if let Some(prev) = prev_displayed {
+            if prev != target_name {
+                let drop_prev = self
+                    .workspaces
+                    .get(&prev)
+                    .is_some_and(|w| !w.keep_alive && w.is_empty());
+                if drop_prev {
+                    self.workspaces.remove(&prev);
+                }
+            }
+        }
+
+        self.focused_hwnd = self
+            .workspaces
+            .get(target_name)
+            .and_then(|ws| ws.last_focused.or_else(|| ws.all_hwnds().first().copied()));
+        true
+    }
+
+    pub fn active_workspace_names_sorted(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .workspaces
+            .values()
+            .filter(|w| w.keep_alive || !w.is_empty())
+            .map(|w| w.name.clone())
+            .collect();
+        names.sort_by(|a, b| natural_ws_cmp(a, b));
+        names
+    }
+
+    pub fn focus_relative_active_workspace(&mut self, step: isize) -> bool {
+        let names = self.active_workspace_names_sorted();
+        if names.is_empty() {
+            return false;
+        }
+        let cur = self.focused_workspace_name().unwrap_or_default();
+        let idx = names.iter().position(|n| n == &cur).unwrap_or(0) as isize;
+        let next = (idx + step).rem_euclid(names.len() as isize) as usize;
+        self.focus_workspace(&names[next])
+    }
+
+    pub fn focus_recent_workspace(&mut self) -> bool {
+        if let Some(prev) = self.prev_workspace.clone() {
+            return self.focus_workspace(&prev);
+        }
+        false
+    }
+
+    pub fn move_window_to_workspace(&mut self, hwnd: isize, target_ws: &str, follow: bool) -> bool {
+        let Some(old_ws) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
+            return false;
+        };
+        if old_ws == target_ws {
+            return false;
+        }
+        let is_floating = matches!(
+            self.windows.get(&hwnd).map(|w| w.mode),
+            Some(WindowMode::Floating(_))
+        );
+
+        if !self.workspaces.contains_key(target_ws) {
+            let mid = self
+                .focused_monitor()
+                .map(|m| m.id.clone())
+                .unwrap_or_default();
+            self.workspaces.insert(
+                target_ws.to_string(),
+                Workspace::new(target_ws.to_string(), None, mid, !is_desk_name(target_ws)),
+            );
+        }
+
+        if let Some(ws) = self.workspaces.get_mut(&old_ws) {
+            BspNode::remove(&mut ws.root, hwnd);
+            ws.floating_order.retain(|&h| h != hwnd);
+            if ws.last_focused == Some(hwnd) {
+                ws.last_focused = ws.all_hwnds().first().copied();
+            }
+        }
+        if let Some(ws) = self.workspaces.get_mut(target_ws) {
+            if is_floating {
+                ws.floating_order.push(hwnd);
+            } else if let Some(ref mut root) = ws.root {
+                root.insert_rightmost(hwnd, self.tiling_direction);
+            } else {
+                ws.root = Some(BspNode::Leaf(hwnd));
+            }
+            ws.last_focused = Some(hwnd);
+        }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            w.workspace_id = target_ws.to_string();
+        }
+        if follow {
+            self.focus_workspace(target_ws);
+            self.focused_hwnd = Some(hwnd);
+        } else if self.focused_hwnd == Some(hwnd) {
+            self.focused_hwnd = self.workspaces.get(&old_ws).and_then(|w| w.last_focused);
+        }
+        true
+    }
+
+    pub fn move_workspace_direction(&mut self, dir: Direction) -> bool {
+        let Some(target_mon_idx) = self.find_monitor_neighbor(dir) else {
+            return false;
+        };
+        let Some(ws_name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let cur_mon_id = self.monitors[self.focused_monitor_idx].id.clone();
+        let target_mon_id = self.monitors[target_mon_idx].id.clone();
+        let other_displayed = self.displayed_ws.get(&target_mon_id).cloned();
+
+        if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+            ws.monitor_id = target_mon_id.clone();
+        }
+        self.displayed_ws
+            .insert(target_mon_id.clone(), ws_name.clone());
+
+        if let Some(other) = other_displayed {
+            if let Some(ws) = self.workspaces.get_mut(&other) {
+                ws.monitor_id = cur_mon_id.clone();
+            }
+            self.displayed_ws.insert(cur_mon_id, other);
+        }
+        self.focused_monitor_idx = target_mon_idx;
+        true
+    }
+
+    pub fn toggle_desktop(&mut self) -> bool {
+        if self.monitors.is_empty() {
+            return false;
+        }
+        let all_on_desk = self.monitors.iter().all(|m| {
+            self.displayed_ws
+                .get(&m.id)
+                .is_some_and(|wn| is_desk_name(wn))
+        });
+
+        if !all_on_desk {
+            let mut saved_ws = self.desktop_toggle.workspaces.clone();
+            for mon in &self.monitors {
+                if let Some(cur) = self.displayed_ws.get(&mon.id) {
+                    if !is_desk_name(cur) {
+                        saved_ws.insert(mon.id.clone(), cur.clone());
+                    }
+                }
+            }
+            self.desktop_toggle = DesktopToggleState {
+                focused_monitor_id: Some(self.monitors[self.focused_monitor_idx].id.clone()),
+                workspaces: saved_ws,
+            };
+            let focused_idx = self.focused_monitor_idx;
+            for (i, mon) in self.monitors.clone().iter().enumerate() {
+                let target = desk_name(i);
+                self.workspaces
+                    .entry(target.clone())
+                    .or_insert_with(|| {
+                        Workspace::new(target.clone(), Some("0 Desk".into()), mon.id.clone(), false)
+                    })
+                    .monitor_id = mon.id.clone();
+                self.displayed_ws.insert(mon.id.clone(), target);
+            }
+            self.focused_monitor_idx = focused_idx;
+            self.focused_hwnd = None;
+        } else {
+            let restore_idx = self
+                .desktop_toggle
+                .focused_monitor_id
+                .as_ref()
+                .and_then(|id| self.monitors.iter().position(|m| &m.id == id))
+                .unwrap_or(self.focused_monitor_idx);
+            let mon_list = self.monitors.clone();
+            for mon in &mon_list {
+                let target = self
+                    .desktop_toggle
+                    .workspaces
+                    .get(&mon.id)
+                    .filter(|n| !is_desk_name(n) && self.workspaces.contains_key(*n))
+                    .cloned()
+                    .or_else(|| {
+                        self.workspaces
+                            .values()
+                            .find(|w| w.monitor_id == mon.id && !is_desk_name(&w.name))
+                            .map(|w| w.name.clone())
+                    })
+                    .or_else(|| {
+                        self.workspaces
+                            .values()
+                            .find(|w| !is_desk_name(&w.name))
+                            .map(|w| w.name.clone())
+                    });
+                if let Some(name) = target {
+                    self.displayed_ws.insert(mon.id.clone(), name);
+                }
+            }
+            // Drop empty desk workspaces.
+            self.workspaces.retain(|name, ws| {
+                if is_desk_name(name) && ws.is_empty() {
+                    !self.displayed_ws.values().any(|d| d == name)
+                } else {
+                    true
+                }
+            });
+            self.focused_monitor_idx = restore_idx;
+            let mid = self.monitors[restore_idx].id.clone();
+            self.focused_hwnd = self
+                .displayed_ws
+                .get(&mid)
+                .and_then(|wn| self.workspaces.get(wn))
+                .and_then(|ws| ws.last_focused.or_else(|| ws.all_hwnds().first().copied()));
+        }
+        true
+    }
+
+    pub fn compute_layout(&self, cfg: &WmConfig) -> LayoutPlan {
+        let mut plan = LayoutPlan::default();
+        for mon in &self.monitors {
+            let Some(displayed) = self.displayed_ws.get(&mon.id) else {
+                continue;
+            };
+            let usable = self.usable_area(mon, cfg);
+            let gap = self.scaled_inner_gap(mon, cfg);
+            if let Some(ws) = self.workspaces.get(displayed) {
+                let mut tiled_rects = Vec::new();
+                if let Some(root) = &ws.root {
+                    root.layout(usable, gap, &mut tiled_rects);
+                }
+                for (hwnd, rect) in tiled_rects {
+                    let Some(w) = self.windows.get(&hwnd) else {
+                        continue;
+                    };
+                    match w.mode {
+                        WindowMode::Minimized => {
+                            plan.placements.push(WindowPlacement {
+                                hwnd,
+                                rect,
+                                visible: false,
+                                is_floating: false,
+                                is_fullscreen: false,
+                                is_minimized: true,
+                                monitor_dpi: mon.dpi,
+                            });
+                        }
+                        WindowMode::Fullscreen => {
+                            plan.show_hwnds.push(hwnd);
+                            plan.placements.push(WindowPlacement {
+                                hwnd,
+                                rect: mon.rect,
+                                visible: true,
+                                is_floating: false,
+                                is_fullscreen: true,
+                                is_minimized: false,
+                                monitor_dpi: mon.dpi,
+                            });
+                        }
+                        _ => {
+                            plan.show_hwnds.push(hwnd);
+                            plan.placements.push(WindowPlacement {
+                                hwnd,
+                                rect,
+                                visible: true,
+                                is_floating: false,
+                                is_fullscreen: false,
+                                is_minimized: false,
+                                monitor_dpi: mon.dpi,
+                            });
+                        }
+                    }
+                }
+                for &hwnd in &ws.floating_order {
+                    let Some(w) = self.windows.get(&hwnd) else {
+                        continue;
+                    };
+                    match w.mode {
+                        WindowMode::Minimized => {
+                            plan.placements.push(WindowPlacement {
+                                hwnd,
+                                rect: usable,
+                                visible: false,
+                                is_floating: true,
+                                is_fullscreen: false,
+                                is_minimized: true,
+                                monitor_dpi: mon.dpi,
+                            });
+                        }
+                        WindowMode::Fullscreen => {
+                            plan.show_hwnds.push(hwnd);
+                            plan.placements.push(WindowPlacement {
+                                hwnd,
+                                rect: mon.rect,
+                                visible: true,
+                                is_floating: true,
+                                is_fullscreen: true,
+                                is_minimized: false,
+                                monitor_dpi: mon.dpi,
+                            });
+                        }
+                        WindowMode::Floating(r) => {
+                            plan.show_hwnds.push(hwnd);
+                            plan.placements.push(WindowPlacement {
+                                hwnd,
+                                rect: r,
+                                visible: true,
+                                is_floating: true,
+                                is_fullscreen: false,
+                                is_minimized: false,
+                                monitor_dpi: mon.dpi,
+                            });
+                        }
+                        WindowMode::Tiling => {}
+                    }
+                }
+            }
+        }
+
+        // Hide every managed window on non-displayed workspaces.
+        for (name, ws) in &self.workspaces {
+            let is_displayed = self
+                .displayed_ws
+                .get(&ws.monitor_id)
+                .is_some_and(|d| d == name);
+            if !is_displayed {
+                for hwnd in ws.all_hwnds() {
+                    plan.hide_hwnds.push(hwnd);
+                }
+            }
+        }
+
+        plan.focus_hwnd = self.focused_hwnd.filter(|h| plan.show_hwnds.contains(h));
+        plan
+    }
+
+    pub fn to_glaze_state(&self) -> GlazeState {
+        let mut monitors_out = Vec::with_capacity(self.monitors.len());
+        let focused_mon_id = self.focused_monitor().map(|m| m.id.as_str());
+        for mon in &self.monitors {
+            let displayed = self.displayed_ws.get(&mon.id).map(String::as_str);
+            let mon_focus = focused_mon_id == Some(mon.id.as_str());
+            let mut ws_list: Vec<&Workspace> = self
+                .workspaces
+                .values()
+                .filter(|w| w.monitor_id == mon.id)
+                .collect();
+            ws_list.sort_by(|a, b| natural_ws_cmp(&a.name, &b.name));
+
+            let workspaces_out = ws_list
+                .into_iter()
+                .map(|ws| {
+                    let is_displayed = displayed == Some(ws.name.as_str());
+                    let ws_focus = mon_focus && is_displayed;
+                    let windows = ws
+                        .all_hwnds()
+                        .into_iter()
+                        .filter_map(|hwnd| self.windows.get(&hwnd))
+                        .map(|w| GlazeWindow {
+                            id: w.hwnd.to_string(),
+                            handle: w.hwnd,
+                            title: w.title.clone(),
+                            process_name: w.process_name.clone(),
+                            has_focus: self.focused_hwnd == Some(w.hwnd),
+                        })
+                        .collect();
+                    GlazeWorkspace {
+                        name: ws.name.clone(),
+                        display_name: ws.display_name.clone(),
+                        has_focus: ws_focus,
+                        is_displayed,
+                        windows,
+                    }
+                })
+                .collect();
+
+            monitors_out.push(GlazeMonitor {
+                id: mon.id.clone(),
+                device_name: mon.device_name.clone(),
+                x: mon.rect.left,
+                y: mon.rect.top,
+                has_focus: mon_focus,
+                workspaces: workspaces_out,
+            });
+        }
+
+        let binding_modes = self
+            .binding_mode
+            .iter()
+            .map(|m| (m.clone(), Some(m.clone())))
+            .collect();
+
+        GlazeState {
+            connected: true,
+            paused: self.paused,
+            tiling_direction: self.tiling_direction.as_str().to_string(),
+            binding_modes,
+            monitors: monitors_out,
+            prev_workspace: self.prev_workspace.clone(),
+            last_focused_ws: self.focused_workspace_name(),
+        }
+    }
+}

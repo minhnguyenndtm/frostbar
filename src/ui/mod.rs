@@ -25,13 +25,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::actions::{ActionSender, SysAction};
 use crate::audio::AudioSender;
-use crate::glazewm::GlazeSender;
 use crate::i18n::strings;
 use crate::media::MediaSender;
 use crate::state::AppState;
 use crate::surface::{rect_contains, scale_px, D2DContext, LayeredSurface, TooltipWindow};
 use crate::systray::TraySender;
 use crate::wallpapers::{WallpaperItem, WallpaperManager};
+use crate::wm::WmSender;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
@@ -320,7 +320,7 @@ impl Default for PopupState {
 
 pub struct Services {
     pub state: Arc<AppState>,
-    pub glaze: GlazeSender,
+    pub glaze: WmSender,
     pub audio: AudioSender,
     pub media: MediaSender,
     pub actions: ActionSender,

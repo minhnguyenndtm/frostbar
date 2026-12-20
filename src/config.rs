@@ -5,6 +5,112 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::Lang;
 use crate::theme;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WmMode {
+    #[default]
+    Glazewm,
+    Builtin,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WmConfig {
+    pub inner_gap: i32,
+    pub outer_top: i32,
+    pub outer_right: i32,
+    pub outer_bottom: i32,
+    pub outer_left: i32,
+    pub scale_with_dpi: bool,
+    pub cursor_jump: bool,
+    pub workspaces: Vec<String>,
+    pub terminal: String,
+    pub extra_ignore_processes: Vec<String>,
+    pub extra_floating_processes: Vec<String>,
+}
+
+impl Default for WmConfig {
+    fn default() -> Self {
+        Self {
+            inner_gap: 8,
+            outer_top: 46,
+            outer_right: 8,
+            outer_bottom: 8,
+            outer_left: 8,
+            scale_with_dpi: true,
+            cursor_jump: true,
+            workspaces: (1..=6).map(|i| i.to_string()).collect(),
+            terminal: "wt".into(),
+            extra_ignore_processes: Vec::new(),
+            extra_floating_processes: Vec::new(),
+        }
+    }
+}
+
+impl WmConfig {
+    pub fn normalize(&mut self) {
+        self.inner_gap = self.inner_gap.clamp(0, 64);
+        self.outer_top = self.outer_top.clamp(0, 128);
+        self.outer_right = self.outer_right.clamp(0, 128);
+        self.outer_bottom = self.outer_bottom.clamp(0, 128);
+        self.outer_left = self.outer_left.clamp(0, 128);
+        self.workspaces.retain(|w| !w.trim().is_empty());
+        if self.workspaces.is_empty() {
+            self.workspaces = (1..=6).map(|i| i.to_string()).collect();
+        }
+        if self.terminal.trim().is_empty() {
+            self.terminal = "wt".into();
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BorderConfig {
+    pub enabled: Option<bool>,
+    pub width: i32,
+    pub offset: i32,
+    pub radius: String,
+    pub active_colors: Vec<String>,
+    pub active_angle_deg: f32,
+    pub inactive_color: String,
+    pub show_inactive: bool,
+}
+
+impl Default for BorderConfig {
+    fn default() -> Self {
+        Self {
+            enabled: None,
+            width: 2,
+            offset: -1,
+            radius: "auto".into(),
+            active_colors: vec!["#7DCFFF".into(), "#38BDF8".into(), "#818CF8".into()],
+            active_angle_deg: 45.0,
+            inactive_color: "#1E293B88".into(),
+            show_inactive: true,
+        }
+    }
+}
+
+impl BorderConfig {
+    pub fn normalize(&mut self) {
+        self.width = self.width.clamp(1, 12);
+        self.offset = self.offset.clamp(-16, 16);
+        if self.radius.trim().is_empty() {
+            self.radius = "auto".into();
+        }
+        if self.active_colors.is_empty() {
+            self.active_colors = vec!["#7DCFFF".into(), "#38BDF8".into(), "#818CF8".into()];
+        }
+        if self.inactive_color.trim().is_empty() {
+            self.inactive_color = "#1E293B88".into();
+        }
+        if !self.active_angle_deg.is_finite() {
+            self.active_angle_deg = 45.0;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -16,6 +122,9 @@ pub struct Config {
     pub bar_height: i32,
     pub bar_offset_y: i32,
     pub visualizer_enabled: bool,
+    pub wm_mode: WmMode,
+    pub wm: WmConfig,
+    pub borders: BorderConfig,
 }
 
 impl Default for Config {
@@ -29,6 +138,9 @@ impl Default for Config {
             bar_height: 32,
             bar_offset_y: 6,
             visualizer_enabled: true,
+            wm_mode: WmMode::default(),
+            wm: WmConfig::default(),
+            borders: BorderConfig::default(),
         }
     }
 }
@@ -61,6 +173,14 @@ impl Config {
         if self.font_family.trim().is_empty() {
             self.font_family = theme::FONT_FAMILY.into();
         }
+        self.wm.normalize();
+        self.borders.normalize();
+    }
+
+    pub fn borders_enabled(&self) -> bool {
+        self.borders
+            .enabled
+            .unwrap_or(self.wm_mode == WmMode::Builtin)
     }
 
     pub fn lang(&self) -> Lang {

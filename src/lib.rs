@@ -13,3 +13,4 @@ pub mod theme;
 pub mod ui;
 pub mod visualizer;
 pub mod wallpapers;
+pub mod wm;

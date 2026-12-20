@@ -6,11 +6,13 @@ use systray_util::StableId;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
-use crate::config::Config;
+use crate::config::{BorderConfig, Config};
 use crate::i18n::Lang;
 
 pub const WM_APP_DIRTY: u32 = WM_APP + 1;
 pub const WM_OPEN_WALLPAPERS: u32 = WM_APP + 2;
+pub const WM_TOGGLE_DESKTOP: u32 = WM_APP + 3;
+pub const WM_RELOAD_CONFIG: u32 = WM_APP + 4;
 
 pub const DIRTY_GLAZEWM: usize = 1 << 0;
 pub const DIRTY_SYSINFO: usize = 1 << 1;
@@ -21,6 +23,16 @@ pub const DIRTY_SYSSTATE: usize = 1 << 5;
 pub const DIRTY_WALLPAPERS: usize = 1 << 6;
 pub const DIRTY_VIZ: usize = 1 << 7;
 pub const DIRTY_TOAST: usize = 1 << 8;
+pub const DIRTY_BORDERS: usize = 1 << 9;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BorderTarget {
+    pub hwnd: isize,
+    pub rect: [i32; 4], // left, top, right, bottom (DWM extended frame bounds)
+    pub dpi: f32,
+    pub is_focused: bool,
+    pub corner_radius: Option<f32>,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct GlazeWindow {
@@ -206,11 +218,14 @@ pub struct AppState {
     pub control: RwLock<ControlState>,
     pub tray: RwLock<Vec<TrayItem>>,
     pub toast: RwLock<Option<ToastMessage>>,
+    pub borders: RwLock<Vec<BorderTarget>>,
+    pub live_borders_cfg: RwLock<BorderConfig>,
 }
 
 impl AppState {
     pub fn new(config: Config) -> Self {
         let lang = config.lang();
+        let borders_cfg = config.borders.clone();
         Self {
             config,
             lang,
@@ -229,6 +244,8 @@ impl AppState {
             }),
             tray: RwLock::new(Vec::new()),
             toast: RwLock::new(None),
+            borders: RwLock::new(Vec::new()),
+            live_borders_cfg: RwLock::new(borders_cfg),
         }
     }
 

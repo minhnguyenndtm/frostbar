@@ -4,15 +4,17 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Instant;
 
-use frostbar::config::Config;
+use frostbar::config::{Config, WmMode};
 use frostbar::state::{
     AppState, DIRTY_AUDIO, DIRTY_GLAZEWM, DIRTY_MEDIA, DIRTY_SYSINFO, DIRTY_SYSSTATE,
     DIRTY_SYSTRAY, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, WM_APP_DIRTY, WM_OPEN_WALLPAPERS,
+    WM_TOGGLE_DESKTOP,
 };
 use frostbar::surface::rect_contains;
 use frostbar::ui::{HitAction, PopupKind, Services, UiShell};
+use frostbar::wm::{WmCommand, WmSender};
 use frostbar::{
-    actions, audio, glazewm, media, sysinfo, systray, taskbar, ui, visualizer, wallpapers,
+    actions, audio, glazewm, media, sysinfo, systray, taskbar, ui, visualizer, wallpapers, wm,
 };
 use windows::core::w;
 use windows::Win32::Foundation::{
@@ -168,23 +170,29 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             with_shell(|sh| sh.open_wallpapers_on_focused_monitor());
             LRESULT(0)
         }
+        WM_TOGGLE_DESKTOP => {
+            with_shell(|sh| sh.svc.glaze.send_cmd(WmCommand::ToggleDesktop));
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             with_shell(|sh| {
                 sh.close_popup();
                 sh.rebuild_bars();
+                sh.svc.glaze.send_cmd(WmCommand::DisplayChanged);
             });
             LRESULT(0)
         }
         WM_TIMER => match wp.0 {
             TIMER_GUARD => {
-                let (hide_tb, connected, port) = with_shell(|sh| {
+                let (hide_tb, wm_mode, connected, port) = with_shell(|sh| {
                     let hide = sh.svc.state.config.hide_taskbar;
+                    let mode = sh.svc.state.config.wm_mode;
                     let port = sh.svc.state.config.glazewm_port;
                     let conn = sh.svc.state.glaze.read().ok().is_some_and(|g| g.connected);
-                    (hide, conn, port)
+                    (hide, mode, conn, port)
                 })
-                .unwrap_or((false, false, 6123));
-                if connected || taskbar::is_glazewm_running(port) {
+                .unwrap_or((false, WmMode::Glazewm, false, 6123));
+                if wm_mode == WmMode::Builtin || connected || taskbar::is_glazewm_running(port) {
                     GLAZE_MISSING_TICKS.with(|c| *c.borrow_mut() = 0);
                     if hide_tb {
                         taskbar::set_explorer_taskbar_visible(false);
@@ -660,9 +668,24 @@ fn main() {
         return;
     }
 
+    if args.iter().any(|a| a == "--restore-windows") {
+        wm::win32::restore_all_windows();
+        return;
+    }
+
     let config = Config::load();
     if args.iter().any(|a| a == "--toggle-desktop") {
-        glazewm::run_toggle_desktop(config.glazewm_port);
+        if config.wm_mode == WmMode::Builtin {
+            unsafe {
+                if let Ok(hwnd) = FindWindowW(w!("FrostBarIpc"), None) {
+                    if !hwnd.0.is_null() {
+                        let _ = PostMessageW(hwnd, WM_TOGGLE_DESKTOP, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+        } else {
+            glazewm::run_toggle_desktop(config.glazewm_port);
+        }
         return;
     }
     if args.iter().any(|a| a == "--open-wallpapers") {
@@ -717,7 +740,7 @@ fn main() {
     }
 
     // Start background providers
-    let glaze = glazewm::spawn(state.clone());
+    let glaze = WmSender::spawn(state.clone());
     sysinfo::spawn(state.clone());
     let audio = audio::spawn(state.clone());
     if viz_enabled {
@@ -756,10 +779,12 @@ fn main() {
     SHELL.with(|cell| {
         if let Ok(mut b) = cell.try_borrow_mut() {
             if let Some(mut sh) = b.take() {
+                sh.svc.glaze.shutdown();
                 sh.shutdown();
             }
         }
     });
+    wm::win32::unhide_all_tracked();
     unsafe {
         let _ = DestroyWindow(ipc_hwnd);
     }
