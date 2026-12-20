@@ -838,10 +838,15 @@ impl WmRuntime {
                 {
                     if !self.in_movesize {
                         let floating = action == RuleAction::Floating;
-                        if self
-                            .tree
-                            .add_window(raw, title, proc_name, rect, floating, None)
-                        {
+                        let ws_target = self.tree.focused_workspace_name();
+                        if self.tree.add_window(
+                            raw,
+                            title,
+                            proc_name,
+                            rect,
+                            floating,
+                            ws_target.as_deref(),
+                        ) {
                             self.apply_layout(false, false);
                         }
                     }
@@ -856,10 +861,15 @@ impl WmRuntime {
                         evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
                     {
                         let floating = action == RuleAction::Floating;
-                        if self
-                            .tree
-                            .add_window(raw, title, proc_name, rect, floating, None)
-                        {
+                        let ws_target = self.tree.focused_workspace_name();
+                        if self.tree.add_window(
+                            raw,
+                            title,
+                            proc_name,
+                            rect,
+                            floating,
+                            ws_target.as_deref(),
+                        ) {
                             self.apply_layout(false, false);
                         }
                     }
@@ -965,7 +975,7 @@ impl WmRuntime {
             WmCommand::ReloadConfig => {
                 let fresh = Config::load();
                 self.cfg = fresh.wm.clone();
-                self.tree.update_configured_workspaces(&self.cfg.workspaces);
+                self.tree.update_config(&self.cfg);
                 if let Ok(mut b) = self.state.live_borders_cfg.write() {
                     *b = fresh.borders;
                 }

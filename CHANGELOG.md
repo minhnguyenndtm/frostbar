@@ -11,7 +11,8 @@
 - **Built-in Direct2D Window Border Engine (`src/borders.rs`)** — replaces `tacky-borders` with non-topmost click-through `FrostBarBorder` overlays using `D2D1` linear-gradient strokes, Windows 10/11 auto corner radius detection, and immediate surface release on hide/shutdown.
 - **Dual-backend `WmSender`** — defaults to `wm_mode: "builtin"` while retaining `"glazewm"` fallback in `config.json`.
 - **Emergency recovery CLI**: `frostbar.exe --restore-windows` unhides any windows tracked by the built-in WM and restores the Explorer taskbar.
-- **18 new automated tests** across `tests/f11_wm_tree.rs` (12), `tests/f12_hotkeys.rs` (3), and `tests/f13_borders.rs` (3).
+- **Per-workspace monitor binding (`wm.workspace_monitors`)**: pin any workspace to `"primary"`, `"secondary"`, a monitor index (`"0"`, `"1"`, ...), or device name (`"DISPLAY2"`, `"\\\\.\\DISPLAY2"`), with automatic primary fallback on disconnect and live reload via `Alt+Shift+R`.
+- **New automated tests** across `tests/f11_wm_tree.rs` (16), `tests/f12_hotkeys.rs` (3), and `tests/f13_borders.rs` (3).
 
 ### Changed
 - `presets/config.example.json` and `scripts/{install,switch-mode,uninstall}.ps1` now default to All-in-One `builtin` mode while preserving `glazewm` fallback and invoking `--restore-windows` on forced shutdown/uninstall.

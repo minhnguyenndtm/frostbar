@@ -9,8 +9,8 @@
 |---|---|---|---|
 | Format | `cargo fmt --check` | `0` diff | `PASS` (exit `0`) |
 | Lint | `cargo clippy --all-targets -j 1 -- -D warnings` | `0` warning/error | `PASS` (exit `0`) |
-| Unit Test (CI / không có Nerd Font) | `cargo test -j 1 -- --skip all_icons_exist_in_jetbrains_mono_nf` | `0` failed | `PASS` (`33 passed; 0 failed; 1 filtered out`) |
-| Unit Test (máy có `JetBrainsMono NF`) | `cargo test -j 1` | `34/34` passed | `PASS` (`34 passed; 0 failed`) |
+| Unit Test (CI / không có Nerd Font) | `cargo test -j 1 -- --skip all_icons_exist_in_jetbrains_mono_nf` | `0` failed | `PASS` (`37 passed; 0 failed; 1 filtered out`) |
+| Unit Test (máy có `JetBrainsMono NF`) | `cargo test -j 1` | `38/38` passed | `PASS` (`38 passed; 0 failed`) |
 | Release Build & Size Budget | `cargo build --release -j 1` | Thành công & `frostbar.exe < 4 MiB` | `PASS` (`1,810,944` bytes ≈ **`1.73 MiB`**) |
 
 Ngân sách runtime mục tiêu:
@@ -29,7 +29,7 @@ Ngân sách runtime mục tiêu:
 | `all_icons_exist_in_jetbrains_mono_nf` | `src/theme.rs:196` | `F01.5` Font | Skip trên CI (`windows-latest` thiếu `JetBrainsMono NF`) |
 | `fft_detects_tone_band` | `src/visualizer.rs:279` | `F04.3` Visualizer | 256-pt radix-2 FFT + peak theo dải tần |
 | `thumbnail_lru_respects_cap_and_clears` | `tests/unit/wallpapers.rs` | `F06.3` Wallpapers | Giới hạn LRU 36 mục và xả cache |
-| `f11_wm_tree` (12 tests) | `tests/f11_wm_tree.rs` | `F11` Built-in WM | BSP split/remove/gaps/DPI, focus/move 4 hướng, resize clamp, workspace/desk, parser, rules |
+| `f11_wm_tree` (16 tests) | `tests/f11_wm_tree.rs` | `F11` Built-in WM | BSP split/remove/gaps/DPI, `workspace_monitors`, cross-monitor move, focus/move 4 hướng, resize clamp, workspace/desk, parser, rules |
 | `f12_hotkeys` (3 tests) | `tests/f12_hotkeys.rs` | `F12` Global Hotkeys | Khớp preset GlazeWM, resize mode, pause pass-through |
 | `f13_borders` (3 tests) | `tests/f13_borders.rs` | `F13` Window Borders | Hex color parser, auto radius Win10/Win11, overlay rect/offset |
 

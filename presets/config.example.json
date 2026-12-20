@@ -17,6 +17,7 @@
     "scale_with_dpi": true,
     "cursor_jump": true,
     "workspaces": ["1", "2", "3", "4", "5", "6"],
+    "workspace_monitors": {},
     "terminal": "wt",
     "extra_ignore_processes": [],
     "extra_floating_processes": []

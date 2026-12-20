@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
@@ -410,6 +410,50 @@ fn natural_ws_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+/// Resolves a monitor selector (`"primary"`, `"secondary"`, `"0"`, `"DISPLAY2"`, `"\\\\.\\DISPLAY2"`)
+/// against the currently attached monitors. Falls back to the primary monitor when unmatched.
+pub fn resolve_monitor_target(target: &str, monitors: &[MonitorRect]) -> Option<String> {
+    if monitors.is_empty() {
+        return None;
+    }
+    let primary = monitors
+        .iter()
+        .find(|m| m.is_primary)
+        .or_else(|| monitors.first())?;
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("primary") {
+        return Some(primary.id.clone());
+    }
+    if trimmed.eq_ignore_ascii_case("secondary") {
+        return Some(
+            monitors
+                .iter()
+                .find(|m| !m.is_primary)
+                .unwrap_or(primary)
+                .id
+                .clone(),
+        );
+    }
+    if let Ok(idx) = trimmed.parse::<usize>() {
+        return Some(monitors.get(idx).unwrap_or(primary).id.clone());
+    }
+    if let Some(m) = monitors.iter().find(|m| {
+        m.id.eq_ignore_ascii_case(trimmed)
+            || m.device_name.eq_ignore_ascii_case(trimmed)
+            || m.device_name
+                .rsplit('\\')
+                .next()
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(trimmed))
+            || m.id
+                .rsplit('\\')
+                .next()
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(trimmed))
+    }) {
+        return Some(m.id.clone());
+    }
+    Some(primary.id.clone())
+}
+
 pub struct WmTree {
     pub monitors: Vec<MonitorRect>,
     pub displayed_ws: HashMap<String, String>, // monitor_id -> workspace_name
@@ -423,6 +467,7 @@ pub struct WmTree {
     pub prev_workspace: Option<String>,
     pub desktop_toggle: DesktopToggleState,
     configured_workspaces: Vec<String>,
+    workspace_monitors: BTreeMap<String, String>,
 }
 
 impl WmTree {
@@ -440,23 +485,17 @@ impl WmTree {
             prev_workspace: None,
             desktop_toggle: DesktopToggleState::default(),
             configured_workspaces: cfg.workspaces.clone(),
+            workspace_monitors: cfg.workspace_monitors.clone(),
         };
         tree.sync_monitors(monitors);
         tree
     }
 
-    pub fn update_configured_workspaces(&mut self, names: &[String]) {
-        self.configured_workspaces = names.to_vec();
-        if let Some(primary_id) = self.primary_monitor_id().map(str::to_string) {
-            for name in names {
-                if !self.workspaces.contains_key(name) {
-                    self.workspaces.insert(
-                        name.clone(),
-                        Workspace::new(name.clone(), None, primary_id.clone(), true),
-                    );
-                }
-            }
-        }
+    pub fn update_config(&mut self, cfg: &WmConfig) {
+        self.configured_workspaces = cfg.workspaces.clone();
+        self.workspace_monitors = cfg.workspace_monitors.clone();
+        let mons = self.monitors.clone();
+        self.sync_monitors(mons);
     }
 
     fn primary_monitor_id(&self) -> Option<&str> {
@@ -482,28 +521,60 @@ impl WmTree {
             .expect("non-empty monitors")
             .to_string();
 
-        // Ensure configured keep-alive workspaces exist.
+        // Ensure configured keep-alive workspaces exist and honour pinned monitor rules.
         for name in &self.configured_workspaces {
+            let target_mon = self
+                .workspace_monitors
+                .get(name)
+                .and_then(|sel| resolve_monitor_target(sel, &self.monitors))
+                .unwrap_or_else(|| primary_id.clone());
             self.workspaces
                 .entry(name.clone())
-                .or_insert_with(|| Workspace::new(name.clone(), None, primary_id.clone(), true));
+                .or_insert_with(|| Workspace::new(name.clone(), None, target_mon, true));
         }
 
-        // Reassign workspaces whose monitor disappeared.
         let valid_ids: Vec<String> = self.monitors.iter().map(|m| m.id.clone()).collect();
-        for ws in self.workspaces.values_mut() {
+        for (name, ws) in self.workspaces.iter_mut() {
+            if let Some(sel) = self.workspace_monitors.get(name) {
+                if let Some(target_mon) = resolve_monitor_target(sel, &self.monitors) {
+                    ws.monitor_id = target_mon;
+                    continue;
+                }
+            }
             if !valid_ids.contains(&ws.monitor_id) {
                 ws.monitor_id = primary_id.clone();
             }
         }
         self.displayed_ws.retain(|mid, _| valid_ids.contains(mid));
 
-        // Ensure every monitor has a displayed workspace.
+        // Drop displayed assignments that no longer belong to the monitor.
+        let mismatched: Vec<String> = self
+            .displayed_ws
+            .iter()
+            .filter_map(|(mid, wn)| {
+                let ok = self
+                    .workspaces
+                    .get(wn)
+                    .is_some_and(|w| w.monitor_id == *mid);
+                if ok {
+                    None
+                } else {
+                    Some(mid.clone())
+                }
+            })
+            .collect();
+        for mid in mismatched {
+            self.displayed_ws.remove(&mid);
+        }
+
+        // Ensure every monitor has a displayed workspace belonging to that monitor.
         for mon in &self.monitors {
-            let needs_ws = self
-                .displayed_ws
-                .get(&mon.id)
-                .is_none_or(|wn| !self.workspaces.contains_key(wn));
+            let needs_ws = self.displayed_ws.get(&mon.id).is_none_or(|wn| {
+                !self
+                    .workspaces
+                    .get(wn)
+                    .is_some_and(|w| w.monitor_id == mon.id)
+            });
             if needs_ws {
                 let existing = self
                     .workspaces
@@ -514,21 +585,41 @@ impl WmTree {
                     })
                     .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
                     .map(|w| w.name.clone());
-                let chosen = existing.unwrap_or_else(|| {
-                    // Pick an unused numeric name if primary already owns "1".
-                    let mut n = 1usize;
-                    loop {
-                        let cand = n.to_string();
-                        if !self.workspaces.contains_key(&cand) {
-                            self.workspaces.insert(
-                                cand.clone(),
-                                Workspace::new(cand.clone(), None, mon.id.clone(), true),
-                            );
-                            break cand;
+                let chosen = existing
+                    .or_else(|| {
+                        // Reuse an unpinned, undisplayed keep-alive workspace before synthesizing a new number.
+                        let movable = self
+                            .workspaces
+                            .values()
+                            .filter(|w| {
+                                w.keep_alive
+                                    && !self.workspace_monitors.contains_key(&w.name)
+                                    && !self.displayed_ws.values().any(|dw| dw == &w.name)
+                            })
+                            .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
+                            .map(|w| w.name.clone());
+                        if let Some(name) = movable {
+                            if let Some(ws) = self.workspaces.get_mut(&name) {
+                                ws.monitor_id = mon.id.clone();
+                            }
+                            return Some(name);
                         }
-                        n += 1;
-                    }
-                });
+                        None
+                    })
+                    .unwrap_or_else(|| {
+                        let mut n = 1usize;
+                        loop {
+                            let cand = n.to_string();
+                            if !self.workspaces.contains_key(&cand) {
+                                self.workspaces.insert(
+                                    cand.clone(),
+                                    Workspace::new(cand.clone(), None, mon.id.clone(), true),
+                                );
+                                break cand;
+                            }
+                            n += 1;
+                        }
+                    });
                 self.displayed_ws.insert(mon.id.clone(), chosen);
             }
         }

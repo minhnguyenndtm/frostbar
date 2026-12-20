@@ -86,7 +86,7 @@ See [presets/config.example.json](./presets/config.example.json):
 | `bar_offset_y` | number | `6` | Top margin in px (`0–32`) |
 | `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer |
 | `wm_mode` | `"builtin"` \| `"glazewm"` | `"builtin"` | Window manager backend (`builtin` needs no external GlazeWM) |
-| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `terminal`, extra ignore/floating rules |
+| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors` (e.g. `{"1":"secondary","5":"primary"}`), `terminal`, extra ignore/floating rules |
 | `borders` | object | Frost Midnight | Border overlay `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ## CLI Flags

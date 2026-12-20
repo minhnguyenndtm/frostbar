@@ -85,7 +85,7 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | `bar_offset_y` | number | `6` | Khoảng cách mép trên màn hình (px, `0–32`) |
 | `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI |
 | `wm_mode` | `"builtin"` \| `"glazewm"` | `"builtin"` | Backend quản lý cửa sổ (`builtin` không cần cài GlazeWM) |
-| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `terminal`, thêm rule ignore/floating |
+| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors` (vd: `{"1":"secondary","5":"primary"}`), `terminal`, thêm rule ignore/floating |
 | `borders` | object | Frost Midnight | Viền cửa sổ: `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ## Cờ dòng lệnh (CLI)

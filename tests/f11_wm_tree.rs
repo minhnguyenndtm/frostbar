@@ -1,7 +1,8 @@
 use frostbar::config::{Config, WmConfig, WmMode};
 use frostbar::wm::rules::{evaluate_rules, matches_pattern, RuleAction, WindowMatchInfo};
 use frostbar::wm::tree::{
-    desk_name, is_desk_name, Direction, MonitorRect, Rect, WindowMode, WmTree,
+    desk_name, is_desk_name, resolve_monitor_target, Direction, MonitorRect, Rect, WindowMode,
+    WmTree,
 };
 use frostbar::wm::WmCommand;
 
@@ -353,4 +354,138 @@ fn config_backward_compatible_defaults() {
     let glaze_cfg: Config = serde_json::from_str(glaze_json).unwrap();
     assert_eq!(glaze_cfg.wm_mode, WmMode::Glazewm);
     assert!(!glaze_cfg.borders_enabled());
+}
+
+#[test]
+fn resolve_monitor_target_variants_and_fallback() {
+    let mons = dual_monitors();
+    assert_eq!(
+        resolve_monitor_target("primary", &mons).as_deref(),
+        Some("\\\\.\\DISPLAY1")
+    );
+    assert_eq!(
+        resolve_monitor_target("secondary", &mons).as_deref(),
+        Some("\\\\.\\DISPLAY2")
+    );
+    assert_eq!(
+        resolve_monitor_target("1", &mons).as_deref(),
+        Some("\\\\.\\DISPLAY2")
+    );
+    assert_eq!(
+        resolve_monitor_target("DISPLAY2", &mons).as_deref(),
+        Some("\\\\.\\DISPLAY2")
+    );
+    assert_eq!(
+        resolve_monitor_target("\\\\.\\DISPLAY2", &mons).as_deref(),
+        Some("\\\\.\\DISPLAY2")
+    );
+    assert_eq!(
+        resolve_monitor_target("nonexistent", &mons).as_deref(),
+        Some("\\\\.\\DISPLAY1")
+    );
+    // Single monitor: secondary falls back cleanly to primary.
+    assert_eq!(
+        resolve_monitor_target("secondary", &[mon_1080()]).as_deref(),
+        Some("\\\\.\\DISPLAY1")
+    );
+}
+
+#[test]
+fn workspace_monitors_assigns_1_to_4_secondary_and_5_6_primary() {
+    let mut cfg = WmConfig::default();
+    for ws in ["1", "2", "3", "4"] {
+        cfg.workspace_monitors.insert(ws.into(), "secondary".into());
+    }
+    for ws in ["5", "6"] {
+        cfg.workspace_monitors.insert(ws.into(), "primary".into());
+    }
+    cfg.normalize();
+
+    let tree = WmTree::new(dual_monitors(), &cfg);
+    // No synthetic workspace "7" created.
+    assert_eq!(tree.workspaces.len(), 6);
+    assert!(!tree.workspaces.contains_key("7"));
+    for ws in ["1", "2", "3", "4"] {
+        assert_eq!(tree.workspaces[ws].monitor_id, "\\\\.\\DISPLAY2");
+    }
+    for ws in ["5", "6"] {
+        assert_eq!(tree.workspaces[ws].monitor_id, "\\\\.\\DISPLAY1");
+    }
+    assert_eq!(
+        tree.displayed_ws.get("\\\\.\\DISPLAY2").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        tree.displayed_ws.get("\\\\.\\DISPLAY1").map(String::as_str),
+        Some("5")
+    );
+}
+
+#[test]
+fn cross_monitor_move_and_hot_update_config() {
+    let mut cfg = WmConfig::default();
+    for ws in ["1", "2", "3", "4"] {
+        cfg.workspace_monitors.insert(ws.into(), "secondary".into());
+    }
+    for ws in ["5", "6"] {
+        cfg.workspace_monitors.insert(ws.into(), "primary".into());
+    }
+    let mut tree = WmTree::new(dual_monitors(), &cfg);
+    tree.focus_workspace("2");
+    tree.add_window(
+        77,
+        "App".into(),
+        "notepad".into(),
+        Rect::default(),
+        false,
+        Some("2"),
+    );
+    let r_sec = tree
+        .compute_layout(&cfg)
+        .placements
+        .into_iter()
+        .find(|p| p.hwnd == 77)
+        .unwrap()
+        .rect;
+    assert!(r_sec.left >= 1920);
+
+    // Move window 77 to workspace 5 (primary).
+    assert!(tree.move_window_to_workspace(77, "5", true));
+    let r_pri = tree
+        .compute_layout(&cfg)
+        .placements
+        .into_iter()
+        .find(|p| p.hwnd == 77)
+        .unwrap()
+        .rect;
+    assert!(r_pri.left >= 0 && r_pri.right <= 1920);
+
+    // Move back to workspace 2 (secondary).
+    assert!(tree.move_window_to_workspace(77, "2", true));
+    assert_eq!(tree.workspaces["2"].monitor_id, "\\\\.\\DISPLAY2");
+
+    // Flip binding live via update_config: workspace 2 -> primary.
+    cfg.workspace_monitors.insert("2".into(), "primary".into());
+    tree.update_config(&cfg);
+    assert_eq!(tree.workspaces["2"].monitor_id, "\\\\.\\DISPLAY1");
+}
+
+#[test]
+fn config_normalizes_workspace_monitors_and_unpinned_dual_monitor() {
+    let mut cfg = WmConfig::default();
+    cfg.workspace_monitors
+        .insert(" 8 ".into(), " secondary ".into());
+    cfg.workspace_monitors.insert("".into(), "primary".into());
+    cfg.normalize();
+    assert_eq!(
+        cfg.workspace_monitors.get("8").map(String::as_str),
+        Some("secondary")
+    );
+    assert!(cfg.workspaces.iter().any(|w| w == "8"));
+
+    // Unpinned dual monitor reuses an existing keep-alive workspace instead of creating "7".
+    let default_cfg = WmConfig::default();
+    let tree = WmTree::new(dual_monitors(), &default_cfg);
+    assert_eq!(tree.workspaces.len(), 6);
+    assert!(!tree.workspaces.contains_key("7"));
 }

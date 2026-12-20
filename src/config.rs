@@ -24,6 +24,8 @@ pub struct WmConfig {
     pub scale_with_dpi: bool,
     pub cursor_jump: bool,
     pub workspaces: Vec<String>,
+    /// Optional pin map: workspace name -> `"primary" | "secondary" | "0" | "DISPLAY2" | "\\\\.\\DISPLAY2"`.
+    pub workspace_monitors: std::collections::BTreeMap<String, String>,
     pub terminal: String,
     pub extra_ignore_processes: Vec<String>,
     pub extra_floating_processes: Vec<String>,
@@ -40,6 +42,7 @@ impl Default for WmConfig {
             scale_with_dpi: true,
             cursor_jump: true,
             workspaces: (1..=6).map(|i| i.to_string()).collect(),
+            workspace_monitors: std::collections::BTreeMap::new(),
             terminal: "wt".into(),
             extra_ignore_processes: Vec::new(),
             extra_floating_processes: Vec::new(),
@@ -57,6 +60,25 @@ impl WmConfig {
         self.workspaces.retain(|w| !w.trim().is_empty());
         if self.workspaces.is_empty() {
             self.workspaces = (1..=6).map(|i| i.to_string()).collect();
+        }
+        let cleaned: std::collections::BTreeMap<String, String> = self
+            .workspace_monitors
+            .iter()
+            .filter_map(|(k, v)| {
+                let tk = k.trim();
+                let tv = v.trim();
+                if tk.is_empty() || tv.is_empty() {
+                    None
+                } else {
+                    Some((tk.to_string(), tv.to_string()))
+                }
+            })
+            .collect();
+        self.workspace_monitors = cleaned;
+        for ws in self.workspace_monitors.keys() {
+            if !self.workspaces.iter().any(|w| w == ws) {
+                self.workspaces.push(ws.clone());
+            }
         }
         if self.terminal.trim().is_empty() {
             self.terminal = "wt".into();
