@@ -12,11 +12,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Run unit tests
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Run clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Run unit and feature tests
         run: cargo test -- --skip all_icons_exist_in_jetbrains_mono_nf
       - name: Build release binary
         run: cargo build --release
+      - name: Check binary size budget (< 4 MiB)
+        shell: pwsh
+        run: |
+          $size = (Get-Item target/release/frostbar.exe).Length
+          Write-Host "Release binary size: $size bytes"
+          if ($size -ge 4194304) {
+            throw "Release binary exceeds 4 MiB budget: $size bytes"
+          }
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4
         with:
@@ -36,15 +50,19 @@ jobs:
         with:
           name: frostbar-windows-x86_64
           path: dist
-      - name: Package release archive
+      - name: Package release archive and SHA-256
         shell: pwsh
         run: |
           Copy-Item presets dist\presets -Recurse
           Copy-Item scripts dist\scripts -Recurse
-          Copy-Item README.md, README.vi.md, LICENSE dist\
+          Copy-Item README.md, README.vi.md, LICENSE, NOTICE dist\
           Compress-Archive -Path dist\* -DestinationPath frostbar-windows-x86_64.zip -Force
+          $hash = (Get-FileHash -Path frostbar-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  frostbar-windows-x86_64.zip" | Set-Content -Path frostbar-windows-x86_64.zip.sha256 -Encoding ascii
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: frostbar-windows-x86_64.zip
+          files: |
+            frostbar-windows-x86_64.zip
+            frostbar-windows-x86_64.zip.sha256
           generate_release_notes: true
