@@ -61,7 +61,7 @@ fn strip_exe(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// Evaluates built-in + user window rules matching `presets/glazewm/config.yaml`
+/// Evaluates built-in + user window rules.
 /// plus common IME and shell overlays.
 pub fn evaluate_rules(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleAction {
     let proc_base = strip_exe(info.process.trim());

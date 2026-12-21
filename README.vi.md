@@ -22,7 +22,7 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 ### Desktop All-in-One (Chia ô BSP + Viền gradient Frost Midnight)
 
-![Desktop All-in-One frostbar v0.2.0](./docs/assets/hero-desktop.png)
+![Desktop All-in-One frostbar v0.3.0](./docs/assets/hero-desktop.png)
 
 ### Thanh trạng thái (Workspace, badge `resize`, nút hướng chia, sóng nhạc, tray, thông số)
 

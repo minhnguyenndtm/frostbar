@@ -51,7 +51,7 @@ pub enum SliderKind {
 
 #[derive(Clone, Debug)]
 pub enum HitAction {
-    // GlazeWM
+    // WM
     FocusWorkspace(String),
     ToggleTilingDir,
     TogglePause,

@@ -195,7 +195,7 @@ pub fn match_hotkey_with_map(
     match_hotkey(vk, mods, resize_mode, paused, terminal_cmd)
 }
 
-/// Pure hotkey matcher mirroring `presets/glazewm/config.yaml`.
+/// Pure default hotkey matcher (Alt-based tiling WM keymap).
 pub fn match_hotkey(
     vk: u32,
     mods: Modifiers,

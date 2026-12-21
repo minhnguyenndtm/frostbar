@@ -11,11 +11,11 @@ and libraries:
   floating-island status bar and popup layout.
 
 - glzr-io/glazewm
-  Companion tiling window manager and WebSocket IPC v3 protocol target.
+  Inspiration for the built-in tiling window manager default keybindings and
+  window rules.
 
 - Rust crates (direct dependencies in Cargo.toml):
   - windows & windows-core (MIT OR Apache-2.0, Microsoft)
-  - tungstenite (MIT OR Apache-2.0)
   - image (MIT OR Apache-2.0)
   - tokio (MIT)
   - serde & serde_json (MIT OR Apache-2.0)

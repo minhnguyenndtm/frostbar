@@ -22,7 +22,7 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 
 ### All-in-One Desktop (BSP Split-Tree Tiling + Frost Midnight Gradient Borders)
 
-![frostbar v0.2.0 All-in-One desktop](./docs/assets/hero-desktop.png)
+![frostbar v0.3.0 All-in-One desktop](./docs/assets/hero-desktop.png)
 
 ### Status Bar (Workspaces, `resize` Mode Badge, Split Toggle, Media & Visualizer, Tray, Sysinfo)
 
