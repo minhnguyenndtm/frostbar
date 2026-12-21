@@ -1173,6 +1173,15 @@ impl WmTree {
         true
     }
 
+    fn first_non_minimized(
+        ws: &Workspace,
+        windows: &HashMap<isize, ManagedWindow>,
+    ) -> Option<isize> {
+        ws.all_hwnds()
+            .into_iter()
+            .find(|&h| !matches!(windows.get(&h).map(|m| m.mode), Some(WindowMode::Minimized)))
+    }
+
     pub fn remove_window(&mut self, hwnd: isize) -> bool {
         let Some(win) = self.windows.remove(&hwnd) else {
             return false;
@@ -1183,7 +1192,7 @@ impl WmTree {
             BspNode::remove(&mut ws.root, hwnd);
             ws.floating_order.retain(|&h| h != hwnd);
             if ws.last_focused == Some(hwnd) {
-                ws.last_focused = ws.all_hwnds().first().copied();
+                ws.last_focused = Self::first_non_minimized(ws, &self.windows);
             }
             fallback_focus = ws.last_focused;
             let is_displayed = self.displayed_ws.values().any(|d| d == &win.workspace_id);
@@ -1415,10 +1424,26 @@ impl WmTree {
     }
 
     pub fn toggle_minimized_focused(&mut self) -> Option<(isize, bool)> {
-        let hwnd = self.focused_hwnd?;
-        let currently_min = matches!(self.windows.get(&hwnd)?.mode, WindowMode::Minimized);
-        self.set_minimized(hwnd, !currently_min);
-        Some((hwnd, !currently_min))
+        if let Some(hwnd) = self.focused_hwnd {
+            let currently_min = matches!(self.windows.get(&hwnd)?.mode, WindowMode::Minimized);
+            self.set_minimized(hwnd, !currently_min);
+            if currently_min {
+                self.set_focus(hwnd);
+            }
+            return Some((hwnd, !currently_min));
+        }
+        let ws_name = self.focused_workspace_name()?;
+        let target = self.workspaces.get(&ws_name).and_then(|ws| {
+            ws.all_hwnds().into_iter().rev().find(|&h| {
+                matches!(
+                    self.windows.get(&h).map(|w| w.mode),
+                    Some(WindowMode::Minimized)
+                )
+            })
+        })?;
+        self.set_minimized(target, false);
+        self.set_focus(target);
+        Some((target, false))
     }
 
     pub fn resize_focused(&mut self, dw_pct: f32, dh_pct: f32) -> bool {
@@ -1586,10 +1611,10 @@ impl WmTree {
             self.focused_monitor_idx = next_mon;
             let mid = self.monitors[next_mon].id.clone();
             if let Some(ws_name) = self.displayed_ws.get(&mid).cloned() {
-                self.focused_hwnd = self
-                    .workspaces
-                    .get(&ws_name)
-                    .and_then(|ws| ws.last_focused.or_else(|| ws.all_hwnds().first().copied()));
+                self.focused_hwnd = self.workspaces.get(&ws_name).and_then(|ws| {
+                    ws.last_focused
+                        .or_else(|| Self::first_non_minimized(ws, &self.windows))
+                });
             }
             return true;
         }
@@ -1710,10 +1735,10 @@ impl WmTree {
             }
         }
 
-        self.focused_hwnd = self
-            .workspaces
-            .get(target_name)
-            .and_then(|ws| ws.last_focused.or_else(|| ws.all_hwnds().first().copied()));
+        self.focused_hwnd = self.workspaces.get(target_name).and_then(|ws| {
+            ws.last_focused
+                .or_else(|| Self::first_non_minimized(ws, &self.windows))
+        });
         true
     }
 
@@ -1810,7 +1835,7 @@ impl WmTree {
             BspNode::remove(&mut ws.root, hwnd);
             ws.floating_order.retain(|&h| h != hwnd);
             if ws.last_focused == Some(hwnd) {
-                ws.last_focused = ws.all_hwnds().first().copied();
+                ws.last_focused = Self::first_non_minimized(ws, &self.windows);
             }
         }
         if let Some(ws) = self.workspaces.get_mut(target_ws) {
@@ -1964,7 +1989,10 @@ impl WmTree {
                 .displayed_ws
                 .get(&mid)
                 .and_then(|wn| self.workspaces.get(wn))
-                .and_then(|ws| ws.last_focused.or_else(|| ws.all_hwnds().first().copied()));
+                .and_then(|ws| {
+                    ws.last_focused
+                        .or_else(|| Self::first_non_minimized(ws, &self.windows))
+                });
         }
         true
     }
@@ -2085,7 +2113,12 @@ impl WmTree {
                 .is_some_and(|d| d == name);
             if !is_displayed {
                 for hwnd in ws.all_hwnds() {
-                    plan.hide_hwnds.push(hwnd);
+                    if !matches!(
+                        self.windows.get(&hwnd).map(|w| w.mode),
+                        Some(WindowMode::Minimized)
+                    ) {
+                        plan.hide_hwnds.push(hwnd);
+                    }
                 }
             }
         }

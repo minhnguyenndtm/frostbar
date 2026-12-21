@@ -1383,3 +1383,84 @@ fn empty_ws_fallback_guard_blocks_os_cascade_but_allows_user_click() {
         true, false, false, false, false, false
     ));
 }
+
+#[test]
+fn minimized_window_stays_unhidden_across_workspace_switch_and_alt_m_restores() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(
+        10,
+        "A".into(),
+        "msedge".into(),
+        Rect::default(),
+        false,
+        None,
+    );
+    assert_eq!(tree.focused_hwnd, Some(10));
+
+    assert_eq!(tree.toggle_minimized_focused(), Some((10, true)));
+    assert_eq!(tree.focused_hwnd, None);
+    assert_eq!(tree.windows[&10].mode, WindowMode::Minimized);
+
+    // Switch to WS 2 and open another window: minimized 10 must NOT be in hide_hwnds.
+    assert!(tree.focus_workspace("2"));
+    tree.add_window(
+        20,
+        "B".into(),
+        "notepad".into(),
+        Rect::default(),
+        false,
+        None,
+    );
+    let plan_ws2 = tree.compute_layout(&cfg);
+    assert!(!plan_ws2.hide_hwnds.contains(&10));
+
+    // Switch back to WS 1: focused_hwnd must stay None (do not focus minimized 10).
+    assert!(tree.focus_workspace("1"));
+    assert_eq!(tree.focused_hwnd, None);
+    let plan_ws1 = tree.compute_layout(&cfg);
+    assert!(plan_ws1.hide_hwnds.contains(&20));
+
+    // Pressing Alt+M with focused_hwnd == None restores the minimized window in WS 1.
+    assert_eq!(tree.toggle_minimized_focused(), Some((10, false)));
+    assert_eq!(tree.focused_hwnd, Some(10));
+    assert_eq!(tree.windows[&10].mode, WindowMode::Tiling);
+    let plan_restored = tree.compute_layout(&cfg);
+    let p10 = plan_restored
+        .placements
+        .iter()
+        .find(|p| p.hwnd == 10)
+        .unwrap();
+    assert!(p10.visible);
+    assert!(!p10.is_minimized);
+}
+
+#[test]
+fn restoring_minimized_window_from_other_workspace_switches_and_focuses() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(
+        10,
+        "Edge".into(),
+        "msedge".into(),
+        Rect::default(),
+        false,
+        None,
+    );
+    assert!(tree.set_minimized(10, true));
+
+    assert!(tree.focus_workspace("2"));
+    tree.add_window(20, "Term".into(), "wt".into(), Rect::default(), false, None);
+    assert_eq!(tree.focused_workspace_name().as_deref(), Some("2"));
+
+    // Simulate EVENT_SYSTEM_MINIMIZEEND for window 10 while on WS 2.
+    assert!(tree.set_minimized(10, false));
+    assert!(tree.set_focus(10));
+
+    assert_eq!(tree.focused_workspace_name().as_deref(), Some("1"));
+    assert_eq!(tree.focused_hwnd, Some(10));
+    let plan = tree.compute_layout(&cfg);
+    let p10 = plan.placements.iter().find(|p| p.hwnd == 10).unwrap();
+    assert!(p10.visible);
+    assert!(plan.hide_hwnds.contains(&20));
+}

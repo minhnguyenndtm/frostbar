@@ -779,6 +779,15 @@ impl WmRuntime {
             let mut removed_uipi = false;
             let mut need_relayout = false;
 
+            // Defense-in-depth: never leave a minimized window on the displayed workspace hidden by us.
+            for p in &plan.placements {
+                if p.is_minimized && !self.ignored_uipi.contains(&p.hwnd) && is_hidden_by_us(p.hwnd)
+                {
+                    unmark_hidden(p.hwnd);
+                    unhide_hwnd(p.hwnd);
+                }
+            }
+
             // 1. Show & position visible windows of target workspaces first (prevents flicker).
             let to_place: Vec<_> = plan
                 .placements
@@ -1151,10 +1160,15 @@ impl WmRuntime {
                             unmark_hidden(raw);
                             persist_hidden_windows();
                         }
+                        let unminimized = !unsafe { IsIconic(hwnd).as_bool() }
+                            && self.tree.set_minimized(raw, false);
+                        if unminimized {
+                            self.last_placed_rects.remove(&raw);
+                        }
                         let prev_ws = self.tree.focused_workspace_name();
-                        if self.tree.set_focus(raw) {
+                        if self.tree.set_focus(raw) || unminimized {
                             let next_ws = self.tree.focused_workspace_name();
-                            if prev_ws != next_ws {
+                            if prev_ws != next_ws || unminimized {
                                 self.apply_layout(false, false);
                             } else {
                                 self.publish_state();
@@ -1267,6 +1281,10 @@ impl WmRuntime {
                 self.arm_empty_ws_guard_if_needed();
             }
             EVENT_SYSTEM_MINIMIZEEND if self.tree.set_minimized(raw, false) => {
+                unmark_hidden(raw);
+                self.empty_ws_guard_until = None;
+                self.overlay_over_empty_ws = false;
+                self.tree.set_focus(raw);
                 self.last_placed_rects.remove(&raw);
                 self.apply_layout(false, false);
             }
@@ -1529,6 +1547,10 @@ impl WmRuntime {
             }
             WmCommand::ToggleMinimized => {
                 if let Some((raw, minimize)) = self.tree.toggle_minimized_focused() {
+                    if !minimize {
+                        unmark_hidden(raw);
+                        self.last_placed_rects.remove(&raw);
+                    }
                     unsafe {
                         let _ = ShowWindow(
                             HWND(raw as _),
