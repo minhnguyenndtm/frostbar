@@ -28,11 +28,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, DispatchMessageW, EndDeferWindowPos, EnumWindows, GetClassNameW,
     GetForegroundWindow, GetMessageW, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-    KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetCursorPos, SetForegroundWindow,
-    SetTimer, SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, MSG,
-    SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_TIMER, WNDCLASSW,
-    WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
+    KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageTimeoutW, SetCursorPos,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE,
+    GWL_STYLE, GW_OWNER, MINMAXINFO, MSG, SMTO_ABORTIFHUNG, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE,
+    SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_GETMINMAXINFO, WM_TIMER, WNDCLASSW, WS_CHILD,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 
 use crate::config::{Config, WmConfig};
@@ -336,6 +337,31 @@ fn invisible_frame_insets(hwnd: HWND) -> (i32, i32, i32, i32) {
     )
 }
 
+fn query_min_track_size(hwnd: HWND) -> Option<(i32, i32)> {
+    let mut mmi = MINMAXINFO::default();
+    let mut result: usize = 0;
+    // Short timeout avoids stalling the WM thread on hung or UIPI-protected windows.
+    let ok = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_GETMINMAXINFO,
+            WPARAM(0),
+            LPARAM(&mut mmi as *mut MINMAXINFO as isize),
+            SMTO_ABORTIFHUNG,
+            25,
+            Some(&mut result),
+        )
+    };
+    if ok.0 == 0 {
+        return None;
+    }
+    let (li, ti, ri, bi) = invisible_frame_insets(hwnd);
+    Some((
+        (mmi.ptMinTrackSize.x - li - ri).max(0),
+        (mmi.ptMinTrackSize.y - ti - bi).max(0),
+    ))
+}
+
 fn query_corner_radius(hwnd: HWND) -> Option<f32> {
     // DWM_WINDOW_CORNER_PREFERENCE: 0=Default, 1=DoNotRound, 2=Round, 3=RoundSmall
     let mut pref: u32 = 0;
@@ -591,6 +617,47 @@ impl WmRuntime {
         }
     }
 
+    fn refresh_displayed_min_sizes(&mut self) {
+        let mut to_query = Vec::new();
+        for mon in &self.tree.monitors {
+            let Some(ws_name) = self.tree.displayed_ws.get(&mon.id) else {
+                continue;
+            };
+            let Some(ws) = self.tree.workspaces.get(ws_name) else {
+                continue;
+            };
+            if let Some(root) = &ws.root {
+                let mut leaves = Vec::new();
+                root.collect_leaves(&mut leaves);
+                for raw in leaves {
+                    if self.ignored_uipi.contains(&raw) {
+                        continue;
+                    }
+                    if matches!(
+                        self.tree.windows.get(&raw).map(|w| w.mode),
+                        Some(WindowMode::Tiling)
+                    ) {
+                        to_query.push(raw);
+                    }
+                }
+            }
+        }
+        for raw in to_query {
+            let hwnd = HWND(raw as _);
+            let can_query = unsafe {
+                IsWindow(hwnd).as_bool()
+                    && IsWindowVisible(hwnd).as_bool()
+                    && !IsIconic(hwnd).as_bool()
+            };
+            if !can_query {
+                continue;
+            }
+            if let Some((mw, mh)) = query_min_track_size(hwnd) {
+                self.tree.set_min_size(raw, mw, mh);
+            }
+        }
+    }
+
     fn apply_layout(&mut self, do_focus: bool, allow_cursor_jump: bool) {
         if self.tree.paused {
             self.publish_state();
@@ -598,6 +665,7 @@ impl WmRuntime {
             return;
         }
         self.suppress_events = true;
+        self.refresh_displayed_min_sizes();
         let mut last_plan = None;
 
         for attempt in 0..2 {
