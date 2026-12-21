@@ -1,7 +1,14 @@
-use frostbar::surface::{build_font_probe_list, scale_px, TooltipWindow};
+use frostbar::config::Config;
+use frostbar::state::{
+    AppState, AudioDevice, AudioState, GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace,
+};
+use frostbar::surface::{
+    build_font_probe_list, rect_contains, rgba_to_premul_bgra, scale_px, TooltipWindow,
+};
 use frostbar::ui::bar::vband;
-use frostbar::ui::{MonitorInfo, PopupKind, UiShell};
+use frostbar::ui::{HitAction, HitRect, MonitorInfo, PopupKind, UiShell};
 use windows::core::w;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{GetClassInfoW, WNDCLASSW};
 
@@ -74,4 +81,134 @@ fn tooltip_window_registers_non_null_arrow_cursor() {
         GetClassInfoW(hinst, w!("FrostBarTooltip"), &mut wc).expect("FrostBarTooltip class");
     }
     assert!(!wc.hCursor.is_invalid());
+}
+
+#[test]
+fn popup_dims_clamps_wallpapers_on_small_and_high_dpi_monitor() {
+    let small = MonitorInfo {
+        device_name: r"\\.\DISPLAY1".into(),
+        left: 0,
+        top: 0,
+        right: 800,
+        bottom: 600,
+        is_primary: true,
+        dpi: 144.0, // 1.5x -> logical 533x400
+    };
+    let (x, y, lw, lh, pw, ph) = UiShell::popup_dims_and_pos(PopupKind::Wallpapers, &small, 6, 32);
+    assert!((200..=533 - 24).contains(&lw));
+    assert!((200..=400 - 60).contains(&lh));
+    assert!(x >= small.left && x + pw <= small.right);
+    assert!(y >= small.top && y + ph <= small.bottom);
+
+    for kind in [PopupKind::Calendar, PopupKind::Control, PopupKind::System] {
+        let (px, py, _, _, _, _) = UiShell::popup_dims_and_pos(kind, &small, 6, 32);
+        assert!(py > small.top);
+        assert!(px >= small.left - 100);
+    }
+}
+
+#[test]
+fn hit_test_returns_topmost_overlapping_rect_and_rgba_premul_bgra() {
+    let r_back = D2D_RECT_F {
+        left: 0.0,
+        top: 0.0,
+        right: 100.0,
+        bottom: 40.0,
+    };
+    let r_front = D2D_RECT_F {
+        left: 20.0,
+        top: 10.0,
+        right: 60.0,
+        bottom: 30.0,
+    };
+    let hits = vec![
+        HitRect {
+            rect: r_back,
+            action: HitAction::ClosePopup,
+            tooltip: None,
+        },
+        HitRect {
+            rect: r_front,
+            action: HitAction::TogglePause,
+            tooltip: None,
+        },
+    ];
+    assert!(matches!(
+        UiShell::hit_test(&hits, 30.0, 20.0).map(|h| &h.action),
+        Some(HitAction::TogglePause)
+    ));
+    assert!(matches!(
+        UiShell::hit_test(&hits, 5.0, 20.0).map(|h| &h.action),
+        Some(HitAction::ClosePopup)
+    ));
+    assert!(UiShell::hit_test(&hits, 120.0, 20.0).is_none());
+    assert!(rect_contains(r_back, 0.0, 0.0));
+    assert!(rect_contains(r_back, 100.0, 40.0));
+    assert!(!rect_contains(r_back, 100.1, 40.0));
+
+    let rgba = [
+        200, 100, 50, 0, // transparent -> all 0
+        200, 100, 50, 128, // half alpha -> premul BGRA
+        200, 100, 50, 255, // opaque -> exact BGRA
+    ];
+    let bgra = rgba_to_premul_bgra(&rgba);
+    assert_eq!(&bgra[0..4], &[0, 0, 0, 0]);
+    assert_eq!(bgra[7], 128);
+    assert!(bgra[4] < bgra[5] && bgra[5] < bgra[6]);
+    assert_eq!(&bgra[8..12], &[50, 100, 200, 255]);
+}
+
+#[test]
+fn glaze_state_monitor_lookup_and_audio_default_fallbacks() {
+    let gs = GlazeState {
+        monitors: vec![GlazeMonitor {
+            id: "m1".into(),
+            device_name: r"\\.\DISPLAY2".into(),
+            x: -1080,
+            y: -1080,
+            has_focus: false,
+            workspaces: vec![GlazeWorkspace {
+                name: "1".into(),
+                display_name: None,
+                has_focus: true,
+                is_displayed: true,
+                windows: vec![GlazeWindow::default(), GlazeWindow::default()],
+            }],
+        }],
+        ..Default::default()
+    };
+    assert_eq!(gs.find_monitor_idx(r"\\.\display2", 0, 0), Some(0));
+    assert_eq!(gs.find_monitor_idx("", -1077, -1083), Some(0));
+    assert_eq!(gs.find_monitor_idx("", 500, 500), None);
+    assert_eq!(gs.focused_monitor().map(|m| m.id.as_str()), Some("m1"));
+    assert_eq!(gs.total_windows(), 2);
+
+    let audio = AudioState {
+        playback: vec![AudioDevice {
+            id: "sp1".into(),
+            name: "Speakers".into(),
+            volume: 50,
+            is_muted: false,
+            is_default: false,
+        }],
+        recording: vec![AudioDevice {
+            id: "mic1".into(),
+            name: "Mic".into(),
+            volume: 80,
+            is_muted: true,
+            is_default: false,
+        }],
+        default_playback_id: "missing".into(),
+        default_recording_id: "missing".into(),
+    };
+    assert_eq!(audio.default_playback().map(|d| d.id.as_str()), Some("sp1"));
+    assert_eq!(
+        audio.default_recording().map(|d| d.id.as_str()),
+        Some("mic1")
+    );
+
+    let st = AppState::new(Config::default());
+    let bars = [0, 1, 2, 3, 5, 7, 8, 9];
+    st.set_viz_bars(bars);
+    assert_eq!(st.get_viz_bars(), bars);
 }

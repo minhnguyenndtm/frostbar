@@ -36,3 +36,37 @@ fn computes_overlay_rect_with_width_and_offset() {
     let (x3, y3, w3, h3) = compute_border_overlay_rect([100, 200, 900, 800], 2, -5);
     assert_eq!((x3, y3, w3, h3), (100, 200, 800, 600));
 }
+
+#[test]
+fn parse_hex_and_radius_handle_whitespace_invalid_and_negative_inputs() {
+    let c = parse_hex_color("  7dcfff  ").expect("no hash with spaces");
+    assert!((c.b - 1.0).abs() < 0.002);
+    assert!(parse_hex_color("").is_none());
+    assert!(parse_hex_color("#GGGGGG").is_none());
+    assert!(parse_hex_color("#1234567").is_none());
+
+    assert_eq!(resolve_border_radius("0", Some(8.0), true), 0.0);
+    assert_eq!(resolve_border_radius("0px", Some(8.0), true), 0.0);
+    assert_eq!(resolve_border_radius("AUTO", None, true), 8.0);
+    assert_eq!(resolve_border_radius("AUTO", None, false), 0.0);
+    assert_eq!(resolve_border_radius("-4", None, true), 8.0);
+    assert_eq!(resolve_border_radius("NaN", None, false), 0.0);
+    assert_eq!(resolve_border_radius("inf", None, true), 8.0);
+    assert_eq!(resolve_border_radius("abc", None, false), 0.0);
+}
+
+#[test]
+fn compute_border_overlay_rect_handles_negative_coords_and_zero_size() {
+    assert_eq!(
+        compute_border_overlay_rect([-1072, -1034, -124, -8], 2, -1),
+        (-1073, -1035, 950, 1028)
+    );
+    assert_eq!(
+        compute_border_overlay_rect([50, 50, 50, 50], 0, 0),
+        (49, 49, 2, 2)
+    );
+    assert_eq!(
+        compute_border_overlay_rect([100, 100, 20, 20], 0, -5),
+        (100, 100, 1, 1)
+    );
+}

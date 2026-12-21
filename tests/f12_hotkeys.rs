@@ -94,6 +94,14 @@ fn workspace_and_utility_bindings_match_preset() {
         match_hotkey(b'D' as u32, lwin(), false, false, "wt"),
         Some(WmCommand::ToggleDesktop)
     );
+    let rwin = Modifiers {
+        rwin: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        match_hotkey(b'D' as u32, rwin, false, false, "wt"),
+        Some(WmCommand::ToggleDesktop)
+    );
     assert_eq!(
         match_hotkey(b'W' as u32, alt(), false, false, "wt"),
         Some(WmCommand::OpenWallpapers)
@@ -175,6 +183,11 @@ fn resize_mode_and_paused_passthrough() {
     // While paused, only Alt+Shift+P and Alt+Shift+E pass through.
     assert_eq!(match_hotkey(b'H' as u32, alt(), false, true, "wt"), None);
     assert_eq!(match_hotkey(b'D' as u32, lwin(), false, true, "wt"), None);
+    let rwin = Modifiers {
+        rwin: true,
+        ..Default::default()
+    };
+    assert_eq!(match_hotkey(b'D' as u32, rwin, false, true, "wt"), None);
     assert_eq!(
         match_hotkey(b'P' as u32, alt_shift(), false, true, "wt"),
         Some(WmCommand::TogglePause)
@@ -193,6 +206,148 @@ fn resize_mode_and_paused_passthrough() {
     };
     assert_eq!(
         match_hotkey(b'H' as u32, ctrl_alt, false, false, "wt"),
+        None
+    );
+}
+
+#[test]
+fn all_remaining_preset_bindings_match() {
+    assert_eq!(
+        match_hotkey(b'T' as u32, alt_shift(), false, false, "wt"),
+        Some(WmCommand::ToggleFloating { centered: true })
+    );
+    assert_eq!(
+        match_hotkey(b'C' as u32, alt(), false, false, "wt"),
+        Some(WmCommand::CycleFocus)
+    );
+    assert_eq!(
+        match_hotkey(b'U' as u32, alt(), false, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: -2.0,
+            dh_pct: 0.0
+        })
+    );
+    assert_eq!(
+        match_hotkey(b'P' as u32, alt(), false, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: 2.0,
+            dh_pct: 0.0
+        })
+    );
+    assert_eq!(
+        match_hotkey(b'O' as u32, alt(), false, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: 0.0,
+            dh_pct: 2.0
+        })
+    );
+    assert_eq!(
+        match_hotkey(b'I' as u32, alt(), false, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: 0.0,
+            dh_pct: -2.0
+        })
+    );
+    assert_eq!(
+        match_hotkey(b'A' as u32, alt_shift(), false, false, "wt"),
+        Some(WmCommand::MoveWorkspaceDirection(Direction::Left))
+    );
+    assert_eq!(
+        match_hotkey(b'F' as u32, alt_shift(), false, false, "wt"),
+        Some(WmCommand::MoveWorkspaceDirection(Direction::Right))
+    );
+    assert_eq!(
+        match_hotkey(b'D' as u32, alt_shift(), false, false, "wt"),
+        Some(WmCommand::MoveWorkspaceDirection(Direction::Up))
+    );
+    assert_eq!(
+        match_hotkey(b'S' as u32, alt_shift(), false, false, "wt"),
+        Some(WmCommand::MoveWorkspaceDirection(Direction::Down))
+    );
+
+    let none = Modifiers::default();
+    assert_eq!(
+        match_hotkey(0x25, none, true, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: -2.0,
+            dh_pct: 0.0
+        })
+    );
+    assert_eq!(
+        match_hotkey(0x27, none, true, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: 2.0,
+            dh_pct: 0.0
+        })
+    );
+    assert_eq!(
+        match_hotkey(0x26, none, true, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: 0.0,
+            dh_pct: 2.0
+        })
+    );
+    assert_eq!(
+        match_hotkey(0x28, none, true, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: 0.0,
+            dh_pct: -2.0
+        })
+    );
+}
+
+#[test]
+fn unbound_system_win_and_modifier_combos_never_swallowed() {
+    let ctrl_shift = Modifiers {
+        ctrl: true,
+        shift: true,
+        ..Default::default()
+    };
+    let ctrl_alt = Modifiers {
+        ctrl: true,
+        alt: true,
+        ..Default::default()
+    };
+    let lwin_shift = Modifiers {
+        lwin: true,
+        shift: true,
+        ..Default::default()
+    };
+    for vk in [b'E' as u32, b'L' as u32, b'R' as u32, 0x09] {
+        assert_eq!(match_hotkey(vk, lwin(), false, false, "wt"), None);
+    }
+    assert_eq!(
+        match_hotkey(b'S' as u32, lwin_shift, false, false, "wt"),
+        None
+    );
+    assert_eq!(match_hotkey(0x1B, ctrl_shift, false, false, "wt"), None);
+    assert_eq!(match_hotkey(0x73, alt(), false, false, "wt"), None); // Alt+F4
+    assert_eq!(match_hotkey(0x2E, ctrl_alt, false, false, "wt"), None); // Ctrl+Alt+Del
+
+    // Resize mode ignores modifier chords except Escape.
+    let ctrl = Modifiers {
+        ctrl: true,
+        ..Default::default()
+    };
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(match_hotkey(b'H' as u32, alt(), true, false, "wt"), None);
+    assert_eq!(match_hotkey(b'H' as u32, ctrl, true, false, "wt"), None);
+    assert_eq!(match_hotkey(b'D' as u32, lwin(), true, false, "wt"), None);
+    assert_eq!(
+        match_hotkey(0x1B, alt(), true, false, "wt"),
+        Some(WmCommand::DisableBindingMode("resize".into()))
+    );
+    assert_eq!(
+        match_hotkey(0x1B, shift, true, false, "wt"),
+        Some(WmCommand::DisableBindingMode("resize".into()))
+    );
+
+    // Paused overrides resize mode.
+    assert_eq!(
+        match_hotkey(b'H' as u32, Modifiers::default(), true, true, "wt"),
         None
     );
 }

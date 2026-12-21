@@ -620,3 +620,487 @@ fn focus_direction_from_floating_jumps_to_tiled_and_respects_monitor_neighbor() 
     assert!(dual_tree.focus_direction(Direction::Left, &cfg));
     assert_eq!(dual_tree.focused_hwnd, Some(10));
 }
+
+#[test]
+fn minimizing_tiled_window_expands_sibling_and_moves_focus() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+    assert_eq!(tree.focused_hwnd, Some(20));
+
+    assert!(tree.set_minimized(20, true));
+    assert_eq!(tree.focused_hwnd, Some(10));
+    let plan = tree.compute_layout(&cfg);
+    let a = plan.placements.iter().find(|p| p.hwnd == 10).unwrap();
+    let b = plan.placements.iter().find(|p| p.hwnd == 20).unwrap();
+    assert!(a.visible);
+    assert_eq!(a.rect.left, 8);
+    assert_eq!(a.rect.right, 1912);
+    assert!(!b.visible);
+    assert!(b.is_minimized);
+
+    assert!(tree.set_minimized(20, false));
+    let plan2 = tree.compute_layout(&cfg);
+    let a2 = plan2.placements.iter().find(|p| p.hwnd == 10).unwrap().rect;
+    let b2 = plan2.placements.iter().find(|p| p.hwnd == 20).unwrap().rect;
+    assert_eq!(b2.left - a2.right, cfg.inner_gap);
+}
+
+#[test]
+fn move_fullscreen_floating_window_preserves_container_and_recenters_monitor() {
+    let mut cfg = WmConfig::default();
+    cfg.workspace_monitors.insert("1".into(), "primary".into());
+    cfg.workspace_monitors
+        .insert("2".into(), "secondary".into());
+    let mut tree = WmTree::new(dual_monitors(), &cfg);
+    tree.focus_workspace("1");
+    tree.add_window(
+        10,
+        "A".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("1"),
+    );
+    tree.add_window(
+        20,
+        "B".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("1"),
+    );
+    tree.set_focus(20);
+    assert!(tree.toggle_floating(true, &cfg));
+    assert!(tree.toggle_fullscreen());
+    assert!(tree.move_window_to_workspace(20, "2", true));
+    assert!(tree.workspaces["2"].floating_order.contains(&20));
+    assert!(tree.workspaces["2"]
+        .root
+        .as_ref()
+        .is_none_or(|r| !r.contains(20)));
+
+    assert!(tree.toggle_fullscreen());
+    match tree.windows[&20].mode {
+        WindowMode::Floating(r) => assert!(r.left >= 1920 && r.right <= 3840),
+        other => panic!("expected Floating on secondary monitor, got {other:?}"),
+    }
+}
+
+#[test]
+fn toggle_fullscreen_ignored_when_minimized() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    assert!(tree.set_minimized(10, true));
+    assert!(!tree.toggle_fullscreen());
+    assert_eq!(tree.windows[&10].mode, WindowMode::Minimized);
+}
+
+#[test]
+fn bsp_deep_mixed_splits_resize_swap_and_remove_every_position() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+    tree.toggle_tiling_dir();
+    tree.add_window(30, "C".into(), "app".into(), Rect::default(), false, None);
+    tree.toggle_tiling_dir();
+    tree.add_window(40, "D".into(), "app".into(), Rect::default(), false, None);
+    assert_eq!(tree.compute_layout(&cfg).placements.len(), 4);
+
+    tree.set_focus(40);
+    assert!(tree.resize_focused(-5.0, 0.0));
+    assert!(tree.resize_focused(0.0, 5.0));
+    assert!(tree.move_direction(Direction::Left, &cfg));
+
+    // Remove deep leaf 30, then 20, then 40; remaining windows must never vanish.
+    assert!(tree.remove_window(30));
+    assert_eq!(tree.compute_layout(&cfg).placements.len(), 3);
+    assert!(tree.remove_window(20));
+    assert_eq!(tree.compute_layout(&cfg).placements.len(), 2);
+    assert!(tree.remove_window(40));
+    let last = tree.compute_layout(&cfg).placements;
+    assert_eq!(last.len(), 1);
+    assert_eq!(last[0].hwnd, 10);
+    assert_eq!(last[0].rect.left, 8);
+    assert_eq!(last[0].rect.right, 1912);
+}
+
+#[test]
+fn multiple_floating_windows_cycle_focus_and_workspace_isolation() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "T1".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "T2".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(30, "F1".into(), "app".into(), Rect::default(), true, None);
+    tree.add_window(40, "F2".into(), "app".into(), Rect::default(), true, None);
+
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        let cur = tree.focused_hwnd.unwrap();
+        if !seen.contains(&cur) {
+            seen.push(cur);
+        }
+        assert!(tree.cycle_focus());
+    }
+    assert_eq!(seen.len(), 4);
+
+    assert!(tree.focus_workspace("2"));
+    let hide_plan = tree.compute_layout(&cfg);
+    for h in [10, 20, 30, 40] {
+        assert!(hide_plan.hide_hwnds.contains(&h));
+    }
+    assert!(tree.focus_workspace("1"));
+    let show_plan = tree.compute_layout(&cfg);
+    for h in [10, 20, 30, 40] {
+        assert!(show_plan.show_hwnds.contains(&h));
+    }
+}
+
+#[test]
+fn toggle_desktop_with_window_opened_on_desk_and_partial_switch() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(dual_monitors(), &cfg);
+    let m1 = "\\\\.\\DISPLAY1";
+    let m2 = "\\\\.\\DISPLAY2";
+    tree.workspaces.get_mut("1").unwrap().monitor_id = m1.into();
+    tree.workspaces.get_mut("2").unwrap().monitor_id = m1.into();
+    tree.workspaces.get_mut("3").unwrap().monitor_id = m2.into();
+    tree.displayed_ws.insert(m1.into(), "1".into());
+    tree.displayed_ws.insert(m2.into(), "3".into());
+
+    assert!(tree.toggle_desktop());
+    assert!(tree.displayed_ws.values().all(|w| is_desk_name(w)));
+
+    // Open a window on "0" and switch m1 to "2" (partial switch).
+    tree.add_window(
+        99,
+        "Temp".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("0"),
+    );
+    assert!(tree.focus_workspace("2"));
+    // Pressing Win+D again should save "2" for m1 while preserving m2's saved "3".
+    assert!(tree.toggle_desktop());
+    assert!(tree.displayed_ws.values().all(|w| is_desk_name(w)));
+    assert_eq!(
+        tree.desktop_toggle.workspaces.get(m1).map(String::as_str),
+        Some("2")
+    );
+    assert_eq!(
+        tree.desktop_toggle.workspaces.get(m2).map(String::as_str),
+        Some("3")
+    );
+    assert!(tree.workspaces.contains_key("0"));
+
+    // Restore brings m1 -> "2", m2 -> "3" and keeps non-empty "0" alive.
+    assert!(tree.toggle_desktop());
+    assert_eq!(tree.displayed_ws.get(m1).map(String::as_str), Some("2"));
+    assert_eq!(tree.displayed_ws.get(m2).map(String::as_str), Some("3"));
+    assert!(tree.workspaces.contains_key("0"));
+}
+
+#[test]
+fn sync_monitors_hotplug_disconnect_and_reconnect_preserves_windows_and_pins() {
+    let mut cfg = WmConfig::default();
+    for ws in ["1", "2", "3", "4"] {
+        cfg.workspace_monitors.insert(ws.into(), "secondary".into());
+    }
+    for ws in ["5", "6"] {
+        cfg.workspace_monitors.insert(ws.into(), "primary".into());
+    }
+    let mons = dual_monitors();
+    let mut tree = WmTree::new(mons.clone(), &cfg);
+    tree.add_window(
+        10,
+        "Sec".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("1"),
+    );
+    tree.add_window(
+        20,
+        "Pri".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("5"),
+    );
+
+    // Disconnect secondary -> all workspaces & windows fall back safely to primary.
+    tree.sync_monitors(vec![mons[0].clone()]);
+    assert_eq!(tree.workspaces["1"].monitor_id, "\\\\.\\DISPLAY1");
+    assert_eq!(tree.workspaces["5"].monitor_id, "\\\\.\\DISPLAY1");
+    assert!(tree.windows.contains_key(&10) && tree.windows.contains_key(&20));
+
+    // Reconnect secondary -> pinned 1..4 return to secondary.
+    tree.sync_monitors(mons);
+    for ws in ["1", "2", "3", "4"] {
+        assert_eq!(tree.workspaces[ws].monitor_id, "\\\\.\\DISPLAY2");
+    }
+    for ws in ["5", "6"] {
+        assert_eq!(tree.workspaces[ws].monitor_id, "\\\\.\\DISPLAY1");
+    }
+    assert!(tree.windows.contains_key(&10) && tree.windows.contains_key(&20));
+}
+
+#[test]
+fn vertical_dual_monitor_focus_move_and_move_workspace_direction() {
+    let cfg = WmConfig::default();
+    let mons = vec![
+        MonitorRect {
+            id: "\\\\.\\DISPLAY2".into(),
+            device_name: "\\\\.\\DISPLAY2".into(),
+            rect: Rect {
+                left: -1080,
+                top: -1080,
+                right: 840,
+                bottom: 0,
+            },
+            dpi: 96.0,
+            is_primary: false,
+        },
+        MonitorRect {
+            id: "\\\\.\\DISPLAY1".into(),
+            device_name: "\\\\.\\DISPLAY1".into(),
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 1366,
+                bottom: 768,
+            },
+            dpi: 96.0,
+            is_primary: true,
+        },
+    ];
+    let mut tree = WmTree::new(mons, &cfg);
+    let top_ws = tree.displayed_ws["\\\\.\\DISPLAY2"].clone();
+    let bot_ws = tree.displayed_ws["\\\\.\\DISPLAY1"].clone();
+
+    tree.add_window(
+        10,
+        "Top".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some(&top_ws),
+    );
+    tree.add_window(
+        20,
+        "TopFloat".into(),
+        "app".into(),
+        Rect {
+            left: -500,
+            top: -800,
+            right: -100,
+            bottom: -400,
+        },
+        true,
+        Some(&top_ws),
+    );
+    tree.add_window(
+        30,
+        "Bot".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some(&bot_ws),
+    );
+
+    tree.set_focus(10);
+    assert!(tree.focus_direction(Direction::Down, &cfg));
+    assert_eq!(tree.focused_monitor().unwrap().id, "\\\\.\\DISPLAY1");
+
+    assert!(tree.focus_direction(Direction::Up, &cfg));
+    assert_eq!(tree.focused_monitor().unwrap().id, "\\\\.\\DISPLAY2");
+
+    // Move workspace downward swaps DISPLAY2 <-> DISPLAY1 and recenters floating 20 onto DISPLAY1.
+    assert!(tree.move_workspace_direction(Direction::Down));
+    assert_eq!(tree.displayed_ws["\\\\.\\DISPLAY1"], top_ws);
+    assert_eq!(tree.displayed_ws["\\\\.\\DISPLAY2"], bot_ws);
+    match tree.windows[&20].mode {
+        WindowMode::Floating(r) => {
+            assert!(r.left >= 0 && r.top >= 0 && r.right <= 1366 && r.bottom <= 768)
+        }
+        other => panic!("expected Floating on DISPLAY1, got {other:?}"),
+    }
+
+    // Move tiled window 30 down across monitors.
+    tree.set_focus(30);
+    assert!(tree.move_direction(Direction::Down, &cfg));
+    assert_eq!(tree.windows[&30].workspace_id, top_ws);
+}
+
+#[test]
+fn set_tiling_and_toggle_floating_edge_modes() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    assert!(tree.update_title(10, "B".into()));
+    assert!(!tree.update_title(10, "B".into()));
+
+    assert!(tree.toggle_fullscreen());
+    assert!(!tree.toggle_floating(true, &cfg));
+    assert!(tree.set_tiling());
+    assert_eq!(tree.windows[&10].mode, WindowMode::Tiling);
+
+    assert!(tree.set_minimized(10, true));
+    assert_eq!(tree.focused_hwnd, None);
+    assert!(tree.set_focus(10));
+    assert!(!tree.toggle_floating(true, &cfg));
+    assert!(tree.set_tiling());
+    assert_eq!(tree.windows[&10].mode, WindowMode::Tiling);
+
+    // Non-keep-alive workspace "0" is pruned when empty and undisplayed; keep-alive "1" remains.
+    tree.add_window(
+        20,
+        "D".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("0"),
+    );
+    tree.workspaces.get_mut("0").unwrap().keep_alive = false;
+    assert!(tree.focus_workspace("1"));
+    assert!(tree.remove_window(20));
+    assert!(!tree.workspaces.contains_key("0"));
+    assert!(tree.remove_window(10));
+    assert!(tree.workspaces.contains_key("1"));
+}
+
+#[test]
+fn rules_cover_office_pip_explorer_uwp_and_wildcard_edges() {
+    let cfg = WmConfig::default();
+    assert!(matches_pattern("*", "anything"));
+    assert!(matches_pattern("**", ""));
+    assert!(matches_pattern("", ""));
+    assert!(!matches_pattern("", "x"));
+    assert!(matches_pattern("a*b*c", "AXxxBYyyC"));
+
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "WINWORD.EXE",
+                class: "OpusApp",
+                title: "Doc1"
+            },
+            &cfg
+        ),
+        RuleAction::Tiling
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "WINWORD.EXE",
+                class: "MSO_BORDEREFFECT",
+                title: ""
+            },
+            &cfg
+        ),
+        RuleAction::Ignore
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "POWERPNT.EXE",
+                class: "PPTFrameClass",
+                title: "Deck"
+            },
+            &cfg
+        ),
+        RuleAction::Tiling
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "POWERPNT.EXE",
+                class: "Splash",
+                title: ""
+            },
+            &cfg
+        ),
+        RuleAction::Ignore
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "chrome.exe",
+                class: "Chrome_WidgetWin_1",
+                title: "Picture in picture"
+            },
+            &cfg
+        ),
+        RuleAction::Ignore
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "firefox.exe",
+                class: "MozillaDialogClass",
+                title: "Picture-in-Picture"
+            },
+            &cfg
+        ),
+        RuleAction::Ignore
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "PowerToys.CommandPalette.exe",
+                class: "WinUIDesktopWin32WindowClass",
+                title: "Command Palette"
+            },
+            &cfg
+        ),
+        RuleAction::Ignore
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "explorer.exe",
+                class: "#32770",
+                title: "Properties"
+            },
+            &cfg
+        ),
+        RuleAction::Ignore
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "explorer.exe",
+                class: "OperationStatusWindow",
+                title: "Copying"
+            },
+            &cfg
+        ),
+        RuleAction::Ignore
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "ApplicationFrameHost.exe",
+                class: "ApplicationFrameWindow",
+                title: "Settings"
+            },
+            &cfg
+        ),
+        RuleAction::Floating
+    );
+    assert_eq!(
+        evaluate_rules(
+            &WindowMatchInfo {
+                process: "ApplicationFrameHost.exe",
+                class: "ApplicationFrameWindow",
+                title: "Microsoft Store"
+            },
+            &cfg
+        ),
+        RuleAction::Tiling
+    );
+}

@@ -1,6 +1,10 @@
 use std::sync::Arc;
 
-use frostbar::wallpapers::{decode_supported_image, LruCache, ThumbData, MAX_RAM_THUMBS};
+use frostbar::config::Config;
+use frostbar::state::AppState;
+use frostbar::wallpapers::{
+    decode_supported_image, LruCache, ThumbData, WallpaperManager, MAX_RAM_THUMBS,
+};
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 
@@ -44,4 +48,47 @@ fn decode_supported_image_handles_png_and_rejects_junk() {
 
     let _ = std::fs::remove_file(&png_path);
     let _ = std::fs::remove_file(&junk_path);
+}
+
+#[test]
+fn lru_get_refreshes_recency_and_scan_ignores_non_images_and_empty_dir() {
+    let mut lru = LruCache::new(2);
+    let d = Arc::new(ThumbData {
+        width: 1,
+        height: 1,
+        bgra: vec![0, 0, 0, 255],
+    });
+    lru.insert(1, d.clone());
+    lru.insert(2, d.clone());
+    assert!(lru.get(1).is_some()); // refresh key 1 -> key 2 becomes oldest
+    lru.insert(3, d);
+    assert!(lru.get(1).is_some());
+    assert!(lru.get(2).is_none());
+    assert!(lru.get(3).is_some());
+
+    let tmp_base = std::env::temp_dir().join(format!("frostbar-wp-scan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_base);
+    std::fs::create_dir_all(&tmp_base).expect("create temp wallpaper dir");
+
+    // Empty dir scan returns 0 items safely.
+    let empty_cfg = Config {
+        wallpaper_dir: tmp_base.to_string_lossy().into_owned(),
+        ..Config::default()
+    };
+    let mgr_empty = WallpaperManager::new(Arc::new(AppState::new(empty_cfg)));
+    assert!(mgr_empty.scan(true).items.is_empty());
+
+    // Mixed dir indexes only supported images (.png) and ignores .txt.
+    let mut png_bytes = Vec::new();
+    PngEncoder::new(&mut png_bytes)
+        .write_image(&[1u8, 2, 3], 1, 1, ExtendedColorType::Rgb8)
+        .expect("encode png");
+    std::fs::write(tmp_base.join("valid.png"), &png_bytes).expect("write png");
+    std::fs::write(tmp_base.join("notes.txt"), b"ignore me").expect("write txt");
+
+    let cat = mgr_empty.scan(true);
+    assert_eq!(cat.items.len(), 1);
+    assert_eq!(cat.items[0].name, "valid.png");
+
+    let _ = std::fs::remove_dir_all(&tmp_base);
 }

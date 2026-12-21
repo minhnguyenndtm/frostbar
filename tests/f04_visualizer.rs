@@ -42,3 +42,32 @@ fn compute_8_bands_never_emits_nan_for_non_finite_input() {
     let bands = compute_8_bands(&bad);
     assert!(bands.iter().all(|v| v.is_finite() && *v == 0.0));
 }
+
+#[test]
+fn decode_interleaved_mono_handles_zero_channels_partial_bytes_and_clipping() {
+    let mut out = vec![1.0];
+    let bytes = [0u8; 8];
+    decode_interleaved_mono(&bytes, 0, SampleFormat::Float32, &mut out);
+    assert!(out.is_empty());
+
+    // Trailing partial bytes (< 1 full frame) are ignored safely.
+    let mut data = Vec::new();
+    data.extend_from_slice(&2.5f32.to_le_bytes());
+    data.extend_from_slice(&(-3.0f32).to_le_bytes());
+    data.extend_from_slice(&[0xAA, 0xBB]);
+    decode_interleaved_mono(&data, 1, SampleFormat::Float32, &mut out);
+    assert_eq!(out, vec![1.0, -1.0]);
+}
+
+#[test]
+fn compute_8_bands_silence_and_dc_offset_stay_clean() {
+    let silence = [0.0f32; FFT_N];
+    let sb = compute_8_bands(&silence);
+    assert!(sb.iter().all(|&v| v == 0.0));
+
+    let dc = [0.5f32; FFT_N];
+    let db = compute_8_bands(&dc);
+    assert!(db.iter().all(|v| v.is_finite() && *v >= 0.0));
+    // High AC bands should be near zero for a pure DC signal.
+    assert!(db[2..].iter().all(|&v| v < 0.02));
+}
