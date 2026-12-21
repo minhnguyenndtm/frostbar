@@ -1346,3 +1346,40 @@ fn b015_nested_perpendicular_split_rebalances_only_same_dir_run() {
         "{heights:?}"
     );
 }
+
+#[test]
+fn empty_ws_fallback_guard_blocks_os_cascade_but_allows_user_click() {
+    use frostbar::wm::win32::should_ignore_empty_ws_fallback;
+
+    // Not on an empty workspace or window is already in focused workspace -> never ignore.
+    assert!(!should_ignore_empty_ws_fallback(
+        false, false, true, true, false, false
+    ));
+    assert!(!should_ignore_empty_ws_fallback(
+        true, true, true, true, false, false
+    ));
+
+    // Switch guard blocks OS fallback unless user is actively clicking the target window.
+    assert!(should_ignore_empty_ws_fallback(
+        true, false, true, false, false, false
+    ));
+    assert!(should_ignore_empty_ws_fallback(
+        true, false, true, false, true, false
+    ));
+    assert!(!should_ignore_empty_ws_fallback(
+        true, false, true, false, true, true
+    ));
+
+    // After dismissing an ignored overlay (launcher/Start Menu), ignore fallback when cursor is outside.
+    assert!(should_ignore_empty_ws_fallback(
+        true, false, false, true, false, false
+    ));
+    assert!(!should_ignore_empty_ws_fallback(
+        true, false, false, true, true, false
+    ));
+
+    // Normal Alt+Tab / deliberate switch outside guard and overlay is allowed.
+    assert!(!should_ignore_empty_ws_fallback(
+        true, false, false, false, false, false
+    ));
+}

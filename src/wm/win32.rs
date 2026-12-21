@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, BOOL, ERROR_ACCESS_DENIED, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    CloseHandle, GetLastError, BOOL, ERROR_ACCESS_DENIED, HWND, LPARAM, LRESULT, POINT, RECT,
+    WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -22,10 +24,13 @@ use windows::Win32::System::Threading::{
     PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, BringWindowToTop, CreateWindowExW, DefWindowProcW, DeferWindowPos,
-    DestroyWindow, DispatchMessageW, EndDeferWindowPos, EnumWindows, GetClassNameW,
+    DestroyWindow, DispatchMessageW, EndDeferWindowPos, EnumWindows, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
     KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageTimeoutW, SetCursorPos,
@@ -362,11 +367,11 @@ fn query_min_track_size(hwnd: HWND) -> Option<(i32, i32)> {
             WPARAM(0),
             LPARAM(&mut mmi as *mut MINMAXINFO as isize),
             SMTO_ABORTIFHUNG,
-            25,
+            50,
             Some(&mut result),
         )
     };
-    if ok.0 == 0 {
+    if ok.0 == 0 || (mmi.ptMinTrackSize.x <= 0 && mmi.ptMinTrackSize.y <= 0) {
         return None;
     }
     let (li, ti, ri, bi) = invisible_frame_insets(hwnd);
@@ -374,6 +379,31 @@ fn query_min_track_size(hwnd: HWND) -> Option<(i32, i32)> {
         (mmi.ptMinTrackSize.x - li - ri).max(0),
         (mmi.ptMinTrackSize.y - ti - bi).max(0),
     ))
+}
+
+/// Returns an updated `(min_w, min_h)` when an actual frame exceeds its requested cell
+/// (from a fresh `WM_GETMINMAXINFO` or a position-accepted Win32 clamp).
+fn detect_clamped_min_size(
+    requested: Rect,
+    actual: Rect,
+    current_min: (i32, i32),
+    queried_min: Option<(i32, i32)>,
+) -> Option<(i32, i32)> {
+    let mut next = current_min;
+    if let Some((qw, qh)) = queried_min {
+        next = (next.0.max(qw), next.1.max(qh));
+    }
+    let pos_accepted =
+        (actual.left - requested.left).abs() <= 2 && (actual.top - requested.top).abs() <= 2;
+    if pos_accepted {
+        if actual.width() > requested.width() + 2 {
+            next.0 = next.0.max(actual.width());
+        }
+        if actual.height() > requested.height() + 2 {
+            next.1 = next.1.max(actual.height());
+        }
+    }
+    (next != current_min).then_some(next)
 }
 
 fn query_corner_radius(hwnd: HWND) -> Option<f32> {
@@ -524,6 +554,50 @@ fn split_command_line(cmd: &str) -> (String, String) {
     }
 }
 
+/// Returns `true` when Windows auto-activates an off-workspace window as a fallback
+/// right after switching to an empty workspace or dismissing an ignored overlay.
+pub fn should_ignore_empty_ws_fallback(
+    focused_hwnd_is_none: bool,
+    win_in_focused_ws: bool,
+    in_switch_guard: bool,
+    after_overlay: bool,
+    cursor_in_window: bool,
+    mouse_button_down: bool,
+) -> bool {
+    if !focused_hwnd_is_none || win_in_focused_ws {
+        return false;
+    }
+    if in_switch_guard && !(cursor_in_window && mouse_button_down) {
+        return true;
+    }
+    after_overlay && !cursor_in_window
+}
+
+fn cursor_inside_window(hwnd: HWND) -> bool {
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_err() {
+        return false;
+    }
+    let Some(r) = extended_frame_rect(hwnd) else {
+        return false;
+    };
+    pt.x >= r.left && pt.x < r.right && pt.y >= r.top && pt.y < r.bottom
+}
+
+fn any_mouse_button_down() -> bool {
+    unsafe {
+        GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0
+            || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0
+            || GetAsyncKeyState(VK_MBUTTON.0 as i32) < 0
+    }
+}
+
+fn is_task_switcher_class(cls: &str) -> bool {
+    cls.eq_ignore_ascii_case("MultitaskingViewFrame")
+        || cls.eq_ignore_ascii_case("TaskSwitcherWnd")
+        || cls.eq_ignore_ascii_case("XamlExplorerHostIslandWindow")
+}
+
 struct WmRuntime {
     state: Arc<AppState>,
     cfg: WmConfig,
@@ -539,6 +613,8 @@ struct WmRuntime {
     last_focus_mon_id: Option<String>,
     /// Tracks windows we placed so we preserve normal/restored sizing properly.
     last_placed_rects: HashMap<isize, Rect>,
+    empty_ws_guard_until: Option<Instant>,
+    overlay_over_empty_ws: bool,
 }
 
 thread_local! {
@@ -546,6 +622,21 @@ thread_local! {
 }
 
 impl WmRuntime {
+    fn arm_empty_ws_guard_if_needed(&mut self) {
+        if self.tree.focused_hwnd.is_none() {
+            self.empty_ws_guard_until = Some(Instant::now() + Duration::from_millis(500));
+            let fg = unsafe { GetForegroundWindow().0 as isize };
+            if self.tree.windows.contains_key(&fg) {
+                let shell = unsafe { GetShellWindow() };
+                if !shell.0.is_null() {
+                    self.suppress_events = true;
+                    focus_window_reliable(shell);
+                    self.suppress_events = false;
+                }
+            }
+        }
+    }
+
     fn sync_flags(&self) {
         self.resize_mode.store(
             self.tree.binding_mode.as_deref() == Some("resize"),
@@ -683,9 +774,10 @@ impl WmRuntime {
         self.refresh_displayed_min_sizes();
         let mut last_plan = None;
 
-        for attempt in 0..2 {
+        for attempt in 0..3 {
             let plan = self.tree.compute_layout(&self.cfg);
             let mut removed_uipi = false;
+            let mut need_relayout = false;
 
             // 1. Show & position visible windows of target workspaces first (prevents flicker).
             let to_place: Vec<_> = plan
@@ -796,13 +888,58 @@ impl WmRuntime {
                 }
             }
 
+            // Verify actual DWM frames after placement so late/timed-out WM_GETMINMAXINFO clamps re-tile immediately.
+            if !outer_rects.is_empty() {
+                for p in &to_place {
+                    if p.is_floating || p.is_fullscreen || self.ignored_uipi.contains(&p.hwnd) {
+                        continue;
+                    }
+                    let hwnd = HWND(p.hwnd as _);
+                    let checkable = unsafe {
+                        IsWindow(hwnd).as_bool()
+                            && IsWindowVisible(hwnd).as_bool()
+                            && !IsIconic(hwnd).as_bool()
+                            && !IsZoomed(hwnd).as_bool()
+                    };
+                    if !checkable {
+                        continue;
+                    }
+                    let Some(frame) = extended_frame_rect(hwnd) else {
+                        continue;
+                    };
+                    let actual = rect_to_wm(frame);
+                    if actual.width() > p.rect.width() + 2 || actual.height() > p.rect.height() + 2
+                    {
+                        self.last_placed_rects.remove(&p.hwnd);
+                        let cur_min = self
+                            .tree
+                            .windows
+                            .get(&p.hwnd)
+                            .map(|w| w.min_size)
+                            .unwrap_or((0, 0));
+                        let queried = query_min_track_size(hwnd);
+                        if let Some((mw, mh)) =
+                            detect_clamped_min_size(p.rect, actual, cur_min, queried)
+                        {
+                            if self.tree.set_min_size(p.hwnd, mw, mh) && attempt < 2 {
+                                need_relayout = true;
+                            }
+                        }
+                    }
+                }
+            }
+
             // 2. Focus target window before hiding previous workspace windows.
             if do_focus && attempt == 0 {
                 if let Some(fh) = plan.focus_hwnd {
+                    self.empty_ws_guard_until = None;
+                    self.overlay_over_empty_ws = false;
                     focus_window_reliable(HWND(fh as _));
-                } else if !plan.hide_hwnds.is_empty() {
+                } else {
+                    self.empty_ws_guard_until = Some(Instant::now() + Duration::from_millis(350));
+                    self.overlay_over_empty_ws = false;
                     let fg = unsafe { GetForegroundWindow().0 as isize };
-                    if plan.hide_hwnds.contains(&fg) {
+                    if self.tree.windows.contains_key(&fg) || plan.hide_hwnds.contains(&fg) {
                         let shell = unsafe { GetShellWindow() };
                         if !shell.0.is_null() {
                             focus_window_reliable(shell);
@@ -852,7 +989,7 @@ impl WmRuntime {
             }
 
             last_plan = Some(plan);
-            if !removed_uipi {
+            if !removed_uipi && !need_relayout {
                 break;
             }
         }
@@ -966,10 +1103,50 @@ impl WmRuntime {
                 }
             }
             EVENT_SYSTEM_FOREGROUND => {
+                let focused_dying = self.tree.focused_hwnd.is_some_and(|fh| {
+                    let fhwnd = HWND(fh as _);
+                    unsafe {
+                        !IsWindow(fhwnd).as_bool()
+                            || !IsWindowVisible(fhwnd).as_bool()
+                            || IsIconic(fhwnd).as_bool()
+                    }
+                });
+                let focused_empty_or_dying = self.tree.focused_hwnd.is_none() || focused_dying;
                 if self.tree.windows.contains_key(&raw) {
                     let was_hidden = is_hidden_by_us(raw);
                     let is_vis = unsafe { IsWindowVisible(hwnd).as_bool() };
                     if !was_hidden || is_vis {
+                        if !was_hidden {
+                            let focused_ws = self.tree.focused_workspace_name();
+                            let win_ws =
+                                self.tree.windows.get(&raw).map(|w| w.workspace_id.as_str());
+                            let win_in_focused_ws = win_ws == focused_ws.as_deref();
+                            let in_switch_guard = focused_dying
+                                || self
+                                    .empty_ws_guard_until
+                                    .is_some_and(|u| Instant::now() < u);
+                            if should_ignore_empty_ws_fallback(
+                                focused_empty_or_dying,
+                                win_in_focused_ws,
+                                in_switch_guard,
+                                self.overlay_over_empty_ws,
+                                cursor_inside_window(hwnd),
+                                any_mouse_button_down(),
+                            ) {
+                                self.empty_ws_guard_until =
+                                    Some(Instant::now() + Duration::from_millis(500));
+                                self.overlay_over_empty_ws = false;
+                                let shell = unsafe { GetShellWindow() };
+                                if !shell.0.is_null() {
+                                    self.suppress_events = true;
+                                    focus_window_reliable(shell);
+                                    self.suppress_events = false;
+                                }
+                                return;
+                            }
+                            self.empty_ws_guard_until = None;
+                            self.overlay_over_empty_ws = false;
+                        }
                         if was_hidden {
                             unmark_hidden(raw);
                             persist_hidden_windows();
@@ -1001,12 +1178,25 @@ impl WmRuntime {
                                 floating,
                                 ws_target.as_deref(),
                             ) {
+                                self.empty_ws_guard_until = None;
+                                self.overlay_over_empty_ws = false;
                                 added = true;
                                 self.apply_layout(false, false);
                             }
                         }
                     }
                     if !added {
+                        if focused_empty_or_dying {
+                            let cls = get_window_class(hwnd);
+                            if is_task_switcher_class(&cls) {
+                                self.overlay_over_empty_ws = false;
+                                self.empty_ws_guard_until = None;
+                            } else if !cls.eq_ignore_ascii_case("Progman")
+                                && !cls.eq_ignore_ascii_case("WorkerW")
+                            {
+                                self.overlay_over_empty_ws = true;
+                            }
+                        }
                         self.publish_borders(true);
                     }
                 }
@@ -1029,7 +1219,23 @@ impl WmRuntime {
                             floating,
                             ws_target.as_deref(),
                         ) {
+                            self.empty_ws_guard_until = None;
+                            self.overlay_over_empty_ws = false;
                             self.apply_layout(false, false);
+                        }
+                    } else if self.tree.focused_hwnd.is_none()
+                        && unsafe { IsWindowVisible(hwnd).as_bool() }
+                        && !is_cloaked(hwnd)
+                    {
+                        let cls = get_window_class(hwnd);
+                        if !is_task_switcher_class(&cls)
+                            && !cls.eq_ignore_ascii_case("Progman")
+                            && !cls.eq_ignore_ascii_case("WorkerW")
+                            && !cls.eq_ignore_ascii_case("FrostBar")
+                            && !cls.eq_ignore_ascii_case("FrostBarBorder")
+                            && !cls.eq_ignore_ascii_case("FrostBarTooltip")
+                        {
+                            self.overlay_over_empty_ws = true;
                         }
                     }
                 } else {
@@ -1043,6 +1249,7 @@ impl WmRuntime {
                 if self.tree.remove_window(raw) {
                     self.last_placed_rects.remove(&raw);
                     self.apply_layout(false, false);
+                    self.arm_empty_ws_guard_if_needed();
                 }
             }
             EVENT_OBJECT_DESTROY => {
@@ -1051,11 +1258,13 @@ impl WmRuntime {
                 if self.tree.remove_window(raw) {
                     persist_hidden_windows();
                     self.apply_layout(false, false);
+                    self.arm_empty_ws_guard_if_needed();
                 }
             }
             EVENT_SYSTEM_MINIMIZESTART if self.tree.set_minimized(raw, true) => {
                 self.last_placed_rects.remove(&raw);
                 self.apply_layout(false, false);
+                self.arm_empty_ws_guard_if_needed();
             }
             EVENT_SYSTEM_MINIMIZEEND if self.tree.set_minimized(raw, false) => {
                 self.last_placed_rects.remove(&raw);
@@ -1108,6 +1317,63 @@ impl WmRuntime {
         }
         if changed {
             persist_hidden_windows();
+            self.apply_layout(false, false);
+            return;
+        }
+        // Self-heal displayed tiled windows that grew past their cell after initial launch.
+        let mut min_changed = false;
+        if !self.tree.paused && !self.in_movesize {
+            let candidates: Vec<(isize, Rect, (i32, i32))> = self
+                .tree
+                .windows
+                .iter()
+                .filter_map(|(&raw, win)| {
+                    if !matches!(win.mode, WindowMode::Tiling) || self.ignored_uipi.contains(&raw) {
+                        return None;
+                    }
+                    let is_displayed =
+                        self.tree
+                            .workspaces
+                            .get(&win.workspace_id)
+                            .is_some_and(|ws| {
+                                self.tree
+                                    .displayed_ws
+                                    .get(&ws.monitor_id)
+                                    .is_some_and(|d| d == &win.workspace_id)
+                            });
+                    if !is_displayed {
+                        return None;
+                    }
+                    let placed = self.last_placed_rects.get(&raw).copied()?;
+                    Some((raw, placed, win.min_size))
+                })
+                .collect();
+            for (raw, placed, cur_min) in candidates {
+                let hwnd = HWND(raw as _);
+                let checkable = unsafe {
+                    IsWindow(hwnd).as_bool()
+                        && IsWindowVisible(hwnd).as_bool()
+                        && !IsIconic(hwnd).as_bool()
+                        && !IsZoomed(hwnd).as_bool()
+                };
+                if !checkable {
+                    continue;
+                }
+                let Some(frame) = extended_frame_rect(hwnd) else {
+                    continue;
+                };
+                let actual = rect_to_wm(frame);
+                if actual.width() > placed.width() + 2 || actual.height() > placed.height() + 2 {
+                    let queried = query_min_track_size(hwnd);
+                    if let Some((mw, mh)) =
+                        detect_clamped_min_size(placed, actual, cur_min, queried)
+                    {
+                        min_changed |= self.tree.set_min_size(raw, mw, mh);
+                    }
+                }
+            }
+        }
+        if min_changed {
             self.apply_layout(false, false);
         } else {
             self.publish_borders(false);
@@ -1447,6 +1713,8 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 suppress_events: false,
                 last_focus_mon_id: None,
                 last_placed_rects: HashMap::new(),
+                empty_ws_guard_until: None,
+                overlay_over_empty_ws: false,
             };
             rt.scan_initial_windows();
             WM_RT.with(|cell| *cell.borrow_mut() = Some(rt));
@@ -1493,4 +1761,70 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
         });
 
     sender
+}
+
+#[cfg(test)]
+mod tests {
+    use super::detect_clamped_min_size;
+    use crate::wm::tree::Rect;
+
+    #[test]
+    fn clamped_min_size_updates_when_timeout_but_position_accepted() {
+        let req = Rect {
+            left: -435,
+            top: -1034,
+            right: 194,
+            bottom: -8,
+        };
+        let actual = Rect {
+            left: -435,
+            top: -1034,
+            right: 287,
+            bottom: -8,
+        };
+        assert_eq!(
+            detect_clamped_min_size(req, actual, (0, 0), None),
+            Some((722, 0))
+        );
+    }
+
+    #[test]
+    fn clamped_min_size_ignores_unmoved_hung_window_without_mmi() {
+        let req = Rect {
+            left: -435,
+            top: -1034,
+            right: 194,
+            bottom: -8,
+        };
+        let old_unmoved = Rect {
+            left: -1072,
+            top: -1034,
+            right: -124,
+            bottom: -8,
+        };
+        assert_eq!(
+            detect_clamped_min_size(req, old_unmoved, (0, 0), None),
+            None
+        );
+    }
+
+    #[test]
+    fn clamped_min_size_uses_queried_mmi_and_max_with_actual() {
+        let req = Rect {
+            left: 0,
+            top: 0,
+            right: 629,
+            bottom: 1026,
+        };
+        let actual = Rect {
+            left: 0,
+            top: 0,
+            right: 722,
+            bottom: 1026,
+        };
+        assert_eq!(
+            detect_clamped_min_size(req, actual, (0, 0), Some((700, 481))),
+            Some((722, 481))
+        );
+    }
 }
