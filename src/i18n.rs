@@ -66,11 +66,15 @@ pub struct Strings {
     pub toast_wp_png_err: &'static str,
     pub toast_wp_api_err: &'static str,
     pub toast_font_missing: &'static str,
+    pub toast_cfg_reloaded: &'static str,
+    pub toast_cfg_restart: &'static str,
+    pub toast_cfg_err: &'static str,
+    pub toast_cfg_bad_keys: &'static str,
 }
 
 static EN: Strings = Strings {
     ws_prev_tip: "Previous workspace (Alt+D)",
-    wm_resume_tip: "Resume GlazeWM",
+    wm_resume_tip: "Resume FrostWM",
     mode_exit_tip: "Exit binding mode",
     tiling_toggle_tip: "Toggle tiling direction (Alt+V)",
     more_windows_tip: "View all open windows",
@@ -130,11 +134,15 @@ static EN: Strings = Strings {
     toast_wp_png_err: "Failed to save PNG",
     toast_wp_api_err: "Windows API failed to set wallpaper",
     toast_font_missing: "Nerd Font not found — install JetBrainsMono NF",
+    toast_cfg_reloaded: "Config reloaded",
+    toast_cfg_restart: "Config reloaded (restart for visualizer)",
+    toast_cfg_err: "Invalid config.json — kept previous settings",
+    toast_cfg_bad_keys: "Config reloaded (some keybindings ignored)",
 };
 
 static VI: Strings = Strings {
     ws_prev_tip: "Workspace trước (Alt+D)",
-    wm_resume_tip: "Tiếp tục GlazeWM",
+    wm_resume_tip: "Tiếp tục FrostWM",
     mode_exit_tip: "Thoát chế độ",
     tiling_toggle_tip: "Đổi hướng tiling (Alt+V)",
     more_windows_tip: "Xem tất cả cửa sổ",
@@ -194,6 +202,10 @@ static VI: Strings = Strings {
     toast_wp_png_err: "Lỗi chuyển PNG",
     toast_wp_api_err: "Windows API không đặt được hình nền",
     toast_font_missing: "Thiếu Nerd Font — hãy cài JetBrainsMono NF",
+    toast_cfg_reloaded: "Đã tải lại cấu hình",
+    toast_cfg_restart: "Đã tải lại config (khởi động lại cho visualizer)",
+    toast_cfg_err: "config.json lỗi — giữ cấu hình cũ",
+    toast_cfg_bad_keys: "Đã tải lại config (bỏ qua phím sai cú pháp)",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {

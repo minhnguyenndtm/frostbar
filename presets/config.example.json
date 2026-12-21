@@ -3,11 +3,9 @@
   "font_family": "JetBrainsMono NF",
   "wallpaper_dir": "",
   "hide_taskbar": true,
-  "glazewm_port": 6123,
   "bar_height": 32,
   "bar_offset_y": 6,
   "visualizer_enabled": true,
-  "wm_mode": "builtin",
   "wm": {
     "inner_gap": 8,
     "outer_top": 46,
@@ -20,7 +18,8 @@
     "workspace_monitors": {},
     "terminal": "wt",
     "extra_ignore_processes": [],
-    "extra_floating_processes": []
+    "extra_floating_processes": [],
+    "keybindings": {}
   },
   "borders": {
     "enabled": null,

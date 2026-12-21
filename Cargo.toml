@@ -1,6 +1,6 @@
 [package]
 name = "frostbar"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 description = "All-in-one ultra-lightweight native Rust desktop shell (status bar, popups, BSP tiling WM, Direct2D borders) for Windows 10/11"
 license = "MIT"
@@ -20,7 +20,6 @@ path = "src/main.rs"
 systray-util = "0.2.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 tokio = { version = "=1.45.1", features = ["rt", "sync", "time"] }
 windows-core = "0.58"

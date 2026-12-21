@@ -2,15 +2,15 @@
 
 Desktop shell **all-in-one viết bằng Rust thuần** (thanh trạng thái + 4 popup + tiling WM BSP nội bộ + viền cửa sổ Direct2D) cho **Windows 10/11**.
 
-Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ, và **không cần cài riêng GlazeWM hay `tacky-borders`** (vẫn giữ fallback `wm_mode: "glazewm"`).
+Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ, và **không cần cài riêng GlazeWM hay `tacky-borders`**.
 
 [English](./README.md) | **Tiếng Việt**
 
-## Vì sao chọn frostbar v0.2.0?
+## Vì sao chọn frostbar v0.3.0?
 
 Đo thực tế trên Windows 10 Pro 22H2 (2 màn hình, 8 GB RAM):
 
-| Thành phần | Bộ WebView2 + WM/viền rời | `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar v0.2.0 All-in-One** |
+| Thành phần | Bộ WebView2 + WM/viền rời | `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar v0.3.0 All-in-One** |
 |---|---:|---:|---:|
 | Bar + 4 popup + systray | ~829 MB Private (14 tiến trình) | ~18.8 MB (1 tiến trình) | **Tích hợp sẵn** |
 | Bridge + taskbar guard + sóng nhạc | ~58 MB (3 tiến trình) | Tích hợp sẵn | **Tích hợp sẵn** |
@@ -40,16 +40,16 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 ## Tính năng chính
 
-- **Tiling WM BSP tích hợp sẵn (`wm_mode: "builtin"`, mặc định)**: cây chia ngang/dọc với gap theo DPI, workspace `1..6` + `0 Desk`, **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, floating/fullscreen/minimize, rules ignore/floating, tải lại nóng `Alt+Shift+R`, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`.
+- **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, workspace `1..6` + `0 Desk`, **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, floating/fullscreen/minimize, rules ignore/floating, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`.
 - **Viền cửa sổ Direct2D tích hợp sẵn**: overlay `FrostBarBorder` non-topmost click-through với viền chuyển màu Frost Midnight cho cửa sổ đang chọn, viền mờ cho cửa sổ nền, tự nhận bo góc Win10 (`0px`) / Win11 (`8px`), tự ẩn khi fullscreen, tối đa 12 overlay và xả DIB ngay khi ẩn.
 - **Thanh bar 3 đảo nổi trên nhiều màn hình**: **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên.
 - **System Tray gốc của Windows** (`systray-util`): bung ngang, cuộn chuột ngang, tooltip, click trái/giữa/phải và tự dọn icon chết.
 - **Sóng nhạc WASAPI loopback**: FFT radix-2 256 điểm thuần Rust, 8 cột (Float32 / PCM 16/24/32-bit + chặn `NaN`), tự ngủ khi im lặng, tự phục hồi khi đổi thiết bị phát.
 - **Thông số hệ thống native**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, điều khiển nhạc SMTC (có fallback `VK_MEDIA_*`).
 - **4 popup Direct2D**: Lịch, Control Center (DND, Dark/Light, Chụp MH, Thông báo, Bluetooth WinRT, độ sáng WMI, **đổi thật Loa/Mic mặc định qua `IPolicyConfig`**, Power Plan, 4 nút nguồn xác nhận 2 lần bấm), Hệ thống & Cửa sổ mở, và Hình nền (tìm kiếm Unicode/IME & dán `Ctrl+V`, cache JPEG `256×144`, tối đa 36 ảnh trong RAM, tự chuyển `.webp → .png`).
-- **Song ngữ, Tự dò Nerd Font & Ẩn Taskbar thông minh**: tiếng Anh (mặc định) và tiếng Việt, file release **`~1.93 MiB`**. Vẫn giữ fallback `wm_mode: "glazewm"` nếu cần.
+- **Song ngữ, Hot-Reload trực tiếp & Ẩn Taskbar thông minh**: tiếng Anh (mặc định) và tiếng Việt, tự tải lại `config.json` mỗi 2 giây (cùng `Alt+Shift+R`) bảo vệ khi JSON lỗi, tự dò Nerd Font, file release **`~1.78 MiB`**.
 
-## Phím tắt mặc định (chế độ `builtin`)
+## Phím tắt mặc định
 
 | Phím tắt | Chức năng |
 |---|---|
@@ -73,7 +73,6 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 - Windows 10 hoặc Windows 11 (x86_64)
 - Đã cài [JetBrainsMono Nerd Font](https://www.nerdfonts.com/) (hoặc đổi font khác trong `config.json`)
-- *(Tùy chọn fallback)* [GlazeWM v3](https://github.com/glzr-io/glazewm) nếu đặt `"wm_mode": "glazewm"`
 
 ## Cài đặt nhanh
 
@@ -86,7 +85,7 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1 -Language vi
 ```
 
-Thêm `-AutoStart` để tự chạy cùng Windows, hoặc `-ApplyGlazeConfig` nếu muốn dùng chế độ dự phòng GlazeWM.
+Thêm `-AutoStart` để tự chạy cùng Windows.
 
 ### Cách 2: Tự build từ mã nguồn
 
@@ -110,19 +109,16 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | `hide_taskbar` | bool | `true` | Tự ẩn taskbar Explorer khi `frostbar` chạy |
 | `bar_height` | number | `32` | Chiều cao thanh bar (px, `24–48`) |
 | `bar_offset_y` | number | `6` | Khoảng cách mép trên màn hình (px, `0–32`) |
-| `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI |
-| `wm_mode` | `"builtin"` \| `"glazewm"` | `"builtin"` | Backend quản lý cửa sổ (`builtin` không cần cài GlazeWM) |
-| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, thêm rule ignore/floating |
+| `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI *(cần khởi động lại khi đổi)* |
+| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, `keybindings`, thêm rule ignore/floating |
 | `borders` | object | Frost Midnight | Viền cửa sổ: `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
-| `glazewm_port` | number | `6123` | Cổng WebSocket IPC (chỉ dùng khi `wm_mode: "glazewm"`) |
 
-### Ghim workspace vào từng màn hình
+### Ghim workspace & Tùy biến phím tắt
 
-Hỗ trợ `"primary"`, `"secondary"`, chỉ số màn hình (`"0"`, `"1"`), hoặc tên thiết bị (`"DISPLAY2"`, `"\\\\.\\DISPLAY2"`). Khi rút màn phụ, workspace tự quay về `primary`.
+Hỗ trợ `"primary"`, `"secondary"`, chỉ số màn hình (`"0"`, `"1"`), hoặc tên thiết bị (`"DISPLAY2"`, `"\\\\.\\DISPLAY2"`). Khi rút màn phụ, workspace tự quay về `primary`. Ghi đè phím tắt trong `wm.keybindings` (hỗ trợ `toggle-desktop`, `open-wallpapers`, `terminal`), hoặc đặt `""` để gỡ phím mặc định:
 
 ```json
 {
-  "wm_mode": "builtin",
   "wm": {
     "workspace_monitors": {
       "1": "secondary",
@@ -131,12 +127,16 @@ Hỗ trợ `"primary"`, `"secondary"`, chỉ số màn hình (`"0"`, `"1"`), ho�
       "4": "secondary",
       "5": "primary",
       "6": "primary"
+    },
+    "keybindings": {
+      "alt+shift+x": "open-wallpapers",
+      "alt+w": ""
     }
   }
 }
 ```
 
-Nhấn `Alt + Shift + R` để áp dụng ngay không cần khởi động lại `frostbar`.
+Thay đổi `config.json` tự động tải lại trong ~2 giây (hoặc nhấn `Alt + Shift + R` ngay). Nếu JSON lỗi, `frostbar` giữ nguyên cấu hình đang chạy và hiện toast cảnh báo. Đổi `visualizer_enabled` cần khởi động lại.
 
 ## Cờ dòng lệnh (CLI)
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.3.0 — 2026-12-21
+
+Streamlined pure All-in-One release removing the legacy GlazeWM fallback, adding customizable keybindings, live `config.json` hot-reload, Sleep/Wake recovery, and CI tests.
+
+### Breaking / Removed
+- **Removed legacy GlazeWM fallback (`B013`)**: deleted `src/glazewm.rs`, `presets/glazewm/config.yaml`, `tungstenite 0.24`, `WmMode`, `glazewm_port`, `is_glazewm_running()`, and `-ApplyGlazeConfig`. Legacy `config.json` files containing `"wm_mode"` or `"glazewm_port"` are still parsed and safely ignored. Release binary shrinks to **`~1.78 MiB`**.
+- **Script cleanup**: removed GlazeWM / `tacky-borders` startup/shutdown branches from `scripts/{install,switch-mode,uninstall}.ps1` and unused `Resolve-FirstPath` helper.
+
+### Added
+- **Customizable keybindings (`B014`)**: added `wm.keybindings` map in `config.json` to override any combo using `WmCommand::parse` strings (including `toggle-desktop`, `open-wallpapers`, and `terminal`) or unbind defaults with `""`. Uses non-blocking `try_read()` in `WH_KEYBOARD_LL` and keeps fixed safety branches for `paused` and `resize` mode.
+- **Full `config.json` hot-reload (`B012`)**: 2-second `mtime` polling (on `TIMER_CLOCK`, no extra crate) plus `Alt+Shift+R` (`WM_RELOAD_CONFIG`) dynamically reload bar geometry, font (`D2DContext::reload_font`), language, Explorer taskbar guard, wallpaper directory, borders, WM layout, and keybindings. Malformed/empty JSON keeps the previous config active (`Config::try_load()`) with an error toast; changing `visualizer_enabled` prompts for restart.
+
+### Fixed
+- **Sleep/Wake recovery**: handled `WM_POWERBROADCAST` / `PBT_APMRESUMEAUTOMATIC` to rebuild bars, dispatch `WmCommand::SystemResumed`, and reinstall the `WH_KEYBOARD_LL` hook via `WM_HOTKEY_REINSTALL`.
+- **Minimum-size layout balancing (`B015`, commit `3eddd4e`)**: respected `WM_GETMINMAXINFO` (`ptMinTrackSize`) minus frame insets with `1/n` balancing, water-filling `allocate_1d`, 2-row reflow, and temp-float fallback to prevent overlapping windows.
+
+### CI
+- Enabled `cargo test` (`70` automated tests) in `.github/workflows/ci.yml`.
+
 ## v0.2.1 — 2026-12-21
 
 Stability and correctness patch release for the built-in BSP tiling WM, global hotkeys, and Direct2D border sync.

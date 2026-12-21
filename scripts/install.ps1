@@ -1,7 +1,6 @@
 [CmdletBinding()]
 param(
     [string]$ExePath,
-    [switch]$ApplyGlazeConfig,
     [switch]$AutoStart,
     [ValidateSet('en', 'vi')]
     [string]$Language = 'en'
@@ -124,37 +123,14 @@ if (-not (Test-Path -LiteralPath $cfgDst -PathType Leaf)) {
         font_family = 'JetBrainsMono NF'
         wallpaper_dir = ''
         hide_taskbar = $true
-        glazewm_port = 6123
         bar_height = 32
         bar_offset_y = 6
         visualizer_enabled = $true
-        wm_mode = 'builtin'
     } | ConvertTo-Json -Depth 3
     [System.IO.File]::WriteAllText($cfgDst, $defaultCfg + "`n", (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "[OK] Created $cfgDst" -ForegroundColor Green
 } else {
     Write-Host "[SKIP] Keeping existing $cfgDst" -ForegroundColor DarkGray
-}
-
-if ($ApplyGlazeConfig) {
-    $presetGlaze = Join-Path $repoRoot 'presets\glazewm\config.yaml'
-    if (-not (Test-Path -LiteralPath $presetGlaze -PathType Leaf)) {
-        throw "Preset GlazeWM config not found: $presetGlaze"
-    }
-    $glazeDir = Join-Path $env:USERPROFILE '.glzr\glazewm'
-    $glazeDst = Join-Path $glazeDir 'config.yaml'
-    New-Item -ItemType Directory -Path $glazeDir -Force | Out-Null
-
-    if (Test-Path -LiteralPath $glazeDst -PathType Leaf) {
-        $bak = "$glazeDst.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-        Copy-Item -LiteralPath $glazeDst -Destination $bak -Force
-        Write-Host "[BACKUP] $bak" -ForegroundColor DarkGray
-    }
-
-    $profileForward = $env:USERPROFILE.Replace('\', '/')
-    $yaml = [System.IO.File]::ReadAllText($presetGlaze).Replace('%USERPROFILE%', $profileForward)
-    [System.IO.File]::WriteAllText($glazeDst, $yaml, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host "[OK] Applied GlazeWM preset to $glazeDst" -ForegroundColor Green
 }
 
 if ($AutoStart) {

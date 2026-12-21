@@ -2,7 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::thread;
 use std::time::UNIX_EPOCH;
 
@@ -86,7 +86,7 @@ impl LruCache {
 }
 
 pub struct WallpaperManager {
-    root: PathBuf,
+    root: RwLock<PathBuf>,
     thumb_dir: PathBuf,
     catalog: Mutex<WallpaperCatalog>,
     cache: Mutex<LruCache>,
@@ -96,7 +96,7 @@ pub struct WallpaperManager {
 
 impl WallpaperManager {
     pub fn new(state: Arc<AppState>) -> Arc<Self> {
-        let root = state.config.resolved_wallpaper_dir();
+        let root = state.config_snapshot().resolved_wallpaper_dir();
         let thumb_dir = std::env::var("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|_| std::env::temp_dir())
@@ -108,7 +108,7 @@ impl WallpaperManager {
         let shared_rx = Arc::new(Mutex::new(job_rx));
 
         let mgr = Arc::new(Self {
-            root,
+            root: RwLock::new(root),
             thumb_dir,
             catalog: Mutex::new(WallpaperCatalog::default()),
             cache: Mutex::new(LruCache::new(MAX_RAM_THUMBS)),
@@ -146,7 +146,35 @@ impl WallpaperManager {
     }
 
     pub fn root_display(&self) -> String {
-        self.root.to_string_lossy().to_string()
+        self.root
+            .read()
+            .map(|r| r.to_string_lossy().to_string())
+            .unwrap_or_default()
+    }
+
+    pub fn set_root(&self, new_root: PathBuf) -> bool {
+        let changed = if let Ok(mut g) = self.root.write() {
+            if *g == new_root {
+                false
+            } else {
+                *g = new_root;
+                true
+            }
+        } else {
+            false
+        };
+        if changed {
+            if let Ok(mut c) = self.catalog.lock() {
+                *c = WallpaperCatalog::default();
+            }
+            if let Ok(mut c) = self.cache.lock() {
+                c.clear();
+            }
+            if let Ok(mut inf) = self.in_flight.lock() {
+                inf.clear();
+            }
+        }
+        changed
     }
 
     pub fn scan(&self, force: bool) -> WallpaperCatalog {
@@ -157,7 +185,8 @@ impl WallpaperManager {
                 }
             }
         }
-        let cat = scan_dir(&self.root);
+        let root = self.root.read().map(|r| r.clone()).unwrap_or_default();
+        let cat = scan_dir(&root);
         if let Ok(mut c) = self.catalog.lock() {
             *c = cat.clone();
         }

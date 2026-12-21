@@ -2,15 +2,15 @@
 
 Ultra-lightweight **all-in-one native Rust** desktop shell (status bar + 4 popups + built-in BSP tiling WM + Direct2D window borders) for **Windows 10/11**.
 
-Rendered directly with **Win32 + Direct2D / DirectWrite** — no Electron, no WebView2, no Node.js bridge, no PowerShell polling, and **no separate GlazeWM or `tacky-borders` install required** (`wm_mode: "glazewm"` fallback remains available).
+Rendered directly with **Win32 + Direct2D / DirectWrite** — no Electron, no WebView2, no Node.js bridge, no PowerShell polling, and **no separate GlazeWM or `tacky-borders` install required**.
 
 **English** | [Tiếng Việt](./README.vi.md)
 
-## Why frostbar v0.2.0?
+## Why frostbar v0.3.0?
 
 Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 
-| Component | WebView2 Stack + Separate WM/Borders | Separate `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar v0.2.0 All-in-One** |
+| Component | WebView2 Stack + Separate WM/Borders | Separate `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar v0.3.0 All-in-One** |
 |---|---:|---:|---:|
 | Status bar + 4 popups + systray | ~829 MB Private (14 procs) | ~18.8 MB (1 proc) | **Included** |
 | Local bridge + taskbar guard + visualizer | ~58 MB (3 procs) | Included | **Included** |
@@ -40,16 +40,16 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 
 ## Features
 
-- **Built-in BSP Tiling Window Manager (`wm_mode: "builtin"`, default)**: split-tree tiling with DPI-scaled gaps, workspaces `1..6` + `0 Desk`, **per-workspace monitor pinning (`wm.workspace_monitors`)**, floating/fullscreen/minimize, wildcard ignore/floating rules, live `Alt+Shift+R` reload, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI.
+- **Built-in BSP Tiling Window Manager**: split-tree tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, workspaces `1..6` + `0 Desk`, **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, floating/fullscreen/minimize, wildcard ignore/floating rules, Sleep/Wake recovery, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI.
 - **Built-in Direct2D Window Borders**: non-topmost click-through `FrostBarBorder` overlays with Frost Midnight linear-gradient active stroke, subtle inactive border, auto corner radius detection (Win10 `0px` / Win11 `8px`), hidden in fullscreen, capped at 12 overlays with immediate DIB release.
 - **Multi-monitor floating 3-island bar**: **Per-Monitor DPI v2**, negative monitor coordinates, dynamic vertical centering (`bar_height` `24–48`), normal z-order so fullscreen apps cover it.
 - **Built-in System Tray** (`systray-util`): expandable horizontal strip with mouse-wheel scroll, hover tooltips, left/middle/right clicks, and dead-HWND pruning.
 - **Built-in WASAPI loopback visualizer**: 256-pt pure-Rust radix-2 FFT, 8 bars (Float32 / PCM 16/24/32-bit + `NaN` guard), auto-sleeps on silence, recovers automatically on playback device change.
 - **Native System Info**: CPU, RAM (60s sparkline history), Battery (charging indicator), Wi-Fi SSID/signal or Ethernet/VPN status, SMTC media controls (with `VK_MEDIA_*` fallback).
 - **4 native Direct2D popups**: Calendar, Control Center (DND, theme, screenshot, notifications, Bluetooth WinRT, WMI brightness, **true Windows default audio endpoint switching via `IPolicyConfig`**, Power Plans, 2-click power actions), System & Open Windows, and Wallpaper Gallery (Unicode/IME & `Ctrl+V` search, disk-cached `256×144` JPEG thumbnails, 36-item in-RAM LRU cleared on close, `.webp → .png` conversion).
-- **Bilingual UI, Nerd Font Auto-Probe & Explorer-only Taskbar Guard**: English (default) and Vietnamese, single **`~1.93 MiB`** release executable. Legacy `wm_mode: "glazewm"` WebSocket IPC remains available as a fallback.
+- **Bilingual UI, Live Hot-Reload & Explorer-only Taskbar Guard**: English (default) and Vietnamese, automatic 2s `config.json` hot-reload (plus `Alt+Shift+R`) with broken-JSON protection, Nerd Font auto-probe, single **`~1.78 MiB`** release executable.
 
-## Default Keybindings (`builtin` WM)
+## Default Keybindings
 
 | Shortcut | Action |
 |---|---|
@@ -73,7 +73,6 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 
 - Windows 10 or Windows 11 (x86_64)
 - [JetBrainsMono Nerd Font](https://www.nerdfonts.com/) installed locally (or set another Nerd Font in `config.json`)
-- *(Optional fallback only)* [GlazeWM v3](https://github.com/glzr-io/glazewm) if setting `"wm_mode": "glazewm"`
 
 ## Quick Install
 
@@ -86,7 +85,7 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
-Add `-Language vi` for Vietnamese UI, `-AutoStart` to create a Startup shortcut, or `-ApplyGlazeConfig` if using the optional GlazeWM fallback.
+Add `-Language vi` for Vietnamese UI or `-AutoStart` to create a Startup shortcut.
 
 ### Option 2: Build from Source
 
@@ -111,19 +110,16 @@ See [presets/config.example.json](./presets/config.example.json):
 | `hide_taskbar` | bool | `true` | Hide Explorer taskbar while `frostbar` is running |
 | `bar_height` | number | `32` | Bar height in px (`24–48`) |
 | `bar_offset_y` | number | `6` | Top margin in px (`0–32`) |
-| `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer |
-| `wm_mode` | `"builtin"` \| `"glazewm"` | `"builtin"` | Window manager backend (`builtin` needs no external GlazeWM) |
-| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, extra ignore/floating rules |
+| `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer *(restart required on change)* |
+| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, `keybindings`, extra ignore/floating rules |
 | `borders` | object | Frost Midnight | Border overlay `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
-| `glazewm_port` | number | `6123` | GlazeWM WebSocket IPC port (used only in `"glazewm"` mode) |
 
-### Pinning Workspaces to Specific Monitors
+### Pinning Workspaces & Custom Keybindings
 
-Pin workspaces using `"primary"`, `"secondary"`, a monitor index (`"0"`, `"1"`), or a device name (`"DISPLAY2"`, `"\\\\.\\DISPLAY2"`). Unplugged monitors fall back automatically to `primary`.
+Pin workspaces using `"primary"`, `"secondary"`, a monitor index (`"0"`, `"1"`), or a device name (`"DISPLAY2"`, `"\\\\.\\DISPLAY2"`). Unplugged monitors fall back automatically to `primary`. Override any hotkey under `wm.keybindings` (including `toggle-desktop`, `open-wallpapers`, `terminal`), or set `""` to unbind a default shortcut:
 
 ```json
 {
-  "wm_mode": "builtin",
   "wm": {
     "workspace_monitors": {
       "1": "secondary",
@@ -132,12 +128,16 @@ Pin workspaces using `"primary"`, `"secondary"`, a monitor index (`"0"`, `"1"`),
       "4": "secondary",
       "5": "primary",
       "6": "primary"
+    },
+    "keybindings": {
+      "alt+shift+x": "open-wallpapers",
+      "alt+w": ""
     }
   }
 }
 ```
 
-Press `Alt + Shift + R` to apply changes live without restarting `frostbar`.
+Changes to `config.json` auto-reload within ~2 seconds (or press `Alt + Shift + R` immediately). Invalid JSON keeps the previous active settings and shows an error toast. Changing `visualizer_enabled` requires a restart.
 
 ## CLI Flags
 

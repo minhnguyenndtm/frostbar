@@ -1,17 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
 use crate::theme;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum WmMode {
-    Glazewm,
-    #[default]
-    Builtin,
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -29,6 +22,8 @@ pub struct WmConfig {
     pub terminal: String,
     pub extra_ignore_processes: Vec<String>,
     pub extra_floating_processes: Vec<String>,
+    /// Optional hotkey overrides: combo (e.g. `"alt+shift+x"`) -> command string (or `""` to unbind).
+    pub keybindings: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for WmConfig {
@@ -46,6 +41,7 @@ impl Default for WmConfig {
             terminal: "wt".into(),
             extra_ignore_processes: Vec::new(),
             extra_floating_processes: Vec::new(),
+            keybindings: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -83,6 +79,19 @@ impl WmConfig {
         if self.terminal.trim().is_empty() {
             self.terminal = "wt".into();
         }
+        // Preserve empty values so users can explicitly unbind default combos.
+        self.keybindings = self
+            .keybindings
+            .iter()
+            .filter_map(|(k, v)| {
+                let tk = k.trim().to_ascii_lowercase();
+                if tk.is_empty() {
+                    None
+                } else {
+                    Some((tk, v.trim().to_string()))
+                }
+            })
+            .collect();
     }
 }
 
@@ -140,11 +149,9 @@ pub struct Config {
     pub font_family: String,
     pub wallpaper_dir: String,
     pub hide_taskbar: bool,
-    pub glazewm_port: u16,
     pub bar_height: i32,
     pub bar_offset_y: i32,
     pub visualizer_enabled: bool,
-    pub wm_mode: WmMode,
     pub wm: WmConfig,
     pub borders: BorderConfig,
 }
@@ -156,11 +163,9 @@ impl Default for Config {
             font_family: theme::FONT_FAMILY.into(),
             wallpaper_dir: String::new(),
             hide_taskbar: true,
-            glazewm_port: 6123,
             bar_height: 32,
             bar_offset_y: 6,
             visualizer_enabled: true,
-            wm_mode: WmMode::default(),
             wm: WmConfig::default(),
             borders: BorderConfig::default(),
         }
@@ -176,22 +181,31 @@ impl Config {
             .join("config.json")
     }
 
-    pub fn load() -> Self {
-        let path = Self::config_path();
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            return Self::default();
-        };
-        let mut cfg: Self = serde_json::from_str(&raw).unwrap_or_default();
+    pub fn config_mtime(path: &Path) -> Option<SystemTime> {
+        std::fs::metadata(path).and_then(|m| m.modified()).ok()
+    }
+
+    pub fn try_load_from(path: &Path) -> Result<Self, String> {
+        let raw = std::fs::read_to_string(path).map_err(|e| format!("read config: {e}"))?;
+        if raw.trim().is_empty() {
+            return Err("config file is empty".into());
+        }
+        let mut cfg: Self = serde_json::from_str(&raw).map_err(|e| format!("parse config: {e}"))?;
         cfg.normalize();
-        cfg
+        Ok(cfg)
+    }
+
+    pub fn try_load() -> Result<Self, String> {
+        Self::try_load_from(&Self::config_path())
+    }
+
+    pub fn load() -> Self {
+        Self::try_load().unwrap_or_default()
     }
 
     pub fn normalize(&mut self) {
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
-        if self.glazewm_port == 0 {
-            self.glazewm_port = 6123;
-        }
         if self.font_family.trim().is_empty() {
             self.font_family = theme::FONT_FAMILY.into();
         }
@@ -200,9 +214,7 @@ impl Config {
     }
 
     pub fn borders_enabled(&self) -> bool {
-        self.borders
-            .enabled
-            .unwrap_or(self.wm_mode == WmMode::Builtin)
+        self.borders.enabled.unwrap_or(true)
     }
 
     pub fn lang(&self) -> Lang {

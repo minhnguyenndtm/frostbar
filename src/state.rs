@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 use systray_util::StableId;
@@ -207,8 +207,8 @@ pub struct ToastMessage {
 }
 
 pub struct AppState {
-    pub config: Config,
-    pub lang: Lang,
+    pub config: RwLock<Config>,
+    lang: AtomicU8, // 0 = En, 1 = Vi
     pub ipc_hwnd: AtomicU64,
     pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
@@ -225,11 +225,11 @@ pub struct AppState {
 
 impl AppState {
     pub fn new(config: Config) -> Self {
-        let lang = config.lang();
+        let lang_code = if config.lang() == Lang::Vi { 1 } else { 0 };
         let borders_cfg = config.borders.clone();
         Self {
-            config,
-            lang,
+            config: RwLock::new(config),
+            lang: AtomicU8::new(lang_code),
             ipc_hwnd: AtomicU64::new(0),
             pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
@@ -249,6 +249,46 @@ impl AppState {
             borders: RwLock::new(Vec::new()),
             live_borders_cfg: RwLock::new(borders_cfg),
         }
+    }
+
+    pub fn lang(&self) -> Lang {
+        if self.lang.load(Ordering::Relaxed) == 1 {
+            Lang::Vi
+        } else {
+            Lang::En
+        }
+    }
+
+    pub fn set_lang(&self, lang: Lang) {
+        self.lang
+            .store(if lang == Lang::Vi { 1 } else { 0 }, Ordering::Relaxed);
+    }
+
+    pub fn config_snapshot(&self) -> Config {
+        self.config.read().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    pub fn bar_metrics(&self) -> (i32, i32) {
+        self.config
+            .read()
+            .map(|c| (c.bar_height, c.bar_offset_y))
+            .unwrap_or((32, 6))
+    }
+
+    pub fn hide_taskbar(&self) -> bool {
+        self.config.read().map(|c| c.hide_taskbar).unwrap_or(true)
+    }
+
+    pub fn update_config(&self, cfg: Config) {
+        let lang = cfg.lang();
+        let borders = cfg.borders.clone();
+        if let Ok(mut g) = self.config.write() {
+            *g = cfg;
+        }
+        if let Ok(mut b) = self.live_borders_cfg.write() {
+            *b = borders;
+        }
+        self.set_lang(lang);
     }
 
     pub fn set_ipc_hwnd(&self, hwnd: HWND) {

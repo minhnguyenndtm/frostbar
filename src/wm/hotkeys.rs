@@ -1,6 +1,7 @@
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::thread;
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
@@ -11,8 +12,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
-    KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
+    CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_APP,
+    WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
 };
 
 use crate::wm::tree::Direction;
@@ -20,6 +22,7 @@ use crate::wm::win32::BuiltinWmSender;
 use crate::wm::WmCommand;
 
 pub const FROSTBAR_INJECTED_TAG: usize = 0xF505_7B4A;
+pub const WM_HOTKEY_REINSTALL: u32 = WM_APP + 1;
 const VK_UNASSIGNED_MASK: u16 = 0xE8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -35,6 +38,161 @@ impl Modifiers {
     pub fn any_win(self) -> bool {
         self.lwin || self.rwin
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyCombo {
+    pub alt: bool,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub win: bool,
+    pub vk: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CustomKeymap {
+    /// `Some(cmd)` overrides combo; `None` explicitly unbinds a default combo.
+    pub entries: Vec<(KeyCombo, Option<WmCommand>)>,
+}
+
+pub fn parse_key_combo(raw: &str) -> Option<KeyCombo> {
+    let mut alt = false;
+    let mut shift = false;
+    let mut ctrl = false;
+    let mut win = false;
+    let mut vk: Option<u32> = None;
+
+    for part in raw.split('+') {
+        let tok = part.trim().to_ascii_lowercase();
+        if tok.is_empty() {
+            return None;
+        }
+        match tok.as_str() {
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "ctrl" | "control" => ctrl = true,
+            "win" | "super" | "lwin" | "rwin" => win = true,
+            _ => {
+                if vk.is_some() {
+                    return None;
+                }
+                vk = Some(parse_vk_token(&tok)?);
+            }
+        }
+    }
+
+    if !(alt || shift || ctrl || win) {
+        return None;
+    }
+    Some(KeyCombo {
+        alt,
+        shift,
+        ctrl,
+        win,
+        vk: vk?,
+    })
+}
+
+fn parse_vk_token(tok: &str) -> Option<u32> {
+    if tok.len() == 1 {
+        let b = tok.as_bytes()[0];
+        return match b {
+            b'a'..=b'z' => Some((b - b'a' + b'A') as u32),
+            b'0'..=b'9' => Some(b as u32),
+            b'-' => Some(0xBD),
+            b'=' => Some(0xBB),
+            b'[' => Some(0xDB),
+            b']' => Some(0xDD),
+            b';' => Some(0xBA),
+            b',' => Some(0xBC),
+            b'.' => Some(0xBE),
+            b'/' => Some(0xBF),
+            b'`' => Some(0xC0),
+            _ => None,
+        };
+    }
+    match tok {
+        "left" => Some(0x25),
+        "up" => Some(0x26),
+        "right" => Some(0x27),
+        "down" => Some(0x28),
+        "enter" | "return" => Some(0x0D),
+        "space" => Some(0x20),
+        "esc" | "escape" => Some(0x1B),
+        "tab" => Some(0x09),
+        "backspace" => Some(0x08),
+        "del" | "delete" => Some(0x2E),
+        "home" => Some(0x24),
+        "end" => Some(0x23),
+        "pgup" | "pageup" => Some(0x21),
+        "pgdn" | "pagedown" => Some(0x22),
+        "minus" => Some(0xBD),
+        "plus" | "equal" => Some(0xBB),
+        _ => {
+            if let Some(num) = tok.strip_prefix('f') {
+                let n = num.parse::<u32>().ok()?;
+                if (1..=12).contains(&n) {
+                    return Some(0x70 + n - 1);
+                }
+            }
+            None
+        }
+    }
+}
+
+pub fn compile_keybindings(map: &BTreeMap<String, String>) -> (CustomKeymap, Vec<String>) {
+    let mut entries = Vec::with_capacity(map.len());
+    let mut invalid = Vec::new();
+    for (combo_str, cmd_str) in map {
+        let Some(combo) = parse_key_combo(combo_str) else {
+            invalid.push(combo_str.clone());
+            continue;
+        };
+        let trimmed = cmd_str.trim();
+        if trimmed.is_empty() {
+            entries.push((combo, None));
+            continue;
+        }
+        match WmCommand::parse(trimmed) {
+            Some(cmd) => entries.push((combo, Some(cmd))),
+            None => invalid.push(combo_str.clone()),
+        }
+    }
+    (CustomKeymap { entries }, invalid)
+}
+
+/// Pure hotkey matcher with optional custom override/unbind table.
+/// Safety branches (`paused` and `resize_mode`) always use built-in defaults.
+pub fn match_hotkey_with_map(
+    vk: u32,
+    mods: Modifiers,
+    resize_mode: bool,
+    paused: bool,
+    terminal_cmd: &str,
+    custom: Option<&CustomKeymap>,
+) -> Option<WmCommand> {
+    if paused || resize_mode {
+        return match_hotkey(vk, mods, resize_mode, paused, terminal_cmd);
+    }
+    if let Some(km) = custom {
+        for (combo, action) in &km.entries {
+            if combo.vk == vk
+                && combo.alt == mods.alt
+                && combo.shift == mods.shift
+                && combo.ctrl == mods.ctrl
+                && combo.win == mods.any_win()
+            {
+                return match action {
+                    Some(WmCommand::ShellExec(cmd)) if cmd == "__TERMINAL__" => {
+                        Some(WmCommand::ShellExec(terminal_cmd.to_string()))
+                    }
+                    Some(cmd) => Some(cmd.clone()),
+                    None => None,
+                };
+            }
+        }
+    }
+    match_hotkey(vk, mods, resize_mode, paused, terminal_cmd)
 }
 
 /// Pure hotkey matcher mirroring `presets/glazewm/config.yaml`.
@@ -163,6 +321,7 @@ struct HookCtx {
     sender: BuiltinWmSender,
     resize_mode: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    keymap: Arc<RwLock<CustomKeymap>>,
 }
 
 fn current_modifiers() -> Modifiers {
@@ -241,9 +400,16 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) 
                         };
                         let resize_mode = ctx.resize_mode.load(Ordering::Acquire);
                         let paused = ctx.paused.load(Ordering::Acquire);
-                        if let Some(cmd) =
-                            match_hotkey(vk, mods, resize_mode, paused, "__TERMINAL__")
-                        {
+                        // Never block the WH_KEYBOARD_LL hook thread waiting on a writer.
+                        let km_guard = ctx.keymap.try_read().ok();
+                        if let Some(cmd) = match_hotkey_with_map(
+                            vk,
+                            mods,
+                            resize_mode,
+                            paused,
+                            "__TERMINAL__",
+                            km_guard.as_deref(),
+                        ) {
                             if mods.alt || mods.any_win() {
                                 send_unassigned_mask_key();
                             }
@@ -264,11 +430,32 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) 
     CallNextHookEx(HHOOK::default(), code, wp, lp)
 }
 
+#[derive(Clone, Default)]
 pub struct HotkeyHandle {
     thread_id: Arc<AtomicU32>,
+    keymap: Arc<RwLock<CustomKeymap>>,
 }
 
 impl HotkeyHandle {
+    pub fn thread_id(&self) -> u32 {
+        self.thread_id.load(Ordering::Acquire)
+    }
+
+    pub fn update_keymap(&self, km: CustomKeymap) {
+        if let Ok(mut g) = self.keymap.write() {
+            *g = km;
+        }
+    }
+
+    /// Reinstalls the low-level keyboard hook on the existing hotkey thread.
+    pub fn reinstall(&self) -> bool {
+        let tid = self.thread_id.load(Ordering::Acquire);
+        if tid == 0 {
+            return false;
+        }
+        unsafe { PostThreadMessageW(tid, WM_HOTKEY_REINSTALL, WPARAM(0), LPARAM(0)).is_ok() }
+    }
+
     pub fn stop(&self) {
         let tid = self.thread_id.load(Ordering::Acquire);
         if tid != 0 {
@@ -283,30 +470,51 @@ pub fn spawn(
     sender: BuiltinWmSender,
     resize_mode: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    initial_keymap: CustomKeymap,
 ) -> HotkeyHandle {
     let thread_id = Arc::new(AtomicU32::new(0));
     let tid_clone = thread_id.clone();
+    let keymap = Arc::new(RwLock::new(initial_keymap));
+    let km_clone = keymap.clone();
 
     let _ = thread::Builder::new()
         .name("frostbar-hotkeys".into())
         .spawn(move || unsafe {
             let tid = windows::Win32::System::Threading::GetCurrentThreadId();
-            tid_clone.store(tid, Ordering::Release);
+            let mut msg = MSG::default();
+            // Ensure the thread message queue exists before exposing `thread_id`.
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
 
             HOOK_CTX.with(|cell| {
                 *cell.borrow_mut() = Some(HookCtx {
                     sender,
                     resize_mode,
                     paused,
+                    keymap: km_clone,
                 });
             });
 
             let hinst = GetModuleHandleW(None).unwrap_or_default();
-            let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinst, 0);
-            if let Ok(hh) = hook {
-                let mut msg = MSG::default();
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
-                let _ = UnhookWindowsHookEx(hh);
+            if let Ok(initial) =
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinst, 0)
+            {
+                let mut hook = Some(initial);
+                tid_clone.store(tid, Ordering::Release);
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    if msg.message == WM_HOTKEY_REINSTALL {
+                        if let Some(hh) = hook.take() {
+                            let _ = UnhookWindowsHookEx(hh);
+                        }
+                        match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinst, 0)
+                        {
+                            Ok(new_hh) => hook = Some(new_hh),
+                            Err(_) => break,
+                        }
+                    }
+                }
+                if let Some(hh) = hook.take() {
+                    let _ = UnhookWindowsHookEx(hh);
+                }
             }
 
             HOOK_CTX.with(|cell| {
@@ -315,5 +523,5 @@ pub fn spawn(
             tid_clone.store(0, Ordering::Release);
         });
 
-    HotkeyHandle { thread_id }
+    HotkeyHandle { thread_id, keymap }
 }

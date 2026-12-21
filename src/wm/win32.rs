@@ -36,8 +36,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 
-use crate::config::{Config, WmConfig};
-use crate::state::{AppState, BorderTarget, DIRTY_BORDERS, DIRTY_GLAZEWM, WM_OPEN_WALLPAPERS};
+use crate::config::WmConfig;
+use crate::state::{
+    AppState, BorderTarget, DIRTY_BORDERS, DIRTY_GLAZEWM, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG,
+};
 use crate::taskbar;
 use crate::ui::enum_monitors;
 use crate::wm::rules::{evaluate_rules, RuleAction, WindowMatchInfo};
@@ -171,6 +173,18 @@ impl BuiltinWmSender {
     pub fn shutdown(&self) {
         self.send(WmCommand::Shutdown);
         unhide_all_tracked();
+    }
+
+    #[doc(hidden)]
+    pub fn channel_for_test() -> (Self, mpsc::Receiver<WmCommand>) {
+        let (tx, rx) = mpsc::channel();
+        let sender = Self {
+            tx,
+            wm_hwnd: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            resize_mode: Arc::new(AtomicBool::new(false)),
+            paused: Arc::new(AtomicBool::new(false)),
+        };
+        (sender, rx)
     }
 }
 
@@ -515,6 +529,7 @@ struct WmRuntime {
     cfg: WmConfig,
     tree: WmTree,
     rx: mpsc::Receiver<WmCommand>,
+    hk_handle: crate::wm::hotkeys::HotkeyHandle,
     resize_mode: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     ignored_uipi: HashSet<isize>,
@@ -1143,21 +1158,26 @@ impl WmRuntime {
                 spawn_shell_exec(resolved);
             }
             WmCommand::ReloadConfig => {
-                let fresh = Config::load();
-                self.cfg = fresh.wm.clone();
-                self.tree.update_config(&self.cfg);
-                if let Ok(mut b) = self.state.live_borders_cfg.write() {
-                    *b = fresh.borders;
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ =
+                            PostMessageW(HWND(ipc as _), WM_RELOAD_CONFIG, WPARAM(0), LPARAM(0));
+                    }
                 }
+            }
+            WmCommand::ApplyReloadedConfig => {
+                self.cfg = self.state.config_snapshot().wm;
+                self.tree.update_config(&self.cfg);
+                let (km, _) = crate::wm::hotkeys::compile_keybindings(&self.cfg.keybindings);
+                self.hk_handle.update_keymap(km);
                 self.last_placed_rects.clear();
                 self.apply_layout(false, false);
-                let msg = match self.state.lang {
-                    crate::i18n::Lang::Vi => "Đã tải lại cấu hình WM",
-                    crate::i18n::Lang::En => "WM config reloaded",
-                };
-                self.state.set_toast(msg, false, 2000);
             }
-            WmCommand::DisplayChanged => {
+            WmCommand::DisplayChanged | WmCommand::SystemResumed => {
+                if matches!(cmd, WmCommand::SystemResumed) {
+                    self.hk_handle.reinstall();
+                }
                 let mons = current_monitors();
                 self.tree.sync_monitors(mons);
                 self.last_placed_rects.clear();
@@ -1401,7 +1421,16 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
             .unwrap_or_default();
             wm_hwnd.store(hwnd.0 as usize, Ordering::Release);
 
-            let cfg = state.config.wm.clone();
+            let cfg = state.config_snapshot().wm;
+            let (initial_km, bad_keys) = crate::wm::hotkeys::compile_keybindings(&cfg.keybindings);
+            if !bad_keys.is_empty() {
+                state.set_toast(
+                    crate::i18n::strings(state.lang()).toast_cfg_bad_keys,
+                    true,
+                    3500,
+                );
+            }
+            let hk_handle = crate::wm::hotkeys::spawn(hk_sender, hk_resize, hk_paused, initial_km);
             let mons = current_monitors();
             let tree = WmTree::new(mons, &cfg);
             let mut rt = WmRuntime {
@@ -1409,6 +1438,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 cfg,
                 tree,
                 rx,
+                hk_handle: hk_handle.clone(),
                 resize_mode,
                 paused,
                 ignored_uipi: HashSet::new(),
@@ -1440,7 +1470,6 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
             }
 
             let _ = SetTimer(hwnd, TIMER_PRUNE, 2000, None);
-            let hk_handle = crate::wm::hotkeys::spawn(hk_sender, hk_resize, hk_paused);
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {

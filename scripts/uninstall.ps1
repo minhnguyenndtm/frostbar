@@ -123,4 +123,4 @@ if (Test-Path -LiteralPath $installDir) {
     }
 }
 
-Write-Host 'Native Windows taskbar restored. Note: your ~/.glzr/glazewm/config.yaml was left untouched.' -ForegroundColor Cyan
+Write-Host 'Native Windows taskbar restored.' -ForegroundColor Cyan

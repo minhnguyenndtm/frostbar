@@ -15,13 +15,13 @@ pub fn vband(bar_h: f32, box_h: f32) -> (f32, f32) {
 }
 
 pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
-    let lang = state.lang;
+    let lang = state.lang();
     let s = strings(lang);
     let w = bw.surface.width as f32;
-    let h = state.config.bar_height as f32;
+    let (bar_height, bar_offset_y) = state.bar_metrics();
+    let h = bar_height as f32;
     let bar_x = bw.monitor.left;
-    let bar_y =
-        bw.monitor.top + ((state.config.bar_offset_y as f32) * bw.monitor.scale()).round() as i32;
+    let bar_y = bw.monitor.top + ((bar_offset_y as f32) * bw.monitor.scale()).round() as i32;
     let (v26_t, v26_b) = vband(h, 26.0);
     let (v24_t, v24_b) = vband(h, 24.0);
     let (v22_t, v22_b) = vband(h, 22.0);
@@ -249,11 +249,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             displayed_wins = dws.windows.clone();
         }
     } else {
-        let label = if state.config.wm_mode == crate::config::WmMode::Builtin {
-            "FrostWM..."
-        } else {
-            "GlazeWM..."
-        };
+        let label = "FrostWM...";
         left_content_w = ctx.measure_text(label, FontKind::Small11) + 8.0;
     }
 
@@ -572,11 +568,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             }
         }
     } else {
-        let label = if state.config.wm_mode == crate::config::WmMode::Builtin {
-            "FrostWM..."
-        } else {
-            "GlazeWM..."
-        };
+        let label = "FrostWM...";
         surf.draw_text(
             ctx,
             label,

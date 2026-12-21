@@ -147,50 +147,59 @@ pub struct D2DContext {
     pub nerd_font_found: bool,
 }
 
+unsafe fn build_text_formats(
+    dwrite: &IDWriteFactory,
+    font_family: &str,
+) -> windows::core::Result<(HashMap<FontKind, IDWriteTextFormat>, String, bool)> {
+    let (resolved_font, nerd_font_found) = resolve_nerd_font(dwrite, font_family);
+
+    let mut formats = HashMap::new();
+    let specs = [
+        (FontKind::Regular12, 12.0, DWRITE_FONT_WEIGHT_NORMAL),
+        (FontKind::Semi12, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+        (FontKind::Bold12, 12.0, DWRITE_FONT_WEIGHT_BOLD),
+        (FontKind::Small11, 11.0, DWRITE_FONT_WEIGHT_NORMAL),
+        (FontKind::Small10, 10.5, DWRITE_FONT_WEIGHT_NORMAL),
+        (FontKind::Small10Semi, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+        (FontKind::Icon13, 13.0, DWRITE_FONT_WEIGHT_NORMAL),
+        (FontKind::Icon15, 15.0, DWRITE_FONT_WEIGHT_NORMAL),
+        (FontKind::Clock22, 22.0, DWRITE_FONT_WEIGHT_BOLD),
+        (FontKind::Val16, 16.0, DWRITE_FONT_WEIGHT_BOLD),
+        (FontKind::Title13, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+    ];
+    let family_w: Vec<u16> = resolved_font
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let locale_w: Vec<u16> = "vi-VN\0".encode_utf16().collect();
+
+    for (kind, size, weight) in specs {
+        let fmt = dwrite.CreateTextFormat(
+            PCWSTR(family_w.as_ptr()),
+            None,
+            weight,
+            DWRITE_FONT_STYLE_NORMAL,
+            DWRITE_FONT_STRETCH_NORMAL,
+            size,
+            PCWSTR(locale_w.as_ptr()),
+        )?;
+        fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+        fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        fmt.SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT)?;
+        formats.insert(kind, fmt);
+    }
+    let _ = DWRITE_FONT_WEIGHT_MEDIUM;
+    Ok((formats, resolved_font, nerd_font_found))
+}
+
 impl D2DContext {
     pub fn new(font_family: &str) -> windows::core::Result<Self> {
         unsafe {
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
 
-            let (resolved_font, nerd_font_found) = resolve_nerd_font(&dwrite, font_family);
-
-            let mut formats = HashMap::new();
-            let specs = [
-                (FontKind::Regular12, 12.0, DWRITE_FONT_WEIGHT_NORMAL),
-                (FontKind::Semi12, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-                (FontKind::Bold12, 12.0, DWRITE_FONT_WEIGHT_BOLD),
-                (FontKind::Small11, 11.0, DWRITE_FONT_WEIGHT_NORMAL),
-                (FontKind::Small10, 10.5, DWRITE_FONT_WEIGHT_NORMAL),
-                (FontKind::Small10Semi, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-                (FontKind::Icon13, 13.0, DWRITE_FONT_WEIGHT_NORMAL),
-                (FontKind::Icon15, 15.0, DWRITE_FONT_WEIGHT_NORMAL),
-                (FontKind::Clock22, 22.0, DWRITE_FONT_WEIGHT_BOLD),
-                (FontKind::Val16, 16.0, DWRITE_FONT_WEIGHT_BOLD),
-                (FontKind::Title13, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-            ];
-            let family_w: Vec<u16> = resolved_font
-                .encode_utf16()
-                .chain(std::iter::once(0))
-                .collect();
-            let locale_w: Vec<u16> = "vi-VN\0".encode_utf16().collect();
-
-            for (kind, size, weight) in specs {
-                let fmt = dwrite.CreateTextFormat(
-                    PCWSTR(family_w.as_ptr()),
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    PCWSTR(locale_w.as_ptr()),
-                )?;
-                fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                fmt.SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT)?;
-                formats.insert(kind, fmt);
-            }
-            let _ = DWRITE_FONT_WEIGHT_MEDIUM;
+            let (formats, resolved_font, nerd_font_found) =
+                build_text_formats(&dwrite, font_family)?;
 
             let dashed_props = D2D1_STROKE_STYLE_PROPERTIES {
                 dashStyle: D2D1_DASH_STYLE_CUSTOM,
@@ -221,6 +230,15 @@ impl D2DContext {
                 nerd_font_found,
             })
         }
+    }
+
+    pub fn reload_font(&mut self, font_family: &str) -> windows::core::Result<()> {
+        let (formats, resolved_font, nerd_font_found) =
+            unsafe { build_text_formats(&self.dwrite, font_family)? };
+        self.formats = formats;
+        self.resolved_font = resolved_font;
+        self.nerd_font_found = nerd_font_found;
+        Ok(())
     }
 
     pub fn format(&self, kind: FontKind) -> &IDWriteTextFormat {

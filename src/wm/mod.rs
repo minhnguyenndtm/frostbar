@@ -5,8 +5,6 @@ pub mod win32;
 
 use std::sync::Arc;
 
-use crate::config::WmMode;
-use crate::glazewm::GlazeSender;
 use crate::state::AppState;
 use crate::wm::tree::Direction;
 
@@ -34,8 +32,10 @@ pub enum WmCommand {
     DisableBindingMode(String),
     ToggleDesktop,
     DisplayChanged,
+    SystemResumed,
     Redraw,
     ReloadConfig,
+    ApplyReloadedConfig,
     ShellExec(String),
     OpenWallpapers,
     WmExit,
@@ -135,6 +135,9 @@ impl WmCommand {
             "wm-reload-config" => Some(Self::ReloadConfig),
             "wm-redraw" => Some(Self::Redraw),
             "wm-exit" => Some(Self::WmExit),
+            "toggle-desktop" => Some(Self::ToggleDesktop),
+            "open-wallpapers" => Some(Self::OpenWallpapers),
+            "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();
                 if rest.is_empty() {
@@ -159,52 +162,29 @@ fn parse_dir(s: &str) -> Option<Direction> {
 }
 
 #[derive(Clone)]
-pub enum WmSender {
-    Glazewm(GlazeSender),
-    Builtin(win32::BuiltinWmSender),
-}
+pub struct WmSender(win32::BuiltinWmSender);
 
 impl WmSender {
     pub fn spawn(state: Arc<AppState>) -> Self {
-        match state.config.wm_mode {
-            WmMode::Glazewm => Self::Glazewm(crate::glazewm::spawn(state)),
-            WmMode::Builtin => Self::Builtin(win32::spawn(state)),
-        }
+        Self(win32::spawn(state))
+    }
+
+    pub fn from_builtin(b: win32::BuiltinWmSender) -> Self {
+        Self(b)
     }
 
     pub fn send(&self, subcommand: impl Into<String>) {
         let s = subcommand.into();
-        match self {
-            WmSender::Glazewm(g) => g.send(s),
-            WmSender::Builtin(b) => {
-                if let Some(cmd) = WmCommand::parse(&s) {
-                    b.send(cmd);
-                }
-            }
+        if let Some(cmd) = WmCommand::parse(&s) {
+            self.0.send(cmd);
         }
     }
 
     pub fn send_cmd(&self, cmd: WmCommand) {
-        match self {
-            WmSender::Glazewm(g) => match cmd {
-                WmCommand::FocusWorkspace(n) => g.send(format!("focus --workspace {n}")),
-                WmCommand::FocusNextActiveWorkspace => g.send("focus --next-active-workspace"),
-                WmCommand::FocusPrevActiveWorkspace => g.send("focus --prev-active-workspace"),
-                WmCommand::ToggleTilingDir => g.send("toggle-tiling-direction"),
-                WmCommand::TogglePause => g.send("wm-toggle-pause"),
-                WmCommand::DisableBindingMode(n) => {
-                    g.send(format!("wm-disable-binding-mode --name {n}"))
-                }
-                WmCommand::FocusContainerId(id) => g.send(format!("focus --container-id {id}")),
-                _ => {}
-            },
-            WmSender::Builtin(b) => b.send(cmd),
-        }
+        self.0.send(cmd);
     }
 
     pub fn shutdown(&self) {
-        if let WmSender::Builtin(b) = self {
-            b.shutdown();
-        }
+        self.0.shutdown();
     }
 }

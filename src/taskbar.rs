@@ -118,31 +118,6 @@ pub fn set_explorer_taskbar_visible(visible: bool) {
     }
 }
 
-pub fn is_glazewm_running(port: u16) -> bool {
-    let mut found = false;
-    unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let cls = window_class(hwnd);
-        if cls == "glazewm_window" {
-            // Fast path not always reliable; fall back to process check below.
-            *(lparam.0 as *mut bool) = true;
-            return BOOL(0);
-        }
-        BOOL(1)
-    }
-    unsafe {
-        let _ = EnumWindows(Some(enum_cb), LPARAM(&mut found as *mut bool as isize));
-    }
-    if found {
-        return true;
-    }
-
-    // Reliable fallback: check configured GlazeWM IPC TCP port
-    use std::net::{SocketAddr, TcpStream};
-    use std::time::Duration;
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, Duration::from_millis(80)).is_ok()
-}
-
 pub fn restore_on_exit() {
     set_explorer_taskbar_visible(true);
     set_explorer_taskbar_autohide(false);

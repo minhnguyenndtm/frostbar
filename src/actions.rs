@@ -88,7 +88,7 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                 match action {
                     SysAction::RefreshState => refresh_control_state(&state, &wmi),
                     SysAction::ToggleBluetooth => {
-                        let s = strings(state.lang);
+                        let s = strings(state.lang());
                         match toggle_bluetooth(s.toast_bt_missing) {
                             Ok(on) => {
                                 if let Ok(mut c) = state.control.write() {
@@ -107,7 +107,7 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         }
                     }
                     SysAction::ToggleDnd => {
-                        let s = strings(state.lang);
+                        let s = strings(state.lang());
                         let on = toggle_dnd();
                         if let Ok(mut c) = state.control.write() {
                             c.dnd = on;
@@ -120,7 +120,7 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         );
                     }
                     SysAction::ToggleTheme => {
-                        let s = strings(state.lang);
+                        let s = strings(state.lang());
                         let dark = toggle_theme();
                         if let Ok(mut c) = state.control.write() {
                             c.dark_mode = dark;
@@ -187,12 +187,15 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                             let _ = PostMessageW(HWND(hwnd as _), WM_CLOSE, WPARAM(0), LPARAM(0));
                         }
                     }
-                    SysAction::SetWallpaper(path) => match apply_wallpaper(&path, state.lang) {
-                        Ok(name) => {
-                            state.set_toast(format_wp_applied(state.lang, &name), false, 2200)
+                    SysAction::SetWallpaper(path) => {
+                        let lang = state.lang();
+                        match apply_wallpaper(&path, lang) {
+                            Ok(name) => {
+                                state.set_toast(format_wp_applied(lang, &name), false, 2200)
+                            }
+                            Err(e) => state.set_toast(e, true, 2800),
                         }
-                        Err(e) => state.set_toast(e, true, 2800),
-                    },
+                    }
                 }
             }
             CoUninitialize();

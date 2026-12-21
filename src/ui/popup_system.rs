@@ -15,7 +15,7 @@ pub fn render(
     win_x: i32,
     win_y: i32,
 ) {
-    let s = strings(state.lang);
+    let s = strings(state.lang());
     let Some(surf) = popup.surface.as_ref() else {
         return;
     };
@@ -239,7 +239,7 @@ pub fn render(
     let list_label_y = card_y + card_h + 10.0;
     surf.draw_text(
         ctx,
-        &format_open_windows(state.lang, total_wins),
+        &format_open_windows(state.lang(), total_wins),
         D2D_RECT_F {
             left: 12.0,
             top: list_label_y,

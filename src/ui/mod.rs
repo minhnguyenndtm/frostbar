@@ -343,7 +343,8 @@ pub struct UiShell {
 
 impl UiShell {
     pub fn new(hinstance: HINSTANCE, svc: Services) -> windows::core::Result<Self> {
-        let ctx = D2DContext::new(&svc.state.config.font_family)?;
+        let cfg = svc.state.config_snapshot();
+        let ctx = D2DContext::new(&cfg.font_family)?;
         let tooltip = TooltipWindow::new(hinstance)?;
         let popup_hwnd = unsafe {
             CreateWindowExW(
@@ -363,7 +364,7 @@ impl UiShell {
         };
         if !ctx.nerd_font_found {
             svc.state
-                .set_toast(strings(svc.state.lang).toast_font_missing, true, 6000);
+                .set_toast(strings(svc.state.lang()).toast_font_missing, true, 6000);
         }
         let mut shell = Self {
             hinstance,
@@ -394,11 +395,71 @@ impl UiShell {
             .live_borders_cfg
             .read()
             .map(|g| g.clone())
-            .unwrap_or_else(|_| self.svc.state.config.borders.clone());
-        let enabled = cfg
-            .enabled
-            .unwrap_or(self.svc.state.config.wm_mode == crate::config::WmMode::Builtin);
+            .unwrap_or_else(|_| self.svc.state.config_snapshot().borders);
+        let enabled = cfg.enabled.unwrap_or(true);
         self.borders.sync(&self.ctx, &targets, &cfg, enabled);
+    }
+
+    pub fn apply_config_reload(&mut self) {
+        let fresh = match crate::config::Config::try_load() {
+            Ok(c) => c,
+            Err(_) => {
+                let msg = strings(self.svc.state.lang()).toast_cfg_err;
+                self.svc.state.set_toast(msg, true, 3500);
+                return;
+            }
+        };
+
+        let old = self.svc.state.config_snapshot();
+        let viz_changed = old.visualizer_enabled != fresh.visualizer_enabled;
+        let bar_geom_changed =
+            old.bar_height != fresh.bar_height || old.bar_offset_y != fresh.bar_offset_y;
+        let font_changed = old.font_family != fresh.font_family;
+        let hide_changed = old.hide_taskbar != fresh.hide_taskbar;
+        let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
+
+        self.svc.state.update_config(fresh.clone());
+
+        if font_changed {
+            let _ = self.ctx.reload_font(&fresh.font_family);
+        }
+        if bar_geom_changed {
+            self.close_popup();
+            self.rebuild_bars();
+        } else {
+            self.render_all_bars();
+            if self.popup.kind.is_some() {
+                self.render_popup();
+            }
+        }
+        if hide_changed {
+            if fresh.hide_taskbar {
+                crate::taskbar::set_explorer_taskbar_autohide(true);
+                crate::taskbar::set_explorer_taskbar_visible(false);
+            } else {
+                crate::taskbar::restore_on_exit();
+            }
+        }
+        if self.svc.wallpapers.set_root(fresh.resolved_wallpaper_dir()) {
+            self.popup.wp_bmps.clear();
+            if self.popup.kind == Some(PopupKind::Wallpapers) {
+                let _ = self.svc.wallpapers.scan(true);
+                self.render_popup();
+            }
+        }
+        self.sync_borders();
+        self.svc
+            .glaze
+            .send_cmd(crate::wm::WmCommand::ApplyReloadedConfig);
+
+        let s = strings(self.svc.state.lang());
+        if viz_changed {
+            self.svc.state.set_toast(s.toast_cfg_restart, false, 3500);
+        } else if !bad_keys.is_empty() {
+            self.svc.state.set_toast(s.toast_cfg_bad_keys, true, 3500);
+        } else {
+            self.svc.state.set_toast(s.toast_cfg_reloaded, false, 2000);
+        }
     }
 
     pub fn rebuild_bars(&mut self) {
@@ -408,8 +469,7 @@ impl UiShell {
             }
         }
         let monitors = enum_monitors();
-        let bar_offset_y = self.svc.state.config.bar_offset_y;
-        let bar_height = self.svc.state.config.bar_height;
+        let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
         for mon in monitors {
             let scale = mon.scale();
             let x = mon.left;
@@ -528,9 +588,8 @@ impl UiShell {
         }
 
         self.tooltip.hide();
-        let cfg = &self.svc.state.config;
-        let (x, y, lw, lh, pw, ph) =
-            Self::popup_dims_and_pos(kind, &mon, cfg.bar_offset_y, cfg.bar_height);
+        let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
+        let (x, y, lw, lh, pw, ph) = Self::popup_dims_and_pos(kind, &mon, bar_offset_y, bar_height);
         self.last_pos = (x, y);
 
         match kind {
@@ -626,9 +685,9 @@ impl UiShell {
         let (Some(kind), Some(mon)) = (self.popup.kind, self.popup.monitor.clone()) else {
             return;
         };
-        let cfg = &self.svc.state.config;
+        let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
         let (x, y, _lw, _lh, _pw, _ph) =
-            Self::popup_dims_and_pos(kind, &mon, cfg.bar_offset_y, cfg.bar_height);
+            Self::popup_dims_and_pos(kind, &mon, bar_offset_y, bar_height);
         self.last_pos = (x, y);
         if self.popup.surface.is_none() {
             return;
@@ -639,7 +698,7 @@ impl UiShell {
                 popup_calendar::render(
                     &self.ctx,
                     self.popup_hwnd,
-                    self.svc.state.lang,
+                    self.svc.state.lang(),
                     &mut self.popup,
                     x,
                     y,

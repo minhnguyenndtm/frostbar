@@ -25,7 +25,7 @@ pub fn render(
     win_x: i32,
     win_y: i32,
 ) {
-    let s = strings(state.lang);
+    let s = strings(state.lang());
     let Some(surf) = popup.surface.as_ref() else {
         return;
     };

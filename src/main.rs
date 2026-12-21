@@ -2,20 +2,18 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
-use frostbar::config::{Config, WmMode};
+use frostbar::config::Config;
 use frostbar::state::{
     AppState, DIRTY_AUDIO, DIRTY_BORDERS, DIRTY_GLAZEWM, DIRTY_MEDIA, DIRTY_SYSINFO,
     DIRTY_SYSSTATE, DIRTY_SYSTRAY, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, WM_APP_DIRTY,
-    WM_OPEN_WALLPAPERS, WM_TOGGLE_DESKTOP,
+    WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_TOGGLE_DESKTOP,
 };
 use frostbar::surface::rect_contains;
 use frostbar::ui::{HitAction, PopupKind, Services, UiShell};
 use frostbar::wm::{WmCommand, WmSender};
-use frostbar::{
-    actions, audio, glazewm, media, sysinfo, systray, taskbar, ui, visualizer, wallpapers, wm,
-};
+use frostbar::{actions, audio, media, sysinfo, systray, taskbar, ui, visualizer, wallpapers, wm};
 use windows::core::w;
 use windows::Win32::Foundation::{
     GetLastError, ERROR_ALREADY_EXISTS, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM,
@@ -40,6 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_TIMER, WNDCLASSW,
 };
 
+const WM_POWERBROADCAST: u32 = 0x0218;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const WM_DPICHANGED: u32 = 0x02E0;
 const CF_UNICODETEXT: u32 = 13;
@@ -51,8 +51,9 @@ const TIMER_BRIGHT: usize = 3;
 
 thread_local! {
     static SHELL: RefCell<Option<UiShell>> = const { RefCell::new(None) };
-    static GLAZE_MISSING_TICKS: RefCell<u32> = const { RefCell::new(0) };
     static LAST_MINUTE: RefCell<u16> = const { RefCell::new(99) };
+    static CFG_POLL_TICK: RefCell<u8> = const { RefCell::new(0) };
+    static LAST_CFG_MTIME: RefCell<Option<SystemTime>> = const { RefCell::new(None) };
 }
 
 /// Re-entrancy safe access to UiShell. Prevents RefCell double-borrow panics when
@@ -180,6 +181,12 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             with_shell(|sh| sh.svc.glaze.send_cmd(WmCommand::ToggleDesktop));
             LRESULT(0)
         }
+        WM_RELOAD_CONFIG => {
+            let mtime = Config::config_mtime(&Config::config_path());
+            LAST_CFG_MTIME.with(|m| *m.borrow_mut() = mtime);
+            with_shell(|sh| sh.apply_config_reload());
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             with_shell(|sh| {
                 sh.close_popup();
@@ -188,37 +195,42 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             });
             LRESULT(0)
         }
+        WM_POWERBROADCAST if wp.0 == PBT_APMRESUMEAUTOMATIC => {
+            with_shell(|sh| {
+                sh.close_popup();
+                sh.rebuild_bars();
+                sh.svc.glaze.send_cmd(WmCommand::SystemResumed);
+            });
+            LRESULT(1)
+        }
         WM_TIMER => match wp.0 {
             TIMER_GUARD => {
-                let (hide_tb, wm_mode, connected, port) = with_shell(|sh| {
-                    let hide = sh.svc.state.config.hide_taskbar;
-                    let mode = sh.svc.state.config.wm_mode;
-                    let port = sh.svc.state.config.glazewm_port;
-                    let conn = sh.svc.state.glaze.read().ok().is_some_and(|g| g.connected);
-                    (hide, mode, conn, port)
-                })
-                .unwrap_or((false, WmMode::Glazewm, false, 6123));
-                if wm_mode == WmMode::Builtin || connected || taskbar::is_glazewm_running(port) {
-                    GLAZE_MISSING_TICKS.with(|c| *c.borrow_mut() = 0);
-                    if hide_tb {
-                        taskbar::set_explorer_taskbar_visible(false);
-                    }
-                } else {
-                    let count = GLAZE_MISSING_TICKS.with(|c| {
-                        let mut b = c.borrow_mut();
-                        *b += 1;
-                        *b
-                    });
-                    if count >= 6 {
-                        if hide_tb {
-                            taskbar::restore_on_exit();
-                        }
-                        PostQuitMessage(0);
-                    }
+                let hide_tb = with_shell(|sh| sh.svc.state.hide_taskbar()).unwrap_or(false);
+                if hide_tb {
+                    taskbar::set_explorer_taskbar_visible(false);
                 }
                 LRESULT(0)
             }
             TIMER_CLOCK => {
+                let should_poll_cfg = CFG_POLL_TICK.with(|c| {
+                    let mut b = c.borrow_mut();
+                    *b = b.wrapping_add(1);
+                    (*b).is_multiple_of(2)
+                });
+                let cfg_changed = if should_poll_cfg {
+                    let mtime = Config::config_mtime(&Config::config_path());
+                    LAST_CFG_MTIME.with(|m| {
+                        let mut prev = m.borrow_mut();
+                        if mtime.is_some() && *prev != mtime {
+                            *prev = mtime;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                } else {
+                    false
+                };
                 let st = ui::local_systemtime();
                 let minute_changed = LAST_MINUTE.with(|m| {
                     let mut b = m.borrow_mut();
@@ -230,6 +242,9 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     }
                 });
                 with_shell(|sh| {
+                    if cfg_changed {
+                        sh.apply_config_reload();
+                    }
                     if minute_changed {
                         sh.render_all_bars();
                     }
@@ -323,12 +338,9 @@ unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     let tip = UiShell::hit_test(&bw.hits, x, y).and_then(|h| {
                         h.tooltip.clone().map(|t| {
                             let sx = bw.monitor.left + (h.rect.left * scale).round() as i32;
+                            let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
                             let sy = bw.monitor.top
-                                + (((sh.svc.state.config.bar_offset_y
-                                    + sh.svc.state.config.bar_height
-                                    + 4) as f32)
-                                    * scale)
-                                    .round() as i32;
+                                + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32;
                             (t, sx, sy, bw.monitor.dpi)
                         })
                     });
@@ -412,8 +424,8 @@ unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 let (lx, ly, tray_r, ws_r, vol_r) = {
                     let bw = &sh.bars[idx];
                     let scale = bw.monitor.scale();
-                    let bar_y = bw.monitor.top
-                        + ((sh.svc.state.config.bar_offset_y as f32) * scale).round() as i32;
+                    let (_, bar_off_y) = sh.svc.state.bar_metrics();
+                    let bar_y = bw.monitor.top + ((bar_off_y as f32) * scale).round() as i32;
                     (
                         (pt.x - bw.monitor.left) as f32 / scale,
                         (pt.y - bar_y) as f32 / scale,
@@ -679,18 +691,13 @@ fn main() {
         return;
     }
 
-    let config = Config::load();
     if args.iter().any(|a| a == "--toggle-desktop") {
-        if config.wm_mode == WmMode::Builtin {
-            unsafe {
-                if let Ok(hwnd) = FindWindowW(w!("FrostBarIpc"), None) {
-                    if !hwnd.0.is_null() {
-                        let _ = PostMessageW(hwnd, WM_TOGGLE_DESKTOP, WPARAM(0), LPARAM(0));
-                    }
+        unsafe {
+            if let Ok(hwnd) = FindWindowW(w!("FrostBarIpc"), None) {
+                if !hwnd.0.is_null() {
+                    let _ = PostMessageW(hwnd, WM_TOGGLE_DESKTOP, WPARAM(0), LPARAM(0));
                 }
             }
-        } else {
-            glazewm::run_toggle_desktop(config.glazewm_port);
         }
         return;
     }
@@ -716,6 +723,7 @@ fn main() {
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(None).unwrap_or_default().into() };
     register_classes(hinstance);
 
+    let config = Config::load();
     let hide_taskbar = config.hide_taskbar;
     let viz_enabled = config.visualizer_enabled;
     let state = Arc::new(AppState::new(config));
@@ -769,6 +777,8 @@ fn main() {
 
     let shell = UiShell::new(hinstance, svc).expect("create UI shell");
     SHELL.with(|cell| *cell.borrow_mut() = Some(shell));
+    let init_mtime = Config::config_mtime(&Config::config_path());
+    LAST_CFG_MTIME.with(|m| *m.borrow_mut() = init_mtime);
 
     unsafe {
         let _ = SetTimer(ipc_hwnd, TIMER_GUARD, 500, None);
@@ -795,7 +805,7 @@ fn main() {
         let _ = DestroyWindow(ipc_hwnd);
     }
 
-    if hide_taskbar {
+    if state.hide_taskbar() {
         taskbar::restore_on_exit();
     }
     let _ = CREATESTRUCTW::default();
