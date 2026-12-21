@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.2.1 — 2026-12-21
+
+Stability and correctness patch release for the built-in BSP tiling WM, global hotkeys, and Direct2D border sync.
+
+### Fixed
+- **BSP sibling preservation on removal (`src/wm/tree.rs`)**: fixed `BspNode::remove` discarding surviving sibling subtrees at depth ≥ 2 when un-tiling (`Alt+Shift+Space`), closing a window, or moving a window to another workspace.
+- **Directional focus from floating windows (`src/wm/win32.rs`)**: allowed `Alt+H/J/K/L` from floating windows into tiling trees and added `focus_window_reliable` fallback (`AttachThreadInput` + `BringWindowToTop` + `SetForegroundWindow`) to overcome Windows foreground-lock desync.
+- **`Win+D` frozen border overlay (`src/state.rs`, `src/main.rs`)**: coalesced posted `WM_APP_DIRTY` notifications via lock-free `pending_dirty: AtomicUsize` so continuous visualizer updates no longer starve or drop `DIRTY_BORDERS`, and prioritized `sync_borders()` ahead of bar repaints.
+- **Built-in WM audit fixes (`src/wm/hotkeys.rs`, `src/wm/tree.rs`, `src/wm/win32.rs`)**:
+  - Added `RWin+D` support (`mods.any_win()`).
+  - Focused `GetShellWindow()` fallback when hiding the foreground window onto an empty workspace.
+  - Added `force_zorder` updates on `publish_borders()` and pruned hidden/cloaked ghost windows in `prune_dead_windows()`.
+  - Collapsed space and shifted focus cleanly on `Alt+M` minimize (`BspNode::layout_filtered`).
+  - Unmarked externally reactivated visible windows in `EVENT_SYSTEM_FOREGROUND`.
+  - Preserved `floating_order` membership, recentered floating windows across monitors (`recenter_floating_to_monitor()`), ignored `toggle_fullscreen` when minimized, cleared `last_placed_rects` on `SW_RESTORE`, and added 2-pass UIPI removal retry.
+
+### Changed
+- Kept only core source, scripts, presets, assets, and public documentation tracked on GitHub.
+
 ## v0.2.0 — 2026-12-21
 
 **All-in-One native Rust desktop shell release** — a single **`~1.93 MiB`** executable (**`~24 MB` Private RAM**) replacing `frostbar` + `GlazeWM` + `tacky-borders` with zero new dependencies (`wm_mode: "glazewm"` fallback retained).
