@@ -160,10 +160,8 @@ Uninstall (restores hidden windows and the native Windows taskbar):
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
 ```
 
-## Testing & Attribution
+## Attribution
 
-- Quality gates, integration suites, and live E2E checklist: [docs/TEST_PLAN.md](./docs/TEST_PLAN.md) (`38` automated Rust tests + `16/16` live hotkey/tiling E2E checks)
-- Release workflow: [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md)
 - Third-party credits: [NOTICE](./NOTICE)
 
 ## License

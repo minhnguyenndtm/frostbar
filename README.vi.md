@@ -159,10 +159,8 @@ Gỡ cài đặt (khôi phục cửa sổ đang ẩn và taskbar gốc):
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\uninstall.ps1
 ```
 
-## Kiểm thử & Ghi công
+## Ghi công
 
-- Quality gates, integration tests và checklist E2E: [docs/TEST_PLAN.md](./docs/TEST_PLAN.md) (`38` test tự động Rust + `16/16` live E2E phím/tiling trên máy thật)
-- Quy trình phát hành: [docs/RELEASE_CHECKLIST.md](./docs/RELEASE_CHECKLIST.md)
 - Ghi công mã nguồn mở: [NOTICE](./NOTICE)
 
 ## Giấy phép
