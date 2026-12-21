@@ -26,10 +26,10 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, BringWindowToTop, CreateWindowExW, DefWindowProcW, DeferWindowPos,
     DestroyWindow, DispatchMessageW, EndDeferWindowPos, EnumWindows, GetClassNameW,
-    GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer,
-    PostMessageW, PostQuitMessage, RegisterClassW, SetCursorPos, SetForegroundWindow, SetTimer,
-    SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, MSG,
+    GetForegroundWindow, GetMessageW, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+    KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetCursorPos, SetForegroundWindow,
+    SetTimer, SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, MSG,
     SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
     SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_TIMER, WNDCLASSW,
     WS_CHILD, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
@@ -522,7 +522,7 @@ impl WmRuntime {
         self.sync_flags();
     }
 
-    fn publish_borders(&mut self) {
+    fn publish_borders(&mut self, force_zorder: bool) {
         let enabled = self
             .state
             .live_borders_cfg
@@ -582,7 +582,7 @@ impl WmRuntime {
             list
         };
 
-        if targets != self.last_borders {
+        if force_zorder || targets != self.last_borders {
             self.last_borders = targets.clone();
             if let Ok(mut guard) = self.state.borders.write() {
                 *guard = targets;
@@ -594,62 +594,99 @@ impl WmRuntime {
     fn apply_layout(&mut self, do_focus: bool, allow_cursor_jump: bool) {
         if self.tree.paused {
             self.publish_state();
-            self.publish_borders();
+            self.publish_borders(true);
             return;
         }
         self.suppress_events = true;
-        let plan = self.tree.compute_layout(&self.cfg);
+        let mut last_plan = None;
 
-        // 1. Show & position visible windows of target workspaces first (prevents flicker).
-        let to_place: Vec<_> = plan
-            .placements
-            .iter()
-            .filter(|p| p.visible && !self.ignored_uipi.contains(&p.hwnd))
-            .collect();
+        for attempt in 0..2 {
+            let plan = self.tree.compute_layout(&self.cfg);
+            let mut removed_uipi = false;
 
-        for p in &to_place {
-            let hwnd = HWND(p.hwnd as _);
-            if !unsafe { IsWindow(hwnd).as_bool() } {
-                continue;
-            }
-            unmark_hidden(p.hwnd);
-            if !p.is_floating && !p.is_fullscreen && unsafe { IsZoomed(hwnd).as_bool() } {
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_RESTORE);
+            // 1. Show & position visible windows of target workspaces first (prevents flicker).
+            let to_place: Vec<_> = plan
+                .placements
+                .iter()
+                .filter(|p| p.visible && !self.ignored_uipi.contains(&p.hwnd))
+                .collect();
+
+            for p in &to_place {
+                let hwnd = HWND(p.hwnd as _);
+                if !unsafe { IsWindow(hwnd).as_bool() } {
+                    continue;
+                }
+                unmark_hidden(p.hwnd);
+                if !p.is_floating && !p.is_fullscreen && unsafe { IsZoomed(hwnd).as_bool() } {
+                    self.last_placed_rects.remove(&p.hwnd);
+                    unsafe {
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                    }
                 }
             }
-        }
 
-        // Compute outer rects accounting for Windows invisible frame insets.
-        let mut outer_rects: Vec<(isize, i32, i32, i32, i32, bool)> =
-            Vec::with_capacity(to_place.len());
-        for p in &to_place {
-            let hwnd = HWND(p.hwnd as _);
-            if !unsafe { IsWindow(hwnd).as_bool() } {
-                continue;
+            // Compute outer rects accounting for Windows invisible frame insets.
+            let mut outer_rects: Vec<(isize, i32, i32, i32, i32, bool)> =
+                Vec::with_capacity(to_place.len());
+            for p in &to_place {
+                let hwnd = HWND(p.hwnd as _);
+                if !unsafe { IsWindow(hwnd).as_bool() } {
+                    continue;
+                }
+                let (li, ti, ri, bi) = invisible_frame_insets(hwnd);
+                let x = p.rect.left - li;
+                let y = p.rect.top - ti;
+                let w = (p.rect.width() + li + ri).max(80);
+                let h = (p.rect.height() + ti + bi).max(60);
+                let need_show = !unsafe { IsWindowVisible(hwnd).as_bool() };
+                let unchanged = !need_show
+                    && self
+                        .last_placed_rects
+                        .get(&p.hwnd)
+                        .is_some_and(|r| *r == p.rect);
+                if !unchanged || need_show {
+                    outer_rects.push((p.hwnd, x, y, w, h, need_show));
+                    self.last_placed_rects.insert(p.hwnd, p.rect);
+                }
             }
-            let (li, ti, ri, bi) = invisible_frame_insets(hwnd);
-            let x = p.rect.left - li;
-            let y = p.rect.top - ti;
-            let w = (p.rect.width() + li + ri).max(80);
-            let h = (p.rect.height() + ti + bi).max(60);
-            let need_show = !unsafe { IsWindowVisible(hwnd).as_bool() };
-            let unchanged = !need_show
-                && self
-                    .last_placed_rects
-                    .get(&p.hwnd)
-                    .is_some_and(|r| *r == p.rect);
-            if !unchanged || need_show {
-                outer_rects.push((p.hwnd, x, y, w, h, need_show));
-                self.last_placed_rects.insert(p.hwnd, p.rect);
-            }
-        }
 
-        if !outer_rects.is_empty() {
-            let mut batch_ok = false;
-            unsafe {
-                if let Ok(mut hdwp) = BeginDeferWindowPos(outer_rects.len() as i32) {
-                    let mut all_ok = true;
+            if !outer_rects.is_empty() {
+                let mut batch_ok = false;
+                unsafe {
+                    if let Ok(mut hdwp) = BeginDeferWindowPos(outer_rects.len() as i32) {
+                        let mut all_ok = true;
+                        for &(raw, x, y, w, h, need_show) in &outer_rects {
+                            let flags = SWP_NOACTIVATE
+                                | SWP_NOZORDER
+                                | SWP_FRAMECHANGED
+                                | if need_show {
+                                    SWP_SHOWWINDOW
+                                } else {
+                                    Default::default()
+                                };
+                            match DeferWindowPos(
+                                hdwp,
+                                HWND(raw as _),
+                                HWND::default(),
+                                x,
+                                y,
+                                w,
+                                h,
+                                flags,
+                            ) {
+                                Ok(next) => hdwp = next,
+                                Err(_) => {
+                                    all_ok = false;
+                                    break;
+                                }
+                            }
+                        }
+                        if all_ok && EndDeferWindowPos(hdwp).is_ok() {
+                            batch_ok = true;
+                        }
+                    }
+                }
+                if !batch_ok {
                     for &(raw, x, y, w, h, need_show) in &outer_rects {
                         let flags = SWP_NOACTIVATE
                             | SWP_NOZORDER
@@ -659,89 +696,81 @@ impl WmRuntime {
                             } else {
                                 Default::default()
                             };
-                        match DeferWindowPos(
-                            hdwp,
-                            HWND(raw as _),
-                            HWND::default(),
-                            x,
-                            y,
-                            w,
-                            h,
-                            flags,
-                        ) {
-                            Ok(next) => hdwp = next,
-                            Err(_) => {
-                                all_ok = false;
-                                break;
+                        let res = unsafe {
+                            SetWindowPos(HWND(raw as _), HWND::default(), x, y, w, h, flags)
+                        };
+                        if res.is_err() {
+                            let err = unsafe { GetLastError() };
+                            if err == ERROR_ACCESS_DENIED {
+                                self.ignored_uipi.insert(raw);
+                                self.last_placed_rects.remove(&raw);
+                                if self.tree.remove_window(raw) {
+                                    removed_uipi = true;
+                                }
                             }
                         }
                     }
-                    if all_ok && EndDeferWindowPos(hdwp).is_ok() {
-                        batch_ok = true;
-                    }
                 }
             }
-            if !batch_ok {
-                for &(raw, x, y, w, h, need_show) in &outer_rects {
-                    let flags = SWP_NOACTIVATE
-                        | SWP_NOZORDER
-                        | SWP_FRAMECHANGED
-                        | if need_show {
-                            SWP_SHOWWINDOW
-                        } else {
-                            Default::default()
-                        };
-                    let res =
-                        unsafe { SetWindowPos(HWND(raw as _), HWND::default(), x, y, w, h, flags) };
-                    if res.is_err() {
-                        let err = unsafe { GetLastError() };
-                        if err == ERROR_ACCESS_DENIED {
-                            self.ignored_uipi.insert(raw);
-                            self.tree.remove_window(raw);
+
+            // 2. Focus target window before hiding previous workspace windows.
+            if do_focus && attempt == 0 {
+                if let Some(fh) = plan.focus_hwnd {
+                    focus_window_reliable(HWND(fh as _));
+                } else if !plan.hide_hwnds.is_empty() {
+                    let fg = unsafe { GetForegroundWindow().0 as isize };
+                    if plan.hide_hwnds.contains(&fg) {
+                        let shell = unsafe { GetShellWindow() };
+                        if !shell.0.is_null() {
+                            focus_window_reliable(shell);
                         }
                     }
                 }
             }
-        }
 
-        // 2. Focus target window before hiding previous workspace windows.
-        if do_focus {
-            if let Some(fh) = plan.focus_hwnd {
-                focus_window_reliable(HWND(fh as _));
-            }
-        }
-
-        // 3. Hide windows on non-displayed workspaces.
-        for raw in &plan.hide_hwnds {
-            if self.ignored_uipi.contains(raw) {
-                continue;
-            }
-            let hwnd = HWND(*raw as _);
-            if !unsafe { IsWindow(hwnd).as_bool() } {
-                continue;
-            }
-            if unsafe { IsWindowVisible(hwnd).as_bool() } {
-                mark_hidden(*raw);
-                self.last_placed_rects.remove(raw);
-                let res = unsafe {
-                    SetWindowPos(
-                        hwnd,
-                        HWND::default(),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
-                    )
-                };
-                if res.is_err() {
-                    unmark_hidden(*raw);
-                    let err = unsafe { GetLastError() };
-                    if err == ERROR_ACCESS_DENIED {
-                        self.ignored_uipi.insert(*raw);
-                        self.tree.remove_window(*raw);
+            // 3. Hide windows on non-displayed workspaces.
+            for raw in &plan.hide_hwnds {
+                if self.ignored_uipi.contains(raw) {
+                    continue;
+                }
+                let hwnd = HWND(*raw as _);
+                if !unsafe { IsWindow(hwnd).as_bool() } {
+                    continue;
+                }
+                if unsafe { IsWindowVisible(hwnd).as_bool() } {
+                    mark_hidden(*raw);
+                    self.last_placed_rects.remove(raw);
+                    let res = unsafe {
+                        SetWindowPos(
+                            hwnd,
+                            HWND::default(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_HIDEWINDOW
+                                | SWP_NOACTIVATE
+                                | SWP_NOMOVE
+                                | SWP_NOSIZE
+                                | SWP_NOZORDER,
+                        )
+                    };
+                    if res.is_err() {
+                        unmark_hidden(*raw);
+                        let err = unsafe { GetLastError() };
+                        if err == ERROR_ACCESS_DENIED {
+                            self.ignored_uipi.insert(*raw);
+                            if self.tree.remove_window(*raw) {
+                                removed_uipi = true;
+                            }
+                        }
                     }
                 }
+            }
+
+            last_plan = Some(plan);
+            if !removed_uipi {
+                break;
             }
         }
 
@@ -749,23 +778,25 @@ impl WmRuntime {
 
         // Optional cursor jump on explicit monitor switch.
         let cur_mon_id = self.tree.focused_monitor().map(|m| m.id.clone());
-        if allow_cursor_jump
-            && self.cfg.cursor_jump
-            && cur_mon_id.is_some()
-            && cur_mon_id != self.last_focus_mon_id
-        {
-            let target_pt = plan
-                .focus_hwnd
-                .and_then(|fh| plan.placements.iter().find(|p| p.hwnd == fh))
-                .map(|p| p.rect.center())
-                .or_else(|| {
-                    self.tree
-                        .focused_monitor()
-                        .map(|m| self.tree.usable_area(m, &self.cfg).center())
-                });
-            if let Some((cx, cy)) = target_pt {
-                unsafe {
-                    let _ = SetCursorPos(cx, cy);
+        if let Some(plan) = last_plan {
+            if allow_cursor_jump
+                && self.cfg.cursor_jump
+                && cur_mon_id.is_some()
+                && cur_mon_id != self.last_focus_mon_id
+            {
+                let target_pt = plan
+                    .focus_hwnd
+                    .and_then(|fh| plan.placements.iter().find(|p| p.hwnd == fh))
+                    .map(|p| p.rect.center())
+                    .or_else(|| {
+                        self.tree
+                            .focused_monitor()
+                            .map(|m| self.tree.usable_area(m, &self.cfg).center())
+                    });
+                if let Some((cx, cy)) = target_pt {
+                    unsafe {
+                        let _ = SetCursorPos(cx, cy);
+                    }
                 }
             }
         }
@@ -773,7 +804,7 @@ impl WmRuntime {
 
         self.suppress_events = false;
         self.publish_state();
-        self.publish_borders();
+        self.publish_borders(true);
     }
 
     fn scan_initial_windows(&mut self) {
@@ -829,7 +860,7 @@ impl WmRuntime {
                         let r = rect_to_wm(frame);
                         if matches!(win.mode, WindowMode::Floating(_)) {
                             self.tree.update_floating_rect(raw, r);
-                            self.publish_borders();
+                            self.publish_borders(true);
                         } else {
                             // Re-snap tiled window back into its BSP cell.
                             self.last_placed_rects.remove(&raw);
@@ -840,7 +871,7 @@ impl WmRuntime {
             }
             EVENT_OBJECT_LOCATIONCHANGE => {
                 if self.tree.windows.contains_key(&raw) {
-                    self.publish_borders();
+                    self.publish_borders(false);
                 }
             }
             EVENT_OBJECT_NAMECHANGE => {
@@ -853,7 +884,13 @@ impl WmRuntime {
             }
             EVENT_SYSTEM_FOREGROUND => {
                 if self.tree.windows.contains_key(&raw) {
-                    if !is_hidden_by_us(raw) {
+                    let was_hidden = is_hidden_by_us(raw);
+                    let is_vis = unsafe { IsWindowVisible(hwnd).as_bool() };
+                    if !was_hidden || is_vis {
+                        if was_hidden {
+                            unmark_hidden(raw);
+                            persist_hidden_windows();
+                        }
                         let prev_ws = self.tree.focused_workspace_name();
                         if self.tree.set_focus(raw) {
                             let next_ws = self.tree.focused_workspace_name();
@@ -861,26 +898,33 @@ impl WmRuntime {
                                 self.apply_layout(false, false);
                             } else {
                                 self.publish_state();
-                                self.publish_borders();
+                                self.publish_borders(true);
                             }
                         }
                     }
-                } else if let Some((action, title, proc_name, rect)) =
-                    evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
-                {
-                    if !self.in_movesize {
-                        let floating = action == RuleAction::Floating;
-                        let ws_target = self.tree.focused_workspace_name();
-                        if self.tree.add_window(
-                            raw,
-                            title,
-                            proc_name,
-                            rect,
-                            floating,
-                            ws_target.as_deref(),
-                        ) {
-                            self.apply_layout(false, false);
+                } else {
+                    let mut added = false;
+                    if let Some((action, title, proc_name, rect)) =
+                        evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
+                    {
+                        if !self.in_movesize {
+                            let floating = action == RuleAction::Floating;
+                            let ws_target = self.tree.focused_workspace_name();
+                            if self.tree.add_window(
+                                raw,
+                                title,
+                                proc_name,
+                                rect,
+                                floating,
+                                ws_target.as_deref(),
+                            ) {
+                                added = true;
+                                self.apply_layout(false, false);
+                            }
                         }
+                    }
+                    if !added {
+                        self.publish_borders(true);
                     }
                 }
             }
@@ -906,7 +950,7 @@ impl WmRuntime {
                         }
                     }
                 } else {
-                    self.publish_borders();
+                    self.publish_borders(false);
                 }
             }
             EVENT_OBJECT_HIDE | EVENT_OBJECT_CLOAKED => {
@@ -939,15 +983,39 @@ impl WmRuntime {
     }
 
     fn prune_dead_windows(&mut self) {
-        let dead: Vec<isize> = self
+        let stale: Vec<isize> = self
             .tree
             .windows
-            .keys()
-            .copied()
-            .filter(|&raw| !unsafe { IsWindow(HWND(raw as _)).as_bool() })
+            .iter()
+            .filter_map(|(&raw, win)| {
+                let hwnd = HWND(raw as _);
+                if !unsafe { IsWindow(hwnd).as_bool() } {
+                    return Some(raw);
+                }
+                let is_displayed = self
+                    .tree
+                    .workspaces
+                    .get(&win.workspace_id)
+                    .is_some_and(|ws| {
+                        self.tree
+                            .displayed_ws
+                            .get(&ws.monitor_id)
+                            .is_some_and(|d| d == &win.workspace_id)
+                    });
+                if is_displayed
+                    && !matches!(win.mode, WindowMode::Minimized)
+                    && !is_hidden_by_us(raw)
+                {
+                    let vis = unsafe { IsWindowVisible(hwnd).as_bool() };
+                    if !vis || is_cloaked(hwnd) {
+                        return Some(raw);
+                    }
+                }
+                None
+            })
             .collect();
         let mut changed = false;
-        for raw in dead {
+        for raw in stale {
             unmark_hidden(raw);
             self.last_placed_rects.remove(&raw);
             changed |= self.tree.remove_window(raw);
@@ -958,6 +1026,8 @@ impl WmRuntime {
         if changed {
             persist_hidden_windows();
             self.apply_layout(false, false);
+        } else {
+            self.publish_borders(false);
         }
     }
 
@@ -1111,7 +1181,7 @@ impl WmRuntime {
                             if minimize { SW_MINIMIZE } else { SW_RESTORE },
                         );
                     }
-                    self.apply_layout(false, false);
+                    self.apply_layout(true, false);
                 }
             }
             WmCommand::CloseFocused => {
@@ -1129,7 +1199,7 @@ impl WmRuntime {
             WmCommand::TogglePause => {
                 self.tree.toggle_pause();
                 self.publish_state();
-                self.publish_borders();
+                self.publish_borders(true);
                 if !self.tree.paused {
                     self.last_placed_rects.clear();
                     self.apply_layout(false, false);

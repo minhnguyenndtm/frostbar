@@ -222,59 +222,87 @@ impl BspNode {
         }
     }
 
-    pub fn layout(&self, area: Rect, inner_gap: i32, out: &mut Vec<(isize, Rect)>) {
+    pub fn has_visible<F: Fn(isize) -> bool>(&self, include: &F) -> bool {
         match self {
-            BspNode::Leaf(h) => out.push((*h, area)),
+            BspNode::Leaf(h) => include(*h),
+            BspNode::Split { first, second, .. } => {
+                first.has_visible(include) || second.has_visible(include)
+            }
+        }
+    }
+
+    pub fn layout_filtered<F: Fn(isize) -> bool>(
+        &self,
+        area: Rect,
+        inner_gap: i32,
+        include: &F,
+        out: &mut Vec<(isize, Rect)>,
+    ) {
+        match self {
+            BspNode::Leaf(h) => {
+                if include(*h) {
+                    out.push((*h, area));
+                }
+            }
             BspNode::Split {
                 dir,
                 ratio,
                 first,
                 second,
-            } => {
-                let r = ratio.clamp(0.15, 0.85);
-                let g = inner_gap.max(0);
-                match dir {
-                    SplitDir::Horizontal => {
-                        let avail = (area.width() - g).max(2);
-                        let w1 = ((avail as f32) * r).round() as i32;
-                        let w1 = w1.clamp(1, avail - 1);
-                        let r1 = Rect {
-                            left: area.left,
-                            top: area.top,
-                            right: area.left + w1,
-                            bottom: area.bottom,
-                        };
-                        let r2 = Rect {
-                            left: area.left + w1 + g,
-                            top: area.top,
-                            right: area.right,
-                            bottom: area.bottom,
-                        };
-                        first.layout(r1, inner_gap, out);
-                        second.layout(r2, inner_gap, out);
-                    }
-                    SplitDir::Vertical => {
-                        let avail = (area.height() - g).max(2);
-                        let h1 = ((avail as f32) * r).round() as i32;
-                        let h1 = h1.clamp(1, avail - 1);
-                        let r1 = Rect {
-                            left: area.left,
-                            top: area.top,
-                            right: area.right,
-                            bottom: area.top + h1,
-                        };
-                        let r2 = Rect {
-                            left: area.left,
-                            top: area.top + h1 + g,
-                            right: area.right,
-                            bottom: area.bottom,
-                        };
-                        first.layout(r1, inner_gap, out);
-                        second.layout(r2, inner_gap, out);
+            } => match (first.has_visible(include), second.has_visible(include)) {
+                (true, true) => {
+                    let r = ratio.clamp(0.15, 0.85);
+                    let g = inner_gap.max(0);
+                    match dir {
+                        SplitDir::Horizontal => {
+                            let avail = (area.width() - g).max(2);
+                            let w1 = ((avail as f32) * r).round() as i32;
+                            let w1 = w1.clamp(1, avail - 1);
+                            let r1 = Rect {
+                                left: area.left,
+                                top: area.top,
+                                right: area.left + w1,
+                                bottom: area.bottom,
+                            };
+                            let r2 = Rect {
+                                left: area.left + w1 + g,
+                                top: area.top,
+                                right: area.right,
+                                bottom: area.bottom,
+                            };
+                            first.layout_filtered(r1, inner_gap, include, out);
+                            second.layout_filtered(r2, inner_gap, include, out);
+                        }
+                        SplitDir::Vertical => {
+                            let avail = (area.height() - g).max(2);
+                            let h1 = ((avail as f32) * r).round() as i32;
+                            let h1 = h1.clamp(1, avail - 1);
+                            let r1 = Rect {
+                                left: area.left,
+                                top: area.top,
+                                right: area.right,
+                                bottom: area.top + h1,
+                            };
+                            let r2 = Rect {
+                                left: area.left,
+                                top: area.top + h1 + g,
+                                right: area.right,
+                                bottom: area.bottom,
+                            };
+                            first.layout_filtered(r1, inner_gap, include, out);
+                            second.layout_filtered(r2, inner_gap, include, out);
+                        }
                     }
                 }
-            }
+                (true, false) => first.layout_filtered(area, inner_gap, include, out),
+                (false, true) => second.layout_filtered(area, inner_gap, include, out),
+                (false, false) => {}
+            },
         }
+    }
+
+    pub fn layout(&self, area: Rect, inner_gap: i32, out: &mut Vec<(isize, Rect)>) {
+        self.layout_filtered(area, inner_gap, &|_| true, out);
     }
 
     /// Adjusts the closest ancestor split matching `dir` that contains `target`.
@@ -933,6 +961,9 @@ impl WmTree {
         let Some(w) = self.windows.get_mut(&hwnd) else {
             return false;
         };
+        if matches!(w.mode, WindowMode::Minimized) {
+            return false;
+        }
         if matches!(w.mode, WindowMode::Fullscreen) {
             let restore = w.prev_non_fs_mode.take().unwrap_or(WindowMode::Tiling);
             w.mode = restore;
@@ -948,8 +979,31 @@ impl WmTree {
             return false;
         };
         if minimized && !matches!(w.mode, WindowMode::Minimized) {
+            let ws_name = w.workspace_id.clone();
             w.prev_non_min_mode = Some(w.mode);
             w.mode = WindowMode::Minimized;
+            if self.focused_hwnd == Some(hwnd)
+                || self
+                    .workspaces
+                    .get(&ws_name)
+                    .is_some_and(|ws| ws.last_focused == Some(hwnd))
+            {
+                let next = self.workspaces.get(&ws_name).and_then(|ws| {
+                    ws.all_hwnds().into_iter().find(|&h| {
+                        h != hwnd
+                            && !matches!(
+                                self.windows.get(&h).map(|m| m.mode),
+                                Some(WindowMode::Minimized)
+                            )
+                    })
+                });
+                if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                    ws.last_focused = next;
+                }
+                if self.focused_hwnd == Some(hwnd) {
+                    self.focused_hwnd = next;
+                }
+            }
             return true;
         }
         if !minimized && matches!(w.mode, WindowMode::Minimized) {
@@ -1001,7 +1055,13 @@ impl WmTree {
         let gap = self.scaled_inner_gap(mon, cfg);
         let mut out = Vec::new();
         if let Some(root) = &ws.root {
-            root.layout(area, gap, &mut out);
+            let is_visible = |h: isize| {
+                !matches!(
+                    self.windows.get(&h).map(|w| w.mode),
+                    Some(WindowMode::Minimized)
+                )
+            };
+            root.layout_filtered(area, gap, &is_visible, &mut out);
         }
         out
     }
@@ -1273,6 +1333,33 @@ impl WmTree {
         false
     }
 
+    fn recenter_floating_to_monitor(&mut self, hwnd: isize, mon_id: &str) {
+        let Some(mon_rect) = self
+            .monitors
+            .iter()
+            .find(|m| m.id == mon_id)
+            .map(|m| m.rect)
+        else {
+            return;
+        };
+        let Some(w) = self.windows.get_mut(&hwnd) else {
+            return;
+        };
+        if let WindowMode::Floating(r) = w.mode {
+            w.mode = WindowMode::Floating(mon_rect.centered(r.width(), r.height()));
+        }
+        if let Some(WindowMode::Floating(r)) = w.prev_non_fs_mode {
+            w.prev_non_fs_mode = Some(WindowMode::Floating(
+                mon_rect.centered(r.width(), r.height()),
+            ));
+        }
+        if let Some(WindowMode::Floating(r)) = w.prev_non_min_mode {
+            w.prev_non_min_mode = Some(WindowMode::Floating(
+                mon_rect.centered(r.width(), r.height()),
+            ));
+        }
+    }
+
     pub fn move_window_to_workspace(&mut self, hwnd: isize, target_ws: &str, follow: bool) -> bool {
         let Some(old_ws) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
             return false;
@@ -1280,10 +1367,15 @@ impl WmTree {
         if old_ws == target_ws {
             return false;
         }
-        let is_floating = matches!(
-            self.windows.get(&hwnd).map(|w| w.mode),
-            Some(WindowMode::Floating(_))
-        );
+        let in_floating = self
+            .workspaces
+            .get(&old_ws)
+            .is_some_and(|ws| ws.floating_order.contains(&hwnd));
+        let old_mon_id = self
+            .workspaces
+            .get(&old_ws)
+            .map(|ws| ws.monitor_id.clone())
+            .unwrap_or_default();
 
         if !self.workspaces.contains_key(target_ws) {
             let mid = self
@@ -1295,6 +1387,11 @@ impl WmTree {
                 Workspace::new(target_ws.to_string(), None, mid, !is_desk_name(target_ws)),
             );
         }
+        let target_mon_id = self
+            .workspaces
+            .get(target_ws)
+            .map(|ws| ws.monitor_id.clone())
+            .unwrap_or_default();
 
         if let Some(ws) = self.workspaces.get_mut(&old_ws) {
             BspNode::remove(&mut ws.root, hwnd);
@@ -1304,7 +1401,7 @@ impl WmTree {
             }
         }
         if let Some(ws) = self.workspaces.get_mut(target_ws) {
-            if is_floating {
+            if in_floating {
                 ws.floating_order.push(hwnd);
             } else if let Some(ref mut root) = ws.root {
                 root.insert_rightmost(hwnd, self.tiling_direction);
@@ -1315,6 +1412,9 @@ impl WmTree {
         }
         if let Some(w) = self.windows.get_mut(&hwnd) {
             w.workspace_id = target_ws.to_string();
+        }
+        if old_mon_id != target_mon_id {
+            self.recenter_floating_to_monitor(hwnd, &target_mon_id);
         }
         if follow {
             self.focus_workspace(target_ws);
@@ -1336,17 +1436,33 @@ impl WmTree {
         let target_mon_id = self.monitors[target_mon_idx].id.clone();
         let other_displayed = self.displayed_ws.get(&target_mon_id).cloned();
 
+        let moved_floats = self
+            .workspaces
+            .get(&ws_name)
+            .map(|ws| ws.floating_order.clone())
+            .unwrap_or_default();
         if let Some(ws) = self.workspaces.get_mut(&ws_name) {
             ws.monitor_id = target_mon_id.clone();
         }
         self.displayed_ws
             .insert(target_mon_id.clone(), ws_name.clone());
+        for fh in moved_floats {
+            self.recenter_floating_to_monitor(fh, &target_mon_id);
+        }
 
         if let Some(other) = other_displayed {
+            let other_floats = self
+                .workspaces
+                .get(&other)
+                .map(|ws| ws.floating_order.clone())
+                .unwrap_or_default();
             if let Some(ws) = self.workspaces.get_mut(&other) {
                 ws.monitor_id = cur_mon_id.clone();
             }
-            self.displayed_ws.insert(cur_mon_id, other);
+            self.displayed_ws.insert(cur_mon_id.clone(), other);
+            for fh in other_floats {
+                self.recenter_floating_to_monitor(fh, &cur_mon_id);
+            }
         }
         self.focused_monitor_idx = target_mon_idx;
         true
@@ -1450,25 +1566,39 @@ impl WmTree {
             let gap = self.scaled_inner_gap(mon, cfg);
             if let Some(ws) = self.workspaces.get(displayed) {
                 let mut tiled_rects = Vec::new();
+                let mut all_leaves = Vec::new();
                 if let Some(root) = &ws.root {
-                    root.layout(usable, gap, &mut tiled_rects);
+                    let is_visible = |h: isize| {
+                        !matches!(
+                            self.windows.get(&h).map(|w| w.mode),
+                            Some(WindowMode::Minimized)
+                        )
+                    };
+                    root.layout_filtered(usable, gap, &is_visible, &mut tiled_rects);
+                    root.collect_leaves(&mut all_leaves);
+                }
+                for hwnd in all_leaves {
+                    let Some(w) = self.windows.get(&hwnd) else {
+                        continue;
+                    };
+                    if matches!(w.mode, WindowMode::Minimized) {
+                        plan.placements.push(WindowPlacement {
+                            hwnd,
+                            rect: usable,
+                            visible: false,
+                            is_floating: false,
+                            is_fullscreen: false,
+                            is_minimized: true,
+                            monitor_dpi: mon.dpi,
+                        });
+                    }
                 }
                 for (hwnd, rect) in tiled_rects {
                     let Some(w) = self.windows.get(&hwnd) else {
                         continue;
                     };
                     match w.mode {
-                        WindowMode::Minimized => {
-                            plan.placements.push(WindowPlacement {
-                                hwnd,
-                                rect,
-                                visible: false,
-                                is_floating: false,
-                                is_fullscreen: false,
-                                is_minimized: true,
-                                monitor_dpi: mon.dpi,
-                            });
-                        }
+                        WindowMode::Minimized => {}
                         WindowMode::Fullscreen => {
                             plan.show_hwnds.push(hwnd);
                             plan.placements.push(WindowPlacement {

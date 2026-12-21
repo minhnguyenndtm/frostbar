@@ -124,6 +124,9 @@ fn read_clipboard_text(hwnd: HWND) -> Option<String> {
 
 fn handle_dirty(flags: usize) {
     with_shell(|sh| {
+        if flags & DIRTY_BORDERS != 0 {
+            sh.sync_borders();
+        }
         let bar_flags = DIRTY_GLAZEWM
             | DIRTY_SYSINFO
             | DIRTY_AUDIO
@@ -133,9 +136,6 @@ fn handle_dirty(flags: usize) {
             | DIRTY_VIZ;
         if flags & bar_flags != 0 {
             sh.render_all_bars();
-        }
-        if flags & DIRTY_BORDERS != 0 {
-            sh.sync_borders();
         }
         if let Some(kind) = sh.popup.kind {
             let need_popup = match kind {
@@ -166,7 +166,10 @@ fn track_leave(hwnd: HWND) {
 unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_APP_DIRTY => {
-            handle_dirty(wp.0);
+            let flags = with_shell(|sh| sh.svc.state.take_dirty()).unwrap_or(0) | wp.0;
+            if flags != 0 {
+                handle_dirty(flags);
+            }
             LRESULT(0)
         }
         WM_OPEN_WALLPAPERS => {

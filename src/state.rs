@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 use systray_util::StableId;
@@ -210,6 +210,7 @@ pub struct AppState {
     pub config: Config,
     pub lang: Lang,
     pub ipc_hwnd: AtomicU64,
+    pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
     pub glaze: RwLock<GlazeState>,
     pub sysinfo: RwLock<SysInfoState>,
@@ -230,6 +231,7 @@ impl AppState {
             config,
             lang,
             ipc_hwnd: AtomicU64::new(0),
+            pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
             glaze: RwLock::new(GlazeState {
                 tiling_direction: "horizontal".into(),
@@ -252,15 +254,27 @@ impl AppState {
     pub fn set_ipc_hwnd(&self, hwnd: HWND) {
         self.ipc_hwnd
             .store(hwnd.0 as usize as u64, Ordering::Release);
+        if self.pending_dirty.load(Ordering::Acquire) != 0 && !hwnd.0.is_null() {
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_APP_DIRTY, WPARAM(0), LPARAM(0));
+            }
+        }
     }
 
     pub fn notify(&self, flag: usize) {
-        let raw = self.ipc_hwnd.load(Ordering::Acquire) as usize;
-        if raw != 0 {
-            unsafe {
-                let _ = PostMessageW(HWND(raw as _), WM_APP_DIRTY, WPARAM(flag), LPARAM(0));
+        let prev = self.pending_dirty.fetch_or(flag, Ordering::AcqRel);
+        if prev == 0 {
+            let raw = self.ipc_hwnd.load(Ordering::Acquire) as usize;
+            if raw != 0 {
+                unsafe {
+                    let _ = PostMessageW(HWND(raw as _), WM_APP_DIRTY, WPARAM(0), LPARAM(0));
+                }
             }
         }
+    }
+
+    pub fn take_dirty(&self) -> usize {
+        self.pending_dirty.swap(0, Ordering::AcqRel)
     }
 
     pub fn set_viz_bars(&self, bars: [u8; 8]) {

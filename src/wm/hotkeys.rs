@@ -87,8 +87,8 @@ pub fn match_hotkey(
         return None;
     }
 
-    // LWin+D -> empty desktop toggle (keeps frostbar visible).
-    if mods.lwin && !mods.rwin && !mods.alt && !mods.ctrl && !mods.shift && vk == 0x44 {
+    // Win+D (LWin or RWin) -> empty desktop toggle (keeps frostbar visible).
+    if mods.any_win() && !mods.alt && !mods.ctrl && !mods.shift && vk == 0x44 {
         return Some(WmCommand::ToggleDesktop);
     }
 
