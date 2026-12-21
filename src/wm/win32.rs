@@ -18,14 +18,15 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    BeginDeferWindowPos, CreateWindowExW, DefWindowProcW, DeferWindowPos, DestroyWindow,
-    DispatchMessageW, EndDeferWindowPos, EnumWindows, GetClassNameW, GetForegroundWindow,
-    GetMessageW, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
+    BeginDeferWindowPos, BringWindowToTop, CreateWindowExW, DefWindowProcW, DeferWindowPos,
+    DestroyWindow, DispatchMessageW, EndDeferWindowPos, EnumWindows, GetClassNameW,
+    GetForegroundWindow, GetMessageW, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer,
     PostMessageW, PostQuitMessage, RegisterClassW, SetCursorPos, SetForegroundWindow, SetTimer,
     SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, MSG,
@@ -169,6 +170,42 @@ impl BuiltinWmSender {
     pub fn shutdown(&self) {
         self.send(WmCommand::Shutdown);
         unhide_all_tracked();
+    }
+}
+
+fn focus_window_reliable(hwnd: HWND) {
+    unsafe {
+        if !IsWindow(hwnd).as_bool() {
+            return;
+        }
+        if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+            return;
+        }
+        let cur_tid = GetCurrentThreadId();
+        let fg = GetForegroundWindow();
+        let fg_tid = if !fg.0.is_null() {
+            GetWindowThreadProcessId(fg, None)
+        } else {
+            0
+        };
+        let target_tid = GetWindowThreadProcessId(hwnd, None);
+
+        let attach_fg =
+            fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(cur_tid, fg_tid, true).as_bool();
+        let attach_target = target_tid != 0
+            && target_tid != cur_tid
+            && target_tid != fg_tid
+            && AttachThreadInput(cur_tid, target_tid, true).as_bool();
+
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+
+        if attach_target {
+            let _ = AttachThreadInput(cur_tid, target_tid, false);
+        }
+        if attach_fg {
+            let _ = AttachThreadInput(cur_tid, fg_tid, false);
+        }
     }
 }
 
@@ -670,12 +707,7 @@ impl WmRuntime {
         // 2. Focus target window before hiding previous workspace windows.
         if do_focus {
             if let Some(fh) = plan.focus_hwnd {
-                let hwnd = HWND(fh as _);
-                if unsafe { IsWindow(hwnd).as_bool() } {
-                    unsafe {
-                        let _ = SetForegroundWindow(hwnd);
-                    }
-                }
+                focus_window_reliable(HWND(fh as _));
             }
         }
 

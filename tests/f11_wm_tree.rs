@@ -489,3 +489,134 @@ fn config_normalizes_workspace_monitors_and_unpinned_dual_monitor() {
     assert_eq!(tree.workspaces.len(), 6);
     assert!(!tree.workspaces.contains_key("7"));
 }
+
+#[test]
+fn bsp_three_and_four_windows_toggle_floating_preserves_siblings() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(30, "C".into(), "app".into(), Rect::default(), false, None);
+    assert_eq!(tree.compute_layout(&cfg).placements.len(), 3);
+
+    // Float depth-2 leaf 30; 10 and 20 must remain tiled 50/50.
+    tree.set_focus(30);
+    assert!(tree.toggle_floating(true, &cfg));
+    let plan = tree.compute_layout(&cfg);
+    assert_eq!(plan.placements.len(), 3);
+    let a = plan.placements.iter().find(|p| p.hwnd == 10).unwrap();
+    let b = plan.placements.iter().find(|p| p.hwnd == 20).unwrap();
+    let c = plan.placements.iter().find(|p| p.hwnd == 30).unwrap();
+    assert!(!a.is_floating);
+    assert!(!b.is_floating);
+    assert!(c.is_floating);
+    assert_eq!(a.rect.left, 8);
+    assert_eq!(b.rect.right, 1912);
+    assert_eq!(b.rect.left - a.rect.right, cfg.inner_gap);
+
+    // Toggle 30 back to tiling, add 4th window 40, then float 40.
+    assert!(tree.toggle_floating(true, &cfg));
+    assert_eq!(
+        tree.compute_layout(&cfg)
+            .placements
+            .iter()
+            .filter(|p| !p.is_floating)
+            .count(),
+        3
+    );
+    tree.add_window(40, "D".into(), "app".into(), Rect::default(), false, None);
+    tree.set_focus(40);
+    assert!(tree.toggle_floating(true, &cfg));
+    let plan4 = tree.compute_layout(&cfg);
+    assert_eq!(plan4.placements.len(), 4);
+    assert_eq!(
+        plan4.placements.iter().filter(|p| !p.is_floating).count(),
+        3
+    );
+    assert_eq!(plan4.placements.iter().filter(|p| p.is_floating).count(), 1);
+}
+
+#[test]
+fn bsp_three_windows_remove_and_move_workspace_preserves_siblings() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(30, "C".into(), "app".into(), Rect::default(), false, None);
+
+    assert!(tree.move_window_to_workspace(30, "2", false));
+    let plan = tree.compute_layout(&cfg);
+    assert_eq!(plan.placements.len(), 2);
+    let a = plan.placements.iter().find(|p| p.hwnd == 10).unwrap().rect;
+    let b = plan.placements.iter().find(|p| p.hwnd == 20).unwrap().rect;
+    assert_eq!(a.left, 8);
+    assert_eq!(b.right, 1912);
+    assert_eq!(b.left - a.right, cfg.inner_gap);
+
+    // Move 30 back to workspace "1" and remove it; 10 and 20 must remain tiled 50/50.
+    assert!(tree.move_window_to_workspace(30, "1", true));
+    assert!(tree.remove_window(30));
+    let plan2 = tree.compute_layout(&cfg);
+    assert_eq!(plan2.placements.len(), 2);
+    let a2 = plan2.placements.iter().find(|p| p.hwnd == 10).unwrap().rect;
+    let b2 = plan2.placements.iter().find(|p| p.hwnd == 20).unwrap().rect;
+    assert_eq!(a2.left, 8);
+    assert_eq!(b2.right, 1912);
+    assert_eq!(b2.left - a2.right, cfg.inner_gap);
+}
+
+#[test]
+fn focus_direction_from_floating_jumps_to_tiled_and_respects_monitor_neighbor() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(30, "C".into(), "app".into(), Rect::default(), false, None);
+    tree.set_focus(30);
+    assert!(tree.toggle_floating(true, &cfg));
+
+    assert!(tree.focus_direction(Direction::Left, &cfg));
+    assert_eq!(tree.focused_hwnd, Some(10));
+
+    tree.set_focus(30);
+    assert!(tree.focus_direction(Direction::Right, &cfg));
+    assert_eq!(tree.focused_hwnd, Some(20));
+
+    // Single monitor: 1 tiled + 1 centered floating (coincident centers) falls back to tiled.
+    let mut single_tree = WmTree::new(vec![mon_1080()], &cfg);
+    single_tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    single_tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+    single_tree.set_focus(20);
+    assert!(single_tree.toggle_floating(true, &cfg));
+    assert!(single_tree.focus_direction(Direction::Left, &cfg));
+    assert_eq!(single_tree.focused_hwnd, Some(10));
+
+    // Dual monitors: monitor neighbor takes precedence over center-overlap fallback.
+    let mut dual_tree = WmTree::new(dual_monitors(), &cfg);
+    dual_tree.focus_workspace("1");
+    dual_tree.add_window(
+        10,
+        "A".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("1"),
+    );
+    dual_tree.add_window(
+        20,
+        "B".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("1"),
+    );
+    dual_tree.set_focus(20);
+    assert!(dual_tree.toggle_floating(true, &cfg));
+    assert!(dual_tree.focus_direction(Direction::Right, &cfg));
+    assert_eq!(dual_tree.focused_monitor_idx, 1);
+
+    // Focusing back on floating 20 and pressing Left (no monitor left) falls back to 10.
+    dual_tree.set_focus(20);
+    assert!(dual_tree.focus_direction(Direction::Left, &cfg));
+    assert_eq!(dual_tree.focused_hwnd, Some(10));
+}

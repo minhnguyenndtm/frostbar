@@ -148,7 +148,7 @@ impl BspNode {
         }
     }
 
-    /// Removes `target`. Returns `true` if the node itself should be deleted.
+    /// Removes `target` from the subtree. Returns `true` if `target` was found and removed.
     pub fn remove(node_opt: &mut Option<BspNode>, target: isize) -> bool {
         let Some(node) = node_opt.take() else {
             return false;
@@ -171,21 +171,18 @@ impl BspNode {
             } => {
                 let mut f = Some(*first);
                 let mut s = Some(*second);
-                if Self::remove(&mut f, target) {
-                    *node_opt = s;
-                    true
-                } else if Self::remove(&mut s, target) {
-                    *node_opt = f;
-                    true
-                } else {
-                    *node_opt = Some(BspNode::Split {
+                let removed = Self::remove(&mut f, target) || Self::remove(&mut s, target);
+                *node_opt = match (f, s) {
+                    (Some(first), Some(second)) => Some(BspNode::Split {
                         dir,
                         ratio,
-                        first: Box::new(f.expect("first present")),
-                        second: Box::new(s.expect("second present")),
-                    });
-                    false
-                }
+                        first: Box::new(first),
+                        second: Box::new(second),
+                    }),
+                    (Some(only), None) | (None, Some(only)) => Some(only),
+                    (None, None) => None,
+                };
+                removed
             }
         }
     }
@@ -1009,12 +1006,16 @@ impl WmTree {
         out
     }
 
-    fn find_neighbor(rects: &[(isize, Rect)], focused: isize, dir: Direction) -> Option<isize> {
-        let &(_, cur) = rects.iter().find(|(h, _)| *h == focused)?;
+    fn find_neighbor_from_rect(
+        rects: &[(isize, Rect)],
+        cur: Rect,
+        exclude: Option<isize>,
+        dir: Direction,
+    ) -> Option<isize> {
         let (cx, cy) = cur.center();
         let mut best: Option<(i64, isize)> = None;
         for &(h, r) in rects {
-            if h == focused {
+            if exclude == Some(h) {
                 continue;
             }
             let (nx, ny) = r.center();
@@ -1039,6 +1040,11 @@ impl WmTree {
             }
         }
         best.map(|(_, h)| h)
+    }
+
+    fn find_neighbor(rects: &[(isize, Rect)], focused: isize, dir: Direction) -> Option<isize> {
+        let &(_, cur) = rects.iter().find(|(h, _)| *h == focused)?;
+        Self::find_neighbor_from_rect(rects, cur, Some(focused), dir)
     }
 
     fn find_monitor_neighbor(&self, dir: Direction) -> Option<usize> {
@@ -1070,10 +1076,31 @@ impl WmTree {
     }
 
     pub fn focus_direction(&mut self, dir: Direction, cfg: &WmConfig) -> bool {
+        let mut floating_fallback: Option<(String, isize)> = None;
         if let Some(hwnd) = self.focused_hwnd {
-            if let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) {
+            if let Some(win) = self.windows.get(&hwnd) {
+                let ws_name = win.workspace_id.clone();
+                let mode = win.mode;
                 let rects = self.current_tiled_rects(&ws_name, cfg);
-                if let Some(target) = Self::find_neighbor(&rects, hwnd, dir) {
+                let target = match mode {
+                    WindowMode::Floating(float_rect) => {
+                        let found =
+                            Self::find_neighbor_from_rect(&rects, float_rect, Some(hwnd), dir);
+                        if found.is_none() {
+                            let (cx, cy) = float_rect.center();
+                            floating_fallback = rects
+                                .iter()
+                                .min_by_key(|(_, r)| {
+                                    let (nx, ny) = r.center();
+                                    (nx - cx).abs() as i64 + (ny - cy).abs() as i64
+                                })
+                                .map(|&(h, _)| (ws_name.clone(), h));
+                        }
+                        found
+                    }
+                    _ => Self::find_neighbor(&rects, hwnd, dir),
+                };
+                if let Some(target) = target {
                     self.focused_hwnd = Some(target);
                     if let Some(ws) = self.workspaces.get_mut(&ws_name) {
                         ws.last_focused = Some(target);
@@ -1090,6 +1117,13 @@ impl WmTree {
                     .workspaces
                     .get(&ws_name)
                     .and_then(|ws| ws.last_focused.or_else(|| ws.all_hwnds().first().copied()));
+            }
+            return true;
+        }
+        if let Some((ws_name, target)) = floating_fallback {
+            self.focused_hwnd = Some(target);
+            if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                ws.last_focused = Some(target);
             }
             return true;
         }
