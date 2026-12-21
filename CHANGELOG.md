@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.1 — 2026-12-21
+
+Stability patch release for built-in WM focus handling and clamped minimum-size tiling.
+
+### Fixed
+- **Empty-workspace focus-steal guard (`src/wm/win32.rs`, `tests/f11_wm_tree.rs`)**: prevented Windows from shifting focus back to another monitor or workspace when switching to an empty workspace, closing/hiding/minimizing the last window, or dismissing overlays (such as PowerToys Command Palette `Win+Alt+Space`).
+- **Clamped `WM_GETMINMAXINFO` verification & self-heal (`src/wm/win32.rs`)**: increased `query_min_track_size` timeout (`25ms → 50ms`) and ignored `ptMinTrackSize <= (0, 0)`, added `detect_clamped_min_size`, post-placement `extended_frame_rect` verification (up to 3 passes, clearing unaccepted `last_placed_rects`), and 2-second self-heal checks in `prune_dead_windows()` so windows whose minimum width clamps late (e.g., `Arke` launched via "Show in File Explorer") never remain overlapping siblings.
+
 ## v0.3.0 — 2026-12-21
 
 Streamlined pure All-in-One release removing the legacy GlazeWM fallback, adding customizable keybindings, live `config.json` hot-reload, Sleep/Wake recovery, and CI tests.
