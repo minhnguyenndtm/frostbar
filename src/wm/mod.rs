@@ -38,6 +38,7 @@ pub enum WmCommand {
     ApplyReloadedConfig,
     ShellExec(String),
     OpenWallpapers,
+    OpenPalette,
     WmExit,
     Shutdown,
 }
@@ -137,6 +138,7 @@ impl WmCommand {
             "wm-exit" => Some(Self::WmExit),
             "toggle-desktop" => Some(Self::ToggleDesktop),
             "open-wallpapers" => Some(Self::OpenWallpapers),
+            "open-palette" => Some(Self::OpenPalette),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

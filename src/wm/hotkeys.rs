@@ -313,6 +313,7 @@ pub fn match_hotkey(
         0x44 => Some(WmCommand::FocusRecentWorkspace),
         0x31..=0x36 => Some(WmCommand::FocusWorkspace(((vk - 0x30) as u8).to_string())),
         0x57 => Some(WmCommand::OpenWallpapers),
+        x if x == VK_SPACE.0 as u32 => Some(WmCommand::OpenPalette), // Alt+Space (overridable/unbindable)
         _ => None,
     }
 }

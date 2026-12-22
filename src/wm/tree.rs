@@ -2166,6 +2166,7 @@ impl WmTree {
                             title: w.title.clone(),
                             process_name: w.process_name.clone(),
                             has_focus: self.focused_hwnd == Some(w.hwnd),
+                            is_minimized: matches!(w.mode, WindowMode::Minimized),
                         })
                         .collect();
                     GlazeWorkspace {

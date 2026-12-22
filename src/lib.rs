@@ -4,6 +4,7 @@ pub mod borders;
 pub mod config;
 pub mod i18n;
 pub mod media;
+pub mod palette;
 pub mod state;
 pub mod surface;
 pub mod sysinfo;

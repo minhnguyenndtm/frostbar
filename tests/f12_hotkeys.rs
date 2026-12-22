@@ -486,3 +486,42 @@ fn injected_key_filter_blocks_llkhf_injected_own_tag_and_vk_packet() {
         b'H' as u32
     ));
 }
+
+#[test]
+fn alt_space_opens_palette_and_respects_override_unbind() {
+    // Default: Alt+Space -> OpenPalette; Alt+P resize stays untouched.
+    assert_eq!(
+        match_hotkey(0x20, alt(), false, false, "wt"),
+        Some(WmCommand::OpenPalette)
+    );
+    assert_eq!(
+        match_hotkey(b'P' as u32, alt(), false, false, "wt"),
+        Some(WmCommand::Resize {
+            dw_pct: 2.0,
+            dh_pct: 0.0
+        })
+    );
+    assert_eq!(
+        WmCommand::parse("open-palette"),
+        Some(WmCommand::OpenPalette)
+    );
+
+    let mut map = BTreeMap::new();
+    map.insert("alt+x".into(), "open-palette".into());
+    map.insert("alt+space".into(), "".into()); // explicit unbind of the default
+    let (km, invalid) = compile_keybindings(&map);
+    assert!(invalid.is_empty());
+    assert_eq!(
+        match_hotkey_with_map(b'X' as u32, alt(), false, false, "wt", Some(&km)),
+        Some(WmCommand::OpenPalette)
+    );
+    assert_eq!(
+        match_hotkey_with_map(0x20, alt(), false, false, "wt", Some(&km)),
+        None
+    );
+    // Unmentioned combos still fall back to built-in defaults.
+    assert_eq!(
+        match_hotkey_with_map(b'H' as u32, alt(), false, false, "wt", Some(&km)),
+        Some(WmCommand::FocusDirection(Direction::Left))
+    );
+}

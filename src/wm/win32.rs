@@ -43,7 +43,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::WmConfig;
 use crate::state::{
-    AppState, BorderTarget, DIRTY_BORDERS, DIRTY_GLAZEWM, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG,
+    AppState, BorderTarget, DIRTY_BORDERS, DIRTY_GLAZEWM, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS,
+    WM_RELOAD_CONFIG,
 };
 use crate::taskbar;
 use crate::ui::enum_monitors;
@@ -1453,6 +1454,14 @@ impl WmRuntime {
                     unsafe {
                         let _ =
                             PostMessageW(HWND(ipc as _), WM_OPEN_WALLPAPERS, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
+            WmCommand::OpenPalette => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ = PostMessageW(HWND(ipc as _), WM_OPEN_PALETTE, WPARAM(0), LPARAM(0));
                     }
                 }
             }

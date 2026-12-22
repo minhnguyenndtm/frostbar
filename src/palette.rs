@@ -1,0 +1,331 @@
+use crate::i18n::Lang;
+use crate::state::GlazeState;
+use crate::ui::PopupKind;
+use crate::wm::WmCommand;
+
+pub const MAX_PALETTE_ITEMS: usize = 50;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaletteMode {
+    All,
+    Windows,
+    Commands,
+    Workspaces,
+    Shell,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PaletteAction {
+    FocusWindow(isize),
+    FocusWorkspace(String),
+    WmCmd(WmCommand),
+    OpenPopup(PopupKind),
+    ShellExec(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaletteEntry {
+    pub mode: PaletteMode,
+    pub title: String,
+    pub subtitle: String,
+    pub badge: String,
+    pub action: PaletteAction,
+    pub score: i32,
+    pub match_indices: Vec<usize>,
+}
+
+/// `>` = commands, `#` = workspaces, `!` = shell, otherwise everything.
+pub fn parse_query(raw: &str) -> (PaletteMode, &str) {
+    let t = raw.trim_start();
+    match t.as_bytes().first() {
+        Some(b'>') => (PaletteMode::Commands, t[1..].trim()),
+        Some(b'#') => (PaletteMode::Workspaces, t[1..].trim()),
+        Some(b'!') => (PaletteMode::Shell, t[1..].trim()),
+        _ => (PaletteMode::All, raw.trim()),
+    }
+}
+
+/// Greedy subsequence match over lowercased Unicode chars.
+/// Bonuses: prefix +12, word boundary +8, consecutive +10; penalties: gap -1, surplus length -1 per 2 chars.
+pub fn fuzzy_score(query: &str, candidate: &str) -> Option<(i32, Vec<usize>)> {
+    let q: Vec<char> = query.to_lowercase().chars().collect();
+    if q.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let c: Vec<char> = candidate.to_lowercase().chars().collect();
+    let mut score = 0i32;
+    let mut indices = Vec::with_capacity(q.len());
+    let mut prev: Option<usize> = None;
+    let mut qi = 0usize;
+    for (ci, &ch) in c.iter().enumerate() {
+        if qi < q.len() && ch == q[qi] {
+            if ci == 0 {
+                score += 12;
+            } else if matches!(c[ci - 1], ' ' | '-' | '_' | '/' | '.') {
+                score += 8;
+            }
+            if ci > 0 && prev == Some(ci - 1) {
+                score += 10;
+            }
+            indices.push(ci);
+            prev = Some(ci);
+            qi += 1;
+        } else if qi > 0 && qi < q.len() {
+            score -= 1;
+        }
+    }
+    if qi < q.len() {
+        return None;
+    }
+    score -= (c.len() - q.len()) as i32 / 2;
+    Some((score, indices))
+}
+
+fn push_command(
+    out: &mut Vec<PaletteEntry>,
+    term: &str,
+    lang: Lang,
+    title_en: &str,
+    title_vi: &str,
+    subtitle: &str,
+    action: PaletteAction,
+) {
+    let title = if lang == Lang::Vi { title_vi } else { title_en };
+    if let Some((score, match_indices)) = fuzzy_score(term, title) {
+        out.push(PaletteEntry {
+            mode: PaletteMode::Commands,
+            title: title.to_string(),
+            subtitle: subtitle.to_string(),
+            badge: "CMD".into(),
+            action,
+            score,
+            match_indices,
+        });
+    }
+}
+
+pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<PaletteEntry> {
+    let (mode, term) = parse_query(query);
+    let mut out: Vec<PaletteEntry> = Vec::new();
+    match mode {
+        PaletteMode::Shell => {
+            let trimmed = term.trim();
+            if !trimmed.is_empty() {
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Shell,
+                    title: trimmed.to_string(),
+                    subtitle: String::new(),
+                    badge: "SHELL".into(),
+                    action: PaletteAction::ShellExec(trimmed.to_string()),
+                    score: 0,
+                    match_indices: Vec::new(),
+                });
+            }
+        }
+        _ => {
+            if matches!(mode, PaletteMode::All | PaletteMode::Windows) {
+                for mon in &glaze.monitors {
+                    for ws in &mon.workspaces {
+                        for w in &ws.windows {
+                            let title = if w.title.is_empty() {
+                                w.process_name.clone()
+                            } else {
+                                w.title.clone()
+                            };
+                            let best = match (
+                                fuzzy_score(term, &title),
+                                fuzzy_score(term, &w.process_name),
+                            ) {
+                                (Some(a), Some(b)) if b.0 > a.0 => Some(b),
+                                (a, b) => a.or(b),
+                            };
+                            let Some((score, match_indices)) = best else {
+                                continue;
+                            };
+                            out.push(PaletteEntry {
+                                mode: PaletteMode::Windows,
+                                title,
+                                subtitle: w.process_name.clone(),
+                                badge: if w.is_minimized {
+                                    "MIN".into()
+                                } else {
+                                    ws.name.clone()
+                                },
+                                action: PaletteAction::FocusWindow(w.handle),
+                                score,
+                                match_indices,
+                            });
+                        }
+                    }
+                }
+            }
+            if matches!(mode, PaletteMode::All | PaletteMode::Workspaces) {
+                for mon in &glaze.monitors {
+                    for ws in &mon.workspaces {
+                        let name = ws.display_name.clone().unwrap_or_else(|| ws.name.clone());
+                        if let Some((score, match_indices)) = fuzzy_score(term, &name) {
+                            out.push(PaletteEntry {
+                                mode: PaletteMode::Workspaces,
+                                title: name,
+                                subtitle: mon.id.clone(),
+                                badge: "WS".into(),
+                                action: PaletteAction::FocusWorkspace(ws.name.clone()),
+                                score,
+                                match_indices,
+                            });
+                        }
+                    }
+                }
+            }
+            if matches!(mode, PaletteMode::All | PaletteMode::Commands) {
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Toggle fullscreen",
+                    "Toàn màn hình",
+                    "toggle-fullscreen",
+                    PaletteAction::WmCmd(WmCommand::ToggleFullscreen),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Float centered",
+                    "Cửa sổ nổi giữa",
+                    "toggle-floating --centered",
+                    PaletteAction::WmCmd(WmCommand::ToggleFloating { centered: true }),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Tile window",
+                    "Chia cửa sổ",
+                    "toggle-tiling",
+                    PaletteAction::WmCmd(WmCommand::SetTiling),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Toggle tiling direction",
+                    "Đổi hướng chia",
+                    "toggle-tiling-direction",
+                    PaletteAction::WmCmd(WmCommand::ToggleTilingDir),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Toggle minimize",
+                    "Thu nhỏ / khôi phục",
+                    "toggle-minimized",
+                    PaletteAction::WmCmd(WmCommand::ToggleMinimized),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Close window",
+                    "Đóng cửa sổ",
+                    "close",
+                    PaletteAction::WmCmd(WmCommand::CloseFocused),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Cycle focus",
+                    "Xoay focus",
+                    "wm-cycle-focus",
+                    PaletteAction::WmCmd(WmCommand::CycleFocus),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Pause tiling",
+                    "Tạm dừng tiling",
+                    "wm-toggle-pause",
+                    PaletteAction::WmCmd(WmCommand::TogglePause),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Reload config",
+                    "Nạp lại cấu hình",
+                    "wm-reload-config",
+                    PaletteAction::WmCmd(WmCommand::ReloadConfig),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Open wallpapers",
+                    "Mở hình nền",
+                    "open-wallpapers",
+                    PaletteAction::WmCmd(WmCommand::OpenWallpapers),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Toggle desktop",
+                    "Ẩn hiện desktop",
+                    "toggle-desktop",
+                    PaletteAction::WmCmd(WmCommand::ToggleDesktop),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Terminal",
+                    "Terminal",
+                    "terminal",
+                    PaletteAction::WmCmd(WmCommand::ShellExec("__TERMINAL__".into())),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Calendar",
+                    "Lịch",
+                    "calendar",
+                    PaletteAction::OpenPopup(PopupKind::Calendar),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Control center",
+                    "Trung tâm điều khiển",
+                    "control",
+                    PaletteAction::OpenPopup(PopupKind::Control),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "System menu",
+                    "Menu hệ thống",
+                    "system",
+                    PaletteAction::OpenPopup(PopupKind::System),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Wallpaper picker",
+                    "Chọn hình nền",
+                    "wallpapers",
+                    PaletteAction::OpenPopup(PopupKind::Wallpapers),
+                );
+            }
+        }
+    }
+    out.sort_by_key(|e| std::cmp::Reverse(e.score));
+    out.truncate(MAX_PALETTE_ITEMS);
+    out
+}

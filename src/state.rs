@@ -13,6 +13,7 @@ pub const WM_APP_DIRTY: u32 = WM_APP + 1;
 pub const WM_OPEN_WALLPAPERS: u32 = WM_APP + 2;
 pub const WM_TOGGLE_DESKTOP: u32 = WM_APP + 3;
 pub const WM_RELOAD_CONFIG: u32 = WM_APP + 4;
+pub const WM_OPEN_PALETTE: u32 = WM_APP + 5;
 
 pub const DIRTY_GLAZEWM: usize = 1 << 0;
 pub const DIRTY_SYSINFO: usize = 1 << 1;
@@ -41,6 +42,7 @@ pub struct GlazeWindow {
     pub title: String,
     pub process_name: String,
     pub has_focus: bool,
+    pub is_minimized: bool,
 }
 
 #[derive(Clone, Debug, Default)]
