@@ -133,6 +133,7 @@ fn popup_dims_matrix_holds_across_dpis_portrait_ultrawide_and_negative_monitors(
                 PopupKind::Control,
                 PopupKind::System,
                 PopupKind::Wallpapers,
+                PopupKind::Palette,
             ] {
                 let (x, y, _lw, _lh, pw, ph) = UiShell::popup_dims_and_pos(kind, &mon, 6, 32);
                 assert!(pw > 0 && ph > 0, "dpi {dpi} geom ({l},{t},{r},{b})");
@@ -164,6 +165,18 @@ fn popup_dims_matrix_holds_across_dpis_portrait_ultrawide_and_negative_monitors(
                             "{kind:?} right-anchored at dpi {dpi}"
                         );
                         assert_eq!(y, mon.top + top_gap, "{kind:?} below bar at dpi {dpi}");
+                    }
+                    PopupKind::Palette => {
+                        assert_eq!(
+                            x,
+                            mon.left + (mon.width() - pw) / 2,
+                            "palette centered at dpi {dpi}"
+                        );
+                        assert!(y >= mon.top + top_gap, "palette below bar at dpi {dpi}");
+                        assert!(
+                            y + ph <= mon.bottom - edge_pad,
+                            "palette above bottom edge at dpi {dpi}"
+                        );
                     }
                 }
             }
@@ -275,6 +288,50 @@ fn glaze_state_monitor_lookup_and_audio_default_fallbacks() {
     let bars = [0, 1, 2, 3, 5, 7, 8, 9];
     st.set_viz_bars(bars);
     assert_eq!(st.get_viz_bars(), bars);
+}
+
+#[test]
+fn popup_dims_clamps_palette_across_dpis_and_negative_monitor() {
+    let cases = [
+        MonitorInfo {
+            device_name: r"\\.\DISPLAY1".into(),
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+            is_primary: true,
+            dpi: 96.0,
+        },
+        MonitorInfo {
+            device_name: r"\\.\DISPLAY2".into(),
+            left: 0,
+            top: 0,
+            right: 800,
+            bottom: 600,
+            is_primary: false,
+            dpi: 144.0,
+        },
+        MonitorInfo {
+            device_name: r"\\.\DISPLAY3".into(),
+            left: -1080,
+            top: -1920,
+            right: 0,
+            bottom: 0,
+            is_primary: false,
+            dpi: 120.0,
+        },
+    ];
+    for mon in cases {
+        let scale = mon.scale();
+        let top_gap = ((6 + 32 + 6) as f32 * scale).round() as i32;
+        let edge_pad = (8.0 * scale).round() as i32;
+        let (x, y, lw, lh, pw, ph) = UiShell::popup_dims_and_pos(PopupKind::Palette, &mon, 6, 32);
+        assert!((200..=560).contains(&lw));
+        assert!((200..=400).contains(&lh));
+        assert!(x >= mon.left && x + pw <= mon.right);
+        assert!(y >= mon.top + top_gap);
+        assert!(y + ph <= mon.bottom - edge_pad);
+    }
 }
 
 #[test]

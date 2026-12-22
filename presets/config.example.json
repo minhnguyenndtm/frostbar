@@ -19,7 +19,9 @@
     "terminal": "wt",
     "extra_ignore_processes": [],
     "extra_floating_processes": [],
-    "keybindings": {}
+    "keybindings": {
+      "alt+space": "open-palette"
+    }
   },
   "borders": {
     "enabled": null,

@@ -1,6 +1,7 @@
 pub mod bar;
 pub mod popup_calendar;
 pub mod popup_control;
+pub mod popup_palette;
 pub mod popup_system;
 pub mod popup_wallpapers;
 
@@ -41,6 +42,7 @@ pub enum PopupKind {
     Control,
     System,
     Wallpapers,
+    Palette,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,6 +98,9 @@ pub enum HitAction {
     WpSelectFolder(String),
     WpApply(WallpaperItem),
     WpLoadMore,
+    // Palette
+    PaletteRun(usize),
+    PaletteHover(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,6 +286,12 @@ pub struct PopupState {
     pub wp_folder_max_scroll_x: f32,
     pub wp_folder_strip_rect: Option<D2D_RECT_F>,
     pub wp_high_surrogate: Option<u16>,
+    // Palette
+    pub palette_query: String,
+    pub palette_entries: Vec<crate::palette::PaletteEntry>,
+    pub palette_selected: usize,
+    pub palette_scroll: usize,
+    pub palette_high_surrogate: Option<u16>,
 }
 
 impl Default for PopupState {
@@ -316,6 +327,11 @@ impl Default for PopupState {
             wp_folder_strip_rect: None,
             wp_bmps: HashMap::new(),
             wp_high_surrogate: None,
+            palette_query: String::new(),
+            palette_entries: Vec::new(),
+            palette_selected: 0,
+            palette_scroll: 0,
+            palette_high_surrogate: None,
         }
     }
 }
@@ -557,6 +573,10 @@ impl UiShell {
                 780.min((mon.logical_width() - 24).max(200)),
                 540.min((mon.logical_height() - 60).max(200)),
             ),
+            PopupKind::Palette => (
+                560.min((mon.logical_width() - 24).max(200)),
+                400.min((mon.logical_height() - 60).max(200)),
+            ),
         };
         let pw = scale_px(lw, mon.dpi);
         let ph = scale_px(lh, mon.dpi);
@@ -568,6 +588,12 @@ impl UiShell {
             PopupKind::Wallpapers => (
                 mon.left + (mon.width() - pw) / 2,
                 mon.top + (mon.height() - ph) / 2,
+            ),
+            PopupKind::Palette => (
+                mon.left + (mon.width() - pw) / 2,
+                (mon.top + ((mon.height() - ph) as f32 * 0.22).round() as i32)
+                    .max(mon.top + top_gap)
+                    .min((mon.bottom - ph - edge_pad).max(mon.top)),
             ),
         };
         (x, y, lw, lh, pw, ph)
@@ -615,6 +641,13 @@ impl UiShell {
                 self.popup.wp_high_surrogate = None;
                 let _ = self.svc.wallpapers.scan(false);
             }
+            PopupKind::Palette => {
+                self.popup.palette_query.clear();
+                self.popup.palette_selected = 0;
+                self.popup.palette_scroll = 0;
+                self.popup.palette_high_surrogate = None;
+                self.refresh_palette_entries();
+            }
         }
 
         self.popup.surface = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
@@ -634,14 +667,14 @@ impl UiShell {
         }
     }
 
-    pub fn open_wallpapers_on_focused_monitor(&mut self) {
-        let mon = {
-            let g = self.svc.state.glaze.read().ok();
-            let focused_dev = g
-                .as_ref()
-                .and_then(|st| st.focused_monitor())
-                .map(|m| (m.device_name.clone(), m.x, m.y));
-            focused_dev.and_then(|(dev, x, y)| {
+    fn focused_or_primary_monitor(&self) -> Option<MonitorInfo> {
+        let g = self.svc.state.glaze.read().ok();
+        let focused_dev = g
+            .as_ref()
+            .and_then(|st| st.focused_monitor())
+            .map(|m| (m.device_name.clone(), m.x, m.y));
+        focused_dev
+            .and_then(|(dev, x, y)| {
                 self.bars
                     .iter()
                     .find(|b| {
@@ -650,16 +683,89 @@ impl UiShell {
                     })
                     .map(|b| b.monitor.clone())
             })
-        }
-        .or_else(|| {
-            self.bars
-                .iter()
-                .find(|b| b.monitor.is_primary)
-                .or_else(|| self.bars.first())
-                .map(|b| b.monitor.clone())
-        });
-        if let Some(m) = mon {
+            .or_else(|| {
+                self.bars
+                    .iter()
+                    .find(|b| b.monitor.is_primary)
+                    .or_else(|| self.bars.first())
+                    .map(|b| b.monitor.clone())
+            })
+    }
+
+    pub fn open_wallpapers_on_focused_monitor(&mut self) {
+        if let Some(m) = self.focused_or_primary_monitor() {
             self.open_popup(PopupKind::Wallpapers, m);
+        }
+    }
+
+    pub fn open_palette_on_focused_monitor(&mut self) {
+        if let Some(m) = self.focused_or_primary_monitor() {
+            self.open_popup(PopupKind::Palette, m);
+        }
+    }
+
+    pub fn refresh_palette_entries(&mut self) {
+        let lang = self.svc.state.lang();
+        let entries = self
+            .svc
+            .state
+            .glaze
+            .read()
+            .map(|g| crate::palette::build_entries(&self.popup.palette_query, &g, lang))
+            .unwrap_or_default();
+        self.popup.palette_entries = entries;
+        if self.popup.palette_entries.is_empty() {
+            self.popup.palette_selected = 0;
+            self.popup.palette_scroll = 0;
+        } else {
+            self.popup.palette_selected = self
+                .popup
+                .palette_selected
+                .min(self.popup.palette_entries.len() - 1);
+            self.popup.palette_scroll = popup_palette::clamp_palette_scroll(
+                self.popup.palette_selected,
+                self.popup.palette_scroll,
+                self.popup.palette_entries.len(),
+                popup_palette::VISIBLE_ROWS,
+            );
+        }
+    }
+
+    pub fn run_palette_entry(&mut self, idx: usize) {
+        let Some(action) = self
+            .popup
+            .palette_entries
+            .get(idx)
+            .map(|e| e.action.clone())
+        else {
+            return;
+        };
+        let mon = self.popup.monitor.clone();
+        self.close_popup();
+        match action {
+            crate::palette::PaletteAction::FocusWindow(h) => {
+                self.svc
+                    .glaze
+                    .send_cmd(crate::wm::WmCommand::FocusContainerId(h));
+            }
+            crate::palette::PaletteAction::FocusWorkspace(name) => {
+                self.svc
+                    .glaze
+                    .send_cmd(crate::wm::WmCommand::FocusWorkspace(name));
+            }
+            crate::palette::PaletteAction::WmCmd(cmd) => {
+                self.svc.glaze.send_cmd(cmd);
+            }
+            crate::palette::PaletteAction::OpenPopup(kind) => {
+                if let Some(m) = mon.or_else(|| self.focused_or_primary_monitor()) {
+                    self.open_popup(kind, m);
+                }
+            }
+            crate::palette::PaletteAction::ShellExec(cmd) => {
+                self.svc
+                    .glaze
+                    .send_cmd(crate::wm::WmCommand::ShellExec(cmd));
+            }
         }
     }
 
@@ -674,6 +780,11 @@ impl UiShell {
         self.popup.wp_search_focused = false;
         self.popup.wp_high_surrogate = None;
         self.popup.wp_bmps.clear();
+        self.popup.palette_query.clear();
+        self.popup.palette_entries.clear();
+        self.popup.palette_selected = 0;
+        self.popup.palette_scroll = 0;
+        self.popup.palette_high_surrogate = None;
         // Release popup DIB & wallpaper RAM immediately when hidden
         self.popup.surface = None;
         self.svc.wallpapers.clear_memory_cache();
@@ -739,6 +850,16 @@ impl UiShell {
                     self.popup_hwnd,
                     &self.svc.state,
                     &self.svc.wallpapers,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
+            }
+            PopupKind::Palette => {
+                popup_palette::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
                     &mut self.popup,
                     x,
                     y,
@@ -942,6 +1063,15 @@ impl UiShell {
             HitAction::WpLoadMore => {
                 self.popup.wp_limit += 24;
                 self.render_popup();
+            }
+            HitAction::PaletteHover(idx) => {
+                if self.popup.palette_selected != idx && idx < self.popup.palette_entries.len() {
+                    self.popup.palette_selected = idx;
+                    self.render_popup();
+                }
+            }
+            HitAction::PaletteRun(idx) => {
+                self.run_palette_entry(idx);
             }
         }
     }

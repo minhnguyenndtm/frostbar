@@ -148,3 +148,17 @@ fn shell_mode_returns_single_exec_entry() {
     assert_eq!(shell[0].action, PaletteAction::ShellExec("wt".into()));
     assert!(build_entries("!   ", &st, Lang::En).is_empty());
 }
+
+#[test]
+fn clamp_palette_scroll_keeps_selection_in_window() {
+    use frostbar::ui::popup_palette::clamp_palette_scroll;
+    assert_eq!(clamp_palette_scroll(0, 0, 0, 8), 0);
+    assert_eq!(clamp_palette_scroll(2, 3, 5, 8), 0);
+    assert_eq!(clamp_palette_scroll(0, 2, 12, 0), 0);
+    assert_eq!(clamp_palette_scroll(7, 0, 12, 8), 0);
+    assert_eq!(clamp_palette_scroll(8, 0, 12, 8), 1);
+    assert_eq!(clamp_palette_scroll(11, 0, 12, 8), 4);
+    assert_eq!(clamp_palette_scroll(20, 0, 12, 8), 4);
+    assert_eq!(clamp_palette_scroll(1, 4, 12, 8), 1);
+    assert_eq!(clamp_palette_scroll(5, 99, 12, 8), 4);
+}

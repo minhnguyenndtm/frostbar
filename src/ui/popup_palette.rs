@@ -1,0 +1,335 @@
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use crate::i18n::strings;
+use crate::palette::{parse_query, PaletteMode};
+use crate::state::AppState;
+use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::theme;
+use crate::ui::{HitAction, HitRect, PopupState};
+
+pub const VISIBLE_ROWS: usize = 8;
+const ROW_H: f32 = 38.0;
+
+pub fn clamp_palette_scroll(selected: usize, scroll: usize, len: usize, visible: usize) -> usize {
+    if visible == 0 || len <= visible {
+        return 0;
+    }
+    let max_scroll = len - visible;
+    let mut s = scroll.min(max_scroll);
+    if selected < s {
+        s = selected;
+    } else if selected >= s + visible {
+        s = selected + 1 - visible;
+    }
+    s.min(max_scroll)
+}
+
+pub fn render(
+    ctx: &D2DContext,
+    hwnd: HWND,
+    state: &AppState,
+    popup: &mut PopupState,
+    win_x: i32,
+    win_y: i32,
+) {
+    let s = strings(state.lang());
+    let Some(surf) = popup.surface.as_ref() else {
+        return;
+    };
+    let w = surf.width as f32;
+    let h = surf.height as f32;
+    let hover = popup.hover_pt;
+    let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
+
+    surf.begin();
+    let panel = D2D_RECT_F {
+        left: 0.0,
+        top: 0.0,
+        right: w,
+        bottom: h,
+    };
+    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BG);
+    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BORDER, 1.0, None);
+
+    // Search bar with active mode pill on the left
+    let search_r = D2D_RECT_F {
+        left: 12.0,
+        top: 12.0,
+        right: w - 12.0,
+        bottom: 50.0,
+    };
+    surf.fill_rounded_rect(search_r, 8.0, theme::INPUT_BG);
+    surf.stroke_rounded_rect(search_r, 8.0, theme::PILL_FOCUSED_BORDER, 1.0, None);
+
+    let (mode, _) = parse_query(&popup.palette_query);
+    let mode_label = match mode {
+        PaletteMode::All => s.palette_mode_all,
+        PaletteMode::Windows => s.palette_mode_win,
+        PaletteMode::Commands => s.palette_mode_cmd,
+        PaletteMode::Workspaces => s.palette_mode_ws,
+        PaletteMode::Shell => s.palette_mode_shell,
+    };
+    let mode_w = (ctx.measure_text(mode_label, FontKind::Small10Semi) + 14.0).max(36.0);
+    let mode_r = D2D_RECT_F {
+        left: search_r.left + 8.0,
+        top: search_r.top + 8.0,
+        right: search_r.left + 8.0 + mode_w,
+        bottom: search_r.bottom - 8.0,
+    };
+    surf.fill_rounded_rect(mode_r, 5.0, theme::PILL_FOCUSED_BG);
+    surf.stroke_rounded_rect(mode_r, 5.0, theme::PILL_FOCUSED_BORDER, 1.0, None);
+    surf.draw_text(
+        ctx,
+        mode_label,
+        mode_r,
+        FontKind::Small10Semi,
+        theme::ACCENT_CYAN,
+        TextAlign::Center,
+    );
+
+    let text_r = D2D_RECT_F {
+        left: mode_r.right + 10.0,
+        top: search_r.top,
+        right: search_r.right - 10.0,
+        bottom: search_r.bottom,
+    };
+    let is_empty_q = popup.palette_query.is_empty();
+    let shown_text = if is_empty_q {
+        s.palette_placeholder
+    } else {
+        &popup.palette_query
+    };
+    surf.push_clip(text_r);
+    surf.draw_text(
+        ctx,
+        shown_text,
+        text_r,
+        FontKind::Regular12,
+        if is_empty_q {
+            theme::TEXT_MUTED
+        } else {
+            theme::TEXT_BRIGHT
+        },
+        TextAlign::Left,
+    );
+    surf.pop_clip();
+
+    let caret_x = if is_empty_q {
+        text_r.left
+    } else {
+        (text_r.left + ctx.measure_text(&popup.palette_query, FontKind::Regular12))
+            .min(text_r.right - 2.0)
+    };
+    surf.draw_line(
+        (caret_x, search_r.top + 10.0),
+        (caret_x, search_r.bottom - 10.0),
+        theme::ACCENT_CYAN,
+        1.5,
+        None,
+    );
+
+    surf.fill_rect(
+        D2D_RECT_F {
+            left: 12.0,
+            top: 58.0,
+            right: w - 12.0,
+            bottom: 59.0,
+        },
+        theme::DIVIDER,
+    );
+
+    // Results list (up to 8 visible rows)
+    let list_top = 66.0;
+    let footer_top = (h - 28.0).max(list_top);
+    let list_bottom = (footer_top - 1.0).max(list_top);
+    let list_rect = D2D_RECT_F {
+        left: 10.0,
+        top: list_top,
+        right: w - 10.0,
+        bottom: list_bottom,
+    };
+    let view_h = (list_bottom - list_top).max(0.0);
+    let visible = ((view_h / ROW_H).floor() as usize).clamp(1, VISIBLE_ROWS);
+    let len = popup.palette_entries.len();
+    popup.palette_scroll =
+        clamp_palette_scroll(popup.palette_selected, popup.palette_scroll, len, visible);
+
+    surf.push_clip(list_rect);
+    if popup.palette_entries.is_empty() {
+        surf.draw_text(
+            ctx,
+            s.palette_empty,
+            list_rect,
+            FontKind::Regular12,
+            theme::TEXT_MUTED,
+            TextAlign::Center,
+        );
+    } else {
+        let row_right = if len > visible { w - 14.0 } else { w - 10.0 };
+        for rel in 0..visible {
+            let abs_idx = popup.palette_scroll + rel;
+            let Some(entry) = popup.palette_entries.get(abs_idx) else {
+                break;
+            };
+            let y0 = list_top + (rel as f32) * ROW_H;
+            let rr = D2D_RECT_F {
+                left: 10.0,
+                top: y0,
+                right: row_right,
+                bottom: (y0 + ROW_H - 2.0).min(list_bottom),
+            };
+            let selected = abs_idx == popup.palette_selected;
+            let hovered = is_hover(rr);
+            if selected {
+                surf.fill_rounded_rect(rr, 7.0, theme::PILL_FOCUSED_BG);
+                surf.stroke_rounded_rect(rr, 7.0, theme::PILL_FOCUSED_BORDER, 1.0, None);
+            } else if hovered {
+                surf.fill_rounded_rect(rr, 7.0, theme::CARD_HOVER);
+                surf.stroke_rounded_rect(rr, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+            }
+
+            let badge_w = (ctx.measure_text(&entry.badge, FontKind::Small10Semi) + 12.0).max(34.0);
+            let badge_r = D2D_RECT_F {
+                left: rr.right - 8.0 - badge_w,
+                top: rr.top + 8.0,
+                right: rr.right - 8.0,
+                bottom: rr.bottom - 8.0,
+            };
+            let is_min = entry.badge == "MIN";
+            surf.fill_rounded_rect(
+                badge_r,
+                4.0,
+                if is_min {
+                    theme::PAUSED_BG
+                } else {
+                    theme::PILL_BG
+                },
+            );
+            surf.stroke_rounded_rect(
+                badge_r,
+                4.0,
+                if is_min {
+                    theme::PAUSED_BORDER
+                } else {
+                    theme::BORDER_SUBTLE
+                },
+                1.0,
+                None,
+            );
+            surf.draw_text(
+                ctx,
+                &entry.badge,
+                badge_r,
+                FontKind::Small10Semi,
+                if is_min {
+                    theme::ACCENT_WARN
+                } else if selected {
+                    theme::ACCENT_CYAN
+                } else {
+                    theme::TEXT_MUTED
+                },
+                TextAlign::Center,
+            );
+
+            let t_left = rr.left + 10.0;
+            let t_right = (badge_r.left - 8.0).max(t_left);
+            let title_col = if selected {
+                theme::TEXT_BRIGHT
+            } else {
+                theme::TEXT
+            };
+            if entry.subtitle.is_empty() {
+                surf.draw_text(
+                    ctx,
+                    &entry.title,
+                    D2D_RECT_F {
+                        left: t_left,
+                        top: rr.top,
+                        right: t_right,
+                        bottom: rr.bottom,
+                    },
+                    FontKind::Regular12,
+                    title_col,
+                    TextAlign::Left,
+                );
+            } else {
+                surf.draw_text(
+                    ctx,
+                    &entry.title,
+                    D2D_RECT_F {
+                        left: t_left,
+                        top: rr.top + 2.0,
+                        right: t_right,
+                        bottom: rr.top + 20.0,
+                    },
+                    FontKind::Regular12,
+                    title_col,
+                    TextAlign::Left,
+                );
+                surf.draw_text(
+                    ctx,
+                    &entry.subtitle,
+                    D2D_RECT_F {
+                        left: t_left,
+                        top: rr.top + 19.0,
+                        right: t_right,
+                        bottom: rr.bottom - 2.0,
+                    },
+                    FontKind::Small10,
+                    theme::TEXT_MUTED,
+                    TextAlign::Left,
+                );
+            }
+
+            popup.hits.push(HitRect {
+                rect: rr,
+                action: HitAction::PaletteRun(abs_idx),
+                tooltip: None,
+            });
+        }
+    }
+    surf.pop_clip();
+
+    if len > visible && view_h > 0.0 {
+        let thumb_h = (view_h * (visible as f32 / len as f32)).max(22.0);
+        let max_scroll = (len - visible) as f32;
+        let ty = list_top + (popup.palette_scroll as f32 / max_scroll) * (view_h - thumb_h);
+        surf.fill_rounded_rect(
+            D2D_RECT_F {
+                left: w - 9.0,
+                top: ty,
+                right: w - 5.0,
+                bottom: ty + thumb_h,
+            },
+            2.0,
+            theme::BORDER_SUBTLE,
+        );
+    }
+
+    // Footer hint
+    surf.fill_rect(
+        D2D_RECT_F {
+            left: 12.0,
+            top: list_bottom,
+            right: w - 12.0,
+            bottom: footer_top,
+        },
+        theme::DIVIDER,
+    );
+    surf.draw_text(
+        ctx,
+        s.palette_hint,
+        D2D_RECT_F {
+            left: 12.0,
+            top: footer_top,
+            right: w - 12.0,
+            bottom: h,
+        },
+        FontKind::Small10,
+        theme::TEXT_MUTED,
+        TextAlign::Center,
+    );
+
+    let _ = surf.end_and_present(hwnd, win_x, win_y);
+}
