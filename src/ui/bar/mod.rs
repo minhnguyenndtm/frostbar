@@ -1,3 +1,4 @@
+mod center;
 mod left;
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
@@ -27,7 +28,6 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let (v26_t, v26_b) = vband(h, 26.0);
     let (v24_t, v24_b) = vband(h, 24.0);
     let (v22_t, v22_b) = vband(h, 22.0);
-    let (v20_t, v20_b) = vband(h, 20.0);
     let (v16_t, v16_b) = vband(h, 16.0);
     let (v14_t, v14_b) = vband(h, 14.0);
 
@@ -316,196 +316,24 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     });
 
     // ---- CENTER ISLAND ----
-    let mut cx = center_rect.left + pad_x;
-    let date_r = D2D_RECT_F {
-        left: cx,
-        top: v24_t,
-        right: cx + date_w,
-        bottom: v24_b,
-    };
-    if is_hover(date_r) {
-        surf.fill_rounded_rect(date_r, 6.0, theme::WS_HOVER_BG);
-    }
-    surf.draw_text(
+    center::draw_center(center::CenterParams {
         ctx,
-        icons::CLOCK,
-        D2D_RECT_F {
-            left: date_r.left + 3.0,
-            top: date_r.top,
-            right: date_r.left + 17.0,
-            bottom: date_r.bottom,
-        },
-        FontKind::Icon13,
-        theme::ACCENT_CYAN,
-        TextAlign::Center,
-    );
-    surf.draw_text(
-        ctx,
-        &date_str,
-        D2D_RECT_F {
-            left: date_r.left + 21.0,
-            top: date_r.top,
-            right: date_r.right - 3.0,
-            bottom: date_r.bottom,
-        },
-        FontKind::Regular12,
-        theme::TEXT_BRIGHT,
-        TextAlign::Left,
-    );
-    bw.hits.push(HitRect {
-        rect: date_r,
-        action: HitAction::OpenPopup(PopupKind::Calendar),
-        tooltip: Some(s.open_calendar_tip.into()),
+        surf,
+        s,
+        media: &media,
+        center_rect,
+        date_str: &date_str,
+        date_w,
+        viz_bars: &viz_bars,
+        viz_w,
+        has_media,
+        media_title_w,
+        pad_x,
+        gap,
+        h,
+        hover,
+        hits: &mut bw.hits,
     });
-    cx += date_w + gap;
-
-    surf.fill_rect(
-        D2D_RECT_F {
-            left: cx,
-            top: v14_t,
-            right: cx + 1.0,
-            bottom: v14_b,
-        },
-        theme::DIVIDER,
-    );
-    cx += 1.0 + gap;
-
-    // 8 Cava-style visualizer bars
-    for (i, &lvl) in viz_bars.iter().enumerate() {
-        let bh = ((lvl as f32 / 9.0) * 14.0).max(2.0);
-        let bx = cx + (i as f32) * 5.0;
-        let by = (h - bh) * 0.5;
-        let br = D2D_RECT_F {
-            left: bx,
-            top: by,
-            right: bx + 3.0,
-            bottom: by + bh,
-        };
-        let col = if lvl >= 7 {
-            theme::ACCENT_CYAN
-        } else if lvl >= 4 {
-            theme::ACCENT_SKY
-        } else {
-            theme::rgba(56, 189, 248, 0.72)
-        };
-        surf.fill_rounded_rect(br, 1.5, col);
-    }
-    cx += viz_w;
-
-    if has_media {
-        cx += gap;
-        surf.fill_rect(
-            D2D_RECT_F {
-                left: cx,
-                top: v14_t,
-                right: cx + 1.0,
-                bottom: v14_b,
-            },
-            theme::DIVIDER,
-        );
-        cx += 1.0 + gap;
-
-        if media.can_prev {
-            let pr = D2D_RECT_F {
-                left: cx,
-                top: v20_t,
-                right: cx + 20.0,
-                bottom: v20_b,
-            };
-            if is_hover(pr) {
-                surf.fill_rounded_rect(pr, 5.0, theme::WS_HOVER_BG);
-            }
-            surf.draw_text(
-                ctx,
-                icons::PREV,
-                pr,
-                FontKind::Icon13,
-                theme::ACCENT_CYAN,
-                TextAlign::Center,
-            );
-            bw.hits.push(HitRect {
-                rect: pr,
-                action: HitAction::MediaPrev,
-                tooltip: Some(s.media_prev_tip.into()),
-            });
-            cx += 20.0;
-        }
-        let play_r = D2D_RECT_F {
-            left: cx,
-            top: v20_t,
-            right: cx + 20.0,
-            bottom: v20_b,
-        };
-        if is_hover(play_r) {
-            surf.fill_rounded_rect(play_r, 5.0, theme::WS_HOVER_BG);
-        }
-        surf.draw_text(
-            ctx,
-            if media.is_playing {
-                icons::PAUSE
-            } else {
-                icons::PLAY
-            },
-            play_r,
-            FontKind::Icon13,
-            theme::ACCENT_CYAN,
-            TextAlign::Center,
-        );
-        bw.hits.push(HitRect {
-            rect: play_r,
-            action: HitAction::MediaToggle,
-            tooltip: Some(
-                if media.is_playing {
-                    s.media_pause_tip
-                } else {
-                    s.media_play_tip
-                }
-                .into(),
-            ),
-        });
-        cx += 20.0;
-
-        let title_r = D2D_RECT_F {
-            left: cx + 2.0,
-            top: v24_t,
-            right: cx + media_title_w + 4.0,
-            bottom: v24_b,
-        };
-        surf.draw_text(
-            ctx,
-            &media.title,
-            title_r,
-            FontKind::Small11,
-            theme::TEXT,
-            TextAlign::Left,
-        );
-        cx += media_title_w + 6.0;
-
-        if media.can_next {
-            let nr = D2D_RECT_F {
-                left: cx,
-                top: v20_t,
-                right: cx + 20.0,
-                bottom: v20_b,
-            };
-            if is_hover(nr) {
-                surf.fill_rounded_rect(nr, 5.0, theme::WS_HOVER_BG);
-            }
-            surf.draw_text(
-                ctx,
-                icons::NEXT,
-                nr,
-                FontKind::Icon13,
-                theme::ACCENT_CYAN,
-                TextAlign::Center,
-            );
-            bw.hits.push(HitRect {
-                rect: nr,
-                action: HitAction::MediaNext,
-                tooltip: Some(s.media_next_tip.into()),
-            });
-        }
-    }
 
     // ---- RIGHT ISLAND ----
     surf.push_clip(D2D_RECT_F {
