@@ -13,8 +13,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
-    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_APP,
-    WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
+    UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED, MSG,
+    PM_NOREMOVE, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
 };
 
 use crate::wm::tree::Direction;
@@ -370,12 +370,23 @@ fn send_unassigned_mask_key() {
     }
 }
 
+pub fn is_injected_key_event(
+    flags: KBDLLHOOKSTRUCT_FLAGS,
+    extra_info: usize,
+    vk_code: u32,
+) -> bool {
+    (flags.0 & LLKHF_INJECTED.0) != 0
+        || extra_info == FROSTBAR_INJECTED_TAG
+        || vk_code == VK_PACKET.0 as u32
+}
+
 unsafe extern "system" fn keyboard_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 && lp.0 != 0 {
         let kb = &*(lp.0 as *const KBDLLHOOKSTRUCT);
-        // Ignore only our own mask-key injections and IME Unicode packets (`VK_PACKET`),
-        // so Remote Desktop, macro pads, PowerToys, and automated E2E key tests still work.
-        let injected = kb.dwExtraInfo == FROSTBAR_INJECTED_TAG || kb.vkCode == VK_PACKET.0 as u32;
+        // Ignore only our own mask-key injections, OS-injected events (`LLKHF_INJECTED`),
+        // and IME Unicode packets (`VK_PACKET`), so Remote Desktop, macro pads, PowerToys,
+        // and automated E2E key tests still work.
+        let injected = is_injected_key_event(kb.flags, kb.dwExtraInfo, kb.vkCode);
         if !injected {
             let msg = wp.0 as u32;
             let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;

@@ -5,12 +5,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use frostbar::wm::hotkeys::{
-    compile_keybindings, match_hotkey, match_hotkey_with_map, parse_key_combo,
-    spawn as spawn_hotkeys, CustomKeymap, HotkeyHandle, Modifiers,
+    compile_keybindings, is_injected_key_event, match_hotkey, match_hotkey_with_map,
+    parse_key_combo, spawn as spawn_hotkeys, CustomKeymap, HotkeyHandle, Modifiers,
+    FROSTBAR_INJECTED_TAG,
 };
 use frostbar::wm::tree::Direction;
 use frostbar::wm::win32::BuiltinWmSender;
 use frostbar::wm::{WmCommand, WmSender};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_PACKET;
+use windows::Win32::UI::WindowsAndMessaging::{KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED};
 
 fn alt() -> Modifiers {
     Modifiers {
@@ -462,4 +465,24 @@ fn custom_keybindings_parse_override_unbind_and_keep_safety_branches() {
         match_hotkey_with_map(0x1B, Modifiers::default(), true, false, "pwsh", Some(&km)),
         Some(WmCommand::DisableBindingMode("resize".into()))
     );
+}
+
+#[test]
+fn injected_key_filter_blocks_llkhf_injected_own_tag_and_vk_packet() {
+    assert!(is_injected_key_event(LLKHF_INJECTED, 0, b'H' as u32));
+    assert!(is_injected_key_event(
+        KBDLLHOOKSTRUCT_FLAGS(0),
+        FROSTBAR_INJECTED_TAG,
+        b'H' as u32
+    ));
+    assert!(is_injected_key_event(
+        KBDLLHOOKSTRUCT_FLAGS(0),
+        0,
+        VK_PACKET.0 as u32
+    ));
+    assert!(!is_injected_key_event(
+        KBDLLHOOKSTRUCT_FLAGS(0),
+        0,
+        b'H' as u32
+    ));
 }

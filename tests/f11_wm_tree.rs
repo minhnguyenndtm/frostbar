@@ -1464,3 +1464,14 @@ fn restoring_minimized_window_from_other_workspace_switches_and_focuses() {
     assert!(p10.visible);
     assert!(plan.hide_hwnds.contains(&20));
 }
+
+#[test]
+fn matches_pattern_handles_pathological_wildcards_linearly() {
+    let pat = format!("*{}b", "a".repeat(2_000));
+    let txt = format!("{}c", "a".repeat(20_000));
+    let t0 = std::time::Instant::now();
+    assert!(!matches_pattern(&pat, &txt));
+    assert!(t0.elapsed().as_millis() < 200);
+    assert!(!matches_pattern("a*a", "a"));
+    assert!(matches_pattern("đ*ơ", "ĐỒNG Ơ"));
+}

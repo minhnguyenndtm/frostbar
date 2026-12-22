@@ -98,15 +98,40 @@ fn is_hidden_by_us(raw: isize) -> bool {
     hidden_set().lock().is_ok_and(|s| s.contains(&raw))
 }
 
+fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("frostbar");
+    let tmp = parent.join(format!("{name}.{}.tmp", std::process::id()));
+    {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        let _ = f.sync_all();
+    }
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+fn parse_hidden_state(raw: &str) -> Vec<isize> {
+    serde_json::from_str::<Vec<isize>>(raw).unwrap_or_default()
+}
+
 pub fn persist_hidden_windows() {
     let list: Vec<isize> = hidden_set()
         .lock()
         .map(|s| s.iter().copied().collect())
         .unwrap_or_default();
+    let path = hidden_state_path();
     if list.is_empty() {
-        let _ = std::fs::remove_file(hidden_state_path());
-    } else if let Ok(json) = serde_json::to_string(&list) {
-        let _ = std::fs::write(hidden_state_path(), json);
+        let _ = std::fs::remove_file(&path);
+    } else if let Ok(json) = serde_json::to_vec(&list) {
+        let _ = write_file_atomic(&path, &json);
     }
 }
 
@@ -146,10 +171,8 @@ pub fn unhide_all_tracked() {
 /// and brings back the native Explorer taskbar.
 pub fn restore_all_windows() {
     if let Ok(raw) = std::fs::read_to_string(hidden_state_path()) {
-        if let Ok(list) = serde_json::from_str::<Vec<isize>>(&raw) {
-            for h in list {
-                unhide_hwnd(h);
-            }
+        for h in parse_hidden_state(&raw) {
+            unhide_hwnd(h);
         }
     }
     unhide_all_tracked();
@@ -1662,6 +1685,40 @@ fn install_panic_restore_hook() {
     });
 }
 
+struct WmThreadGuard {
+    hwnd: HWND,
+    wm_hwnd: Arc<std::sync::atomic::AtomicUsize>,
+    hk_handle: Option<crate::wm::hotkeys::HotkeyHandle>,
+    hooks: Vec<HWINEVENTHOOK>,
+    timer_armed: bool,
+}
+
+impl Drop for WmThreadGuard {
+    fn drop(&mut self) {
+        unsafe {
+            if self.timer_armed && !self.hwnd.0.is_null() {
+                let _ = KillTimer(self.hwnd, TIMER_PRUNE);
+            }
+            if let Some(hk) = self.hk_handle.take() {
+                hk.stop();
+            }
+            for h in self.hooks.drain(..) {
+                let _ = UnhookWinEvent(h);
+            }
+            WM_RT.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    *b = None;
+                }
+            });
+            if !self.hwnd.0.is_null() {
+                let _ = DestroyWindow(self.hwnd);
+            }
+        }
+        self.wm_hwnd.store(0, Ordering::Release);
+        unhide_all_tracked();
+    }
+}
+
 pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
     install_panic_restore_hook();
 
@@ -1708,6 +1765,13 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
             )
             .unwrap_or_default();
             wm_hwnd.store(hwnd.0 as usize, Ordering::Release);
+            let mut guard = WmThreadGuard {
+                hwnd,
+                wm_hwnd: wm_hwnd.clone(),
+                hk_handle: None,
+                hooks: Vec::new(),
+                timer_armed: false,
+            };
 
             let cfg = state.config_snapshot().wm;
             let (initial_km, bad_keys) = crate::wm::hotkeys::compile_keybindings(&cfg.keybindings);
@@ -1719,6 +1783,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 );
             }
             let hk_handle = crate::wm::hotkeys::spawn(hk_sender, hk_resize, hk_paused, initial_km);
+            guard.hk_handle = Some(hk_handle.clone());
             let mons = current_monitors();
             let tree = WmTree::new(mons, &cfg);
             let mut rt = WmRuntime {
@@ -1751,35 +1816,21 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_NAMECHANGE),
                 (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             ];
-            let mut hooks = Vec::new();
             for (lo, hi) in ranges {
                 let h = SetWinEventHook(lo, hi, None, Some(winevent_proc), 0, 0, flags);
                 if !h.is_invalid() {
-                    hooks.push(h);
+                    guard.hooks.push(h);
                 }
             }
 
             let _ = SetTimer(hwnd, TIMER_PRUNE, 2000, None);
+            guard.timer_armed = true;
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-
-            let _ = KillTimer(hwnd, TIMER_PRUNE);
-            hk_handle.stop();
-            for h in hooks {
-                let _ = UnhookWinEvent(h);
-            }
-            WM_RT.with(|cell| {
-                *cell.borrow_mut() = None;
-            });
-            if !hwnd.0.is_null() {
-                let _ = DestroyWindow(hwnd);
-            }
-            wm_hwnd.store(0, Ordering::Release);
-            unhide_all_tracked();
         });
 
     sender
@@ -1848,5 +1899,24 @@ mod tests {
             detect_clamped_min_size(req, actual, (0, 0), Some((700, 481))),
             Some((722, 481))
         );
+    }
+
+    #[test]
+    fn atomic_write_preserves_prior_file_and_parses_corrupt_json() {
+        let dir = std::env::temp_dir().join(format!("frostbar-ledger-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("hidden.json");
+        super::write_file_atomic(&path, br#"[1,2,3]"#).expect("first write");
+        assert_eq!(
+            super::parse_hidden_state(&std::fs::read_to_string(&path).unwrap()),
+            vec![1, 2, 3]
+        );
+        super::write_file_atomic(&path, br#"[4,5]"#).expect("overwrite");
+        assert_eq!(
+            super::parse_hidden_state(&std::fs::read_to_string(&path).unwrap()),
+            vec![4, 5]
+        );
+        assert!(super::parse_hidden_state("{corrupt").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

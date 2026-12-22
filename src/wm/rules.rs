@@ -14,35 +14,33 @@ pub struct WindowMatchInfo<'a> {
     pub title: &'a str,
 }
 
-/// Case-insensitive wildcard matcher supporting `*` (zero or more chars)
+/// Case-insensitive wildcard matcher supporting `*` (zero or more chars) in linear time
 /// without pulling in an external regex dependency.
 pub fn matches_pattern(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
-    let t: Vec<char> = text.to_ascii_lowercase().chars().collect();
-    let (mut pi, mut ti) = (0usize, 0usize);
-    let mut star_pi: Option<usize> = None;
-    let mut star_ti = 0usize;
-
-    while ti < t.len() {
-        if pi < p.len() && p[pi] == t[ti] {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star_pi = Some(pi);
-            star_ti = ti;
-            pi += 1;
-        } else if let Some(sp) = star_pi {
-            pi = sp + 1;
-            star_ti += 1;
-            ti = star_ti;
-        } else {
-            return false;
+    let p = pattern.to_lowercase();
+    let t = text.to_lowercase();
+    let mut parts = p.split('*');
+    let first = parts.next().unwrap_or("");
+    let Some(last) = parts.next_back() else {
+        // No `*` present in pattern.
+        return t == first;
+    };
+    let Some(rest) = t.strip_prefix(first) else {
+        return false;
+    };
+    let Some(mut mid) = rest.strip_suffix(last) else {
+        return false;
+    };
+    for seg in parts {
+        if seg.is_empty() {
+            continue;
         }
+        let Some(idx) = mid.find(seg) else {
+            return false;
+        };
+        mid = &mid[idx + seg.len()..];
     }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
+    true
 }
 
 fn contains_ci(haystack: &str, needle: &str) -> bool {
