@@ -1,10 +1,13 @@
+mod ledger;
+use ledger::{hidden_set, is_hidden_by_us, mark_hidden, unmark_hidden};
+pub use ledger::{persist_hidden_windows, restore_all_windows, unhide_all_tracked, unhide_hwnd};
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -73,112 +76,6 @@ const EVENT_OBJECT_UNCLOAKED: u32 = 0x8018;
 
 const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
-
-fn hidden_state_path() -> PathBuf {
-    std::env::temp_dir().join("frostbar-hidden-windows.json")
-}
-
-fn hidden_set() -> &'static Mutex<HashSet<isize>> {
-    static SET: OnceLock<Mutex<HashSet<isize>>> = OnceLock::new();
-    SET.get_or_init(|| Mutex::new(HashSet::new()))
-}
-
-fn mark_hidden(raw: isize) {
-    if let Ok(mut s) = hidden_set().lock() {
-        s.insert(raw);
-    }
-}
-
-fn unmark_hidden(raw: isize) {
-    if let Ok(mut s) = hidden_set().lock() {
-        s.remove(&raw);
-    }
-}
-
-fn is_hidden_by_us(raw: isize) -> bool {
-    hidden_set().lock().is_ok_and(|s| s.contains(&raw))
-}
-
-fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("frostbar");
-    let tmp = parent.join(format!("{name}.{}.tmp", std::process::id()));
-    {
-        use std::io::Write;
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        let _ = f.sync_all();
-    }
-    if let Err(err) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err);
-    }
-    Ok(())
-}
-
-fn parse_hidden_state(raw: &str) -> Vec<isize> {
-    serde_json::from_str::<Vec<isize>>(raw).unwrap_or_default()
-}
-
-pub fn persist_hidden_windows() {
-    let list: Vec<isize> = hidden_set()
-        .lock()
-        .map(|s| s.iter().copied().collect())
-        .unwrap_or_default();
-    let path = hidden_state_path();
-    if list.is_empty() {
-        let _ = std::fs::remove_file(&path);
-    } else if let Ok(json) = serde_json::to_vec(&list) {
-        let _ = write_file_atomic(&path, &json);
-    }
-}
-
-pub fn unhide_hwnd(raw: isize) {
-    if raw == 0 {
-        return;
-    }
-    let hwnd = HWND(raw as _);
-    unsafe {
-        if IsWindow(hwnd).as_bool() {
-            let _ = SetWindowPos(
-                hwnd,
-                HWND::default(),
-                0,
-                0,
-                0,
-                0,
-                SWP_SHOWWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
-            );
-        }
-    }
-}
-
-/// Restores all windows previously hidden by this instance (safe for Drop / panic hook).
-pub fn unhide_all_tracked() {
-    let hwnds: Vec<isize> = hidden_set()
-        .lock()
-        .map(|mut s| s.drain().collect())
-        .unwrap_or_default();
-    for raw in hwnds {
-        unhide_hwnd(raw);
-    }
-    let _ = std::fs::remove_file(hidden_state_path());
-}
-
-/// Emergency CLI recovery (`--restore-windows`): restores persisted hidden HWNDs
-/// and brings back the native Explorer taskbar.
-pub fn restore_all_windows() {
-    if let Ok(raw) = std::fs::read_to_string(hidden_state_path()) {
-        for h in parse_hidden_state(&raw) {
-            unhide_hwnd(h);
-        }
-    }
-    unhide_all_tracked();
-    taskbar::restore_on_exit();
-}
 
 #[derive(Clone)]
 pub struct BuiltinWmSender {
@@ -1915,17 +1812,17 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("frostbar-ledger-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("hidden.json");
-        super::write_file_atomic(&path, br#"[1,2,3]"#).expect("first write");
+        super::ledger::write_file_atomic(&path, br#"[1,2,3]"#).expect("first write");
         assert_eq!(
-            super::parse_hidden_state(&std::fs::read_to_string(&path).unwrap()),
+            super::ledger::parse_hidden_state(&std::fs::read_to_string(&path).unwrap()),
             vec![1, 2, 3]
         );
-        super::write_file_atomic(&path, br#"[4,5]"#).expect("overwrite");
+        super::ledger::write_file_atomic(&path, br#"[4,5]"#).expect("overwrite");
         assert_eq!(
-            super::parse_hidden_state(&std::fs::read_to_string(&path).unwrap()),
+            super::ledger::parse_hidden_state(&std::fs::read_to_string(&path).unwrap()),
             vec![4, 5]
         );
-        assert!(super::parse_hidden_state("{corrupt").is_empty());
+        assert!(super::ledger::parse_hidden_state("{corrupt").is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
