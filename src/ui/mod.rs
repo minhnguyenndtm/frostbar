@@ -19,8 +19,9 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, CreateWindowExW, DestroyWindow,
-    SetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY, HWND_TOPMOST, SWP_NOACTIVATE, SW_HIDE,
-    SW_SHOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::actions::{ActionSender, SysAction};
@@ -677,7 +678,15 @@ impl UiShell {
         self.popup.surface = None;
         self.svc.wallpapers.clear_memory_cache();
         unsafe {
-            let _ = ShowWindow(self.popup_hwnd, SW_HIDE);
+            let _ = SetWindowPos(
+                self.popup_hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW,
+            );
         }
     }
 

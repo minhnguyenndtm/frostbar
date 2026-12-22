@@ -97,29 +97,43 @@ fn append_sanitized_query(query: &mut String, text: &str) {
     }
 }
 
+struct ClipboardGuard;
+impl Drop for ClipboardGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+struct GlobalLockGuard(HGLOBAL);
+impl Drop for GlobalLockGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = GlobalUnlock(self.0);
+        }
+    }
+}
+
 fn read_clipboard_text(hwnd: HWND) -> Option<String> {
     unsafe {
         if OpenClipboard(hwnd).is_err() {
             return None;
         }
-        let result = (|| {
-            let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
-            let hglobal = HGLOBAL(handle.0);
-            let ptr = GlobalLock(hglobal) as *const u16;
-            if ptr.is_null() {
-                return None;
-            }
-            let mut len = 0usize;
-            while len < 512 && *ptr.add(len) != 0 {
-                len += 1;
-            }
-            let slice = std::slice::from_raw_parts(ptr, len);
-            let text = String::from_utf16_lossy(slice);
-            let _ = GlobalUnlock(hglobal);
-            Some(text)
-        })();
-        let _ = CloseClipboard();
-        result
+        let _cb = ClipboardGuard;
+        let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+        let hglobal = HGLOBAL(handle.0);
+        let ptr = GlobalLock(hglobal) as *const u16;
+        if ptr.is_null() {
+            return None;
+        }
+        let _lock = GlobalLockGuard(hglobal);
+        let mut len = 0usize;
+        while len < 512 && *ptr.add(len) != 0 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(ptr, len);
+        Some(String::from_utf16_lossy(slice))
     }
 }
 

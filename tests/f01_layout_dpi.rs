@@ -212,3 +212,13 @@ fn glaze_state_monitor_lookup_and_audio_default_fallbacks() {
     st.set_viz_bars(bars);
     assert_eq!(st.get_viz_bars(), bars);
 }
+
+#[test]
+fn checked_bgra_len_rejects_zero_and_u32_overflow() {
+    use frostbar::surface::checked_bgra_len;
+    assert_eq!(checked_bgra_len(0, 10), None);
+    assert_eq!(checked_bgra_len(10, 0), None);
+    assert_eq!(checked_bgra_len(10, 5), Some((40, 200)));
+    assert_eq!(checked_bgra_len(u32::MAX, 2), None);
+    assert_eq!(checked_bgra_len(0x4000_0001, 1), None);
+}

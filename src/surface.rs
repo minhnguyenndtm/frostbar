@@ -301,8 +301,14 @@ impl LayeredSurface {
             let screen_dc = GetDC(HWND::default());
             let hdc = CreateCompatibleDC(screen_dc);
             ReleaseDC(HWND::default(), screen_dc);
+            if hdc.0.is_null() {
+                return Err(windows::core::Error::from_win32());
+            }
 
-            let (dib, old_obj) = create_dib(hdc, pw, ph);
+            let Some((dib, old_obj)) = create_dib(hdc, pw, ph) else {
+                let _ = DeleteDC(hdc);
+                return Err(windows::core::Error::from_win32());
+            };
 
             let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
@@ -364,7 +370,9 @@ impl LayeredSurface {
         }
         unsafe {
             if pw != self.phys_width || ph != self.phys_height {
-                let (new_dib, _) = create_dib(self.hdc, pw, ph);
+                let Some((new_dib, _)) = create_dib(self.hdc, pw, ph) else {
+                    return Err(windows::core::Error::from_win32());
+                };
                 if !self.dib.0.is_null() {
                     let _ = DeleteObject(HGDIOBJ(self.dib.0));
                 }
@@ -705,16 +713,18 @@ impl LayeredSurface {
     }
 
     pub fn create_bitmap_bgra(&self, w: u32, h: u32, bgra: &[u8]) -> Option<ID2D1Bitmap> {
-        if w == 0 || h == 0 || bgra.len() < (w * h * 4) as usize {
+        let (stride, total) = checked_bgra_len(w, h)?;
+        if bgra.len() < total {
             return None;
         }
+        let safe_dpi = self.dpi.max(48.0);
         let props = D2D1_BITMAP_PROPERTIES {
             pixelFormat: D2D1_PIXEL_FORMAT {
                 format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
             },
-            dpiX: 96.0,
-            dpiY: 96.0,
+            dpiX: safe_dpi,
+            dpiY: safe_dpi,
         };
         let size = windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
             width: w,
@@ -722,7 +732,7 @@ impl LayeredSurface {
         };
         unsafe {
             self.target
-                .CreateBitmap(size, Some(bgra.as_ptr() as *const _), w * 4, &props)
+                .CreateBitmap(size, Some(bgra.as_ptr() as *const _), stride, &props)
                 .ok()
         }
     }
@@ -886,7 +896,19 @@ impl Drop for LayeredSurface {
     }
 }
 
-unsafe fn create_dib(hdc: HDC, width: i32, height: i32) -> (HBITMAP, HGDIOBJ) {
+pub fn checked_bgra_len(w: u32, h: u32) -> Option<(u32, usize)> {
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let stride = w.checked_mul(4)?;
+    let total = (stride as usize).checked_mul(h as usize)?;
+    Some((stride, total))
+}
+
+unsafe fn create_dib(hdc: HDC, width: i32, height: i32) -> Option<(HBITMAP, HGDIOBJ)> {
+    if hdc.0.is_null() || width <= 0 || height <= 0 {
+        return None;
+    }
     let bmi = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -900,9 +922,17 @@ unsafe fn create_dib(hdc: HDC, width: i32, height: i32) -> (HBITMAP, HGDIOBJ) {
         ..Default::default()
     };
     let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
-    let dib = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap_or_default();
+    let dib = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+    if dib.0.is_null() {
+        return None;
+    }
     let old = SelectObject(hdc, HGDIOBJ(dib.0));
-    (dib, old)
+    // GDI returns NULL or HGDI_ERROR (-1) on failure.
+    if old.0.is_null() || old.0 as isize == -1 {
+        let _ = DeleteObject(HGDIOBJ(dib.0));
+        return None;
+    }
+    Some((dib, old))
 }
 
 unsafe extern "system" fn tooltip_wnd_proc(
