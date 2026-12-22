@@ -501,7 +501,7 @@ impl BspNode {
         if total_min_p <= area_p && max_min_c <= area_c {
             let weights: Vec<f32> = items.iter().map(|(_, w)| *w).collect();
             let mins_p: Vec<i32> = item_mins.iter().map(|&m| axis_pair(dir, m).0).collect();
-            let avail_p = (area_p - g * (items.len() as i32 - 1)).max(items.len() as i32);
+            let avail_p = area_p - g * (items.len() as i32 - 1);
             let sizes = allocate_1d(avail_p, &weights, &mins_p);
             let mut cursor = match dir {
                 SplitDir::Horizontal => area.left,
@@ -556,7 +556,7 @@ impl BspNode {
         let cross_dir = dir.toggled();
         let strip_weights = vec![1.0f32; strips.len()];
         let strip_mins: Vec<i32> = strips.iter().map(|(_, mc)| *mc).collect();
-        let avail_c = (area_c - g * (strips.len() as i32 - 1)).max(strips.len() as i32);
+        let avail_c = area_c - g * (strips.len() as i32 - 1);
         let strip_sizes = allocate_1d(avail_c, &strip_weights, &strip_mins);
         let mut cursor_c = match cross_dir {
             SplitDir::Horizontal => area.left,
@@ -566,8 +566,7 @@ impl BspNode {
             let strip_rect = sub_rect(area, cross_dir, cursor_c, strip_sz);
             let weights: Vec<f32> = strip_items.iter().map(|x| x.1).collect();
             let mins_p: Vec<i32> = strip_items.iter().map(|x| x.2).collect();
-            let avail_p =
-                (area_p - g * (strip_items.len() as i32 - 1)).max(strip_items.len() as i32);
+            let avail_p = area_p - g * (strip_items.len() as i32 - 1);
             let sizes = allocate_1d(avail_p, &weights, &mins_p);
             let mut cursor_p = match dir {
                 SplitDir::Horizontal => strip_rect.left,
@@ -667,7 +666,6 @@ fn allocate_1d(avail: i32, weights: &[f32], mins: &[i32]) -> Vec<i32> {
     if n == 1 {
         return vec![avail.max(1)];
     }
-    let avail = avail.max(n as i32);
     let mut locked = vec![false; n];
     let mut sizes = vec![0i32; n];
 
@@ -691,7 +689,7 @@ fn allocate_1d(avail: i32, weights: &[f32], mins: &[i32]) -> Vec<i32> {
 
         let mut locked_any = false;
         for &i in &unlocked {
-            let min_i = mins[i].max(1);
+            let min_i = mins[i];
             if raw_of(i) < (min_i as f32) {
                 sizes[i] = min_i;
                 locked[i] = true;
@@ -707,7 +705,7 @@ fn allocate_1d(avail: i32, weights: &[f32], mins: &[i32]) -> Vec<i32> {
         for &i in &unlocked {
             let raw = raw_of(i);
             let floored = raw.floor() as i32;
-            let val = floored.max(mins[i].max(1));
+            let val = floored.max(mins[i]);
             sizes[i] = val;
             used += val;
             remainders.push((raw - (floored as f32), i));
@@ -1955,7 +1953,11 @@ impl WmTree {
                     .desktop_toggle
                     .workspaces
                     .get(&mon.id)
-                    .filter(|n| !is_desk_name(n) && self.workspaces.contains_key(*n))
+                    .filter(|n| {
+                        !is_desk_name(n)
+                            && self.workspaces.contains_key(*n)
+                            && !self.displayed_ws.values().any(|d| d == *n)
+                    })
                     .cloned()
                     .or_else(|| {
                         self.workspaces
@@ -1967,11 +1969,20 @@ impl WmTree {
                     .or_else(|| {
                         self.workspaces
                             .values()
-                            .filter(|w| !is_desk_name(&w.name))
+                            .filter(|w| {
+                                !is_desk_name(&w.name)
+                                    && !self.displayed_ws.values().any(|d| d == &w.name)
+                            })
                             .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
                             .map(|w| w.name.clone())
                     });
                 if let Some(name) = target {
+                    // sync_monitors can re-home a saved workspace to another monitor while
+                    // the desk is shown; re-home it here so a displayed workspace always
+                    // belongs to the monitor showing it.
+                    if let Some(ws) = self.workspaces.get_mut(&name) {
+                        ws.monitor_id = mon.id.clone();
+                    }
                     self.displayed_ws.insert(mon.id.clone(), name);
                 }
             }
