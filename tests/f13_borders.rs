@@ -70,3 +70,31 @@ fn compute_border_overlay_rect_handles_negative_coords_and_zero_size() {
         (100, 100, 1, 1)
     );
 }
+
+#[test]
+fn overlay_rect_survives_i32_extreme_and_negative_portrait_ultrawide_frames() {
+    // i32::MIN/2 origin, frame as [left, top, right, bottom]: pad math must not overflow.
+    let half_min = i32::MIN / 2;
+    assert_eq!(
+        compute_border_overlay_rect([half_min, half_min, half_min + 800, half_min + 600], 2, -1),
+        (half_min - 1, half_min - 1, 802, 602)
+    );
+
+    // Negative portrait 1080x1920 frame.
+    assert_eq!(
+        compute_border_overlay_rect([-540, -960, 540, 960], 3, 1),
+        (-544, -964, 1088, 1928)
+    );
+
+    // Negative ultrawide 3440x1440 frame.
+    assert_eq!(
+        compute_border_overlay_rect([-3440, -720, 0, 720], 1, 0),
+        (-3441, -721, 3442, 1442)
+    );
+
+    assert_eq!(resolve_border_radius("12.5px", Some(4.0), true), 12.5);
+    assert_eq!(resolve_border_radius("  12.5px  ", Some(4.0), false), 12.5);
+    // Unit match is case-sensitive: uppercase PX fails to parse and falls back.
+    assert_eq!(resolve_border_radius("12.5PX", None, true), 8.0);
+    assert_eq!(resolve_border_radius("12.5PX", None, false), 0.0);
+}

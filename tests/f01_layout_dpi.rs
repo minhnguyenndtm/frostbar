@@ -108,6 +108,70 @@ fn popup_dims_clamps_wallpapers_on_small_and_high_dpi_monitor() {
 }
 
 #[test]
+fn popup_dims_matrix_holds_across_dpis_portrait_ultrawide_and_negative_monitors() {
+    let geoms: [(i32, i32, i32, i32); 3] = [
+        (-540, -960, 540, 960),   // portrait 1080x1920
+        (0, 0, 3440, 1440),       // ultrawide 3440x1440
+        (-3440, -500, -880, 940), // 3-monitor rig, negative origin
+    ];
+    for dpi in [96.0f32, 120.0, 144.0, 192.0] {
+        for &(l, t, r, b) in &geoms {
+            let mon = MonitorInfo {
+                device_name: r"\\.\DISPLAY3".into(),
+                left: l,
+                top: t,
+                right: r,
+                bottom: b,
+                is_primary: false,
+                dpi,
+            };
+            let scale = mon.scale();
+            let edge_pad = (8.0 * scale).round() as i32;
+            let top_gap = ((6 + 32 + 6) as f32 * scale).round() as i32;
+            for kind in [
+                PopupKind::Calendar,
+                PopupKind::Control,
+                PopupKind::System,
+                PopupKind::Wallpapers,
+            ] {
+                let (x, y, _lw, _lh, pw, ph) = UiShell::popup_dims_and_pos(kind, &mon, 6, 32);
+                assert!(pw > 0 && ph > 0, "dpi {dpi} geom ({l},{t},{r},{b})");
+                match kind {
+                    PopupKind::Wallpapers => {
+                        assert_eq!(
+                            x,
+                            mon.left + (mon.width() - pw) / 2,
+                            "wallpapers centered at dpi {dpi}"
+                        );
+                        assert_eq!(
+                            y,
+                            mon.top + (mon.height() - ph) / 2,
+                            "wallpapers vcentered at dpi {dpi}"
+                        );
+                    }
+                    PopupKind::Calendar => {
+                        assert_eq!(
+                            x,
+                            mon.left + (mon.width() - pw) / 2,
+                            "calendar centered at dpi {dpi}"
+                        );
+                        assert_eq!(y, mon.top + top_gap, "calendar below bar at dpi {dpi}");
+                    }
+                    PopupKind::Control | PopupKind::System => {
+                        assert_eq!(
+                            x,
+                            mon.right - pw - edge_pad,
+                            "{kind:?} right-anchored at dpi {dpi}"
+                        );
+                        assert_eq!(y, mon.top + top_gap, "{kind:?} below bar at dpi {dpi}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn hit_test_returns_topmost_overlapping_rect_and_rgba_premul_bgra() {
     let r_back = D2D_RECT_F {
         left: 0.0,

@@ -1,4 +1,4 @@
-use frostbar::config::{expand_path, Config};
+use frostbar::config::{expand_path, BorderConfig, Config, WmConfig};
 use frostbar::i18n::{
     dow_long, dow_short, format_date_long, format_load_more, format_month_year,
     format_open_windows, format_tray_tip, format_wp_applied, format_wp_title, strings, Lang,
@@ -119,6 +119,83 @@ fn config_try_load_and_state_update_config_work() {
     assert_eq!(st.bar_metrics(), (40, 10));
     assert!(!st.hide_taskbar());
     assert_eq!(st.live_borders_cfg.read().expect("borders lock").width, 4);
+}
+
+#[test]
+fn config_normalize_survives_infinities_int_extremes_whitespace_and_bad_json() {
+    // f32 non-finite + i32 extremes on numeric fields.
+    let mut cfg = Config {
+        bar_height: i32::MAX,
+        bar_offset_y: i32::MIN,
+        wm: WmConfig {
+            inner_gap: i32::MIN,
+            outer_top: i32::MAX,
+            outer_right: i32::MIN,
+            outer_bottom: i32::MAX,
+            outer_left: i32::MIN,
+            ..WmConfig::default()
+        },
+        borders: BorderConfig {
+            width: i32::MIN,
+            offset: i32::MAX,
+            active_angle_deg: f32::INFINITY,
+            ..BorderConfig::default()
+        },
+        ..Config::default()
+    };
+    cfg.normalize();
+    assert_eq!(cfg.bar_height, 48);
+    assert_eq!(cfg.bar_offset_y, 0);
+    assert_eq!(cfg.wm.inner_gap, 0);
+    assert_eq!(cfg.wm.outer_top, 128);
+    assert_eq!(cfg.wm.outer_right, 0);
+    assert_eq!(cfg.wm.outer_bottom, 128);
+    assert_eq!(cfg.wm.outer_left, 0);
+    assert_eq!(cfg.borders.width, 1);
+    assert_eq!(cfg.borders.offset, 16);
+    assert_eq!(cfg.borders.active_angle_deg, 45.0);
+
+    // f32::NEG_INFINITY through serde (also rejects as unparseable via normalize path).
+    let mut neg = Config::default();
+    neg.borders.active_angle_deg = f32::NEG_INFINITY;
+    neg.normalize();
+    assert_eq!(neg.borders.active_angle_deg, 45.0);
+
+    // workspace_monitors with whitespace-padded keys/values.
+    let mut ws = Config::default();
+    ws.wm
+        .workspace_monitors
+        .insert("  1  ".into(), "  \\\\.\\DISPLAY2  ".into());
+    ws.wm
+        .workspace_monitors
+        .insert("   ".into(), "DISPLAY3".into());
+    ws.wm.workspace_monitors.insert("2".into(), "   ".into());
+    ws.wm.normalize();
+    assert_eq!(
+        ws.wm.workspace_monitors.get("1").map(String::as_str),
+        Some(r"\\.\DISPLAY2")
+    );
+    assert_eq!(ws.wm.workspace_monitors.len(), 1);
+    assert!(ws.wm.workspaces.iter().any(|w| w == "1"));
+
+    // Malformed JSON documents: "" / "null" / "{bad" error out.
+    for bad in ["", "null", "{bad"] {
+        let parsed: Result<Config, _> = serde_json::from_str(bad);
+        assert!(parsed.is_err(), "expected error for {bad:?}");
+    }
+    // serde allows struct-from-sequence, so "[]" yields defaults instead of an error.
+    let empty_seq: Config = serde_json::from_str("[]").expect("seq deserialization");
+    assert_eq!(empty_seq.bar_height, 32);
+    let fallback: Config = serde_json::from_str("{bad").unwrap_or_default();
+    assert_eq!(fallback.bar_height, 32);
+
+    // try_load_from on an empty file errors out.
+    let dir = std::env::temp_dir().join(format!("frostbar-cfg-m22-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("empty.json");
+    std::fs::write(&path, "").expect("write empty file");
+    assert!(Config::try_load_from(&path).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
