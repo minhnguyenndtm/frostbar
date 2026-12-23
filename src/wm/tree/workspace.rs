@@ -180,10 +180,10 @@ impl WmTree {
             }
         }
 
-        self.focused_hwnd = self.workspaces.get(target_name).and_then(|ws| {
-            ws.last_focused
-                .or_else(|| Self::first_non_minimized(ws, &self.windows))
-        });
+        self.focused_hwnd = self
+            .workspaces
+            .get(target_name)
+            .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
         true
     }
 
@@ -283,6 +283,10 @@ impl WmTree {
                 ws.last_focused = Self::first_non_minimized(ws, &self.windows);
             }
         }
+        let is_minimized = matches!(
+            self.windows.get(&hwnd).map(|w| w.mode),
+            Some(WindowMode::Minimized)
+        );
         if let Some(ws) = self.workspaces.get_mut(target_ws) {
             if in_floating {
                 ws.floating_order.push(hwnd);
@@ -291,7 +295,9 @@ impl WmTree {
             } else {
                 ws.root = Some(BspNode::Leaf(hwnd));
             }
-            ws.last_focused = Some(hwnd);
+            if !is_minimized {
+                ws.last_focused = Some(hwnd);
+            }
         }
         if let Some(w) = self.windows.get_mut(&hwnd) {
             w.workspace_id = target_ws.to_string();
@@ -301,9 +307,14 @@ impl WmTree {
         }
         if follow {
             self.focus_workspace(target_ws);
-            self.focused_hwnd = Some(hwnd);
+            if !is_minimized {
+                self.focused_hwnd = Some(hwnd);
+            }
         } else if self.focused_hwnd == Some(hwnd) {
-            self.focused_hwnd = self.workspaces.get(&old_ws).and_then(|w| w.last_focused);
+            self.focused_hwnd = self
+                .workspaces
+                .get(&old_ws)
+                .and_then(|w| Self::best_focus_in_ws(w, &self.windows));
         }
         true
     }
@@ -447,10 +458,7 @@ impl WmTree {
                 .displayed_ws
                 .get(&mid)
                 .and_then(|wn| self.workspaces.get(wn))
-                .and_then(|ws| {
-                    ws.last_focused
-                        .or_else(|| Self::first_non_minimized(ws, &self.windows))
-                });
+                .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
         }
         true
     }

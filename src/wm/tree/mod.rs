@@ -285,6 +285,23 @@ impl WmTree {
             .and_then(|id| self.monitors.iter().position(|m| m.id == id))
             .or_else(|| self.monitors.iter().position(|m| m.is_primary))
             .unwrap_or(0);
+
+        let focus_still_valid = self.focused_hwnd.is_some_and(|fh| {
+            self.windows.get(&fh).is_some_and(|w| {
+                !matches!(w.mode, WindowMode::Minimized)
+                    && self.workspaces.get(&w.workspace_id).is_some_and(|ws| {
+                        self.displayed_ws
+                            .get(&ws.monitor_id)
+                            .is_some_and(|d| d == &ws.name)
+                    })
+            })
+        });
+        if !focus_still_valid {
+            self.focused_hwnd = self
+                .focused_workspace_name()
+                .and_then(|wn| self.workspaces.get(&wn))
+                .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+        }
     }
 
     pub fn focused_monitor(&self) -> Option<&MonitorRect> {
@@ -375,6 +392,11 @@ impl WmTree {
             ws.last_focused = Some(hwnd);
         }
 
+        let ws_displayed = self.workspaces.get(&ws_name).is_some_and(|ws| {
+            self.displayed_ws
+                .get(&ws.monitor_id)
+                .is_some_and(|d| d == &ws_name)
+        });
         self.windows.insert(
             hwnd,
             ManagedWindow {
@@ -388,7 +410,9 @@ impl WmTree {
                 min_size: (0, 0),
             },
         );
-        self.focused_hwnd = Some(hwnd);
+        if ws_displayed {
+            self.focused_hwnd = Some(hwnd);
+        }
         true
     }
 
@@ -399,6 +423,20 @@ impl WmTree {
         ws.all_hwnds()
             .into_iter()
             .find(|&h| !matches!(windows.get(&h).map(|m| m.mode), Some(WindowMode::Minimized)))
+    }
+
+    pub(super) fn best_focus_in_ws(
+        ws: &Workspace,
+        windows: &HashMap<isize, ManagedWindow>,
+    ) -> Option<isize> {
+        ws.last_focused
+            .filter(|&h| {
+                !matches!(
+                    windows.get(&h).map(|m| m.mode),
+                    None | Some(WindowMode::Minimized)
+                )
+            })
+            .or_else(|| Self::first_non_minimized(ws, windows))
     }
 
     pub fn remove_window(&mut self, hwnd: isize) -> bool {
@@ -413,7 +451,7 @@ impl WmTree {
             if ws.last_focused == Some(hwnd) {
                 ws.last_focused = Self::first_non_minimized(ws, &self.windows);
             }
-            fallback_focus = ws.last_focused;
+            fallback_focus = Self::best_focus_in_ws(ws, &self.windows);
             let is_displayed = self.displayed_ws.values().any(|d| d == &win.workspace_id);
             prune_ws = !ws.keep_alive && ws.is_empty() && !is_displayed;
         }
@@ -458,7 +496,9 @@ impl WmTree {
     }
 
     pub fn set_focus(&mut self, hwnd: isize) -> bool {
-        let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
+        let Some(ws_name) = self.windows.get(&hwnd).and_then(|w| {
+            (!matches!(w.mode, WindowMode::Minimized)).then(|| w.workspace_id.clone())
+        }) else {
             return false;
         };
         let Some(mon_id) = self
@@ -679,10 +719,10 @@ impl WmTree {
             return false;
         };
         let mut changed = false;
-        if dw_pct.abs() > f32::EPSILON {
+        if dw_pct.is_finite() && dw_pct.abs() > f32::EPSILON {
             changed |= root.resize_ancestor(hwnd, SplitDir::Horizontal, dw_pct / 100.0);
         }
-        if dh_pct.abs() > f32::EPSILON {
+        if dh_pct.is_finite() && dh_pct.abs() > f32::EPSILON {
             changed |= root.resize_ancestor(hwnd, SplitDir::Vertical, dh_pct / 100.0);
         }
         changed
@@ -795,10 +835,10 @@ impl WmTree {
             self.focused_monitor_idx = next_mon;
             let mid = self.monitors[next_mon].id.clone();
             if let Some(ws_name) = self.displayed_ws.get(&mid).cloned() {
-                self.focused_hwnd = self.workspaces.get(&ws_name).and_then(|ws| {
-                    ws.last_focused
-                        .or_else(|| Self::first_non_minimized(ws, &self.windows))
-                });
+                self.focused_hwnd = self
+                    .workspaces
+                    .get(&ws_name)
+                    .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
             }
             return true;
         }
@@ -841,10 +881,20 @@ impl WmTree {
         let Some(ws_name) = self.focused_workspace_name() else {
             return false;
         };
-        let list = self
+        let list: Vec<isize> = self
             .workspaces
             .get(&ws_name)
-            .map(|ws| ws.all_hwnds())
+            .map(|ws| {
+                ws.all_hwnds()
+                    .into_iter()
+                    .filter(|h| {
+                        !matches!(
+                            self.windows.get(h).map(|w| w.mode),
+                            Some(WindowMode::Minimized)
+                        )
+                    })
+                    .collect()
+            })
             .unwrap_or_default();
         if list.len() < 2 {
             return false;

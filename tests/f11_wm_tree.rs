@@ -949,7 +949,8 @@ fn set_tiling_and_toggle_floating_edge_modes() {
 
     assert!(tree.set_minimized(10, true));
     assert_eq!(tree.focused_hwnd, None);
-    assert!(tree.set_focus(10));
+    assert!(!tree.set_focus(10));
+    tree.focused_hwnd = Some(10);
     assert!(!tree.toggle_floating(true, &cfg));
     assert!(tree.set_tiling());
     assert_eq!(tree.windows[&10].mode, WindowMode::Tiling);
@@ -1474,4 +1475,99 @@ fn matches_pattern_handles_pathological_wildcards_linearly() {
     assert!(t0.elapsed().as_millis() < 200);
     assert!(!matches_pattern("a*a", "a"));
     assert!(matches_pattern("đ*ơ", "ĐỒNG Ơ"));
+}
+
+#[test]
+fn add_window_on_hidden_workspace_preserves_focus() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    assert!(tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None));
+    assert_eq!(tree.focused_hwnd, Some(10));
+    assert!(tree.add_window(
+        20,
+        "B".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("5")
+    ));
+    assert_eq!(tree.focused_hwnd, Some(10));
+}
+
+#[test]
+fn set_focus_and_cycle_focus_skip_minimized_windows() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+    assert!(tree.set_minimized(20, true));
+    assert_eq!(tree.focused_hwnd, Some(10));
+    assert!(!tree.set_focus(20));
+    assert_eq!(tree.focused_hwnd, Some(10));
+    assert!(!tree.cycle_focus());
+    assert_eq!(tree.focused_hwnd, Some(10));
+}
+
+#[test]
+fn sync_monitors_reconciles_focus_when_secondary_unplugged() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(dual_monitors(), &cfg);
+    let ws2 = tree.displayed_ws.get("\\\\.\\DISPLAY2").unwrap().clone();
+    tree.add_window(
+        10,
+        "Secondary".into(),
+        "app".into(),
+        Rect::default(),
+        true,
+        Some(&ws2),
+    );
+    assert_eq!(tree.focused_hwnd, Some(10));
+
+    // Unplug DISPLAY2: ws2 becomes hidden on DISPLAY1, so focus must not remain on 10.
+    tree.sync_monitors(vec![mon_1080()]);
+    assert_ne!(tree.focused_hwnd, Some(10));
+}
+
+#[test]
+fn layout_with_zero_min_sibling_stays_inside_usable_area() {
+    let cfg = WmConfig::default();
+    let laptop = MonitorRect {
+        id: "\\\\.\\DISPLAY1".into(),
+        device_name: "\\\\.\\DISPLAY1".into(),
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: 1366,
+            bottom: 768,
+        },
+        dpi: 96.0,
+        is_primary: true,
+    };
+    let mut tree = WmTree::new(vec![laptop.clone()], &cfg);
+    tree.toggle_tiling_dir();
+    tree.add_window(103, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.set_min_size(103, 0, 200);
+    tree.add_window(105, "B".into(), "app".into(), Rect::default(), false, None);
+    tree.toggle_tiling_dir();
+    tree.add_window(106, "C".into(), "app".into(), Rect::default(), false, None);
+    tree.set_min_size(106, 800, 600);
+    tree.add_window(
+        114,
+        "D".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("1"),
+    );
+
+    let usable = tree.usable_area(&laptop, &cfg);
+    let plan = tree.compute_layout(&cfg);
+    for p in plan
+        .placements
+        .iter()
+        .filter(|p| p.visible && !p.is_floating && !p.is_fullscreen)
+    {
+        assert!(p.rect.left >= usable.left && p.rect.right <= usable.right);
+        assert!(p.rect.top >= usable.top && p.rect.bottom <= usable.bottom);
+    }
 }

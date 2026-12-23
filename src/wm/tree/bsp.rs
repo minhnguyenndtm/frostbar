@@ -389,11 +389,17 @@ impl BspNode {
 
         let item_mins: Vec<(i32, i32)> = items
             .iter()
-            .map(|(node, _)| node.min_size_filtered(g, include, min_of))
+            .map(|(node, _)| {
+                let (w, h) = node.min_size_filtered(g, include, min_of);
+                (w.max(1), h.max(1))
+            })
             .collect();
         let (area_p, area_c) = axis_pair(dir, (area.width(), area.height()));
-        let total_min_p = item_mins.iter().map(|&m| axis_pair(dir, m).0).sum::<i32>()
-            + g * (items.len() as i32 - 1);
+        let total_min_p = item_mins
+            .iter()
+            .map(|&m| axis_pair(dir, m).0)
+            .fold(0i32, |acc, v| acc.saturating_add(v))
+            .saturating_add(g.saturating_mul(items.len() as i32 - 1));
         let max_min_c = item_mins
             .iter()
             .map(|&m| axis_pair(dir, m).1)

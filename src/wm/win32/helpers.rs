@@ -51,7 +51,7 @@ pub(super) fn get_window_class(hwnd: HWND) -> String {
     if len <= 0 {
         String::new()
     } else {
-        String::from_utf16_lossy(&buf[..len as usize])
+        String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
     }
 }
 
@@ -61,7 +61,7 @@ pub(super) fn get_window_title(hwnd: HWND) -> String {
     if len <= 0 {
         String::new()
     } else {
-        String::from_utf16_lossy(&buf[..len as usize])
+        String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
     }
 }
 
@@ -90,7 +90,7 @@ pub(super) fn get_process_name(hwnd: HWND) -> (u32, String) {
     if ok.is_err() || size == 0 {
         return (pid, String::new());
     }
-    let full = OsString::from_wide(&buf[..size as usize]);
+    let full = OsString::from_wide(&buf[..(size as usize).min(buf.len())]);
     let name = full
         .to_string_lossy()
         .rsplit('\\')
@@ -327,7 +327,7 @@ pub(super) fn spawn_shell_exec(command: String) {
     let _ = thread::Builder::new()
         .name("frostbar-exec".into())
         .spawn(move || unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
             let trimmed = command.trim();
             let (file, args) = split_command_line(trimmed);
             let file_w: Vec<u16> = file.encode_utf16().chain(std::iter::once(0)).collect();
@@ -345,7 +345,9 @@ pub(super) fn spawn_shell_exec(command: String) {
                 PCWSTR::null(),
                 SW_SHOWNORMAL,
             );
-            CoUninitialize();
+            if com_ok {
+                CoUninitialize();
+            }
         });
 }
 

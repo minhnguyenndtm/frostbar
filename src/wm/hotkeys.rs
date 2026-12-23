@@ -506,32 +506,40 @@ pub fn spawn(
                 });
             });
 
+            struct HookGuard(Option<HHOOK>);
+            impl Drop for HookGuard {
+                fn drop(&mut self) {
+                    if let Some(hh) = self.0.take() {
+                        unsafe {
+                            let _ = UnhookWindowsHookEx(hh);
+                        }
+                    }
+                    HOOK_CTX.with(|cell| {
+                        *cell.borrow_mut() = None;
+                    });
+                }
+            }
+
             let hinst = GetModuleHandleW(None).unwrap_or_default();
-            if let Ok(initial) =
-                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinst, 0)
-            {
-                let mut hook = Some(initial);
+            let mut guard = HookGuard(
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinst, 0).ok(),
+            );
+            if guard.0.is_some() {
                 tid_clone.store(tid, Ordering::Release);
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                     if msg.message == WM_HOTKEY_REINSTALL {
-                        if let Some(hh) = hook.take() {
+                        if let Some(hh) = guard.0.take() {
                             let _ = UnhookWindowsHookEx(hh);
                         }
                         match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinst, 0)
                         {
-                            Ok(new_hh) => hook = Some(new_hh),
+                            Ok(new_hh) => guard.0 = Some(new_hh),
                             Err(_) => break,
                         }
                     }
                 }
-                if let Some(hh) = hook.take() {
-                    let _ = UnhookWindowsHookEx(hh);
-                }
             }
-
-            HOOK_CTX.with(|cell| {
-                *cell.borrow_mut() = None;
-            });
+            drop(guard);
             tid_clone.store(0, Ordering::Release);
         });
 
