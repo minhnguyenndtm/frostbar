@@ -40,7 +40,7 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 
 ## Features
 
-- **Built-in BSP Tiling Window Manager**: split-tree tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, workspaces `1..6` + `0 Desk`, **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, floating/fullscreen/minimize, wildcard ignore/floating rules, Sleep/Wake recovery, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI.
+- **Built-in BSP Tiling Window Manager**: split-tree tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, **per-workspace layouts (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspaces `1..6` + `0 Desk`, **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, **declarative window rules (`wm.rules`)**, floating/fullscreen/minimize, **hidden scratchpad (`Alt+Minus`)**, Sleep/Wake recovery, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI, and **atomic session persistence/restore (`%LOCALAPPDATA%\frostbar\session.json`)**.
 - **Built-in Direct2D Window Borders**: non-topmost click-through `FrostBarBorder` overlays with Frost Midnight linear-gradient active stroke, subtle inactive border, auto corner radius detection (Win10 `0px` / Win11 `8px`), hidden in fullscreen, capped at 12 overlays with immediate DIB release.
 - **Multi-monitor floating 3-island bar**: **Per-Monitor DPI v2**, negative monitor coordinates, dynamic vertical centering (`bar_height` `24–48`), normal z-order so fullscreen apps cover it.
 - **Built-in System Tray** (`systray-util`): expandable horizontal strip with mouse-wheel scroll, hover tooltips, left/middle/right clicks, and dead-HWND pruning.
@@ -65,6 +65,9 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 | `Alt + C` / `Alt + Shift + Q` | Cycle focus / close focused window |
 | `Alt + Enter` | Launch terminal (`wm.terminal`, default `wt`) |
 | `Alt + W` | Open Wallpaper Gallery on focused monitor |
+| `Alt + Minus` / `Alt + Shift + Minus` | Toggle scratchpad / move focused window to scratchpad |
+| `Alt + Shift + G` | Cycle workspace layout (`Bsp` → `MasterStack` → `Monocle`) |
+| `Alt + Shift + M` / `Alt + Shift + B` | Swap with master / balance BSP tree |
 | `Win + D` | Toggle empty `0 Desk` workspace on all monitors |
 | `Alt + Shift + P` | Pause / resume WM & hotkeys |
 | `Alt + Shift + R` / `Alt + Shift + E` | Reload `config.json` / exit `frostbar` cleanly |
@@ -111,7 +114,7 @@ See [presets/config.example.json](./presets/config.example.json):
 | `bar_height` | number | `32` | Bar height in px (`24–48`) |
 | `bar_offset_y` | number | `6` | Top margin in px (`0–32`) |
 | `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer *(restart required on change)* |
-| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, `keybindings`, extra ignore/floating rules |
+| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, `keybindings`, `rules`, extra ignore/floating rules |
 | `borders` | object | Frost Midnight | Border overlay `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ### Pinning Workspaces & Custom Keybindings
@@ -138,6 +141,8 @@ Pin workspaces using `"primary"`, `"secondary"`, a monitor index (`"0"`, `"1"`),
 ```
 
 Changes to `config.json` auto-reload within ~2 seconds (or press `Alt + Shift + R` immediately). Invalid JSON keeps the previous active settings and shows an error toast. Changing `visualizer_enabled` requires a restart.
+
+Window rules can be declared in `wm.rules` (first match wins, evaluated before built-in ignore/floating lists). Workspace layout modes, managed windows (workspace + floating state), and scratchpad membership are saved atomically to `%LOCALAPPDATA%\frostbar\session.json` on clean exit and restored on the next launch for windows that are still open.
 
 ## CLI Flags
 

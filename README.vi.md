@@ -40,7 +40,7 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 ## Tính năng chính
 
-- **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, workspace `1..6` + `0 Desk`, **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, floating/fullscreen/minimize, rules ignore/floating, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`.
+- **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, **layout theo từng workspace (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspace `1..6` + `0 Desk`, **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, **rule cửa sổ khai báo (`wm.rules`)**, floating/fullscreen/minimize, **scratchpad ẩn (`Alt+Minus`)**, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`, và **lưu/khôi phục phiên làm việc nguyên tử (`%LOCALAPPDATA%\frostbar\session.json`)**.
 - **Viền cửa sổ Direct2D tích hợp sẵn**: overlay `FrostBarBorder` non-topmost click-through với viền chuyển màu Frost Midnight cho cửa sổ đang chọn, viền mờ cho cửa sổ nền, tự nhận bo góc Win10 (`0px`) / Win11 (`8px`), tự ẩn khi fullscreen, tối đa 12 overlay và xả DIB ngay khi ẩn.
 - **Thanh bar 3 đảo nổi trên nhiều màn hình**: **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên.
 - **System Tray gốc của Windows** (`systray-util`): bung ngang, cuộn chuột ngang, tooltip, click trái/giữa/phải và tự dọn icon chết.
@@ -65,6 +65,9 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 | `Alt + C` / `Alt + Shift + Q` | Đổi focus vòng tròn / đóng cửa sổ đang chọn |
 | `Alt + Enter` | Mở terminal (`wm.terminal`, mặc định `wt`) |
 | `Alt + W` | Mở popup kho hình nền trên màn đang đứng |
+| `Alt + Minus` / `Alt + Shift + Minus` | Bật/tắt scratchpad / đưa cửa sổ đang chọn vào scratchpad |
+| `Alt + Shift + G` | Chuyển layout workspace (`Bsp` → `MasterStack` → `Monocle`) |
+| `Alt + Shift + M` / `Alt + Shift + B` | Hoán đổi với cửa sổ master / cân bằng cây BSP |
 | `Win + D` | Bật/tắt workspace trống `0 Desk` trên mọi màn hình |
 | `Alt + Shift + P` | Tạm dừng / tiếp tục WM & phím tắt |
 | `Alt + Shift + R` / `Alt + Shift + E` | Tải lại `config.json` / thoát sạch `frostbar` |
@@ -110,7 +113,7 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | `bar_height` | number | `32` | Chiều cao thanh bar (px, `24–48`) |
 | `bar_offset_y` | number | `6` | Khoảng cách mép trên màn hình (px, `0–32`) |
 | `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI *(cần khởi động lại khi đổi)* |
-| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, `keybindings`, thêm rule ignore/floating |
+| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, `keybindings`, `rules`, thêm rule ignore/floating |
 | `borders` | object | Frost Midnight | Viền cửa sổ: `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ### Ghim workspace & Tùy biến phím tắt
@@ -137,6 +140,8 @@ Hỗ trợ `"primary"`, `"secondary"`, chỉ số màn hình (`"0"`, `"1"`), ho�
 ```
 
 Thay đổi `config.json` tự động tải lại trong ~2 giây (hoặc nhấn `Alt + Shift + R` ngay). Nếu JSON lỗi, `frostbar` giữ nguyên cấu hình đang chạy và hiện toast cảnh báo. Đổi `visualizer_enabled` cần khởi động lại.
+
+Có thể khai báo rule cửa sổ trong `wm.rules` (khớp đầu tiên thắng, ưu tiên trước danh sách ignore/floating mặc định). Chế độ layout, cửa sổ đang quản lý (workspace + floating) và scratchpad được lưu nguyên tử vào `%LOCALAPPDATA%\frostbar\session.json` khi thoát sạch và khôi phục ở lần chạy kế tiếp cho các cửa sổ còn mở.
 
 ## Cờ dòng lệnh (CLI)
 

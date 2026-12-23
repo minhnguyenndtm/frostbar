@@ -362,13 +362,21 @@ impl super::WmRuntime {
         quit
     }
 
+    fn persist_session(&self) {
+        let snap = crate::wm::session::capture_session(&self.tree);
+        let path = crate::wm::session::session_path();
+        let _ = crate::wm::session::save_session(&path, &snap);
+    }
+
     pub(super) fn handle_command(&mut self, cmd: WmCommand) -> bool {
         match cmd {
             WmCommand::Shutdown => {
+                self.persist_session();
                 unhide_all_tracked();
                 return true;
             }
             WmCommand::WmExit => {
+                self.persist_session();
                 unhide_all_tracked();
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {

@@ -1,5 +1,6 @@
 pub mod hotkeys;
 pub mod rules;
+pub mod session;
 pub mod tree;
 pub mod win32;
 

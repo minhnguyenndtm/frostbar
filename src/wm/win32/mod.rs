@@ -323,6 +323,12 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 overlay_over_empty_ws: false,
             };
             rt.scan_initial_windows();
+            let session_file = crate::wm::session::session_path();
+            if let Some(snap) = crate::wm::session::load_session(&session_file) {
+                let live: HashSet<isize> = rt.tree.windows.keys().copied().collect();
+                crate::wm::session::apply_session(&mut rt.tree, &snap, &live);
+                rt.apply_layout(false, false);
+            }
             WM_RT.with(|cell| *cell.borrow_mut() = Some(rt));
 
             // Install WinEvent hooks covering foreground, lifecycle, movesize, location, title, cloak.

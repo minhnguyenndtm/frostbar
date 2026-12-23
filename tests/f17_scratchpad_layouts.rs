@@ -1,5 +1,11 @@
+use std::collections::{BTreeMap, HashSet};
+
 use frostbar::config::WmConfig;
 use frostbar::wm::hotkeys::{match_hotkey, Modifiers};
+use frostbar::wm::session::{
+    apply_session, capture_session, load_session, save_session, session_path, WindowSnapshot,
+    WmSessionSnapshot, WorkspaceSnapshot, SESSION_VERSION,
+};
 use frostbar::wm::tree::{LayoutMode, MonitorRect, Rect, WmTree};
 use frostbar::wm::WmCommand;
 
@@ -271,4 +277,148 @@ fn layout_commands_parse_and_hotkeys() {
         match_hotkey(0x42, alt_shift, false, false, "wt"),
         Some(WmCommand::BalanceTree)
     );
+}
+
+#[test]
+fn session_save_load_roundtrip_in_temp_dir() {
+    let tree = new_tree();
+    let snap = capture_session(&tree);
+    assert_eq!(snap.version, SESSION_VERSION);
+    assert_eq!(snap.windows.len(), 2);
+
+    let dir =
+        std::env::temp_dir().join(format!("frostbar-session-roundtrip-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("nested").join("session.json");
+
+    save_session(&path, &snap).expect("save creates parent dir");
+    assert!(path.exists());
+    assert_eq!(load_session(&path), Some(snap));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn session_load_rejects_corrupt_json_and_wrong_version() {
+    let dir = std::env::temp_dir().join(format!("frostbar-session-corrupt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let corrupt = dir.join("corrupt.json");
+    std::fs::write(&corrupt, "{not valid json").unwrap();
+    assert_eq!(load_session(&corrupt), None);
+    assert_eq!(load_session(&dir.join("missing.json")), None);
+
+    let stale = dir.join("stale.json");
+    let snap = WmSessionSnapshot {
+        version: SESSION_VERSION + 1,
+        workspaces: BTreeMap::new(),
+        windows: Vec::new(),
+        scratchpad: Vec::new(),
+    };
+    save_session(&stale, &snap).unwrap();
+    assert_eq!(load_session(&stale), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn session_path_targets_frostbar_session_json() {
+    let p = session_path();
+    assert_eq!(p.file_name().and_then(|n| n.to_str()), Some("session.json"));
+    assert!(p.to_string_lossy().contains("frostbar"));
+}
+
+#[test]
+fn apply_session_ignores_closed_hwnds_and_restores_layout_and_live_windows() {
+    let mut tree = new_tree(); // hwnds 100, 101 tiled on workspace "1"
+
+    let mut workspaces = BTreeMap::new();
+    workspaces.insert(
+        "1".to_string(),
+        WorkspaceSnapshot {
+            layout_mode: LayoutMode::MasterStack { master_ratio: 0.55 },
+            display_name: Some("Work".into()),
+        },
+    );
+    workspaces.insert(
+        "2".to_string(),
+        WorkspaceSnapshot {
+            layout_mode: LayoutMode::Monocle,
+            display_name: Some("NotRestoredYet".into()),
+        },
+    );
+
+    let snap = WmSessionSnapshot {
+        version: SESSION_VERSION,
+        workspaces,
+        windows: vec![
+            WindowSnapshot {
+                hwnd: 100,
+                process_name: "app.exe".into(),
+                workspace_id: "2".into(),
+                is_floating: true,
+            },
+            WindowSnapshot {
+                hwnd: 999,
+                process_name: "closed.exe".into(),
+                workspace_id: "2".into(),
+                is_floating: false,
+            },
+            WindowSnapshot {
+                hwnd: 101,
+                process_name: "app.exe".into(),
+                workspace_id: "1".into(),
+                is_floating: false,
+            },
+        ],
+        scratchpad: vec![101, 888],
+    };
+
+    let live: HashSet<isize> = [100, 101, 777].into_iter().collect();
+    apply_session(&mut tree, &snap, &live);
+
+    let ws1 = tree.workspaces.get("1").expect("workspace 1 exists");
+    assert_eq!(
+        ws1.layout_mode,
+        LayoutMode::MasterStack { master_ratio: 0.55 }
+    );
+    assert_eq!(ws1.display_name.as_deref(), Some("Work"));
+
+    let ws2 = tree.workspaces.get("2").expect("workspace 2 exists");
+    assert_eq!(ws2.layout_mode, LayoutMode::Monocle);
+    assert_eq!(ws2.display_name.as_deref(), Some("NotRestoredYet"));
+    assert_eq!(ws2.floating_order, vec![100]);
+    assert!(ws2.contains_hwnd(100));
+
+    let w100 = tree.windows.get(&100).expect("live window 100 managed");
+    assert_eq!(w100.workspace_id, "2");
+    assert!(matches!(
+        w100.mode,
+        frostbar::wm::tree::WindowMode::Floating(_)
+    ));
+    assert!(tree.windows.contains_key(&101));
+    assert!(!tree.windows.contains_key(&999));
+    assert!(!tree.windows.contains_key(&777));
+    assert!(!tree.windows.contains_key(&888));
+
+    assert_eq!(tree.scratchpad, vec![101]);
+    assert!(!tree.scratchpad_visible);
+    assert!(matches!(
+        tree.windows.get(&101).unwrap().mode,
+        frostbar::wm::tree::WindowMode::Floating(_)
+    ));
+
+    for (&hwnd, win) in &tree.windows {
+        if tree.scratchpad.contains(&hwnd) {
+            continue;
+        }
+        let ws = tree
+            .workspaces
+            .get(&win.workspace_id)
+            .unwrap_or_else(|| panic!("hwnd {hwnd} references missing workspace"));
+        assert!(
+            ws.contains_hwnd(hwnd),
+            "hwnd {hwnd} missing from workspace {}",
+            win.workspace_id
+        );
+    }
 }

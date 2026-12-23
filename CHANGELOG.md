@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.5.0 — 2026-12-23
+
+Window-manager workflow release adding workspace session persistence, declarative window rules, a scratchpad, per-workspace layout modes, and master-stack operations.
+
+### Added
+- **Atomic WM session persistence (`src/wm/session.rs`)**: saves each workspace's `layout_mode`/`display_name`, managed windows (workspace + floating state), and scratchpad membership to `%LOCALAPPDATA%\frostbar\session.json` (fallback `%USERPROFILE%\.config\frostbar\session.json`) on `Shutdown`/`wm-exit` via temp-write + rename, and restores them on startup only for windows that are still open and managed. Missing, corrupt, or version-mismatched files are ignored safely.
+- **Declarative window rules (`wm.rules`)**: ordered first-match user rules (matched before built-in/legacy ignore/floating lists) for tiling/floating/ignore actions, target workspace, centering, size, fullscreen, and border overrides.
+- **Hidden scratchpad**: `Alt+Minus` toggles the scratchpad centered on the focused monitor; `Alt+Shift+Minus` moves the focused window into it (`toggle-scratchpad` / `move-to-scratchpad`).
+- **Per-workspace layout modes**: `Bsp`, `MasterStack` (master pane + vertical stack with configurable `master_ratio`), and `Monocle` (active window only, with `[n/total]` indicator); `Alt+Shift+G` cycles layouts (`cycle-layout` / `set-layout`).
+- **Master-stack commands**: `Alt+Shift+M` swaps the focused window with the master (`swap-master`); `Alt+Shift+B` rebalances the BSP tree (`balance-tree`).
+
+### Changed
+- `presets/config.example.json` now documents `"rules": []` and the v0.5.0 default keybindings (`Alt+Minus`, `Alt+Shift+Minus`, `Alt+Shift+G`, `Alt+Shift+M`, `Alt+Shift+B`) without overriding `Alt+Space`, `Alt+P`, `Alt+Shift+P`, or `Alt+Shift+R`.
+- Session restore is skipped when the session file is missing, unreadable, corrupt JSON, or has a different `session.json` `version`.
+
 ## v0.3.1 — 2026-12-21
 
 Stability patch release for built-in WM focus handling and clamped minimum-size tiling.

@@ -19,8 +19,14 @@
     "terminal": "wt",
     "extra_ignore_processes": [],
     "extra_floating_processes": [],
+    "rules": [],
     "keybindings": {
-      "alt+space": "open-palette"
+      "alt+space": "open-palette",
+      "alt+minus": "toggle-scratchpad",
+      "alt+shift+minus": "move-to-scratchpad",
+      "alt+shift+g": "cycle-layout",
+      "alt+shift+m": "swap-master",
+      "alt+shift+b": "balance-tree"
     }
   },
   "borders": {
