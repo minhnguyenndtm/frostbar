@@ -123,6 +123,7 @@ impl super::WmTree {
                 let active = self
                     .focused_hwnd
                     .filter(|h| leaves.contains(h))
+                    .or_else(|| ws.last_focused.filter(|h| leaves.contains(h)))
                     .or_else(|| leaves.first().copied());
                 if let Some(h) = active {
                     out.push((h, usable, false));
@@ -338,15 +339,40 @@ impl super::WmTree {
                 .collect();
             ws_list.sort_by(|a, b| natural_ws_cmp(&a.name, &b.name));
 
-            let total = ws_list.len();
             let workspaces_out = ws_list
                 .into_iter()
-                .enumerate()
-                .map(|(idx, ws)| {
+                .map(|ws| {
                     let is_displayed = displayed == Some(ws.name.as_str());
                     let ws_focus = mon_focus && is_displayed;
-                    let monocle_indicator = (ws.layout_mode == LayoutMode::Monocle && total >= 2)
-                        .then(|| format!("[{}/{}]", idx + 1, total));
+                    let monocle_indicator = if ws.layout_mode == LayoutMode::Monocle {
+                        ws.root.as_ref().and_then(|root| {
+                            let mut leaves = Vec::new();
+                            root.collect_visible_leaves(
+                                &|h: isize| {
+                                    !matches!(
+                                        self.windows.get(&h).map(|w| w.mode),
+                                        Some(WindowMode::Minimized)
+                                    )
+                                },
+                                &mut leaves,
+                            );
+                            if leaves.len() >= 2 {
+                                let active_idx = self
+                                    .focused_hwnd
+                                    .and_then(|h| leaves.iter().position(|&x| x == h))
+                                    .or_else(|| {
+                                        ws.last_focused
+                                            .and_then(|h| leaves.iter().position(|&x| x == h))
+                                    })
+                                    .unwrap_or(0);
+                                Some(format!("[{}/{}]", active_idx + 1, leaves.len()))
+                            } else {
+                                None
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     let windows = ws
                         .all_hwnds()
                         .into_iter()

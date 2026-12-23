@@ -218,14 +218,27 @@ fn monocle_shows_only_active_and_indicator() {
         .find(|w| w.name == "1")
         .unwrap();
     assert_eq!(ws.layout_mode, "monocle");
-    let total = gs
+    assert_eq!(ws.monocle_indicator, Some("[2/2]".to_string()));
+
+    tree.focused_hwnd = Some(100);
+    let gs2 = tree.to_glaze_state();
+    let ws2 = gs2
         .monitors
         .iter()
-        .find(|m| m.workspaces.iter().any(|w| w.name == "1"))
-        .unwrap()
-        .workspaces
-        .len();
-    assert_eq!(ws.monocle_indicator, Some(format!("[1/{total}]")));
+        .flat_map(|m| &m.workspaces)
+        .find(|w| w.name == "1")
+        .unwrap();
+    assert_eq!(ws2.monocle_indicator, Some("[1/2]".to_string()));
+
+    assert!(tree.remove_window(101));
+    let gs3 = tree.to_glaze_state();
+    let ws3 = gs3
+        .monitors
+        .iter()
+        .flat_map(|m| &m.workspaces)
+        .find(|w| w.name == "1")
+        .unwrap();
+    assert_eq!(ws3.monocle_indicator, None);
 }
 
 #[test]
