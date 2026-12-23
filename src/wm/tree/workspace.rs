@@ -48,6 +48,7 @@ pub struct Workspace {
     pub floating_order: Vec<isize>,
     pub last_focused: Option<isize>,
     pub layout_mode: LayoutMode,
+    pub has_notification: bool,
 }
 
 impl Workspace {
@@ -66,6 +67,7 @@ impl Workspace {
             floating_order: Vec::new(),
             last_focused: None,
             layout_mode: LayoutMode::Bsp,
+            has_notification: false,
         }
     }
 
@@ -217,10 +219,31 @@ impl WmTree {
             }
         }
 
+        if let Some(ws) = self.workspaces.get_mut(target_name) {
+            ws.has_notification = false;
+        }
         self.focused_hwnd = self
             .workspaces
             .get(target_name)
             .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+        true
+    }
+
+    pub fn mark_window_notification(&mut self, hwnd: isize) -> bool {
+        let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
+            return false;
+        };
+        let focused_ws = self.focused_workspace_name();
+        if focused_ws.as_deref() == Some(ws_name.as_str()) && self.focused_hwnd == Some(hwnd) {
+            return false;
+        }
+        let Some(ws) = self.workspaces.get_mut(&ws_name) else {
+            return false;
+        };
+        if ws.has_notification {
+            return false;
+        }
+        ws.has_notification = true;
         true
     }
 

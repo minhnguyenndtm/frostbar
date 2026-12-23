@@ -1550,6 +1550,35 @@ fn add_window_on_hidden_workspace_preserves_focus() {
 }
 
 #[test]
+fn notification_marks_unfocused_workspace_once_and_focus_clears_it() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(
+        20,
+        "B".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("5"),
+    );
+    assert_eq!(tree.focused_hwnd, Some(10));
+
+    // Focused workspace and focused window never get a notification.
+    assert!(!tree.mark_window_notification(10));
+    assert!(!tree.workspaces["1"].has_notification);
+
+    // Unfocused workspace is marked once, then reports no further transition.
+    assert!(tree.mark_window_notification(20));
+    assert!(tree.workspaces["5"].has_notification);
+    assert!(!tree.mark_window_notification(20));
+
+    // Switching to the workspace clears the flag.
+    assert!(tree.focus_workspace("5"));
+    assert!(!tree.workspaces["5"].has_notification);
+}
+
+#[test]
 fn set_focus_and_cycle_focus_skip_minimized_windows() {
     let cfg = WmConfig::default();
     let mut tree = WmTree::new(vec![mon_1080()], &cfg);

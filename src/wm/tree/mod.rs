@@ -612,6 +612,7 @@ impl WmTree {
         };
         if let Some(ws) = self.workspaces.get_mut(&ws_name) {
             ws.last_focused = Some(hwnd);
+            ws.has_notification = false;
         }
         if let Some(midx) = self.monitors.iter().position(|m| m.id == mon_id) {
             self.focused_monitor_idx = midx;

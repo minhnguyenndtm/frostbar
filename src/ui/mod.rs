@@ -1239,6 +1239,7 @@ mod tests {
                             display_name: None,
                             has_focus: false,
                             is_displayed: false,
+                            has_notification: false,
                             windows: Vec::new(),
                             layout_mode: "bsp".into(),
                             monocle_indicator: None,
@@ -1248,6 +1249,7 @@ mod tests {
                             display_name: Some("web".into()),
                             has_focus: true,
                             is_displayed: true,
+                            has_notification: false,
                             windows: vec![GlazeWindow {
                                 id: "w1".into(),
                                 handle: 1234,

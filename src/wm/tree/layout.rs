@@ -391,6 +391,7 @@ impl super::WmTree {
                         display_name: ws.display_name.clone(),
                         has_focus: ws_focus,
                         is_displayed,
+                        has_notification: ws.has_notification,
                         windows,
                         layout_mode: ws.layout_mode.as_str().to_string(),
                         monocle_indicator,

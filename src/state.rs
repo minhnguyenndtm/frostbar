@@ -51,6 +51,7 @@ pub struct GlazeWorkspace {
     pub display_name: Option<String>,
     pub has_focus: bool,
     pub is_displayed: bool,
+    pub has_notification: bool,
     pub windows: Vec<GlazeWindow>,
     pub layout_mode: String,
     pub monocle_indicator: Option<String>,
