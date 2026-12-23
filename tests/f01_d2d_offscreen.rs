@@ -1,0 +1,290 @@
+use std::sync::Arc;
+
+use frostbar::config::Config;
+use frostbar::i18n::Lang;
+use frostbar::state::AppState;
+use frostbar::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use frostbar::ui::{popup_calendar, popup_control, popup_palette, popup_system, popup_wallpapers};
+use frostbar::ui::{PopupKind, PopupState};
+use frostbar::wallpapers::WallpaperManager;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+
+fn color(r: f32, g: f32, b: f32, a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { r, g, b, a }
+}
+
+fn rect(left: f32, top: f32, right: f32, bottom: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+fn new_ctx() -> D2DContext {
+    D2DContext::new("Segoe UI").expect("D2D context should be created")
+}
+
+/// Exercises every drawing primitive of `LayeredSurface` inside one begin/end pair.
+/// Ends the draw with `EndDraw` directly; `end_and_present` is never called because
+/// it would call `UpdateLayeredWindow` on a fake HWND.
+fn draw_all_primitives(ctx: &D2DContext, surf: &LayeredSurface) {
+    let w = surf.width as f32;
+    let h = surf.height as f32;
+    let full = rect(0.0, 0.0, w, h);
+    let inner = rect(4.0, 4.0, w - 4.0, h - 4.0);
+    let white = color(1.0, 1.0, 1.0, 1.0);
+    let red = color(1.0, 0.2, 0.2, 1.0);
+    let blue = color(0.2, 0.4, 1.0, 0.8);
+
+    surf.begin();
+    surf.fill_rect(full, color(0.0, 0.0, 0.0, 0.2));
+    surf.fill_rounded_rect(inner, 6.0, white);
+    surf.stroke_rounded_rect(inner, 6.0, red, 1.0, None);
+    surf.stroke_rounded_rect(inner, 6.0, red, 2.0, Some(&ctx.dashed_stroke));
+    surf.stroke_rounded_rect_gradient(inner, 6.0, &[red, blue, white], 45.0, 2.0);
+    surf.stroke_rounded_rect_gradient(inner, 6.0, &[red], 0.0, 1.0);
+    surf.stroke_rounded_rect_gradient(inner, 6.0, &[], 0.0, 1.0);
+    surf.fill_gradient_rounded_rect(inner, 6.0, red, blue, true);
+    surf.fill_gradient_rounded_rect(inner, 6.0, red, blue, false);
+    surf.fill_circle(w * 0.5, h * 0.5, 4.0, blue);
+    surf.stroke_circle(w * 0.5, h * 0.5, 6.0, red, 1.0);
+    surf.draw_line((0.0, 0.0), (w, h), white, 1.0, None);
+    surf.draw_line((0.0, h), (w, 0.0), white, 1.0, Some(&ctx.round_stroke));
+    surf.draw_text(
+        ctx,
+        "Hello",
+        full,
+        FontKind::Regular12,
+        white,
+        TextAlign::Left,
+    );
+    surf.draw_text(ctx, "", full, FontKind::Regular12, white, TextAlign::Center);
+
+    if let Some(bmp) = surf.create_bitmap_bgra(4, 4, &[0xFFu8; 4 * 4 * 4]) {
+        surf.draw_bitmap(&bmp, rect(0.0, 0.0, 4.0, 4.0));
+    }
+
+    surf.push_clip(inner);
+    surf.fill_rect(full, red);
+    surf.pop_clip();
+
+    surf.draw_sparkline(ctx, full, &[], red, blue, white);
+    surf.draw_sparkline(ctx, full, &[50], red, blue, white);
+    surf.draw_sparkline(ctx, full, &[40, 40, 40, 40], red, blue, white);
+    surf.draw_sparkline(ctx, full, &[0, 100, 20, 80, 55], red, blue, white);
+
+    unsafe {
+        surf.target
+            .EndDraw(None, None)
+            .expect("EndDraw should succeed");
+    }
+}
+
+// ---- D2DContext: text measurement and font reload ----
+
+#[test]
+fn d2d_context_measures_empty_ascii_and_unicode_text() {
+    let ctx = new_ctx();
+    assert_eq!(ctx.measure_text("", FontKind::Regular12), 0.0);
+    assert!(ctx.measure_text("Frost", FontKind::Regular12) > 0.0);
+    assert!(ctx.measure_text("Trạng thái 你好 🙂", FontKind::Small11) > 0.0);
+}
+
+#[test]
+fn d2d_context_measure_grows_with_longer_text() {
+    let ctx = new_ctx();
+    let short = ctx.measure_text("Wi", FontKind::Regular12);
+    let long = ctx.measure_text("Wi-Fi network status", FontKind::Regular12);
+    assert!(long > short);
+}
+
+#[test]
+fn d2d_context_reload_font_keeps_context_usable() {
+    let mut ctx = new_ctx();
+    assert!(!ctx.resolved_font.is_empty());
+
+    ctx.reload_font("Segoe UI")
+        .expect("reloading Segoe UI should succeed");
+    assert!(!ctx.resolved_font.is_empty());
+    assert!(ctx.measure_text("Reloaded", FontKind::Bold12) > 0.0);
+
+    // Unknown family falls back through the probe list instead of failing.
+    ctx.reload_font("Definitely Not A Real Font 0xF01")
+        .expect("unknown font family should fall back");
+    assert!(!ctx.resolved_font.is_empty());
+    assert!(ctx.measure_text("Fallback", FontKind::Icon13) > 0.0);
+}
+
+// ---- LayeredSurface: construction, resize, and drawing at 96 / 144 DPI ----
+
+#[test]
+fn layered_surface_scales_physical_size_at_96_and_144_dpi() {
+    let ctx = new_ctx();
+
+    let surf96 = LayeredSurface::new(&ctx, 320, 200, 96.0).expect("96 DPI surface");
+    assert_eq!((surf96.width, surf96.height), (320, 200));
+    assert_eq!((surf96.phys_width, surf96.phys_height), (320, 200));
+
+    let surf144 = LayeredSurface::new(&ctx, 320, 200, 144.0).expect("144 DPI surface");
+    assert_eq!((surf144.width, surf144.height), (320, 200));
+    assert_eq!((surf144.phys_width, surf144.phys_height), (480, 300));
+}
+
+#[test]
+fn layered_surface_clamps_non_positive_dimensions_to_one() {
+    let ctx = new_ctx();
+    let surf = LayeredSurface::new(&ctx, 0, -5, 96.0).expect("degenerate surface");
+    assert_eq!((surf.width, surf.height), (1, 1));
+    assert_eq!((surf.phys_width, surf.phys_height), (1, 1));
+}
+
+#[test]
+fn layered_surface_resize_updates_logical_and_physical_size() {
+    let ctx = new_ctx();
+    let mut surf = LayeredSurface::new(&ctx, 320, 200, 96.0).expect("initial surface");
+
+    surf.resize(200, 100, 96.0).expect("resize at 96 DPI");
+    assert_eq!((surf.width, surf.height), (200, 100));
+    assert_eq!((surf.phys_width, surf.phys_height), (200, 100));
+
+    surf.resize(200, 100, 144.0).expect("resize at 144 DPI");
+    assert_eq!((surf.width, surf.height), (200, 100));
+    assert_eq!((surf.phys_width, surf.phys_height), (300, 150));
+    assert!((surf.dpi - 144.0).abs() < 0.01);
+
+    // Resizing to identical parameters is a no-op that still succeeds.
+    surf.resize(200, 100, 144.0).expect("no-op resize");
+    assert_eq!((surf.phys_width, surf.phys_height), (300, 150));
+}
+
+#[test]
+fn layered_surface_draws_all_primitives_at_96_dpi() {
+    let ctx = new_ctx();
+    let surf = LayeredSurface::new(&ctx, 240, 96, 96.0).expect("96 DPI surface");
+    draw_all_primitives(&ctx, &surf);
+}
+
+#[test]
+fn layered_surface_draws_all_primitives_at_144_dpi() {
+    let ctx = new_ctx();
+    let mut surf = LayeredSurface::new(&ctx, 240, 96, 96.0).expect("initial surface");
+    surf.resize(240, 96, 144.0).expect("resize to 144 DPI");
+    draw_all_primitives(&ctx, &surf);
+}
+
+#[test]
+fn layered_surface_clip_and_sparkline_handle_degenerate_rects() {
+    let ctx = new_ctx();
+    let surf = LayeredSurface::new(&ctx, 64, 32, 96.0).expect("surface");
+    let tiny = rect(0.0, 0.0, 3.0, 3.0);
+    let color_a = color(1.0, 0.0, 0.0, 1.0);
+
+    surf.begin();
+    // Sparkline below the 4px minimum returns early without drawing.
+    surf.draw_sparkline(&ctx, tiny, &[1, 2, 3], color_a, color_a, color_a);
+    surf.push_clip(tiny);
+    surf.pop_clip();
+    unsafe {
+        surf.target
+            .EndDraw(None, None)
+            .expect("EndDraw should succeed");
+    }
+}
+
+// ---- Offscreen popup render smoke tests (HWND::default, no present to screen) ----
+
+fn make_state(lang: Lang, wallpaper_dir: &str) -> Arc<AppState> {
+    let cfg = Config {
+        wallpaper_dir: wallpaper_dir.to_string(),
+        ..Config::default()
+    };
+    let state = Arc::new(AppState::new(cfg));
+    state.set_lang(lang);
+    state
+}
+
+fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
+    let (lw, lh) = match kind {
+        PopupKind::Calendar => (300, 316),
+        PopupKind::Control => (344, 540),
+        PopupKind::System => (420, 460),
+        PopupKind::Wallpapers => (780, 540),
+        PopupKind::Palette => (560, 400),
+    };
+    let mut popup = PopupState {
+        kind: Some(kind),
+        ..PopupState::default()
+    };
+    popup.surface = Some(LayeredSurface::new(ctx, lw, lh, 96.0).expect("popup surface"));
+    popup
+}
+
+#[test]
+fn popup_calendar_renders_hits_in_en_and_vi() {
+    let ctx = new_ctx();
+    for lang in [Lang::En, Lang::Vi] {
+        let mut popup = popup_surface(&ctx, PopupKind::Calendar);
+        popup_calendar::render(&ctx, HWND::default(), lang, &mut popup, 0, 0);
+        assert!(!popup.hits.is_empty(), "calendar should register hit rects");
+    }
+}
+
+#[test]
+fn popup_control_renders_hits_in_en_and_vi() {
+    let ctx = new_ctx();
+    for lang in [Lang::En, Lang::Vi] {
+        let state = make_state(lang, "");
+        let mut popup = popup_surface(&ctx, PopupKind::Control);
+        popup_control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        assert!(!popup.hits.is_empty(), "control should register hit rects");
+    }
+}
+
+#[test]
+fn popup_system_renders_hits_in_en_and_vi() {
+    let ctx = new_ctx();
+    for lang in [Lang::En, Lang::Vi] {
+        let state = make_state(lang, "");
+        let mut popup = popup_surface(&ctx, PopupKind::System);
+        popup_system::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        assert!(!popup.hits.is_empty(), "system should register hit rects");
+    }
+}
+
+#[test]
+fn popup_wallpapers_renders_hits_with_temp_dir_in_en_and_vi() {
+    let ctx = new_ctx();
+    let dir = std::env::temp_dir().join(format!("frostbar_f01_wp_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp wallpaper dir");
+    let dir_str = dir.display().to_string();
+
+    for lang in [Lang::En, Lang::Vi] {
+        let state = make_state(lang, &dir_str);
+        let wp = WallpaperManager::new(state.clone());
+        let mut popup = popup_surface(&ctx, PopupKind::Wallpapers);
+        popup_wallpapers::render(&ctx, HWND::default(), &state, &wp, &mut popup, 0, 0);
+        assert!(
+            !popup.hits.is_empty(),
+            "wallpapers should register hit rects"
+        );
+    }
+
+    let _ = std::fs::remove_dir(&dir);
+}
+
+#[test]
+fn popup_palette_renders_hits_in_en_and_vi() {
+    let ctx = new_ctx();
+    for lang in [Lang::En, Lang::Vi] {
+        let state = make_state(lang, "");
+        let mut popup = popup_surface(&ctx, PopupKind::Palette);
+        // The shell normally populates entries via refresh_palette_entries.
+        popup.palette_entries =
+            frostbar::palette::build_entries("", &Default::default(), state.lang());
+        popup_palette::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        assert!(!popup.hits.is_empty(), "palette should register hit rects");
+    }
+}

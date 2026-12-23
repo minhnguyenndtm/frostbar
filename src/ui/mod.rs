@@ -1172,3 +1172,165 @@ pub fn local_ymd() -> (i32, u32, u32) {
     let st = local_systemtime();
     (st.wYear as i32, st.wMonth as u32, st.wDay as u32)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::config::Config;
+    use crate::i18n::Lang;
+    use crate::state::{
+        AudioDevice, AudioState, GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace, MediaState,
+        SysInfoState,
+    };
+
+    /// Builds an offscreen bar window with a fake HWND and a 1920x32 surface at 96 DPI.
+    fn offscreen_bar(ctx: &D2DContext) -> BarWindow {
+        let monitor = MonitorInfo {
+            device_name: r"\\.\DISPLAY1".into(),
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+            is_primary: true,
+            dpi: 96.0,
+        };
+        let surface = LayeredSurface::new(ctx, 1920, 32, 96.0)
+            .expect("offscreen bar surface should be created");
+        BarWindow {
+            hwnd: HWND::default(),
+            monitor,
+            surface,
+            hits: Vec::new(),
+            tray_scroll_rect: None,
+            ws_scroll_rect: None,
+            vol_scroll_rect: None,
+            tray_expanded: false,
+            tray_scroll_x: 0.0,
+            tray_max_scroll_x: 0.0,
+            hover_pt: None,
+            tray_bmps: HashMap::new(),
+        }
+    }
+
+    /// Populates a state with monitor/workspaces (including `monocle_indicator`),
+    /// audio, media, sysinfo, and visualizer bars.
+    fn populated_state(lang: Lang) -> Arc<AppState> {
+        let state = Arc::new(AppState::new(Config::default()));
+        state.set_lang(lang);
+
+        if let Ok(mut glaze) = state.glaze.write() {
+            *glaze = GlazeState {
+                connected: true,
+                paused: false,
+                tiling_direction: "horizontal".into(),
+                binding_modes: Vec::new(),
+                monitors: vec![GlazeMonitor {
+                    id: "m1".into(),
+                    device_name: r"\\.\DISPLAY1".into(),
+                    x: 0,
+                    y: 0,
+                    has_focus: true,
+                    workspaces: vec![
+                        GlazeWorkspace {
+                            name: "1".into(),
+                            display_name: None,
+                            has_focus: false,
+                            is_displayed: false,
+                            windows: Vec::new(),
+                            layout_mode: "bsp".into(),
+                            monocle_indicator: None,
+                        },
+                        GlazeWorkspace {
+                            name: "2".into(),
+                            display_name: Some("web".into()),
+                            has_focus: true,
+                            is_displayed: true,
+                            windows: vec![GlazeWindow {
+                                id: "w1".into(),
+                                handle: 1234,
+                                title: "Frostbar — Docs".into(),
+                                process_name: "firefox".into(),
+                                has_focus: true,
+                                is_minimized: false,
+                            }],
+                            layout_mode: "monocle".into(),
+                            monocle_indicator: Some("[1/2]".into()),
+                        },
+                    ],
+                }],
+                prev_workspace: None,
+                last_focused_ws: None,
+            };
+        }
+
+        if let Ok(mut audio) = state.audio.write() {
+            *audio = AudioState {
+                playback: vec![AudioDevice {
+                    id: "sp1".into(),
+                    name: "Speakers".into(),
+                    volume: 65,
+                    is_muted: false,
+                    is_default: true,
+                }],
+                recording: vec![AudioDevice {
+                    id: "mic1".into(),
+                    name: "Microphone".into(),
+                    volume: 40,
+                    is_muted: true,
+                    is_default: true,
+                }],
+                default_playback_id: "sp1".into(),
+                default_recording_id: "mic1".into(),
+            };
+        }
+
+        if let Ok(mut media) = state.media.write() {
+            *media = MediaState {
+                title: "Midnight City".into(),
+                artist: "M83".into(),
+                is_playing: true,
+                can_prev: true,
+                can_next: true,
+            };
+        }
+
+        if let Ok(mut sys) = state.sysinfo.write() {
+            let mut history = VecDeque::new();
+            for i in 0..10u8 {
+                history.push_back((i * 10, 100 - i * 5));
+            }
+            *sys = SysInfoState {
+                cpu_usage: 37.5,
+                mem_usage: 62.0,
+                mem_used_gb: 9.9,
+                mem_total_gb: 16.0,
+                history,
+                has_battery: true,
+                battery_pct: 81,
+                is_charging: false,
+                net_kind: crate::state::NetworkKind::Wifi,
+                net_ssid: "FrostNet".into(),
+                wifi_signal: 4,
+            };
+        }
+
+        state.set_viz_bars([1, 4, 8, 9, 6, 3, 7, 2]);
+        state
+    }
+
+    #[test]
+    fn bar_render_offscreen_populates_hits_and_scroll_rects_in_en_and_vi() {
+        let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+            let mut bw = offscreen_bar(&ctx);
+            crate::ui::bar::render(&ctx, &state, &mut bw);
+            assert!(!bw.hits.is_empty(), "bar should register hit rects");
+            assert!(bw.ws_scroll_rect.is_some(), "workspace scroll rect missing");
+            assert!(bw.vol_scroll_rect.is_some(), "volume scroll rect missing");
+        }
+    }
+}
