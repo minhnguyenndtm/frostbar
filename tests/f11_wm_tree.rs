@@ -149,6 +149,61 @@ fn dpi_scales_gaps_on_secondary_monitor() {
 }
 
 #[test]
+fn add_window_without_rule_uses_monitor_rect_not_focused_workspace() {
+    let mut cfg = WmConfig::default();
+    for ws in ["1", "2", "3", "4"] {
+        cfg.workspace_monitors.insert(ws.into(), "secondary".into());
+    }
+    for ws in ["5", "6"] {
+        cfg.workspace_monitors.insert(ws.into(), "primary".into());
+    }
+    // Secondary monitor sits at negative x coordinates, left of the primary.
+    let secondary = MonitorRect {
+        id: "\\\\.\\DISPLAY2".into(),
+        device_name: "\\\\.\\DISPLAY2".into(),
+        rect: Rect {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        },
+        dpi: 96.0,
+        is_primary: false,
+    };
+    let mut tree = WmTree::new(vec![mon_1080(), secondary], &cfg);
+    assert!(tree.focus_workspace("2"));
+    assert_eq!(tree.focused_workspace_name().as_deref(), Some("2"));
+    assert_eq!(
+        tree.displayed_ws.get("\\\\.\\DISPLAY1").map(String::as_str),
+        Some("5")
+    );
+
+    // Window rect lies inside the primary monitor, so it must go to WS "5".
+    let primary_rect = Rect {
+        left: 100,
+        top: 100,
+        right: 500,
+        bottom: 500,
+    };
+    assert!(tree.add_window(7, "P".into(), "app".into(), primary_rect, false, None));
+    assert!(
+        tree.workspaces
+            .get("5")
+            .and_then(|ws| ws.root.as_ref())
+            .is_some_and(|r| r.contains(7)),
+        "window should be placed on the primary monitor's WS 5"
+    );
+    assert!(
+        !tree
+            .workspaces
+            .get("2")
+            .and_then(|ws| ws.root.as_ref())
+            .is_some_and(|r| r.contains(7)),
+        "window must not be placed on focused WS 2"
+    );
+}
+
+#[test]
 fn workspace_switch_recent_and_relative() {
     let cfg = WmConfig::default();
     let mut tree = WmTree::new(vec![mon_1080()], &cfg);

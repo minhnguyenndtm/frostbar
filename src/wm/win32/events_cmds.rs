@@ -129,17 +129,13 @@ impl super::WmRuntime {
                     {
                         if !self.in_movesize {
                             let floating = rule.action == RuleAction::Floating;
-                            let ws_target = rule
-                                .workspace
-                                .clone()
-                                .or_else(|| self.tree.focused_workspace_name());
                             if self.tree.add_window(
                                 raw,
                                 title,
                                 proc_name,
                                 rect,
                                 floating,
-                                ws_target.as_deref(),
+                                rule.workspace.as_deref(),
                             ) {
                                 self.apply_rule_match(raw, &rule);
                                 self.empty_ws_guard_until = None;
@@ -174,17 +170,13 @@ impl super::WmRuntime {
                         evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
                     {
                         let floating = rule.action == RuleAction::Floating;
-                        let ws_target = rule
-                            .workspace
-                            .clone()
-                            .or_else(|| self.tree.focused_workspace_name());
                         if self.tree.add_window(
                             raw,
                             title,
                             proc_name,
                             rect,
                             floating,
-                            ws_target.as_deref(),
+                            rule.workspace.as_deref(),
                         ) {
                             self.apply_rule_match(raw, &rule);
                             self.empty_ws_guard_until = None;
