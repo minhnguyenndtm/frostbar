@@ -10,6 +10,7 @@ Window-manager workflow release adding workspace session persistence, declarativ
 - **Hidden scratchpad**: `Alt+Minus` toggles the scratchpad centered on the focused monitor; `Alt+Shift+Minus` moves the focused window into it (`toggle-scratchpad` / `move-to-scratchpad`).
 - **Per-workspace layout modes**: `Bsp`, `MasterStack` (master pane + vertical stack with configurable `master_ratio`), and `Monocle` (active window only, with `[n/total]` indicator); `Alt+Shift+G` cycles layouts (`cycle-layout` / `set-layout`).
 - **Master-stack commands**: `Alt+Shift+M` swaps the focused window with the master (`swap-master`); `Alt+Shift+B` rebalances the BSP tree (`balance-tree`).
+- **Command Palette entries (`src/palette.rs`)**: exposed `toggle-scratchpad`, `move-to-scratchpad`, `cycle-layout`, `swap-master`, and `balance-tree` in both English and Vietnamese.
 
 ### Changed
 - `presets/config.example.json` now documents `"rules": []` and the v0.5.0 default keybindings (`Alt+Minus`, `Alt+Shift+Minus`, `Alt+Shift+G`, `Alt+Shift+M`, `Alt+Shift+B`) without overriding `Alt+Space`, `Alt+P`, `Alt+Shift+P`, or `Alt+Shift+R`.
