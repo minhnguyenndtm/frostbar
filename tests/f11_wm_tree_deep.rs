@@ -1,0 +1,285 @@
+use frostbar::config::WmConfig;
+use frostbar::wm::tree::{Direction, MonitorRect, Rect, SplitDir, WindowMode, WmTree};
+
+fn monitors_negative_mixed_dpi() -> Vec<MonitorRect> {
+    vec![
+        MonitorRect {
+            id: "\\\\.\\DISPLAY1".into(),
+            device_name: "\\\\.\\DISPLAY1".into(),
+            rect: Rect {
+                left: -1080,
+                top: 0,
+                right: 0,
+                bottom: 1920,
+            },
+            dpi: 144.0,
+            is_primary: false,
+        },
+        MonitorRect {
+            id: "\\\\.\\DISPLAY2".into(),
+            device_name: "\\\\.\\DISPLAY2".into(),
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
+            dpi: 96.0,
+            is_primary: true,
+        },
+    ]
+}
+
+fn window(tree: &mut WmTree, hwnd: isize, workspace: &str, floating: bool, rect: Rect) {
+    assert!(tree.add_window(
+        hwnd,
+        format!("Window {hwnd}"),
+        "app.exe".into(),
+        rect,
+        floating,
+        Some(workspace),
+    ));
+}
+
+#[test]
+fn mixed_dpi_negative_monitor_keeps_layout_inside_monitor_coordinates() {
+    let cfg = WmConfig::default();
+    let monitors = monitors_negative_mixed_dpi();
+    let mut tree = WmTree::new(monitors.clone(), &cfg);
+    window(&mut tree, 1, "1", false, Rect::default());
+    window(&mut tree, 2, "1", false, Rect::default());
+
+    let plan = tree.compute_layout(&cfg);
+    let first = plan.placements.iter().find(|p| p.hwnd == 1).unwrap();
+    let second = plan.placements.iter().find(|p| p.hwnd == 2).unwrap();
+    assert_eq!(first.monitor_dpi, 144.0);
+    assert!(first.rect.left < 0 && first.rect.right <= 0);
+    assert_eq!(first.rect.left, -1068);
+    assert_eq!(first.rect.top, 69);
+    assert_eq!(second.rect.right, -12);
+    assert_eq!(second.rect.bottom, 1908);
+
+    let primary = monitors.iter().find(|m| m.is_primary).unwrap();
+    let primary_area = tree.usable_area(primary, &cfg);
+    assert_eq!(primary_area.left, 8);
+    assert_eq!(primary_area.top, 46);
+    assert_eq!(tree.scaled_inner_gap(primary, &cfg), 8);
+    let high_dpi = monitors.iter().find(|m| !m.is_primary).unwrap();
+    assert_eq!(tree.usable_area(high_dpi, &cfg).left, -1068);
+    assert_eq!(tree.usable_area(high_dpi, &cfg).top, 69);
+    assert_eq!(tree.scaled_inner_gap(high_dpi, &cfg), 12);
+}
+
+#[test]
+fn bsp_deep_reflow_removal_swap_and_minimize_restore_layout() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    for id in 10..15 {
+        window(&mut tree, id, "1", false, Rect::default());
+    }
+    tree.set_focus(14);
+    assert!(tree.move_direction(Direction::Left, &cfg));
+    assert!(tree.swap_master());
+    assert!(tree.balance_tree());
+
+    let root = tree.workspaces["1"].root.as_ref().unwrap();
+    let mut leaves = Vec::new();
+    root.collect_leaves(&mut leaves);
+    assert_eq!(leaves.len(), 5);
+    assert!(leaves.contains(&14));
+
+    assert!(tree.set_min_size(10, 480, 700));
+    assert!(tree.set_min_size(11, 500, 680));
+    assert!(tree.set_min_size(12, 480, 700));
+    let before = tree.compute_layout(&cfg);
+    assert_eq!(before.placements.len(), 5);
+    assert!(before.placements.iter().all(|p| p.rect.left < 0));
+
+    assert!(tree.set_minimized(12, true));
+    let minimized = tree.compute_layout(&cfg);
+    assert_eq!(minimized.placements.len(), 5);
+    let visible: Vec<_> = minimized.placements.iter().filter(|p| p.visible).collect();
+    assert_eq!(visible.len(), 4);
+    assert!(minimized
+        .placements
+        .iter()
+        .any(|p| p.hwnd == 12 && p.is_minimized));
+    assert!(tree.set_minimized(12, false));
+
+    assert!(tree.remove_window(13));
+    let after_close = tree.compute_layout(&cfg);
+    assert_eq!(after_close.placements.len(), 4);
+    assert!(after_close.placements.iter().all(|p| p.rect.left < 0));
+}
+
+#[test]
+fn layout_filtered_collapses_minimized_leaf_and_inner_gap() {
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &WmConfig::default());
+    for id in [1, 2, 3] {
+        window(&mut tree, id, "1", false, Rect::default());
+    }
+    let area = Rect {
+        left: -1000,
+        top: 0,
+        right: 0,
+        bottom: 900,
+    };
+    let root = tree.workspaces["1"].root.as_ref().unwrap();
+    let mut full = Vec::new();
+    root.layout_filtered(area, 8, &|_| true, &mut full);
+    assert_eq!(full.len(), 3);
+
+    assert!(tree.set_minimized(2, true));
+    let root = tree.workspaces["1"].root.as_ref().unwrap();
+    let mut filtered = Vec::new();
+    root.layout_filtered(area, 8, &|hwnd| hwnd != 2, &mut filtered);
+    assert_eq!(filtered.len(), 2);
+    let mut by_id = filtered;
+    by_id.sort_by_key(|(hwnd, _)| *hwnd);
+    assert_eq!(by_id[0].1.top, by_id[1].1.top);
+    assert_eq!(by_id[0].1.width() + by_id[1].1.width() + 8, area.width());
+}
+
+#[test]
+fn floating_fullscreen_cross_monitor_move_recenters_and_restores() {
+    let mut cfg = WmConfig::default();
+    cfg.workspace_monitors
+        .insert("1".into(), "secondary".into());
+    cfg.workspace_monitors.insert("2".into(), "primary".into());
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    window(
+        &mut tree,
+        1,
+        "1",
+        true,
+        Rect {
+            left: -900,
+            top: 100,
+            right: -500,
+            bottom: 500,
+        },
+    );
+    assert!(tree.set_focus(1));
+    assert!(tree.toggle_fullscreen());
+    assert!(tree.move_window_to_workspace(1, "2", true));
+    let fullscreen = tree.compute_layout(&cfg);
+    let placement = fullscreen.placements.iter().find(|p| p.hwnd == 1).unwrap();
+    assert!(placement.is_fullscreen);
+    assert_eq!(placement.rect.left, 0);
+    assert_eq!(placement.rect.right, 1920);
+    assert_eq!(placement.monitor_dpi, 96.0);
+
+    assert!(tree.toggle_fullscreen());
+    match tree.windows[&1].mode {
+        WindowMode::Floating(rect) => {
+            assert!(rect.left >= 0 && rect.top >= 0);
+            assert_eq!(rect.width(), 400);
+            assert_eq!(rect.height(), 400);
+            assert!(rect.right <= 1920 && rect.bottom <= 1080);
+        }
+        mode => panic!("expected floating mode after fullscreen restore, got {mode:?}"),
+    }
+}
+
+#[test]
+fn desktop_double_toggle_restores_and_new_window_survives_on_desk() {
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &WmConfig::default());
+    let before = tree.displayed_ws.clone();
+    window(&mut tree, 10, "1", false, Rect::default());
+    assert!(tree.toggle_desktop());
+    let desk_ws = tree.focused_workspace_name().unwrap();
+    assert!(desk_ws.starts_with('0'));
+    window(&mut tree, 20, &desk_ws, false, Rect::default());
+    assert!(tree.toggle_desktop());
+
+    assert_eq!(tree.displayed_ws, before);
+    assert_eq!(tree.displayed_ws["\\\\.\\DISPLAY2"], "2");
+    assert!(tree.windows.contains_key(&10));
+    assert!(tree.windows.contains_key(&20));
+    assert_eq!(tree.windows[&20].workspace_id, desk_ws);
+    assert_eq!(tree.windows[&20].mode, WindowMode::Tiling);
+}
+
+#[test]
+fn natural_workspace_order_is_numeric_then_lexical() {
+    let cfg = WmConfig {
+        workspaces: vec!["1".into(), "2".into(), "10".into(), "a".into()],
+        ..WmConfig::default()
+    };
+    let monitor = MonitorRect {
+        id: "\\\\.\\DISPLAY1".into(),
+        device_name: "\\\\.\\DISPLAY1".into(),
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        },
+        dpi: 96.0,
+        is_primary: true,
+    };
+    let tree = WmTree::new(vec![monitor], &cfg);
+    let state = tree.to_glaze_state();
+    let names: Vec<&str> = state.monitors[0]
+        .workspaces
+        .iter()
+        .map(|w| w.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["1", "2", "10", "a"]);
+}
+
+#[test]
+fn fullscreen_toggle_is_blocked_while_minimized() {
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &WmConfig::default());
+    window(&mut tree, 1, "1", false, Rect::default());
+    assert!(tree.set_minimized(1, true));
+    assert!(!tree.toggle_fullscreen());
+    assert_eq!(tree.windows[&1].mode, WindowMode::Minimized);
+}
+
+#[test]
+fn mixed_dpi_water_filling_respects_minimum_widths_and_reflow() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    for id in [1, 2, 3] {
+        window(&mut tree, id, "1", false, Rect::default());
+        assert!(tree.set_min_size(id, if id == 2 { 400 } else { 200 }, 300));
+    }
+    let plan = tree.compute_layout(&cfg);
+    let mut tiled: Vec<_> = plan.placements.iter().collect();
+    tiled.sort_by_key(|p| p.rect.left);
+    assert_eq!(tiled.len(), 3);
+    assert!(tiled.iter().all(|p| !p.is_floating));
+    assert_eq!(tiled[0].rect.width(), 316);
+    assert_eq!(tiled[1].rect.width(), 400);
+    assert_eq!(tiled[2].rect.width(), 316);
+    assert_eq!(tiled[1].rect.left - tiled[0].rect.right, 12);
+    assert_eq!(tiled[2].rect.left - tiled[1].rect.right, 12);
+
+    assert!(tree.remove_window(2));
+    let recovered = tree.compute_layout(&cfg);
+    assert_eq!(recovered.placements.len(), 2);
+    assert!(recovered.placements.iter().all(|p| !p.is_floating));
+    let mut widths: Vec<i32> = recovered
+        .placements
+        .iter()
+        .map(|p| p.rect.width())
+        .collect();
+    widths.sort_unstable();
+    assert_eq!(widths, vec![522, 522]);
+}
+
+#[test]
+fn split_direction_flip_reflows_existing_tree() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    window(&mut tree, 1, "1", false, Rect::default());
+    tree.toggle_tiling_dir();
+    window(&mut tree, 2, "1", false, Rect::default());
+    let plan = tree.compute_layout(&cfg);
+    let first = plan.placements.iter().find(|p| p.hwnd == 1).unwrap();
+    let second = plan.placements.iter().find(|p| p.hwnd == 2).unwrap();
+    assert_eq!(first.rect.left, second.rect.left);
+    assert!(second.rect.top > first.rect.bottom);
+    assert_eq!(tree.tiling_direction, SplitDir::Vertical);
+}
