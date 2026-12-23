@@ -14,6 +14,9 @@ pub const WM_OPEN_WALLPAPERS: u32 = WM_APP + 2;
 pub const WM_TOGGLE_DESKTOP: u32 = WM_APP + 3;
 pub const WM_RELOAD_CONFIG: u32 = WM_APP + 4;
 pub const WM_OPEN_PALETTE: u32 = WM_APP + 5;
+pub const WM_SWITCHER_STEP: u32 = WM_APP + 6;
+pub const WM_SWITCHER_COMMIT: u32 = WM_APP + 7;
+pub const WM_SWITCHER_CANCEL: u32 = WM_APP + 8;
 
 pub const DIRTY_GLAZEWM: usize = 1 << 0;
 pub const DIRTY_SYSINFO: usize = 1 << 1;
@@ -76,6 +79,49 @@ pub struct GlazeState {
     pub monitors: Vec<GlazeMonitor>,
     pub prev_workspace: Option<String>,
     pub last_focused_ws: Option<String>,
+    /// Window handles, most recently used first.
+    pub mru_hwnds: Vec<isize>,
+    /// True when the focused monitor shows an empty desk workspace.
+    pub on_desk: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SwitcherEntry {
+    pub hwnd: isize,
+    pub win_id: String,
+    pub process_name: String,
+    pub title: String,
+    pub workspace_label: String,
+}
+
+/// Lists every window across all monitors and workspaces (empty desk workspaces are
+/// skipped), MRU windows first, then the rest in monitor/workspace order.
+pub fn build_switcher_entries(glaze: &GlazeState) -> Vec<SwitcherEntry> {
+    let mut all: Vec<SwitcherEntry> = Vec::new();
+    for mon in &glaze.monitors {
+        for ws in &mon.workspaces {
+            let workspace_label = ws.display_name.as_deref().unwrap_or(&ws.name).to_string();
+            for w in &ws.windows {
+                all.push(SwitcherEntry {
+                    hwnd: w.handle,
+                    win_id: w.id.clone(),
+                    process_name: w.process_name.clone(),
+                    title: w.title.clone(),
+                    workspace_label: workspace_label.clone(),
+                });
+            }
+        }
+    }
+    let rank = |hwnd: isize| {
+        glaze
+            .mru_hwnds
+            .iter()
+            .position(|&h| h == hwnd)
+            .unwrap_or(usize::MAX)
+    };
+    // Stable sort keeps monitor/workspace order for windows outside the MRU list.
+    all.sort_by_key(|e| rank(e.hwnd));
+    all
 }
 
 impl GlazeState {

@@ -133,6 +133,8 @@ pub struct WmTree {
     pub binding_mode: Option<String>,
     pub prev_workspace: Option<String>,
     pub desktop_toggle: DesktopToggleState,
+    /// Window handles, most recently used first.
+    pub mru_hwnds: Vec<isize>,
     configured_workspaces: Vec<String>,
     workspace_monitors: BTreeMap<String, String>,
 }
@@ -153,6 +155,7 @@ impl WmTree {
             binding_mode: None,
             prev_workspace: None,
             desktop_toggle: DesktopToggleState::default(),
+            mru_hwnds: Vec::new(),
             configured_workspaces: cfg.workspaces.clone(),
             workspace_monitors: cfg.workspace_monitors.clone(),
         };
@@ -338,6 +341,17 @@ impl WmTree {
             .min(self.monitors.len().saturating_sub(1))
     }
 
+    /// Moves `hwnd` to the front of the MRU list.
+    fn touch_mru(&mut self, hwnd: isize) {
+        self.mru_hwnds.retain(|&h| h != hwnd);
+        self.mru_hwnds.insert(0, hwnd);
+    }
+
+    pub fn is_focused_monitor_on_desk(&self) -> bool {
+        self.focused_workspace_name()
+            .is_some_and(|ws| is_desk_name(&ws))
+    }
+
     pub fn add_window(
         &mut self,
         hwnd: isize,
@@ -425,6 +439,7 @@ impl WmTree {
         if ws_displayed {
             self.focused_hwnd = Some(hwnd);
         }
+        self.touch_mru(hwnd);
         true
     }
 
@@ -455,6 +470,7 @@ impl WmTree {
         let Some(win) = self.windows.remove(&hwnd) else {
             return false;
         };
+        self.mru_hwnds.retain(|&h| h != hwnd);
         let was_scratch = self.scratchpad.contains(&hwnd);
         self.scratchpad.retain(|&h| h != hwnd);
         if self.scratchpad.is_empty() {
@@ -596,6 +612,7 @@ impl WmTree {
                 return false;
             }
             self.focused_hwnd = Some(hwnd);
+            self.touch_mru(hwnd);
             return true;
         }
         let Some(ws_name) = self.windows.get(&hwnd).and_then(|w| {
@@ -621,6 +638,7 @@ impl WmTree {
             self.focus_workspace(&ws_name);
         }
         self.focused_hwnd = Some(hwnd);
+        self.touch_mru(hwnd);
         true
     }
 

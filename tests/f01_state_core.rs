@@ -3,8 +3,8 @@ use std::time::Instant;
 use frostbar::config::Config;
 use frostbar::i18n::Lang;
 use frostbar::state::{
-    AppState, AudioDevice, AudioState, GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace,
-    DIRTY_AUDIO, DIRTY_GLAZEWM, DIRTY_TOAST,
+    build_switcher_entries, AppState, AudioDevice, AudioState, GlazeMonitor, GlazeState,
+    GlazeWindow, GlazeWorkspace, DIRTY_AUDIO, DIRTY_GLAZEWM, DIRTY_TOAST,
 };
 
 #[test]
@@ -196,4 +196,58 @@ fn app_state_core_methods_keep_config_and_runtime_values_in_sync() {
         let cfg = state.live_borders_cfg.read().unwrap();
         assert_eq!(cfg.width, expected_borders.width);
     }
+}
+
+#[test]
+fn build_switcher_entries_orders_by_mru_and_labels_workspaces() {
+    let win = |handle: isize, title: &str| GlazeWindow {
+        id: format!("w{handle}"),
+        handle,
+        title: title.into(),
+        process_name: "app.exe".into(),
+        ..Default::default()
+    };
+    let state = GlazeState {
+        monitors: vec![
+            GlazeMonitor {
+                id: "m1".into(),
+                has_focus: true,
+                workspaces: vec![
+                    GlazeWorkspace {
+                        name: "1".into(),
+                        display_name: Some("Main".into()),
+                        windows: vec![win(10, "one"), win(11, "two")],
+                        ..Default::default()
+                    },
+                    GlazeWorkspace {
+                        name: "0".into(),
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            GlazeMonitor {
+                id: "m2".into(),
+                workspaces: vec![GlazeWorkspace {
+                    name: "2".into(),
+                    windows: vec![win(20, "other"), win(21, "more")],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ],
+        // 21 (m2) first, then 11 (m1); 20 and 10 stay in monitor/workspace order.
+        mru_hwnds: vec![21, 11],
+        ..Default::default()
+    };
+
+    let entries = build_switcher_entries(&state);
+    let hwnds: Vec<isize> = entries.iter().map(|e| e.hwnd).collect();
+    assert_eq!(hwnds, vec![21, 11, 10, 20]);
+
+    let labels: Vec<&str> = entries.iter().map(|e| e.workspace_label.as_str()).collect();
+    assert_eq!(labels, vec!["2", "Main", "Main", "2"]);
+    assert_eq!(entries[0].win_id, "w21");
+    assert_eq!(entries[0].title, "more");
+    assert_eq!(entries[0].process_name, "app.exe");
 }

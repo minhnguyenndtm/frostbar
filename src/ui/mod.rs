@@ -1265,6 +1265,7 @@ mod tests {
                 }],
                 prev_workspace: None,
                 last_focused_ws: None,
+                ..Default::default()
             };
         }
 
