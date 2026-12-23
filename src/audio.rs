@@ -262,3 +262,85 @@ unsafe fn set_default_endpoint_all_roles(id: &str) {
         let _ = policy.set_default_endpoint(PCWSTR(wide.as_ptr()), role);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(id: &str, name: &str, volume: u8, is_muted: bool, is_default: bool) -> AudioDevice {
+        AudioDevice {
+            id: id.to_string(),
+            name: name.to_string(),
+            volume,
+            is_muted,
+            is_default,
+        }
+    }
+
+    fn base() -> AudioDevice {
+        device("{id-1}", "Speakers", 50, false, true)
+    }
+
+    #[test]
+    fn devices_eq_empty_slices_are_equal() {
+        assert!(devices_eq(&[], &[]));
+    }
+
+    #[test]
+    fn devices_eq_identical_lists_are_equal() {
+        let a = vec![base(), device("{id-2}", "Headset", 10, true, false)];
+        let b = a.clone();
+        assert!(devices_eq(&a, &b));
+    }
+
+    #[test]
+    fn devices_eq_length_mismatch_is_not_equal() {
+        let a = vec![base()];
+        let b = vec![base(), base()];
+        assert!(!devices_eq(&a, &b));
+        assert!(!devices_eq(&b, &a));
+        assert!(!devices_eq(&[], &a));
+    }
+
+    #[test]
+    fn devices_eq_detects_id_difference() {
+        let a = vec![base()];
+        let b = vec![device("{other}", "Speakers", 50, false, true)];
+        assert!(!devices_eq(&a, &b));
+    }
+
+    #[test]
+    fn devices_eq_detects_name_difference() {
+        let a = vec![base()];
+        let b = vec![device("{id-1}", "Headphones", 50, false, true)];
+        assert!(!devices_eq(&a, &b));
+    }
+
+    #[test]
+    fn devices_eq_detects_volume_difference() {
+        let a = vec![base()];
+        let b = vec![device("{id-1}", "Speakers", 51, false, true)];
+        assert!(!devices_eq(&a, &b));
+    }
+
+    #[test]
+    fn devices_eq_detects_mute_difference() {
+        let a = vec![base()];
+        let b = vec![device("{id-1}", "Speakers", 50, true, true)];
+        assert!(!devices_eq(&a, &b));
+    }
+
+    #[test]
+    fn devices_eq_detects_default_difference() {
+        let a = vec![base()];
+        let b = vec![device("{id-1}", "Speakers", 50, false, false)];
+        assert!(!devices_eq(&a, &b));
+    }
+
+    #[test]
+    fn devices_eq_compares_all_elements_not_just_first() {
+        let a = vec![base(), device("{id-2}", "Headset", 10, true, false)];
+        let b = vec![base(), device("{id-2}", "Headset", 11, true, false)];
+        assert!(!devices_eq(&a, &b));
+    }
+}

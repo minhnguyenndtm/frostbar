@@ -228,3 +228,43 @@ fn read_network() -> (NetworkKind, String, u8) {
     }
     (NetworkKind::Offline, String::new(), 0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filetime(high: u32, low: u32) -> FILETIME {
+        FILETIME {
+            dwLowDateTime: low,
+            dwHighDateTime: high,
+        }
+    }
+
+    #[test]
+    fn ft_to_u64_zero() {
+        assert_eq!(ft_to_u64(filetime(0, 0)), 0);
+    }
+
+    #[test]
+    fn ft_to_u64_low_only() {
+        assert_eq!(ft_to_u64(filetime(0, 0xDEAD_BEEF)), 0xDEAD_BEEF);
+    }
+
+    #[test]
+    fn ft_to_u64_high_only() {
+        assert_eq!(ft_to_u64(filetime(0x1, 0)), 0x1_0000_0000);
+    }
+
+    #[test]
+    fn ft_to_u64_max_u32_packing() {
+        assert_eq!(ft_to_u64(filetime(u32::MAX, u32::MAX)), u64::MAX);
+    }
+
+    #[test]
+    fn ft_to_u64_combines_high_and_low() {
+        assert_eq!(
+            ft_to_u64(filetime(0x0000_0002, 0x0000_0003)),
+            0x0000_0002_0000_0003
+        );
+    }
+}

@@ -762,3 +762,117 @@ fn apply_wallpaper(path: &PathBuf, lang: Lang) -> Result<String, String> {
         Err(s.toast_wp_api_err.into())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wide_null_empty_string_yields_only_terminator() {
+        assert_eq!(wide_null(""), vec![0u16]);
+    }
+
+    #[test]
+    fn wide_null_ascii_matches_utf16_with_terminator() {
+        let expected: Vec<u16> = "frostbar"
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        assert_eq!(wide_null("frostbar"), expected);
+    }
+
+    #[test]
+    fn wide_null_vietnamese_unicode_is_utf16_encoded() {
+        let s = "Tiếng Việt";
+        let got = wide_null(s);
+        let expected: Vec<u16> = s.encode_utf16().chain(std::iter::once(0)).collect();
+        assert_eq!(got, expected);
+        assert_eq!(got.last(), Some(&0u16));
+    }
+
+    #[test]
+    fn wide_null_emoji_uses_surrogate_pairs() {
+        let s = "🎵";
+        let got = wide_null(s);
+        // One astral code point -> two UTF-16 code units, plus the terminator.
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[..2], s.encode_utf16().collect::<Vec<u16>>()[..]);
+        assert_eq!(got[2], 0);
+    }
+
+    #[test]
+    fn wide_null_has_exactly_one_terminator_at_end() {
+        let got = wide_null("a\0b");
+        // Embedded NUL is preserved as a code unit; only the final element is the appended terminator.
+        assert_eq!(got.len(), 4);
+        assert_eq!(got[3], 0);
+        assert_eq!(got.iter().filter(|&&c| c == 0).count(), 2);
+    }
+
+    #[test]
+    fn guid_round_trip_preserves_value() {
+        let g = GUID::from_values(
+            0x12345678,
+            0x9abc,
+            0xdef0,
+            [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef],
+        );
+        let s = guid_to_string(&g);
+        assert_eq!(s, "12345678-9abc-def0-0123-456789abcdef");
+        assert_eq!(parse_guid(&s), Some(g));
+    }
+
+    #[test]
+    fn guid_to_string_pads_with_leading_zeros() {
+        let g = GUID::from_values(0x1, 0x2, 0x3, [0, 0, 0, 0, 0, 0, 0, 0xff]);
+        assert_eq!(guid_to_string(&g), "00000001-0002-0003-0000-0000000000ff");
+    }
+
+    #[test]
+    fn parse_guid_accepts_lowercase() {
+        let g = parse_guid("870af99c-171d-4f9e-af0d-e63df40c2bc9").expect("valid GUID");
+        assert_eq!(g, GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9));
+    }
+
+    #[test]
+    fn parse_guid_accepts_uppercase_and_matches_lowercase() {
+        let upper = parse_guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9");
+        let lower = parse_guid("870af99c-171d-4f9e-af0d-e63df40c2bc9");
+        assert!(upper.is_some());
+        assert_eq!(upper, lower);
+    }
+
+    #[test]
+    fn parse_guid_accepts_unhyphenated_form() {
+        let g = parse_guid("870af99c171d4f9eaf0de63df40c2bc9");
+        assert_eq!(g, parse_guid("870af99c-171d-4f9e-af0d-e63df40c2bc9"));
+        assert!(g.is_some());
+    }
+
+    #[test]
+    fn parse_guid_rejects_braced_form() {
+        // Braces are not stripped, so the cleaned length is 34 and the input is rejected.
+        assert!(parse_guid("{870af99c-171d-4f9e-af0d-e63df40c2bc9}").is_none());
+    }
+
+    #[test]
+    fn parse_guid_rejects_empty_string() {
+        assert!(parse_guid("").is_none());
+    }
+
+    #[test]
+    fn parse_guid_rejects_short_input() {
+        assert!(parse_guid("870af99c-171d-4f9e").is_none());
+    }
+
+    #[test]
+    fn parse_guid_rejects_too_long_input() {
+        assert!(parse_guid("870af99c-171d-4f9e-af0d-e63df40c2bc9-00").is_none());
+    }
+
+    #[test]
+    fn parse_guid_rejects_non_hex_characters() {
+        assert!(parse_guid("g70af99c-171d-4f9e-af0d-e63df40c2bc9").is_none());
+        assert!(parse_guid("870af99c-171d-4f9e-af0d-e63df40c2bcz").is_none());
+    }
+}
