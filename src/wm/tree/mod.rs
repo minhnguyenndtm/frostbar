@@ -594,6 +594,49 @@ impl WmTree {
         }
     }
 
+    /// Re-sizes and/or re-centers a floating window according to a window rule.
+    /// Returns `false` when the window is not floating or no geometry was requested.
+    pub fn apply_rule_geometry(
+        &mut self,
+        hwnd: isize,
+        size: Option<(i32, i32)>,
+        centered: bool,
+        cfg: &WmConfig,
+    ) -> bool {
+        if size.is_none() && !centered {
+            return false;
+        }
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        let WindowMode::Floating(current) = win.mode else {
+            return false;
+        };
+        let Some(mon_rect) = self
+            .workspaces
+            .get(&win.workspace_id)
+            .and_then(|ws| self.monitors.iter().find(|m| m.id == ws.monitor_id))
+            .map(|m| self.usable_area(m, cfg))
+        else {
+            return false;
+        };
+        let (w, h) = size.unwrap_or((current.width(), current.height()));
+        let rect = if centered {
+            mon_rect.centered(w, h)
+        } else {
+            Rect {
+                left: current.left,
+                top: current.top,
+                right: current.left + w,
+                bottom: current.top + h,
+            }
+        };
+        if let Some(entry) = self.windows.get_mut(&hwnd) {
+            entry.mode = WindowMode::Floating(rect);
+        }
+        true
+    }
+
     pub fn set_tiling(&mut self) -> bool {
         let Some(hwnd) = self.focused_hwnd else {
             return false;

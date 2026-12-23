@@ -2,6 +2,20 @@
 use super::*;
 
 impl super::WmRuntime {
+    /// Applies rule-driven fullscreen / size / centering to a window that was just added.
+    pub(super) fn apply_rule_match(&mut self, raw: isize, rule: &RuleMatch) {
+        if rule.fullscreen {
+            if self.tree.set_focus(raw) {
+                self.tree.toggle_fullscreen();
+            }
+            return;
+        }
+        if rule.size.is_some() || rule.centered {
+            self.tree
+                .apply_rule_geometry(raw, rule.size, rule.centered, &self.cfg);
+        }
+    }
+
     pub(super) fn handle_win_event(&mut self, event: u32, hwnd: HWND) {
         if self.suppress_events {
             return;
@@ -110,12 +124,15 @@ impl super::WmRuntime {
                     }
                 } else {
                     let mut added = false;
-                    if let Some((action, title, proc_name, rect)) =
+                    if let Some((rule, title, proc_name, rect)) =
                         evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
                     {
                         if !self.in_movesize {
-                            let floating = action == RuleAction::Floating;
-                            let ws_target = self.tree.focused_workspace_name();
+                            let floating = rule.action == RuleAction::Floating;
+                            let ws_target = rule
+                                .workspace
+                                .clone()
+                                .or_else(|| self.tree.focused_workspace_name());
                             if self.tree.add_window(
                                 raw,
                                 title,
@@ -124,6 +141,7 @@ impl super::WmRuntime {
                                 floating,
                                 ws_target.as_deref(),
                             ) {
+                                self.apply_rule_match(raw, &rule);
                                 self.empty_ws_guard_until = None;
                                 self.overlay_over_empty_ws = false;
                                 added = true;
@@ -152,11 +170,14 @@ impl super::WmRuntime {
                     return;
                 }
                 if !self.tree.windows.contains_key(&raw) {
-                    if let Some((action, title, proc_name, rect)) =
+                    if let Some((rule, title, proc_name, rect)) =
                         evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
                     {
-                        let floating = action == RuleAction::Floating;
-                        let ws_target = self.tree.focused_workspace_name();
+                        let floating = rule.action == RuleAction::Floating;
+                        let ws_target = rule
+                            .workspace
+                            .clone()
+                            .or_else(|| self.tree.focused_workspace_name());
                         if self.tree.add_window(
                             raw,
                             title,
@@ -165,6 +186,7 @@ impl super::WmRuntime {
                             floating,
                             ws_target.as_deref(),
                         ) {
+                            self.apply_rule_match(raw, &rule);
                             self.empty_ws_guard_until = None;
                             self.overlay_over_empty_ws = false;
                             self.apply_layout(false, false);

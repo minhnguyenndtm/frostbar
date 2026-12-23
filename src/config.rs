@@ -24,6 +24,8 @@ pub struct WmConfig {
     pub extra_floating_processes: Vec<String>,
     /// Optional hotkey overrides: combo (e.g. `"alt+shift+x"`) -> command string (or `""` to unbind).
     pub keybindings: std::collections::BTreeMap<String, String>,
+    /// Declarative window rules, evaluated in order (first match wins).
+    pub rules: Vec<WindowRule>,
 }
 
 impl Default for WmConfig {
@@ -42,6 +44,7 @@ impl Default for WmConfig {
             extra_ignore_processes: Vec::new(),
             extra_floating_processes: Vec::new(),
             keybindings: std::collections::BTreeMap::new(),
+            rules: Vec::new(),
         }
     }
 }
@@ -79,6 +82,21 @@ impl WmConfig {
         if self.terminal.trim().is_empty() {
             self.terminal = "wt".into();
         }
+        self.rules = std::mem::take(&mut self.rules)
+            .into_iter()
+            .filter_map(|mut rule| {
+                rule.process = trim_non_empty(rule.process);
+                rule.class = trim_non_empty(rule.class);
+                rule.title = trim_non_empty(rule.title);
+                rule.action = trim_non_empty(rule.action);
+                rule.workspace = trim_non_empty(rule.workspace);
+                rule.width = rule.width.map(|w| w.clamp(120, 7680));
+                rule.height = rule.height.map(|h| h.clamp(80, 4320));
+                let has_match =
+                    rule.process.is_some() || rule.class.is_some() || rule.title.is_some();
+                has_match.then_some(rule)
+            })
+            .collect();
         // Preserve empty values so users can explicitly unbind default combos.
         self.keybindings = self
             .keybindings
@@ -93,6 +111,28 @@ impl WmConfig {
             })
             .collect();
     }
+}
+
+/// Declarative window rule. Every non-empty `process` / `class` / `title` field must match (AND).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowRule {
+    pub process: Option<String>,
+    pub class: Option<String>,
+    pub title: Option<String>,
+    /// `"ignore" | "floating" | "tiling" | "fullscreen"`.
+    pub action: Option<String>,
+    pub workspace: Option<String>,
+    pub centered: Option<bool>,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
+    pub border: Option<bool>,
+}
+
+fn trim_non_empty(value: Option<String>) -> Option<String> {
+    value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

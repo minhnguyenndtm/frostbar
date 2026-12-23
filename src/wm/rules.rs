@@ -1,7 +1,8 @@
-use crate::config::WmConfig;
+use crate::config::{WindowRule, WmConfig};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuleAction {
+    #[default]
     Tiling,
     Floating,
     Ignore,
@@ -12,6 +13,17 @@ pub struct WindowMatchInfo<'a> {
     pub process: &'a str,
     pub class: &'a str,
     pub title: &'a str,
+}
+
+/// Full outcome of rule evaluation for one window.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuleMatch {
+    pub action: RuleAction,
+    pub workspace: Option<String>,
+    pub centered: bool,
+    pub size: Option<(i32, i32)>,
+    pub fullscreen: bool,
+    pub border: Option<bool>,
 }
 
 /// Case-insensitive wildcard matcher supporting `*` (zero or more chars) in linear time
@@ -59,9 +71,73 @@ fn strip_exe(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// Evaluates built-in + user window rules.
-/// plus common IME and shell overlays.
+/// Returns the trimmed field value, or `None` when it is missing or blank.
+fn trimmed_field(value: &Option<String>) -> Option<&str> {
+    value.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// `None` pattern means the field is unconstrained.
+fn field_matches(pattern: Option<&str>, text: &str) -> bool {
+    match pattern {
+        Some(p) => matches_pattern(p, text),
+        None => true,
+    }
+}
+
+/// A user rule matches when every non-empty field matches (AND).
+/// A rule with no match fields never matches.
+fn user_rule_matches(rule: &WindowRule, info: &WindowMatchInfo<'_>) -> bool {
+    let process = trimmed_field(&rule.process);
+    let class = trimmed_field(&rule.class);
+    let title = trimmed_field(&rule.title);
+    if process.is_none() && class.is_none() && title.is_none() {
+        return false;
+    }
+    let proc_base = strip_exe(info.process.trim());
+    field_matches(process.map(strip_exe), proc_base)
+        && field_matches(class, info.class.trim())
+        && field_matches(title, info.title.trim())
+}
+
+fn user_rule_outcome(rule: &WindowRule) -> RuleMatch {
+    let action_name = trimmed_field(&rule.action)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let (action, fullscreen) = match action_name.as_str() {
+        "ignore" => (RuleAction::Ignore, false),
+        "floating" => (RuleAction::Floating, false),
+        "fullscreen" => (RuleAction::Tiling, true),
+        _ => (RuleAction::Tiling, false),
+    };
+    RuleMatch {
+        action,
+        workspace: trimmed_field(&rule.workspace).map(str::to_string),
+        centered: rule.centered.unwrap_or(false),
+        size: rule.width.zip(rule.height),
+        fullscreen,
+        border: rule.border,
+    }
+}
+
+/// Evaluates user window rules first (first match wins), then built-in and legacy rules.
+pub fn evaluate_rules_detail(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleMatch {
+    if let Some(rule) = cfg.rules.iter().find(|r| user_rule_matches(r, info)) {
+        return user_rule_outcome(rule);
+    }
+    RuleMatch {
+        action: legacy_action(info, cfg),
+        ..RuleMatch::default()
+    }
+}
+
+/// Evaluates user window rules and built-in rules, returning only the action.
 pub fn evaluate_rules(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleAction {
+    evaluate_rules_detail(info, cfg).action
+}
+
+/// Evaluates built-in + legacy user window rules (`extra_ignore_processes`,
+/// `extra_floating_processes`) plus common IME and shell overlays.
+fn legacy_action(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleAction {
     let proc_base = strip_exe(info.process.trim());
     let cls = info.class.trim();
     let title = info.title.trim();

@@ -433,12 +433,20 @@ impl super::WmRuntime {
         let fg = unsafe { GetForegroundWindow().0 as isize };
         for raw in ctx.hwnds {
             let hwnd = HWND(raw as _);
-            if let Some((action, title, proc_name, rect)) =
+            if let Some((rule, title, proc_name, rect)) =
                 evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
             {
-                let floating = action == RuleAction::Floating;
-                self.tree
-                    .add_window(raw, title, proc_name, rect, floating, None);
+                let floating = rule.action == RuleAction::Floating;
+                if self.tree.add_window(
+                    raw,
+                    title,
+                    proc_name,
+                    rect,
+                    floating,
+                    rule.workspace.as_deref(),
+                ) {
+                    self.apply_rule_match(raw, &rule);
+                }
                 if unsafe { IsIconic(hwnd).as_bool() } {
                     self.tree.set_minimized(raw, true);
                 }

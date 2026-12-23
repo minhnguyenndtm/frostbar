@@ -259,7 +259,7 @@ pub(super) fn evaluate_window_eligibility(
     hwnd: HWND,
     cfg: &WmConfig,
     ignored_uipi: &HashSet<isize>,
-) -> Option<(RuleAction, String, String, Rect)> {
+) -> Option<(RuleMatch, String, String, Rect)> {
     let raw = hwnd.0 as isize;
     if raw == 0 || ignored_uipi.contains(&raw) {
         return None;
@@ -298,7 +298,7 @@ pub(super) fn evaluate_window_eligibility(
     }
     let cls = get_window_class(hwnd);
     let title = get_window_title(hwnd);
-    let mut action = evaluate_rules(
+    let mut rule = evaluate_rules_detail(
         &WindowMatchInfo {
             process: &proc_name,
             class: &cls,
@@ -306,11 +306,11 @@ pub(super) fn evaluate_window_eligibility(
         },
         cfg,
     );
-    if action == RuleAction::Ignore {
+    if rule.action == RuleAction::Ignore {
         return None;
     }
-    if action == RuleAction::Tiling && (style & WS_THICKFRAME.0) == 0 {
-        action = RuleAction::Floating;
+    if rule.action == RuleAction::Tiling && !rule.fullscreen && (style & WS_THICKFRAME.0) == 0 {
+        rule.action = RuleAction::Floating;
     }
 
     let rect = extended_frame_rect(hwnd)
@@ -320,7 +320,7 @@ pub(super) fn evaluate_window_eligibility(
         return None;
     }
 
-    Some((action, title, proc_name, rect))
+    Some((rule, title, proc_name, rect))
 }
 
 pub(super) fn spawn_shell_exec(command: String) {

@@ -53,7 +53,7 @@ use crate::state::{
 };
 use crate::taskbar;
 use crate::ui::enum_monitors;
-use crate::wm::rules::{evaluate_rules, RuleAction, WindowMatchInfo};
+use crate::wm::rules::{evaluate_rules_detail, RuleAction, RuleMatch, WindowMatchInfo};
 use crate::wm::tree::{MonitorRect, Rect, WindowMode, WmTree};
 use crate::wm::WmCommand;
 
