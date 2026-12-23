@@ -267,6 +267,7 @@ pub fn match_hotkey(
             0x51 => Some(WmCommand::CloseFocused),
             0x45 => Some(WmCommand::WmExit),
             0x52 => Some(WmCommand::ReloadConfig),
+            0xBD => Some(WmCommand::MoveToScratchpad), // Alt+Shift+Minus
             0x57 => Some(WmCommand::Redraw),
             0x31..=0x36 => Some(WmCommand::MoveToWorkspace {
                 name: ((vk - 0x30) as u8).to_string(),
@@ -313,6 +314,7 @@ pub fn match_hotkey(
         0x44 => Some(WmCommand::FocusRecentWorkspace),
         0x31..=0x36 => Some(WmCommand::FocusWorkspace(((vk - 0x30) as u8).to_string())),
         0x57 => Some(WmCommand::OpenWallpapers),
+        0xBD => Some(WmCommand::ToggleScratchpad), // Alt+Minus
         x if x == VK_SPACE.0 as u32 => Some(WmCommand::OpenPalette), // Alt+Space (overridable/unbindable)
         _ => None,
     }

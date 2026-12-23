@@ -558,6 +558,20 @@ impl super::WmRuntime {
                     self.apply_layout(true, true);
                 }
             }
+            WmCommand::ToggleScratchpad => {
+                if self.tree.toggle_scratchpad() {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(true, false);
+                }
+            }
+            WmCommand::MoveToScratchpad => {
+                if let Some(fh) = self.tree.focused_hwnd {
+                    if self.tree.move_to_scratchpad(fh) {
+                        self.last_placed_rects.clear();
+                        self.apply_layout(true, false);
+                    }
+                }
+            }
         }
         false
     }

@@ -111,11 +111,21 @@ pub use workspace::{
 mod layout;
 pub use layout::{LayoutPlan, WindowPlacement};
 
+/// Default geometry for a scratchpad window: 60% of the monitor, centered.
+fn scratchpad_rect(mon: Rect) -> Rect {
+    mon.centered(
+        (mon.width() as f32 * 0.6).round() as i32,
+        (mon.height() as f32 * 0.6).round() as i32,
+    )
+}
+
 pub struct WmTree {
     pub monitors: Vec<MonitorRect>,
     pub displayed_ws: HashMap<String, String>, // monitor_id -> workspace_name
     pub workspaces: HashMap<String, Workspace>,
     pub windows: HashMap<isize, ManagedWindow>,
+    pub scratchpad: Vec<isize>,
+    pub scratchpad_visible: bool,
     pub focused_monitor_idx: usize,
     pub focused_hwnd: Option<isize>,
     pub tiling_direction: SplitDir,
@@ -134,6 +144,8 @@ impl WmTree {
             displayed_ws: HashMap::new(),
             workspaces: HashMap::new(),
             windows: HashMap::new(),
+            scratchpad: Vec::new(),
+            scratchpad_visible: false,
             focused_monitor_idx: 0,
             focused_hwnd: None,
             tiling_direction: SplitDir::Horizontal,
@@ -443,6 +455,11 @@ impl WmTree {
         let Some(win) = self.windows.remove(&hwnd) else {
             return false;
         };
+        let was_scratch = self.scratchpad.contains(&hwnd);
+        self.scratchpad.retain(|&h| h != hwnd);
+        if self.scratchpad.is_empty() {
+            self.scratchpad_visible = false;
+        }
         let mut prune_ws = false;
         let mut fallback_focus = None;
         if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
@@ -459,7 +476,84 @@ impl WmTree {
             self.workspaces.remove(&win.workspace_id);
         }
         if self.focused_hwnd == Some(hwnd) {
-            self.focused_hwnd = fallback_focus;
+            self.focused_hwnd = if was_scratch {
+                self.focused_workspace_name()
+                    .and_then(|wn| self.workspaces.get(&wn))
+                    .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows))
+            } else {
+                fallback_focus
+            };
+        }
+        true
+    }
+
+    /// Moves a window out of its workspace into the hidden scratchpad (floating).
+    pub fn move_to_scratchpad(&mut self, hwnd: isize) -> bool {
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        let Some(mon_rect) = self.focused_monitor().map(|m| m.rect) else {
+            return false;
+        };
+        if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+            BspNode::remove(&mut ws.root, hwnd);
+            ws.floating_order.retain(|&h| h != hwnd);
+            if ws.last_focused == Some(hwnd) {
+                ws.last_focused = Self::first_non_minimized(ws, &self.windows);
+            }
+        }
+        if self.focused_hwnd == Some(hwnd) {
+            self.focused_hwnd = self
+                .workspaces
+                .get(&win.workspace_id)
+                .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+        }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            if !matches!(w.mode, WindowMode::Floating(_)) {
+                w.mode = WindowMode::Floating(scratchpad_rect(mon_rect));
+            }
+        }
+        if !self.scratchpad.contains(&hwnd) {
+            self.scratchpad.push(hwnd);
+        }
+        self.scratchpad_visible = false;
+        true
+    }
+
+    /// Shows or hides the scratchpad. Returns `false` when the scratchpad is empty.
+    pub fn toggle_scratchpad(&mut self) -> bool {
+        if self.scratchpad.is_empty() {
+            return false;
+        }
+        self.scratchpad_visible = !self.scratchpad_visible;
+        if self.scratchpad_visible {
+            let Some(mon_rect) = self.focused_monitor().map(|m| m.rect) else {
+                return false;
+            };
+            for h in self.scratchpad.clone() {
+                let Some(w) = self.windows.get_mut(&h) else {
+                    continue;
+                };
+                if let WindowMode::Floating(r) = w.mode {
+                    let (cw, ch) = (r.width(), r.height());
+                    w.mode = WindowMode::Floating(mon_rect.centered(cw, ch));
+                }
+            }
+            let last_visible = self.scratchpad.iter().rev().copied().find(|h| {
+                !matches!(
+                    self.windows.get(h).map(|w| w.mode),
+                    None | Some(WindowMode::Minimized)
+                )
+            });
+            if let Some(h) = last_visible {
+                self.focused_hwnd = Some(h);
+            }
+        } else {
+            let hidden_focus = self
+                .focused_workspace_name()
+                .and_then(|wn| self.workspaces.get(&wn))
+                .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+            self.focused_hwnd = hidden_focus;
         }
         true
     }
@@ -496,6 +590,14 @@ impl WmTree {
     }
 
     pub fn set_focus(&mut self, hwnd: isize) -> bool {
+        // Scratchpad windows are not in any workspace: only focusable while shown.
+        if self.scratchpad.contains(&hwnd) {
+            if !self.scratchpad_visible || !self.windows.contains_key(&hwnd) {
+                return false;
+            }
+            self.focused_hwnd = Some(hwnd);
+            return true;
+        }
         let Some(ws_name) = self.windows.get(&hwnd).and_then(|w| {
             (!matches!(w.mode, WindowMode::Minimized)).then(|| w.workspace_id.clone())
         }) else {
@@ -537,6 +639,9 @@ impl WmTree {
         let Some(hwnd) = self.focused_hwnd else {
             return false;
         };
+        if self.scratchpad.contains(&hwnd) {
+            return false;
+        }
         let Some(win) = self.windows.get(&hwnd).cloned() else {
             return false;
         };
@@ -641,6 +746,9 @@ impl WmTree {
         let Some(hwnd) = self.focused_hwnd else {
             return false;
         };
+        if self.scratchpad.contains(&hwnd) {
+            return false;
+        }
         let Some(win) = self.windows.get(&hwnd).cloned() else {
             return false;
         };

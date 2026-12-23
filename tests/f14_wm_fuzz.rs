@@ -86,6 +86,9 @@ fn assert_invariants(tree: &WmTree, cfg: &WmConfig, ctx: &str) {
             );
         }
     }
+    for &sh in &tree.scratchpad {
+        assert!(tree_hwnds.insert(sh), "{ctx}: dup scratchpad hwnd {sh}");
+    }
     let map_hwnds: HashSet<isize> = tree.windows.keys().copied().collect();
     assert_eq!(tree_hwnds, map_hwnds, "{ctx}: tree/window-map mismatch");
     if let Some(fh) = tree.focused_hwnd {
@@ -132,6 +135,9 @@ fn assert_invariants(tree: &WmTree, cfg: &WmConfig, ctx: &str) {
     }
     // Mode-container coherence: Floating must live in floating_order, Tiling in root.
     for (h, w) in &tree.windows {
+        if tree.scratchpad.contains(h) {
+            continue;
+        }
         let ws = &tree.workspaces[&w.workspace_id];
         match w.mode {
             WindowMode::Floating(_) => assert!(

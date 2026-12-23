@@ -190,6 +190,38 @@ impl super::WmTree {
             }
         }
 
+        // Scratchpad: shown as floating while toggled on, otherwise hidden (never cloaked).
+        let scratch_mon = self.focused_monitor().map(|m| (m.rect, m.dpi));
+        for &hwnd in &self.scratchpad {
+            let Some(w) = self.windows.get(&hwnd) else {
+                continue;
+            };
+            if matches!(w.mode, WindowMode::Minimized) {
+                continue;
+            }
+            if !self.scratchpad_visible {
+                plan.hide_hwnds.push(hwnd);
+                continue;
+            }
+            let Some((mon_rect, dpi)) = scratch_mon else {
+                continue;
+            };
+            let rect = match w.mode {
+                WindowMode::Floating(r) => r,
+                _ => scratchpad_rect(mon_rect),
+            };
+            plan.show_hwnds.push(hwnd);
+            plan.placements.push(WindowPlacement {
+                hwnd,
+                rect,
+                visible: true,
+                is_floating: true,
+                is_fullscreen: false,
+                is_minimized: false,
+                monitor_dpi: dpi,
+            });
+        }
+
         // Hide every managed window on non-displayed workspaces.
         for (name, ws) in &self.workspaces {
             let is_displayed = self
