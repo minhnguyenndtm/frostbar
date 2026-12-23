@@ -933,3 +933,93 @@ fn main() {
     }
     let _ = CREATESTRUCTW::default();
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_utf16_ascii_and_vietnamese_bmp() {
+        let mut high = None;
+        assert_eq!(decode_utf16_unit(&mut high, b'A' as u32), Some('A'));
+        assert_eq!(decode_utf16_unit(&mut high, 0x1EC7), Some('ệ'));
+        assert_eq!(decode_utf16_unit(&mut high, 0x1EBB), Some('ẻ'));
+        assert_eq!(high, None);
+    }
+
+    #[test]
+    fn decode_utf16_valid_surrogate_pair() {
+        let mut high = None;
+        assert_eq!(decode_utf16_unit(&mut high, 0xD83D), None);
+        assert_eq!(high, Some(0xD83D));
+        assert_eq!(decode_utf16_unit(&mut high, 0xDE00), Some('😀'));
+        assert_eq!(high, None);
+    }
+
+    #[test]
+    fn decode_utf16_orphan_high_followed_by_bmp() {
+        let mut high = None;
+        assert_eq!(decode_utf16_unit(&mut high, 0xD800), None);
+        assert_eq!(high, Some(0xD800));
+        assert_eq!(decode_utf16_unit(&mut high, 0x0041), Some('A'));
+        assert_eq!(high, None);
+    }
+
+    #[test]
+    fn decode_utf16_orphan_low_surrogate() {
+        let mut high = None;
+        assert_eq!(decode_utf16_unit(&mut high, 0xDC00), None);
+        assert_eq!(high, None);
+        assert_eq!(decode_utf16_unit(&mut high, 0xDFFF), None);
+        assert_eq!(high, None);
+    }
+
+    #[test]
+    fn append_sanitized_query_strips_control_chars_and_keeps_unicode() {
+        let mut query = String::new();
+        append_sanitized_query(&mut query, "a\r\nb\tc\0d ệ😀");
+        assert_eq!(query, "abcd ệ😀");
+    }
+
+    #[test]
+    fn append_sanitized_query_respects_length_cap() {
+        let mut query = String::new();
+        append_sanitized_query(&mut query, &"x".repeat(200));
+        assert_eq!(query.chars().count(), MAX_WP_QUERY_CHARS);
+
+        let mut full = "y".repeat(MAX_WP_QUERY_CHARS);
+        append_sanitized_query(&mut full, "abc");
+        assert_eq!(full.chars().count(), MAX_WP_QUERY_CHARS);
+        assert!(full.chars().all(|c| c == 'y'));
+
+        let mut near = "z".repeat(MAX_WP_QUERY_CHARS - 2);
+        append_sanitized_query(&mut near, "12345");
+        assert_eq!(near.chars().count(), MAX_WP_QUERY_CHARS);
+        assert!(near.ends_with("12"));
+    }
+
+    #[test]
+    fn lparam_helpers_zero_positive_and_negative() {
+        assert_eq!(lo_i16(LPARAM(0)), 0.0);
+        assert_eq!(hi_i16(LPARAM(0)), 0.0);
+
+        let pos = (100_u32 | (200_u32 << 16)) as isize;
+        assert_eq!(lo_i16(LPARAM(pos)), 100.0);
+        assert_eq!(hi_i16(LPARAM(pos)), 200.0);
+
+        let neg = (0xFFFB_u32 | (0xFFF9_u32 << 16)) as i32 as isize;
+        assert_eq!(lo_i16(LPARAM(neg)), -5.0);
+        assert_eq!(hi_i16(LPARAM(neg)), -7.0);
+
+        assert_eq!(lo_i16(LPARAM(-1)), -1.0);
+        assert_eq!(hi_i16(LPARAM(-1)), -1.0);
+    }
+
+    #[test]
+    fn wheel_delta_zero_positive_and_negative() {
+        assert_eq!(wheel_delta(WPARAM(0)), 0);
+        assert_eq!(wheel_delta(WPARAM(120_usize << 16)), 120);
+        assert_eq!(wheel_delta(WPARAM((0xFF88_u32 as usize) << 16)), -120);
+        assert_eq!(wheel_delta(WPARAM(0x0001_0078)), 1);
+    }
+}
