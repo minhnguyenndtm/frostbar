@@ -254,6 +254,51 @@ pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<Palette
                     &mut out,
                     term,
                     lang,
+                    "Toggle scratchpad",
+                    "Ẩn hiện scratchpad",
+                    "toggle-scratchpad",
+                    PaletteAction::WmCmd(WmCommand::ToggleScratchpad),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Move to scratchpad",
+                    "Đưa vào scratchpad",
+                    "move-to-scratchpad",
+                    PaletteAction::WmCmd(WmCommand::MoveToScratchpad),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Cycle layout",
+                    "Đổi kiểu bố cục",
+                    "cycle-layout",
+                    PaletteAction::WmCmd(WmCommand::CycleLayout),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Swap master",
+                    "Đổi cửa sổ chính",
+                    "swap-master",
+                    PaletteAction::WmCmd(WmCommand::SwapMaster),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Balance tree",
+                    "Cân bằng bố cục",
+                    "balance-tree",
+                    PaletteAction::WmCmd(WmCommand::BalanceTree),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
                     "Reload config",
                     "Nạp lại cấu hình",
                     "wm-reload-config",

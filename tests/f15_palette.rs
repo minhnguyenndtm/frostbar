@@ -162,3 +162,38 @@ fn clamp_palette_scroll_keeps_selection_in_window() {
     assert_eq!(clamp_palette_scroll(1, 4, 12, 8), 1);
     assert_eq!(clamp_palette_scroll(5, 99, 12, 8), 4);
 }
+
+#[test]
+fn v05_wm_commands_are_discoverable_in_en_and_vi() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    let cases = [
+        (
+            ">Toggle scratchpad",
+            ">Ẩn hiện scratchpad",
+            WmCommand::ToggleScratchpad,
+        ),
+        (
+            ">Move to scratchpad",
+            ">Đưa vào scratchpad",
+            WmCommand::MoveToScratchpad,
+        ),
+        (">Cycle layout", ">Đổi kiểu bố cục", WmCommand::CycleLayout),
+        (">Swap master", ">Đổi cửa sổ chính", WmCommand::SwapMaster),
+        (">Balance tree", ">Cân bằng bố cục", WmCommand::BalanceTree),
+    ];
+    for (en_q, vi_q, expected) in cases {
+        let en = build_entries(en_q, &st, Lang::En);
+        assert!(
+            en.iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone())),
+            "missing EN palette command for {en_q}"
+        );
+        let vi = build_entries(vi_q, &st, Lang::Vi);
+        assert!(
+            vi.iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone())),
+            "missing VI palette command for {vi_q}"
+        );
+    }
+}
