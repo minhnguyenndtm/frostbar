@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -35,14 +35,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, BringWindowToTop, CreateWindowExW, DefWindowProcW, DeferWindowPos,
-    DestroyWindow, DispatchMessageW, EndDeferWindowPos, EnumWindows, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetMessageW, GetShellWindow, GetWindow, GetWindowLongW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-    KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageTimeoutW, SetCursorPos,
+    DeregisterShellHookWindow, DestroyWindow, DispatchMessageW, EndDeferWindowPos, EnumWindows,
+    GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetShellWindow, GetWindow,
+    GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, IsZoomed, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterShellHookWindow, RegisterWindowMessageW, SendMessageTimeoutW, SetCursorPos,
     SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE,
     GWL_STYLE, GW_OWNER, MINMAXINFO, MSG, SMTO_ABORTIFHUNG, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_GETMINMAXINFO, WM_TIMER, WNDCLASSW, WS_CHILD,
+    SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_DESTROY, WM_GETMINMAXINFO, WM_TIMER, WNDCLASSW, WS_CHILD,
     WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 
@@ -78,6 +79,9 @@ const EVENT_OBJECT_UNCLOAKED: u32 = 0x8018;
 
 const WINEVENT_OUTOFCONTEXT: u32 = 0x0000;
 const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
+const HSHELL_FLASH: u32 = 0x8006;
+
+static SHELLHOOK_MSG: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone)]
 pub struct BuiltinWmSender {
@@ -165,7 +169,27 @@ unsafe extern "system" fn winevent_proc(
 }
 
 unsafe extern "system" fn wm_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let shellhook_msg = SHELLHOOK_MSG.load(Ordering::Acquire);
+    if shellhook_msg != 0 && msg == shellhook_msg {
+        if wp.0 as u32 == HSHELL_FLASH {
+            let raw = lp.0;
+            WM_RT.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(rt) = b.as_mut() {
+                        rt.handle_shell_flash(raw);
+                    }
+                }
+            });
+        }
+        return LRESULT(0);
+    }
     match msg {
+        WM_DESTROY => {
+            if !hwnd.0.is_null() {
+                let _ = DeregisterShellHookWindow(hwnd);
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_WM_WAKE => {
             let should_quit = WM_RT.with(|cell| {
                 cell.try_borrow_mut()
@@ -217,6 +241,9 @@ impl Drop for WmThreadGuard {
         unsafe {
             if self.timer_armed && !self.hwnd.0.is_null() {
                 let _ = KillTimer(self.hwnd, TIMER_PRUNE);
+            }
+            if !self.hwnd.0.is_null() {
+                let _ = DeregisterShellHookWindow(self.hwnd);
             }
             if let Some(hk) = self.hk_handle.take() {
                 hk.stop();
@@ -284,6 +311,11 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
             )
             .unwrap_or_default();
             wm_hwnd.store(hwnd.0 as usize, Ordering::Release);
+            if !hwnd.0.is_null() {
+                let shellhook_msg = RegisterWindowMessageW(w!("SHELLHOOK"));
+                SHELLHOOK_MSG.store(shellhook_msg, Ordering::Release);
+                let _ = RegisterShellHookWindow(hwnd);
+            }
             let mut guard = WmThreadGuard {
                 hwnd,
                 wm_hwnd: wm_hwnd.clone(),

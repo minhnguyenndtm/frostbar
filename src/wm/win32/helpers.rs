@@ -455,8 +455,6 @@ fn parse_unread_badge(title: &str) -> Option<u32> {
 }
 
 /// Returns `true` when a window title change signals a new or increased unread badge.
-// Not yet wired into the EVENT_OBJECT_NAMECHANGE handler; remove once it is.
-#[allow(dead_code)]
 pub fn is_unread_title_change(old: &str, new: &str) -> bool {
     let old = old.trim();
     let new = new.trim();

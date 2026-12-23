@@ -16,6 +16,12 @@ impl super::WmRuntime {
         }
     }
 
+    pub(super) fn handle_shell_flash(&mut self, raw: isize) {
+        if self.tree.windows.contains_key(&raw) && self.tree.mark_window_notification(raw) {
+            self.publish_state();
+        }
+    }
+
     pub(super) fn handle_win_event(&mut self, event: u32, hwnd: HWND) {
         if self.suppress_events {
             return;
@@ -50,9 +56,13 @@ impl super::WmRuntime {
                 }
             }
             EVENT_OBJECT_NAMECHANGE => {
-                if self.tree.windows.contains_key(&raw) {
+                if let Some(old_title) = self.tree.windows.get(&raw).map(|w| w.title.clone()) {
                     let title = get_window_title(hwnd);
-                    if self.tree.update_title(raw, title) {
+                    let changed = self.tree.update_title(raw, title.clone());
+                    if changed {
+                        if is_unread_title_change(&old_title, &title) {
+                            self.tree.mark_window_notification(raw);
+                        }
                         self.publish_state();
                     }
                 }
