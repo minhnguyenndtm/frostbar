@@ -406,3 +406,120 @@ pub(super) fn is_task_switcher_class(cls: &str) -> bool {
         || cls.eq_ignore_ascii_case("TaskSwitcherWnd")
         || cls.eq_ignore_ascii_case("XamlExplorerHostIslandWindow")
 }
+
+/// Parses a positive unread badge from `(N)`/`[N]` at the start (followed by a space or end)
+/// or at the end (preceded by a space) of a window title. Digits only, `N >= 1`.
+fn parse_unread_badge(title: &str) -> Option<u32> {
+    let parse_digits = |s: &str| -> Option<u32> {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        s.parse::<u32>().ok().filter(|&n| n >= 1)
+    };
+
+    if let Some(first) = title.chars().next() {
+        if let Some(close) = match first {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            _ => None,
+        } {
+            let rest = &title[1..];
+            if let Some(end) = rest.find(close) {
+                let after = &rest[end + 1..];
+                if after.is_empty() || after.starts_with(char::is_whitespace) {
+                    if let Some(n) = parse_digits(&rest[..end]) {
+                        return Some(n);
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(last) = title.chars().last() {
+        if let Some(open) = match last {
+            ')' => Some('('),
+            ']' => Some('['),
+            _ => None,
+        } {
+            let inner = &title[..title.len() - last.len_utf8()];
+            if let Some(start) = inner.rfind(open) {
+                let before = &inner[..start];
+                if before.ends_with(char::is_whitespace) {
+                    return parse_digits(&inner[start + open.len_utf8()..]);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// Returns `true` when a window title change signals a new or increased unread badge.
+// Not yet wired into the EVENT_OBJECT_NAMECHANGE handler; remove once it is.
+#[allow(dead_code)]
+pub fn is_unread_title_change(old: &str, new: &str) -> bool {
+    let old = old.trim();
+    let new = new.trim();
+    if old == new || new.is_empty() {
+        return false;
+    }
+    let Some(new_count) = parse_unread_badge(new) else {
+        return false;
+    };
+    match parse_unread_badge(old) {
+        None => true,
+        Some(old_count) => new_count > old_count,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_unread_title_change;
+
+    #[test]
+    fn detects_leading_badge_on_new_unread() {
+        assert!(is_unread_title_change("Discord", "(1) Discord"));
+    }
+
+    #[test]
+    fn detects_trailing_badge_on_new_unread() {
+        assert!(is_unread_title_change("Zalo", "Zalo (2)"));
+    }
+
+    #[test]
+    fn detects_square_bracket_leading_badge() {
+        assert!(is_unread_title_change("Mail", "[3] Mail"));
+    }
+
+    #[test]
+    fn detects_count_increase() {
+        assert!(is_unread_title_change("(1) Discord", "(2) Discord"));
+    }
+
+    #[test]
+    fn rejects_count_decrease() {
+        assert!(!is_unread_title_change("(2) Discord", "(1) Discord"));
+    }
+
+    #[test]
+    fn rejects_unchanged_title() {
+        assert!(!is_unread_title_change("(1) Discord", "(1) Discord"));
+    }
+
+    #[test]
+    fn rejects_zero_badge() {
+        assert!(!is_unread_title_change("Foo", "(0) Foo"));
+    }
+
+    #[test]
+    fn rejects_percent_badge() {
+        assert!(!is_unread_title_change("Browser", "(50%) Downloading"));
+    }
+
+    #[test]
+    fn rejects_empty_strings() {
+        assert!(!is_unread_title_change("", ""));
+        assert!(!is_unread_title_change("Discord", ""));
+        assert!(!is_unread_title_change("", "   "));
+    }
+}
