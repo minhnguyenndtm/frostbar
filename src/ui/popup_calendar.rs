@@ -331,3 +331,37 @@ pub fn render(
 
     let _ = surf.end_and_present(hwnd, win_x, win_y);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{days_in_month, first_dow_monday, is_leap};
+
+    #[test]
+    fn leap_years_follow_gregorian_rules() {
+        assert!(!is_leap(1900));
+        assert!(is_leap(2000));
+        assert!(is_leap(2024));
+        assert!(!is_leap(2025));
+    }
+
+    #[test]
+    fn days_in_month_covers_all_months_and_leap_february() {
+        let expected = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        for (index, days) in expected.iter().enumerate() {
+            let month = index as u32 + 1;
+            assert_eq!(days_in_month(2025, month), *days, "month {month}");
+        }
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2000, 2), 29);
+        assert_eq!(days_in_month(1900, 2), 28);
+        assert_eq!(days_in_month(2024, 0), 30);
+        assert_eq!(days_in_month(2024, 13), 30);
+    }
+
+    #[test]
+    fn first_dow_monday_matches_known_dates() {
+        assert_eq!(first_dow_monday(2024, 1), 0);
+        assert_eq!(first_dow_monday(2026, 12), 1);
+        assert_eq!(first_dow_monday(2000, 2), 1);
+    }
+}
