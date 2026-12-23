@@ -268,6 +268,9 @@ pub fn match_hotkey(
             0x45 => Some(WmCommand::WmExit),
             0x52 => Some(WmCommand::ReloadConfig),
             0xBD => Some(WmCommand::MoveToScratchpad), // Alt+Shift+Minus
+            0x47 => Some(WmCommand::CycleLayout),      // Alt+Shift+G
+            0x4D => Some(WmCommand::SwapMaster),       // Alt+Shift+M
+            0x42 => Some(WmCommand::BalanceTree),      // Alt+Shift+B
             0x57 => Some(WmCommand::Redraw),
             0x31..=0x36 => Some(WmCommand::MoveToWorkspace {
                 name: ((vk - 0x30) as u8).to_string(),

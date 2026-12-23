@@ -572,6 +572,32 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::CycleLayout => {
+                if self.tree.cycle_layout() {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(false, false);
+                }
+            }
+            WmCommand::SetLayout(name) => {
+                if crate::wm::tree::LayoutMode::from_name(&name)
+                    .is_some_and(|m| self.tree.set_layout(m))
+                {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(false, false);
+                }
+            }
+            WmCommand::SwapMaster => {
+                if self.tree.swap_master() {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(false, false);
+                }
+            }
+            WmCommand::BalanceTree => {
+                if self.tree.balance_tree() {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(false, false);
+                }
+            }
         }
         false
     }

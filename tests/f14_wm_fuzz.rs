@@ -41,6 +41,9 @@ enum FuzzOp {
     ToggleDir,
     ToggleDesktop,
     CycleFocus,
+    CycleLayout,
+    SwapMaster,
+    BalanceTree,
     FocusDir(Direction),
     MoveDir(Direction),
     FocusWs(u8),
@@ -254,6 +257,15 @@ fn apply_op(tree: &mut WmTree, cfg: &mut WmConfig, op: FuzzOp) {
         FuzzOp::CycleFocus => {
             tree.cycle_focus();
         }
+        FuzzOp::CycleLayout => {
+            tree.cycle_layout();
+        }
+        FuzzOp::SwapMaster => {
+            tree.swap_master();
+        }
+        FuzzOp::BalanceTree => {
+            tree.balance_tree();
+        }
         FuzzOp::FocusDir(d) => {
             tree.focus_direction(d, cfg);
         }
@@ -289,7 +301,7 @@ fn gen_ops(seed: u64, steps: usize) -> Vec<FuzzOp> {
     let mut next_hwnd = 100isize;
     let mut ops = Vec::with_capacity(steps);
     for _ in 0..steps {
-        let op = match rng.range(20) {
+        let op = match rng.range(23) {
             0..=3 => {
                 let h = next_hwnd;
                 next_hwnd += 1;
@@ -319,7 +331,10 @@ fn gen_ops(seed: u64, steps: usize) -> Vec<FuzzOp> {
             15 => FuzzOp::FocusDir(dirs[rng.range(4)]),
             16 => FuzzOp::MoveDir(dirs[rng.range(4)]),
             17 => FuzzOp::FocusWs((rng.range(6) + 1) as u8),
-            18 => FuzzOp::MoveToWs(
+            18 => FuzzOp::CycleLayout,
+            19 => FuzzOp::SwapMaster,
+            20 => FuzzOp::BalanceTree,
+            21 => FuzzOp::MoveToWs(
                 100 + rng.range((next_hwnd - 100).max(1) as usize) as isize,
                 (rng.range(6) + 1) as u8,
                 rng.bool(),

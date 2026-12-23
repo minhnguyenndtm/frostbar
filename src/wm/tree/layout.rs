@@ -54,20 +54,85 @@ impl super::WmTree {
         gap: i32,
     ) -> Vec<(isize, Rect, bool)> {
         let mut out = Vec::new();
-        if let Some(root) = &ws.root {
-            let is_visible = |h: isize| {
-                !matches!(
-                    self.windows.get(&h).map(|w| w.mode),
-                    Some(WindowMode::Minimized)
-                )
-            };
-            let min_of = |h: isize| self.windows.get(&h).map(|w| w.min_size).unwrap_or((0, 0));
-            root.layout_with_mins(usable, gap, &is_visible, &min_of, &mut out);
+        let Some(root) = &ws.root else {
+            return out;
+        };
+        let is_visible = |h: isize| {
+            !matches!(
+                self.windows.get(&h).map(|w| w.mode),
+                Some(WindowMode::Minimized)
+            )
+        };
+        match ws.layout_mode {
+            LayoutMode::Bsp => {
+                let min_of = |h: isize| self.windows.get(&h).map(|w| w.min_size).unwrap_or((0, 0));
+                root.layout_with_mins(usable, gap, &is_visible, &min_of, &mut out);
+            }
+            LayoutMode::MasterStack { master_ratio } => {
+                let mut leaves = Vec::new();
+                root.collect_visible_leaves(&is_visible, &mut leaves);
+                match leaves.len() {
+                    0 => {}
+                    1 => out.push((leaves[0], usable, false)),
+                    n => {
+                        let mw = (((usable.width() - gap).max(0) as f32)
+                            * master_ratio.clamp(0.25, 0.80))
+                        .round() as i32;
+                        let master_left = usable.left;
+                        let master_right = (master_left + mw).min(usable.right);
+                        out.push((
+                            leaves[0],
+                            Rect {
+                                left: master_left,
+                                top: usable.top,
+                                right: master_right,
+                                bottom: usable.bottom,
+                            },
+                            false,
+                        ));
+                        let stack_left = master_right + gap;
+                        let stack_w = (usable.right - stack_left).max(0);
+                        let count = n - 1;
+                        let total_h = usable.height() - gap * (count as i32 - 1);
+                        let base = total_h.max(0) / count as i32;
+                        let mut y = usable.top;
+                        for (i, &h) in leaves[1..].iter().enumerate() {
+                            let bottom = if i + 1 == count {
+                                usable.bottom
+                            } else {
+                                y + base
+                            };
+                            out.push((
+                                h,
+                                Rect {
+                                    left: stack_left,
+                                    top: y,
+                                    right: stack_left + stack_w,
+                                    bottom: bottom.min(usable.bottom),
+                                },
+                                false,
+                            ));
+                            y = bottom + gap;
+                        }
+                    }
+                }
+            }
+            LayoutMode::Monocle => {
+                let mut leaves = Vec::new();
+                root.collect_visible_leaves(&is_visible, &mut leaves);
+                let active = self
+                    .focused_hwnd
+                    .filter(|h| leaves.contains(h))
+                    .or_else(|| leaves.first().copied());
+                if let Some(h) = active {
+                    out.push((h, usable, false));
+                }
+            }
         }
         out
     }
 
-    pub(super) fn current_tiled_rects(&self, ws_name: &str, cfg: &WmConfig) -> Vec<(isize, Rect)> {
+    pub fn current_tiled_rects(&self, ws_name: &str, cfg: &WmConfig) -> Vec<(isize, Rect)> {
         let Some(ws) = self.workspaces.get(ws_name) else {
             return Vec::new();
         };
@@ -110,6 +175,22 @@ impl super::WmTree {
                             is_minimized: true,
                             monitor_dpi: mon.dpi,
                         });
+                    }
+                }
+                if ws.layout_mode == LayoutMode::Monocle {
+                    if let Some(root) = &ws.root {
+                        let mut leaves = Vec::new();
+                        root.collect_leaves(&mut leaves);
+                        for hwnd in leaves {
+                            if !tiled_rects.iter().any(|(h, _, _)| *h == hwnd)
+                                && !matches!(
+                                    self.windows.get(&hwnd).map(|w| w.mode),
+                                    Some(WindowMode::Minimized)
+                                )
+                            {
+                                plan.hide_hwnds.push(hwnd);
+                            }
+                        }
                     }
                 }
                 for (hwnd, rect, temp_floating) in tiled_rects {
@@ -257,11 +338,15 @@ impl super::WmTree {
                 .collect();
             ws_list.sort_by(|a, b| natural_ws_cmp(&a.name, &b.name));
 
+            let total = ws_list.len();
             let workspaces_out = ws_list
                 .into_iter()
-                .map(|ws| {
+                .enumerate()
+                .map(|(idx, ws)| {
                     let is_displayed = displayed == Some(ws.name.as_str());
                     let ws_focus = mon_focus && is_displayed;
+                    let monocle_indicator = (ws.layout_mode == LayoutMode::Monocle && total >= 2)
+                        .then(|| format!("[{}/{}]", idx + 1, total));
                     let windows = ws
                         .all_hwnds()
                         .into_iter()
@@ -281,6 +366,8 @@ impl super::WmTree {
                         has_focus: ws_focus,
                         is_displayed,
                         windows,
+                        layout_mode: ws.layout_mode.as_str().to_string(),
+                        monocle_indicator,
                     }
                 })
                 .collect();

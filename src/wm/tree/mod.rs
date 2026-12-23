@@ -106,7 +106,7 @@ pub use bsp::BspNode;
 mod workspace;
 use workspace::natural_ws_cmp;
 pub use workspace::{
-    desk_name, is_desk_name, resolve_monitor_target, DesktopToggleState, Workspace,
+    desk_name, is_desk_name, resolve_monitor_target, DesktopToggleState, LayoutMode, Workspace,
 };
 mod layout;
 pub use layout::{LayoutPlan, WindowPlacement};
@@ -1026,6 +1026,58 @@ impl WmTree {
             }
         }
         false
+    }
+
+    pub fn cycle_layout(&mut self) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        ws.layout_mode = ws.layout_mode.next();
+        true
+    }
+
+    pub fn set_layout(&mut self, mode: LayoutMode) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        if ws.layout_mode == mode {
+            return false;
+        }
+        ws.layout_mode = mode;
+        true
+    }
+
+    pub fn swap_master(&mut self) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        let Some(root) = ws.root.as_mut() else {
+            return false;
+        };
+        root.swap_with_first(self.focused_hwnd.unwrap_or(isize::MIN))
+    }
+
+    pub fn balance_tree(&mut self) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        let Some(root) = ws.root.as_mut() else {
+            return false;
+        };
+        root.balance_ratios();
+        true
     }
 
     pub fn cycle_focus(&mut self) -> bool {

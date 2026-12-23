@@ -3,6 +3,41 @@
 
 use super::*;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum LayoutMode {
+    #[default]
+    Bsp,
+    MasterStack {
+        master_ratio: f32,
+    },
+    Monocle,
+}
+
+impl LayoutMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Bsp => "bsp",
+            Self::MasterStack { .. } => "master",
+            Self::Monocle => "monocle",
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Bsp => Self::MasterStack { master_ratio: 0.55 },
+            Self::MasterStack { .. } => Self::Monocle,
+            Self::Monocle => Self::Bsp,
+        }
+    }
+    pub fn from_name(s: &str) -> Option<Self> {
+        match s {
+            "bsp" => Some(Self::Bsp),
+            "master" => Some(Self::MasterStack { master_ratio: 0.55 }),
+            "monocle" => Some(Self::Monocle),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Workspace {
     pub name: String,
@@ -12,6 +47,7 @@ pub struct Workspace {
     pub root: Option<BspNode>,
     pub floating_order: Vec<isize>,
     pub last_focused: Option<isize>,
+    pub layout_mode: LayoutMode,
 }
 
 impl Workspace {
@@ -29,6 +65,7 @@ impl Workspace {
             root: None,
             floating_order: Vec::new(),
             last_focused: None,
+            layout_mode: LayoutMode::Bsp,
         }
     }
 

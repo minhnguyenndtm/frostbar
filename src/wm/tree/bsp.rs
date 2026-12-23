@@ -218,6 +218,35 @@ impl BspNode {
         }
     }
 
+    pub fn balance_ratios(&mut self) {
+        if let BspNode::Split {
+            dir,
+            ratio,
+            first,
+            second,
+        } = self
+        {
+            first.balance_ratios();
+            second.balance_ratios();
+            let c1 = first.leaf_count_in_dir(*dir);
+            let c2 = second.leaf_count_in_dir(*dir);
+            *ratio = (c1 as f32 / (c1 + c2) as f32).clamp(0.15, 0.85);
+        }
+    }
+
+    pub fn swap_with_first(&mut self, target: isize) -> bool {
+        let mut leaves = Vec::new();
+        self.collect_leaves(&mut leaves);
+        let Some(&first) = leaves.first() else {
+            return false;
+        };
+        if first == target || !self.contains(target) {
+            return false;
+        }
+        self.swap_leaves(first, target);
+        true
+    }
+
     pub fn contains(&self, target: isize) -> bool {
         match self {
             BspNode::Leaf(h) => *h == target,
@@ -236,7 +265,7 @@ impl BspNode {
         }
     }
 
-    fn collect_visible_leaves<F: Fn(isize) -> bool>(&self, include: &F, out: &mut Vec<isize>) {
+    pub fn collect_visible_leaves<F: Fn(isize) -> bool>(&self, include: &F, out: &mut Vec<isize>) {
         match self {
             BspNode::Leaf(h) => {
                 if include(*h) {

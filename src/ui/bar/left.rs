@@ -102,6 +102,11 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             }
 
             let label = ws.display_name.as_deref().unwrap_or(&ws.name);
+            let label_with_indicator = ws
+                .monocle_indicator
+                .as_deref()
+                .map(|ind| format!("{label} {ind}"));
+            let rendered_label = label_with_indicator.as_deref().unwrap_or(label);
             let col = if ws.has_focus {
                 theme::TEXT_BRIGHT
             } else if ws.is_displayed || is_prev || hovered {
@@ -111,7 +116,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             };
             surf.draw_text(
                 ctx,
-                label,
+                rendered_label,
                 r,
                 if ws.has_focus {
                     FontKind::Semi12

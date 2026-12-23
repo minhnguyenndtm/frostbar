@@ -1,6 +1,6 @@
 use frostbar::config::WmConfig;
 use frostbar::wm::hotkeys::{match_hotkey, Modifiers};
-use frostbar::wm::tree::{MonitorRect, Rect, WmTree};
+use frostbar::wm::tree::{LayoutMode, MonitorRect, Rect, WmTree};
 use frostbar::wm::WmCommand;
 
 fn monitors() -> Vec<MonitorRect> {
@@ -148,5 +148,127 @@ fn scratchpad_hotkeys_and_parsing() {
     assert_eq!(
         WmCommand::parse("move-to-scratchpad"),
         Some(WmCommand::MoveToScratchpad)
+    );
+}
+
+#[test]
+fn master_stack_geometry_one_and_three_leaves() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors(), &cfg);
+    let r = Rect {
+        left: 0,
+        top: 0,
+        right: 100,
+        bottom: 100,
+    };
+    assert!(tree.add_window(1, "A".into(), "a.exe".into(), r, false, None));
+    tree.workspaces.get_mut("1").unwrap().layout_mode =
+        LayoutMode::MasterStack { master_ratio: 0.5 };
+    let one = tree.current_tiled_rects("1", &cfg);
+    assert_eq!(one.len(), 1);
+    let usable = tree.usable_area(&monitors()[0], &cfg);
+    assert_eq!(one[0].1, usable);
+
+    assert!(tree.add_window(2, "B".into(), "b.exe".into(), r, false, None));
+    assert!(tree.add_window(3, "C".into(), "c.exe".into(), r, false, None));
+    let three = tree.current_tiled_rects("1", &cfg);
+    assert_eq!(three.len(), 3);
+    let master = three.iter().find(|(h, _)| *h == 1).unwrap().1;
+    assert_eq!(master.top, usable.top);
+    assert_eq!(master.bottom, usable.bottom);
+    let stack: Vec<_> = three
+        .iter()
+        .filter(|(h, _)| *h != 1)
+        .map(|(_, r)| *r)
+        .collect();
+    assert_eq!(stack.len(), 2);
+    assert!(stack.iter().all(|s| s.left > master.right - 1));
+    assert!(stack[0].bottom <= stack[1].top);
+}
+
+#[test]
+fn monocle_shows_only_active_and_indicator() {
+    let cfg = WmConfig::default();
+    let mut tree = new_tree();
+    tree.workspaces.get_mut("1").unwrap().layout_mode = LayoutMode::Monocle;
+    tree.focused_hwnd = Some(101);
+    let plan = tree.compute_layout(&cfg);
+    assert!(plan.show_hwnds.contains(&101));
+    assert!(!plan.show_hwnds.contains(&100));
+    assert!(plan.hide_hwnds.contains(&100));
+    let visible: Vec<_> = plan
+        .placements
+        .iter()
+        .filter(|p| p.visible && !p.is_floating)
+        .collect();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].hwnd, 101);
+
+    let gs = tree.to_glaze_state();
+    let ws = gs
+        .monitors
+        .iter()
+        .flat_map(|m| &m.workspaces)
+        .find(|w| w.name == "1")
+        .unwrap();
+    assert_eq!(ws.layout_mode, "monocle");
+    let total = gs
+        .monitors
+        .iter()
+        .find(|m| m.workspaces.iter().any(|w| w.name == "1"))
+        .unwrap()
+        .workspaces
+        .len();
+    assert_eq!(ws.monocle_indicator, Some(format!("[1/{total}]")));
+}
+
+#[test]
+fn swap_master_and_balance_tree() {
+    let cfg = WmConfig::default();
+    let mut tree = new_tree();
+    tree.focused_hwnd = Some(101);
+    assert!(tree.swap_master());
+    let rects = tree.current_tiled_rects("1", &cfg);
+    assert_eq!(rects.first().map(|(h, _)| *h), Some(101));
+    tree.focused_hwnd = Some(101);
+    assert!(!tree.swap_master());
+    assert!(tree.balance_tree());
+}
+
+#[test]
+fn layout_commands_parse_and_hotkeys() {
+    assert_eq!(
+        WmCommand::parse("cycle-layout"),
+        Some(WmCommand::CycleLayout)
+    );
+    assert_eq!(
+        WmCommand::parse("set-layout bsp"),
+        Some(WmCommand::SetLayout("bsp".into()))
+    );
+    assert_eq!(WmCommand::parse("swap-master"), Some(WmCommand::SwapMaster));
+    assert_eq!(
+        WmCommand::parse("balance-tree"),
+        Some(WmCommand::BalanceTree)
+    );
+    assert_eq!(
+        LayoutMode::from_name("master"),
+        Some(LayoutMode::MasterStack { master_ratio: 0.55 })
+    );
+    let alt_shift = Modifiers {
+        alt: true,
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        match_hotkey(0x47, alt_shift, false, false, "wt"),
+        Some(WmCommand::CycleLayout)
+    );
+    assert_eq!(
+        match_hotkey(0x4D, alt_shift, false, false, "wt"),
+        Some(WmCommand::SwapMaster)
+    );
+    assert_eq!(
+        match_hotkey(0x42, alt_shift, false, false, "wt"),
+        Some(WmCommand::BalanceTree)
     );
 }

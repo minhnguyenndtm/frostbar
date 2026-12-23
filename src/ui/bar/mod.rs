@@ -225,7 +225,12 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     if let Some(m) = gl_mon {
         for ws in &m.workspaces {
             let label = ws.display_name.as_deref().unwrap_or(&ws.name);
-            let ww = (ctx.measure_text(label, FontKind::Semi12) + 14.0).max(24.0);
+            let ww = (ctx.measure_text(label, FontKind::Semi12)
+                + ws.monocle_indicator
+                    .as_deref()
+                    .map_or(0.0, |ind| ctx.measure_text(ind, FontKind::Small10) + 4.0)
+                + 14.0)
+                .max(24.0);
             ws_widths.push(ww);
             left_content_w += ww;
         }

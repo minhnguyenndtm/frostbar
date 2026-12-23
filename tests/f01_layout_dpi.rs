@@ -250,6 +250,8 @@ fn glaze_state_monitor_lookup_and_audio_default_fallbacks() {
                 has_focus: true,
                 is_displayed: true,
                 windows: vec![GlazeWindow::default(), GlazeWindow::default()],
+                layout_mode: "bsp".into(),
+                monocle_indicator: None,
             }],
         }],
         ..Default::default()
