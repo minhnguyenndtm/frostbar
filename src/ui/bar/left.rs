@@ -95,9 +95,11 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     r,
                     6.0,
                     theme::WS_PREV_BORDER,
-                    1.0,
+                    1.5,
                     Some(&ctx.dashed_stroke),
                 );
+            }
+            if ws.has_notification && !ws.has_focus {
                 surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, theme::WS_PREV_DOT);
             }
 
