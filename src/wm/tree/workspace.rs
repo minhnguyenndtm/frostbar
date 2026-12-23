@@ -284,13 +284,15 @@ impl WmTree {
         let Some(old_ws) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
             return false;
         };
-        if old_ws == target_ws {
+        let in_scratchpad = self.scratchpad.contains(&hwnd);
+        if old_ws == target_ws && !in_scratchpad {
             return false;
         }
-        let in_floating = self
-            .workspaces
-            .get(&old_ws)
-            .is_some_and(|ws| ws.floating_order.contains(&hwnd));
+        let in_floating = in_scratchpad
+            || self
+                .workspaces
+                .get(&old_ws)
+                .is_some_and(|ws| ws.floating_order.contains(&hwnd));
         let old_mon_id = self
             .workspaces
             .get(&old_ws)
@@ -313,6 +315,12 @@ impl WmTree {
             .map(|ws| ws.monitor_id.clone())
             .unwrap_or_default();
 
+        if in_scratchpad {
+            self.scratchpad.retain(|&h| h != hwnd);
+            if self.scratchpad.is_empty() {
+                self.scratchpad_visible = false;
+            }
+        }
         if let Some(ws) = self.workspaces.get_mut(&old_ws) {
             BspNode::remove(&mut ws.root, hwnd);
             ws.floating_order.retain(|&h| h != hwnd);
@@ -339,7 +347,7 @@ impl WmTree {
         if let Some(w) = self.windows.get_mut(&hwnd) {
             w.workspace_id = target_ws.to_string();
         }
-        if old_mon_id != target_mon_id {
+        if in_scratchpad || old_mon_id != target_mon_id {
             self.recenter_floating_to_monitor(hwnd, &target_mon_id);
         }
         if follow {

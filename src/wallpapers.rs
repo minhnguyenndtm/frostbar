@@ -63,6 +63,9 @@ impl LruCache {
     }
 
     pub fn insert(&mut self, key: u64, data: Arc<ThumbData>) {
+        if self.cap == 0 {
+            return;
+        }
         if let Some(pos) = self.entries.iter().position(|(k, _)| *k == key) {
             self.entries.remove(pos);
         }

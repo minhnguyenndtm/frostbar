@@ -419,10 +419,9 @@ fn wm_tree_fuzz_preserves_invariants_across_seeds() {
     }
 }
 
-/// Regression test for a known production bug, kept ignored so the gate stays green.
-/// Run with `cargo test -j 1 -- --ignored known_bug` to reproduce.
+/// Regression test verifying moving a scratchpad window to a workspace removes it
+/// from the scratchpad so it never lives in both containers simultaneously.
 #[test]
-#[ignore = "known production bug: move_window_to_workspace does not reject scratchpad windows"]
 fn known_bug_scratchpad_window_moved_to_workspace() {
     let cfg = WmConfig::default();
     let mut tree = WmTree::new(monitor_set(0), &cfg);
@@ -447,8 +446,8 @@ fn known_bug_scratchpad_window_moved_to_workspace() {
         .values()
         .any(|ws| ws.all_hwnds().contains(&100));
     assert!(
-        !(in_scratchpad && in_workspace),
-        "hwnd 100 is both in the scratchpad and in a workspace"
+        !in_scratchpad && in_workspace,
+        "hwnd 100 should be moved out of scratchpad into target workspace"
     );
 }
 

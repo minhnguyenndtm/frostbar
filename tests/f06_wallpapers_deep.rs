@@ -67,10 +67,8 @@ fn lru_capacity_zero_reads_are_empty() {
 }
 
 /// Known production bug: `LruCache::insert` loops on `while len() >= cap`, which
-/// never terminates for capacity 0. Ignored so the gate passes; run with
-/// `cargo test -- --ignored` to reproduce. Production code is intentionally unchanged.
+/// Verifies `LruCache::insert` returns immediately without storing when capacity is 0.
 #[test]
-#[ignore = "known production bug: LruCache::insert hangs when cap == 0"]
 fn lru_capacity_zero_never_stores() {
     // Guard with a timeout so a non-terminating insert fails instead of hanging
     // the whole test binary.
