@@ -1,31 +1,24 @@
-use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 
-use windows::core::w;
-use windows::core::{Interface, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, POINT, SIZE};
+use windows::core::Interface;
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
     D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1PathGeometry,
-    ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_BITMAP_PROPERTIES, D2D1_CAP_STYLE_ROUND,
-    D2D1_DASH_STYLE_CUSTOM, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-    D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
-    D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
-    D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1PathGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWriteTextFormat, IDWriteTextLayout,
-    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
-    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
-    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWRITE_WORD_WRAPPING_WRAP,
+    IDWriteInlineObject, IDWriteTextLayout, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Gdi::{
@@ -33,239 +26,18 @@ use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
     HBITMAP, HDC, HGDIOBJ,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW, RegisterClassW, SetWindowPos,
-    ShowWindow, UpdateLayeredWindow, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SW_HIDE,
-    SW_SHOWNOACTIVATE, ULW_ALPHA, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-};
+use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
 use crate::theme;
 
-#[derive(Clone, Copy, Debug)]
-pub enum TextAlign {
-    Left,
-    Center,
-    Right,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FontKind {
-    Regular12,
-    Semi12,
-    Bold12,
-    Small11,
-    Small10,
-    Small10Semi,
-    Icon13,
-    Icon15,
-    Clock22,
-    Val16,
-    Title13,
-}
-
-pub const NERD_FONT_CANDIDATES: &[&str] = &[
-    theme::FONT_FAMILY,
-    "JetBrainsMono Nerd Font",
-    "JetBrainsMono NFM",
-    "CaskaydiaCove NF",
-    "FiraCode NF",
-    "MesloLGS NF",
-    "Hack NF",
-];
-
-pub fn build_font_probe_list(requested: &str) -> Vec<String> {
-    let mut out = Vec::with_capacity(NERD_FONT_CANDIDATES.len() + 1);
-    let trimmed = requested.trim();
-    if !trimmed.is_empty() {
-        out.push(trimmed.to_string());
-    }
-    for &cand in NERD_FONT_CANDIDATES {
-        if !out.iter().any(|x| x.eq_ignore_ascii_case(cand)) {
-            out.push(cand.to_string());
-        }
-    }
-    out
-}
+pub mod font;
+pub mod tooltip;
+pub use font::*;
+pub use tooltip::*;
 
 pub fn scale_px(logical: i32, dpi: f32) -> i32 {
     let scale = (dpi / 96.0).max(0.5);
     ((logical as f32) * scale).round().max(1.0) as i32
-}
-
-unsafe fn resolve_nerd_font(dwrite: &IDWriteFactory, requested: &str) -> (String, bool) {
-    let candidates = build_font_probe_list(requested);
-    let fallback = candidates
-        .first()
-        .cloned()
-        .unwrap_or_else(|| theme::FONT_FAMILY.to_string());
-
-    let mut collection = None;
-    if dwrite
-        .GetSystemFontCollection(&mut collection, false)
-        .is_err()
-    {
-        return (fallback, false);
-    }
-    let Some(collection) = collection else {
-        return (fallback, false);
-    };
-
-    // Probe for CPU Nerd Font glyph (U+F4BC) so we catch non-NF fonts or typos.
-    for cand in &candidates {
-        let wide: Vec<u16> = cand.encode_utf16().chain(std::iter::once(0)).collect();
-        let mut idx = 0u32;
-        let mut exists = false.into();
-        if collection
-            .FindFamilyName(PCWSTR(wide.as_ptr()), &mut idx, &mut exists)
-            .is_ok()
-            && exists.as_bool()
-        {
-            if let Ok(family) = collection.GetFontFamily(idx) {
-                if let Ok(font) = family.GetFirstMatchingFont(
-                    DWRITE_FONT_WEIGHT_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    DWRITE_FONT_STYLE_NORMAL,
-                ) {
-                    if font.HasCharacter(0xF4BC).is_ok_and(|b| b.as_bool()) {
-                        return (cand.clone(), true);
-                    }
-                }
-            }
-        }
-    }
-    (fallback, false)
-}
-
-pub struct D2DContext {
-    formats: HashMap<FontKind, IDWriteTextFormat>,
-    pub dashed_stroke: ID2D1StrokeStyle,
-    pub round_stroke: ID2D1StrokeStyle,
-    pub dwrite: IDWriteFactory,
-    pub d2d: ID2D1Factory,
-    pub resolved_font: String,
-    pub nerd_font_found: bool,
-}
-
-unsafe fn build_text_formats(
-    dwrite: &IDWriteFactory,
-    font_family: &str,
-) -> windows::core::Result<(HashMap<FontKind, IDWriteTextFormat>, String, bool)> {
-    let (resolved_font, nerd_font_found) = resolve_nerd_font(dwrite, font_family);
-
-    let mut formats = HashMap::new();
-    let specs = [
-        (FontKind::Regular12, 12.0, DWRITE_FONT_WEIGHT_NORMAL),
-        (FontKind::Semi12, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-        (FontKind::Bold12, 12.0, DWRITE_FONT_WEIGHT_BOLD),
-        (FontKind::Small11, 11.0, DWRITE_FONT_WEIGHT_NORMAL),
-        (FontKind::Small10, 10.5, DWRITE_FONT_WEIGHT_NORMAL),
-        (FontKind::Small10Semi, 10.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-        (FontKind::Icon13, 13.0, DWRITE_FONT_WEIGHT_NORMAL),
-        (FontKind::Icon15, 15.0, DWRITE_FONT_WEIGHT_NORMAL),
-        (FontKind::Clock22, 22.0, DWRITE_FONT_WEIGHT_BOLD),
-        (FontKind::Val16, 16.0, DWRITE_FONT_WEIGHT_BOLD),
-        (FontKind::Title13, 12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD),
-    ];
-    let family_w: Vec<u16> = resolved_font
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let locale_w: Vec<u16> = "vi-VN\0".encode_utf16().collect();
-
-    for (kind, size, weight) in specs {
-        let fmt = dwrite.CreateTextFormat(
-            PCWSTR(family_w.as_ptr()),
-            None,
-            weight,
-            DWRITE_FONT_STYLE_NORMAL,
-            DWRITE_FONT_STRETCH_NORMAL,
-            size,
-            PCWSTR(locale_w.as_ptr()),
-        )?;
-        fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-        fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-        fmt.SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT)?;
-        formats.insert(kind, fmt);
-    }
-    let _ = DWRITE_FONT_WEIGHT_MEDIUM;
-    Ok((formats, resolved_font, nerd_font_found))
-}
-
-impl D2DContext {
-    pub fn new(font_family: &str) -> windows::core::Result<Self> {
-        unsafe {
-            let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-
-            let (formats, resolved_font, nerd_font_found) =
-                build_text_formats(&dwrite, font_family)?;
-
-            let dashed_props = D2D1_STROKE_STYLE_PROPERTIES {
-                dashStyle: D2D1_DASH_STYLE_CUSTOM,
-                startCap: D2D1_CAP_STYLE_ROUND,
-                endCap: D2D1_CAP_STYLE_ROUND,
-                dashCap: D2D1_CAP_STYLE_ROUND,
-                miterLimit: 10.0,
-                ..Default::default()
-            };
-            let dashed_stroke = d2d.CreateStrokeStyle(&dashed_props, Some(&[2.2, 2.0]))?;
-
-            let round_props = D2D1_STROKE_STYLE_PROPERTIES {
-                startCap: D2D1_CAP_STYLE_ROUND,
-                endCap: D2D1_CAP_STYLE_ROUND,
-                lineJoin: D2D1_LINE_JOIN_ROUND,
-                miterLimit: 10.0,
-                ..Default::default()
-            };
-            let round_stroke = d2d.CreateStrokeStyle(&round_props, None)?;
-
-            Ok(Self {
-                d2d,
-                dwrite,
-                formats,
-                dashed_stroke,
-                round_stroke,
-                resolved_font,
-                nerd_font_found,
-            })
-        }
-    }
-
-    pub fn reload_font(&mut self, font_family: &str) -> windows::core::Result<()> {
-        let (formats, resolved_font, nerd_font_found) =
-            unsafe { build_text_formats(&self.dwrite, font_family)? };
-        self.formats = formats;
-        self.resolved_font = resolved_font;
-        self.nerd_font_found = nerd_font_found;
-        Ok(())
-    }
-
-    pub fn format(&self, kind: FontKind) -> &IDWriteTextFormat {
-        &self.formats[&kind]
-    }
-
-    pub fn measure_text(&self, text: &str, kind: FontKind) -> f32 {
-        if text.is_empty() {
-            return 0.0;
-        }
-        unsafe {
-            let wide: Vec<u16> = text.encode_utf16().collect();
-            let Ok(layout) = self
-                .dwrite
-                .CreateTextLayout(&wide, self.format(kind), 4000.0, 200.0)
-            else {
-                return (text.chars().count() as f32) * 7.2;
-            };
-            let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-            let mut metrics = Default::default();
-            if layout.GetMetrics(&mut metrics).is_ok() {
-                metrics.widthIncludingTrailingWhitespace.max(metrics.width)
-            } else {
-                (text.chars().count() as f32) * 7.2
-            }
-        }
-    }
 }
 
 pub struct LayeredSurface {
@@ -933,152 +705,6 @@ unsafe fn create_dib(hdc: HDC, width: i32, height: i32) -> Option<(HBITMAP, HGDI
         return None;
     }
     Some((dib, old))
-}
-
-unsafe extern "system" fn tooltip_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wp: windows::Win32::Foundation::WPARAM,
-    lp: windows::Win32::Foundation::LPARAM,
-) -> windows::Win32::Foundation::LRESULT {
-    DefWindowProcW(hwnd, msg, wp, lp)
-}
-
-pub struct TooltipWindow {
-    hwnd: HWND,
-    surface: Option<LayeredSurface>,
-    last_text: String,
-    visible: bool,
-}
-
-impl TooltipWindow {
-    pub fn new(hinstance: HINSTANCE) -> windows::core::Result<Self> {
-        unsafe {
-            let cls = w!("FrostBarTooltip");
-            let wc = WNDCLASSW {
-                lpfnWndProc: Some(tooltip_wnd_proc),
-                hInstance: hinstance,
-                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-                lpszClassName: cls,
-                ..Default::default()
-            };
-            let _ = RegisterClassW(&wc);
-            let hwnd = CreateWindowExW(
-                WS_EX_LAYERED
-                    | WS_EX_TOOLWINDOW
-                    | WS_EX_NOACTIVATE
-                    | WS_EX_TRANSPARENT
-                    | WS_EX_TOPMOST,
-                cls,
-                w!(""),
-                WS_POPUP,
-                0,
-                0,
-                1,
-                1,
-                HWND::default(),
-                None,
-                hinstance,
-                None,
-            )?;
-            Ok(Self {
-                hwnd,
-                surface: None,
-                last_text: String::new(),
-                visible: false,
-            })
-        }
-    }
-
-    pub fn show(&mut self, ctx: &D2DContext, text: &str, screen_x: i32, screen_y: i32, dpi: f32) {
-        if text.is_empty() {
-            self.hide();
-            return;
-        }
-        let max_w = 340.0f32;
-        let pad_x = 8.0f32;
-        let w = (ctx.measure_text(text, FontKind::Small11) + pad_x * 2.0 + 4.0)
-            .clamp(36.0, max_w)
-            .ceil() as i32;
-        let h = 24i32;
-        let safe_dpi = dpi.max(48.0);
-
-        if self.surface.is_none() {
-            self.surface = LayeredSurface::new(ctx, w, h, safe_dpi).ok();
-        }
-        let Some(surf) = self.surface.as_mut() else {
-            return;
-        };
-        if surf.width != w || surf.height != h || (surf.dpi - safe_dpi).abs() >= 0.01 {
-            let _ = surf.resize(w, h, safe_dpi);
-        }
-
-        if self.last_text != text || !self.visible {
-            surf.begin();
-            let rect = D2D_RECT_F {
-                left: 0.0,
-                top: 0.0,
-                right: w as f32,
-                bottom: h as f32,
-            };
-            surf.fill_rounded_rect(rect, 6.0, theme::TOOLTIP_BG);
-            surf.stroke_rounded_rect(rect, 6.0, theme::POPUP_BORDER, 1.0, None);
-            surf.draw_text(
-                ctx,
-                text,
-                D2D_RECT_F {
-                    left: pad_x,
-                    top: 0.0,
-                    right: w as f32 - pad_x,
-                    bottom: h as f32,
-                },
-                FontKind::Small11,
-                theme::TEXT_BRIGHT,
-                TextAlign::Left,
-            );
-            let _ = surf.end_and_present(self.hwnd, screen_x, screen_y);
-            self.last_text = text.to_string();
-        }
-
-        let pw = surf.phys_width;
-        let ph = surf.phys_height;
-        unsafe {
-            let _ = SetWindowPos(
-                self.hwnd,
-                HWND_TOPMOST,
-                screen_x,
-                screen_y,
-                pw,
-                ph,
-                SWP_NOACTIVATE,
-            );
-            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-        }
-        self.visible = true;
-    }
-
-    pub fn hide(&mut self) {
-        if self.visible {
-            unsafe {
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-            }
-            self.visible = false;
-            self.last_text.clear();
-            // Release surface buffer while hidden
-            self.surface = None;
-        }
-    }
-
-    pub fn destroy(&mut self) {
-        self.hide();
-        self.surface = None;
-        if !self.hwnd.0.is_null() {
-            unsafe {
-                let _ = DestroyWindow(self.hwnd);
-            }
-            self.hwnd = HWND::default();
-        }
-    }
 }
 
 pub fn rect_contains(r: D2D_RECT_F, x: f32, y: f32) -> bool {
