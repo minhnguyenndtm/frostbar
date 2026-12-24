@@ -1,0 +1,370 @@
+use super::*;
+
+impl WmTree {
+    /// Moves a window out of its workspace into the hidden scratchpad (floating).
+    pub fn move_to_scratchpad(&mut self, hwnd: isize) -> bool {
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        let Some(mon_rect) = self.focused_monitor().map(|m| m.rect) else {
+            return false;
+        };
+        if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+            BspNode::remove(&mut ws.root, hwnd);
+            ws.floating_order.retain(|&h| h != hwnd);
+            if ws.last_focused == Some(hwnd) {
+                ws.last_focused = Self::first_non_minimized(ws, &self.windows);
+            }
+        }
+        if self.focused_hwnd == Some(hwnd) {
+            self.focused_hwnd = self
+                .workspaces
+                .get(&win.workspace_id)
+                .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+        }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            if !matches!(w.mode, WindowMode::Floating(_)) {
+                w.mode = WindowMode::Floating(scratchpad_rect(mon_rect));
+            }
+        }
+        if !self.scratchpad.contains(&hwnd) {
+            self.scratchpad.push(hwnd);
+        }
+        self.scratchpad_visible = false;
+        true
+    }
+
+    /// Shows or hides the scratchpad. Returns `false` when the scratchpad is empty.
+    pub fn toggle_scratchpad(&mut self) -> bool {
+        if self.scratchpad.is_empty() {
+            return false;
+        }
+        self.scratchpad_visible = !self.scratchpad_visible;
+        if self.scratchpad_visible {
+            let Some(mon_rect) = self.focused_monitor().map(|m| m.rect) else {
+                return false;
+            };
+            for h in self.scratchpad.clone() {
+                let Some(w) = self.windows.get_mut(&h) else {
+                    continue;
+                };
+                if let WindowMode::Floating(r) = w.mode {
+                    let (cw, ch) = (r.width(), r.height());
+                    w.mode = WindowMode::Floating(mon_rect.centered(cw, ch));
+                }
+            }
+            let last_visible = self.scratchpad.iter().rev().copied().find(|h| {
+                !matches!(
+                    self.windows.get(h).map(|w| w.mode),
+                    None | Some(WindowMode::Minimized)
+                )
+            });
+            if let Some(h) = last_visible {
+                self.focused_hwnd = Some(h);
+            }
+        } else {
+            let hidden_focus = self
+                .focused_workspace_name()
+                .and_then(|wn| self.workspaces.get(&wn))
+                .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+            self.focused_hwnd = hidden_focus;
+        }
+        true
+    }
+
+    pub fn toggle_floating(&mut self, centered: bool, cfg: &WmConfig) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        if self.scratchpad.contains(&hwnd) {
+            return false;
+        }
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        let mon_rect = self
+            .workspaces
+            .get(&win.workspace_id)
+            .and_then(|ws| self.monitors.iter().find(|m| m.id == ws.monitor_id))
+            .map(|m| self.usable_area(m, cfg))
+            .unwrap_or(Rect {
+                left: 0,
+                top: 46,
+                right: 1280,
+                bottom: 720,
+            });
+
+        match win.mode {
+            WindowMode::Tiling => {
+                let float_rect = if centered {
+                    mon_rect.centered(
+                        (mon_rect.width() as f32 * 0.65).round() as i32,
+                        (mon_rect.height() as f32 * 0.7).round() as i32,
+                    )
+                } else {
+                    mon_rect.centered(
+                        (mon_rect.width() as f32 * 0.6).round() as i32,
+                        (mon_rect.height() as f32 * 0.6).round() as i32,
+                    )
+                };
+                if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+                    BspNode::remove(&mut ws.root, hwnd);
+                    if !ws.floating_order.contains(&hwnd) {
+                        ws.floating_order.push(hwnd);
+                    }
+                }
+                if let Some(w) = self.windows.get_mut(&hwnd) {
+                    w.mode = WindowMode::Floating(float_rect);
+                }
+                true
+            }
+            WindowMode::Floating(_) => {
+                if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+                    ws.floating_order.retain(|&h| h != hwnd);
+                    if let Some(ref mut root) = ws.root {
+                        root.insert_rightmost(hwnd, self.tiling_direction);
+                    } else {
+                        ws.root = Some(BspNode::Leaf(hwnd));
+                    }
+                }
+                if let Some(w) = self.windows.get_mut(&hwnd) {
+                    w.mode = WindowMode::Tiling;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Re-sizes and/or re-centers a floating window according to a window rule.
+    /// Returns `false` when the window is not floating or no geometry was requested.
+    pub fn apply_rule_geometry(
+        &mut self,
+        hwnd: isize,
+        size: Option<(i32, i32)>,
+        centered: bool,
+        cfg: &WmConfig,
+    ) -> bool {
+        if size.is_none() && !centered {
+            return false;
+        }
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        let WindowMode::Floating(current) = win.mode else {
+            return false;
+        };
+        let Some(mon_rect) = self
+            .workspaces
+            .get(&win.workspace_id)
+            .and_then(|ws| self.monitors.iter().find(|m| m.id == ws.monitor_id))
+            .map(|m| self.usable_area(m, cfg))
+        else {
+            return false;
+        };
+        let (w, h) = size.unwrap_or((current.width(), current.height()));
+        let rect = if centered {
+            mon_rect.centered(w, h)
+        } else {
+            Rect {
+                left: current.left,
+                top: current.top,
+                right: current.left + w,
+                bottom: current.top + h,
+            }
+        };
+        if let Some(entry) = self.windows.get_mut(&hwnd) {
+            entry.mode = WindowMode::Floating(rect);
+        }
+        true
+    }
+
+    pub fn set_tiling(&mut self) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        if self.scratchpad.contains(&hwnd) {
+            return false;
+        }
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        if matches!(win.mode, WindowMode::Tiling) {
+            return false;
+        }
+        if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+            ws.floating_order.retain(|&h| h != hwnd);
+            if !ws.root.as_ref().is_some_and(|r| r.contains(hwnd)) {
+                if let Some(ref mut root) = ws.root {
+                    root.insert_rightmost(hwnd, self.tiling_direction);
+                } else {
+                    ws.root = Some(BspNode::Leaf(hwnd));
+                }
+            }
+        }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            w.mode = WindowMode::Tiling;
+            w.prev_non_fs_mode = None;
+            w.prev_non_min_mode = None;
+        }
+        true
+    }
+
+    pub fn toggle_fullscreen(&mut self) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(w) = self.windows.get_mut(&hwnd) else {
+            return false;
+        };
+        if matches!(w.mode, WindowMode::Minimized) {
+            return false;
+        }
+        if matches!(w.mode, WindowMode::Fullscreen) {
+            let restore = w.prev_non_fs_mode.take().unwrap_or(WindowMode::Tiling);
+            w.mode = restore;
+        } else {
+            w.prev_non_fs_mode = Some(w.mode);
+            w.mode = WindowMode::Fullscreen;
+        }
+        true
+    }
+
+    pub fn set_minimized(&mut self, hwnd: isize, minimized: bool) -> bool {
+        let Some(w) = self.windows.get_mut(&hwnd) else {
+            return false;
+        };
+        if minimized && !matches!(w.mode, WindowMode::Minimized) {
+            let ws_name = w.workspace_id.clone();
+            w.prev_non_min_mode = Some(w.mode);
+            w.mode = WindowMode::Minimized;
+            if self.focused_hwnd == Some(hwnd)
+                || self
+                    .workspaces
+                    .get(&ws_name)
+                    .is_some_and(|ws| ws.last_focused == Some(hwnd))
+            {
+                let next = self.workspaces.get(&ws_name).and_then(|ws| {
+                    ws.all_hwnds().into_iter().find(|&h| {
+                        h != hwnd
+                            && !matches!(
+                                self.windows.get(&h).map(|m| m.mode),
+                                Some(WindowMode::Minimized)
+                            )
+                    })
+                });
+                if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                    ws.last_focused = next;
+                }
+                if self.focused_hwnd == Some(hwnd) {
+                    self.focused_hwnd = next;
+                }
+            }
+            return true;
+        }
+        if !minimized && matches!(w.mode, WindowMode::Minimized) {
+            let restore = w.prev_non_min_mode.take().unwrap_or(WindowMode::Tiling);
+            w.mode = restore;
+            return true;
+        }
+        false
+    }
+
+    pub fn toggle_minimized_focused(&mut self) -> Option<(isize, bool)> {
+        if let Some(hwnd) = self.focused_hwnd {
+            let currently_min = matches!(self.windows.get(&hwnd)?.mode, WindowMode::Minimized);
+            self.set_minimized(hwnd, !currently_min);
+            if currently_min {
+                self.set_focus(hwnd);
+            }
+            return Some((hwnd, !currently_min));
+        }
+        let ws_name = self.focused_workspace_name()?;
+        let target = self.workspaces.get(&ws_name).and_then(|ws| {
+            ws.all_hwnds().into_iter().rev().find(|&h| {
+                matches!(
+                    self.windows.get(&h).map(|w| w.mode),
+                    Some(WindowMode::Minimized)
+                )
+            })
+        })?;
+        self.set_minimized(target, false);
+        self.set_focus(target);
+        Some((target, false))
+    }
+
+    pub fn resize_focused(&mut self, dw_pct: f32, dh_pct: f32) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&ws_name) else {
+            return false;
+        };
+        let Some(root) = ws.root.as_mut() else {
+            return false;
+        };
+        let mut changed = false;
+        if dw_pct.is_finite() && dw_pct.abs() > f32::EPSILON {
+            changed |= root.resize_ancestor(hwnd, SplitDir::Horizontal, dw_pct / 100.0);
+        }
+        if dh_pct.is_finite() && dh_pct.abs() > f32::EPSILON {
+            changed |= root.resize_ancestor(hwnd, SplitDir::Vertical, dh_pct / 100.0);
+        }
+        changed
+    }
+
+    pub fn cycle_layout(&mut self) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        ws.layout_mode = ws.layout_mode.next();
+        true
+    }
+
+    pub fn set_layout(&mut self, mode: LayoutMode) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        if ws.layout_mode == mode {
+            return false;
+        }
+        ws.layout_mode = mode;
+        true
+    }
+
+    pub fn swap_master(&mut self) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        let Some(root) = ws.root.as_mut() else {
+            return false;
+        };
+        root.swap_with_first(self.focused_hwnd.unwrap_or(isize::MIN))
+    }
+
+    pub fn balance_tree(&mut self) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        let Some(root) = ws.root.as_mut() else {
+            return false;
+        };
+        root.balance_ratios();
+        true
+    }
+}
