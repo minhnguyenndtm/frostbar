@@ -1,6 +1,7 @@
 pub mod bar;
 pub mod popup_calendar;
 pub mod popup_control;
+pub mod popup_media;
 pub mod popup_palette;
 pub mod popup_switcher;
 pub mod popup_system;
@@ -53,6 +54,7 @@ pub enum SliderKind {
     Brightness,
     PlaybackVol,
     RecordingVol,
+    MediaSeek,
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +73,9 @@ pub enum HitAction {
     MediaPrev,
     MediaToggle,
     MediaNext,
+    MediaToggleShuffle,
+    MediaCycleRepeat,
+    MediaSelectSession(String),
     // Audio
     TogglePlaybackMute,
     ToggleRecordingMute,
@@ -265,6 +270,7 @@ pub struct PopupState {
     pub opened_at: Instant,
     pub last_closed: Option<(PopupKind, Instant)>,
     pub wp_bmps: HashMap<u64, ID2D1Bitmap>,
+    pub media_art_bmp: Option<(u64, ID2D1Bitmap)>,
     pub surface: Option<LayeredSurface>,
     pub hits: Vec<HitRect>,
     pub hover_pt: Option<(f32, f32)>,
@@ -336,6 +342,7 @@ impl Default for PopupState {
             wp_folder_max_scroll_x: 0.0,
             wp_folder_strip_rect: None,
             wp_bmps: HashMap::new(),
+            media_art_bmp: None,
             wp_high_surrogate: None,
             palette_query: String::new(),
             palette_entries: Vec::new(),
@@ -608,6 +615,16 @@ impl UiShell {
         bar_offset_y: i32,
         bar_height: i32,
     ) -> (i32, i32, i32, i32, i32, i32) {
+        Self::popup_dims_and_pos_with_sessions(kind, mon, bar_offset_y, bar_height, 0)
+    }
+
+    fn popup_dims_and_pos_with_sessions(
+        kind: PopupKind,
+        mon: &MonitorInfo,
+        bar_offset_y: i32,
+        bar_height: i32,
+        media_sessions: usize,
+    ) -> (i32, i32, i32, i32, i32, i32) {
         let scale = mon.scale();
         let top_gap = ((bar_offset_y + bar_height + 6) as f32 * scale).round() as i32;
         let edge_pad = (8.0 * scale).round() as i32;
@@ -628,8 +645,9 @@ impl UiShell {
                 420.min((mon.logical_height() - 60).max(200)),
             ),
             PopupKind::Media => (
-                380.min((mon.logical_width() - 24).max(200)),
-                480.min((mon.logical_height() - 60).max(200)),
+                348.min((mon.logical_width() - 24).max(200)),
+                (if media_sessions > 1 { 256 } else { 224 })
+                    .min((mon.logical_height() - 60).max(200)),
             ),
         };
         let pw = scale_px(lw, mon.dpi);
@@ -678,7 +696,23 @@ impl UiShell {
 
         self.tooltip.hide();
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
-        let (x, y, lw, lh, pw, ph) = Self::popup_dims_and_pos(kind, &mon, bar_offset_y, bar_height);
+        let media_sessions = if kind == PopupKind::Media {
+            self.svc
+                .state
+                .media
+                .read()
+                .map(|m| m.sessions.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let (x, y, lw, lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
+            kind,
+            &mon,
+            bar_offset_y,
+            bar_height,
+            media_sessions,
+        );
         self.last_pos = (x, y);
 
         match kind {
@@ -853,6 +887,7 @@ impl UiShell {
         self.popup.wp_search_focused = false;
         self.popup.wp_high_surrogate = None;
         self.popup.wp_bmps.clear();
+        self.popup.media_art_bmp = None;
         self.popup.palette_query.clear();
         self.popup.palette_entries.clear();
         self.popup.palette_selected = 0;
@@ -881,8 +916,23 @@ impl UiShell {
             return;
         };
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
-        let (x, y, _lw, _lh, _pw, _ph) =
-            Self::popup_dims_and_pos(kind, &mon, bar_offset_y, bar_height);
+        let media_sessions = if kind == PopupKind::Media {
+            self.svc
+                .state
+                .media
+                .read()
+                .map(|m| m.sessions.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let (x, y, _lw, _lh, _pw, _ph) = Self::popup_dims_and_pos_with_sessions(
+            kind,
+            &mon,
+            bar_offset_y,
+            bar_height,
+            media_sessions,
+        );
         self.last_pos = (x, y);
         if self.popup.surface.is_none() {
             return;
@@ -950,7 +1000,16 @@ impl UiShell {
                     y,
                 );
             }
-            PopupKind::Media => {}
+            PopupKind::Media => {
+                popup_media::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
+            }
         }
     }
 
@@ -1050,6 +1109,9 @@ impl UiShell {
             HitAction::MediaPrev => self.svc.media.prev(),
             HitAction::MediaToggle => self.svc.media.toggle(),
             HitAction::MediaNext => self.svc.media.next(),
+            HitAction::MediaToggleShuffle => self.svc.media.toggle_shuffle(),
+            HitAction::MediaCycleRepeat => self.svc.media.cycle_repeat(),
+            HitAction::MediaSelectSession(id) => self.svc.media.select_session(id),
             HitAction::TogglePlaybackMute => {
                 let target = self.svc.state.audio.read().ok().and_then(|a| {
                     let dev = if !self.popup.selected_out_id.is_empty()
@@ -1260,6 +1322,24 @@ impl UiShell {
                         }
                     }
                     self.svc.audio.set_volume(id, pct);
+                    self.render_popup();
+                }
+            }
+            SliderKind::MediaSeek => {
+                let duration = self
+                    .svc
+                    .state
+                    .media
+                    .read()
+                    .map(|m| m.duration_ms)
+                    .unwrap_or(0);
+                if duration > 0 {
+                    let target_ms = ((pct as f64 / 100.0) * duration as f64).round() as u64;
+                    let target_ms = target_ms.min(duration);
+                    if let Ok(mut m) = self.svc.state.media.write() {
+                        m.position_ms = target_ms;
+                    }
+                    self.svc.media.seek_ms(target_ms);
                     self.render_popup();
                 }
             }
