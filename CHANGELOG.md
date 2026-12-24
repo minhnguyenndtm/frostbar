@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.1 — 2026-12-24
+
+Patch release hardening `0 Desk` workspace behavior and refreshing documentation with `v0.6.0` screenshots.
+
+### Fixed
+- **`0 Desk` empty-workspace guard (`src/wm/tree/workspace.rs`, `src/wm/tree/mod.rs`, `src/wm/win32/events_cmds.rs`)**: keeps workspace `0` / `0-*` permanently empty (rejecting `move_window_to_workspace` and `workspace_override` targeting desk), auto-exits `0 Desk` across all monitors when a new window opens or an existing window is focused (`any_monitor_on_desk()`, `exit_desktop_all()`), while preserving `toggle_scratchpad()`. Added unit test coverage (`tests/f11_wm_tree.rs`, `tests/f11_wm_tree_deep.rs`).
+
+### Documentation
+- Updated `README.md` and `README.vi.md` for `v0.6.0` features, updated binary size notes, and added clean Direct2D screenshots for `Media` and `0 Desk` Switcher popups (`docs/assets/popup-media.png`, `docs/assets/popup-switcher.png`).
+
 ## v0.6.0 — 2026-12-24
 
 UX and media control release adding workspace notification dots, a cross-workspace `0 Desk` Alt+Tab switcher, full SMTC media controls with a dedicated `Media` popup, and expanded automated test coverage.
