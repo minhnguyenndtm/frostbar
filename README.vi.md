@@ -38,6 +38,10 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 | :---: | :---: |
 | ![Popup Hệ thống và Cửa sổ](./docs/assets/popup-system.png) | ![Popup Hình nền](./docs/assets/popup-wallpapers.png) |
 
+| Media Controls (SMTC) | Bộ chuyển cửa sổ `0 Desk` (`Alt+Tab`) |
+| :---: | :---: |
+| ![Popup Media](./docs/assets/popup-media.png) | ![Popup chuyển cửa sổ](./docs/assets/popup-switcher.png) |
+
 ## Tính năng chính
 
 - **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, **layout theo từng workspace (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspace `1..6` + `0 Desk`, **chấm báo thông báo workspace** (`HSHELL_FLASH` và badge chưa đọc `(N)`/`[N]`) + viền nét đứt workspace trước đậm hơn, **bộ chuyển cửa sổ `Alt+Tab` xuyên workspace khi ở `0 Desk`** (giữ nguyên Alt+Tab gốc của Windows trên workspace thường), **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, **rule cửa sổ khai báo (`wm.rules`)**, floating/fullscreen/minimize, **scratchpad ẩn (`Alt+Minus`)**, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`, và **lưu/khôi phục phiên làm việc nguyên tử (`%LOCALAPPDATA%\frostbar\session.json`)**.

@@ -38,6 +38,10 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM; baseline numbers from 
 | :---: | :---: |
 | ![System and Open Windows popup](./docs/assets/popup-system.png) | ![Wallpaper Gallery popup](./docs/assets/popup-wallpapers.png) |
 
+| Media Controls (SMTC) | `0 Desk` Window Switcher (`Alt+Tab`) |
+| :---: | :---: |
+| ![Media popup](./docs/assets/popup-media.png) | ![Window Switcher popup](./docs/assets/popup-switcher.png) |
+
 ## Features
 
 - **Built-in BSP Tiling Window Manager**: split-tree tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, **per-workspace layouts (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspaces `1..6` + `0 Desk`, **workspace notification dots** (`HSHELL_FLASH` and unread title badges `(N)`/`[N]`) + stronger dashed previous-workspace border, **cross-workspace `Alt+Tab` switcher while on `0 Desk`** (native Windows `Alt+Tab` preserved elsewhere), **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, **declarative window rules (`wm.rules`)**, floating/fullscreen/minimize, **hidden scratchpad (`Alt+Minus`)**, Sleep/Wake recovery, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI, and **atomic session persistence/restore (`%LOCALAPPDATA%\frostbar\session.json`)**.
