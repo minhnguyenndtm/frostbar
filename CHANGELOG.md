@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.6.0 — 2026-12-24
+
+UX and media control release adding workspace notification dots, a cross-workspace `0 Desk` Alt+Tab switcher, full SMTC media controls with a dedicated `Media` popup, and expanded automated test coverage.
+
+### Added
+- **Workspace notifications (`src/wm/tree/workspace.rs`, `src/wm/win32/`, `src/ui/bar/left.rs`)**: tracks per-workspace `has_notification` triggered by `HSHELL_FLASH` and unread title badges (`(N)` / `[N]`), cleared automatically when focused. The dot indicator now marks unfocused workspaces with unread notifications instead of the previous workspace.
+- **`0 Desk` cross-workspace Alt+Tab switcher (`src/wm/hotkeys.rs`, `src/ui/popup_switcher.rs`)**: tracks MRU window order and `on_desk` state, intercepting `Alt+Tab` while on `0 Desk` to display `PopupKind::Switcher` while keeping native Windows `Alt+Tab` untouched on regular workspaces.
+- **Full SMTC media backend (`Cargo.toml`, `src/media.rs`)**: enables `Media` and `Storage_Streams` WinRT features to read album artwork (scaled within `96x96`), timeline position/duration, shuffle/repeat state, and multi-session sources, with `seek_ms`, `toggle_shuffle`, `cycle_repeat`, and `select_session` commands.
+- **Media bar marquee & `PopupKind::Media` (`src/ui/bar/center.rs`, `src/ui/popup_media.rs`, `src/ui/mod.rs`)**: shows scrolling `Artist – Title` (animated only while playing and overflowing), a `2px` progress bar, and opens a dedicated Media popup featuring album art, seek bar, playback/shuffle/repeat controls, and source switcher. Releases `media_art_bmp` when closing the popup.
+- **Expanded test suite (`tests/`)**: adds deep unit, Direct2D offscreen smoke, rules/session/win32, layouts/scratchpad, UX corner-case (`tests/f18_ux_upgrades.rs`), and expanded WM state-machine fuzz tests.
+
+### Changed
+- Strengthened the previous-workspace dashed border (`WS_PREV_BORDER` alpha `0.60 → 0.85`, stroke width `1.0 → 1.5`).
+
+### Fixed
+- Guarded focused-workspace notification suppression, switcher debounce, and marquee reset (`aa0556e`).
+- Guarded zero-capacity `LruCache` and scratchpad workspace moves (`5520d64`).
+
 ## v0.5.0 — 2026-12-23
 
 Window-manager workflow release adding workspace session persistence, declarative window rules, a scratchpad, per-workspace layout modes, and master-stack operations.
