@@ -97,17 +97,18 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let gap = 6.0f32;
     let date_w = 14.0 + 5.0 + ctx.measure_text(&date_str, FontKind::Regular12) + 8.0;
     let viz_w = 8.0 * 3.0 + 7.0 * 2.0;
-    let has_media = !media.title.is_empty();
-    let media_title_max = if w <= 1440.0 { 110.0 } else { 155.0 };
+    let media_label = media.display_label();
+    let has_media = !media_label.is_empty();
+    let media_title_max = if w <= 1440.0 { 140.0 } else { 190.0 };
     let media_full_w = if has_media {
-        ctx.measure_text(&media.title, FontKind::Small11)
+        ctx.measure_text(&media_label, FontKind::Small11)
     } else {
         0.0
     };
     let media_title_w = media_full_w.min(media_title_max);
     let media_marquee_overflows = has_media && media_full_w > media_title_w + 0.5;
-    if bw.media_marquee_title != media.title {
-        bw.media_marquee_title = media.title.clone();
+    if bw.media_marquee_title != media_label {
+        bw.media_marquee_title = media_label.clone();
         bw.media_marquee_px = 0.0;
     }
     bw.media_full_w = media_full_w;
@@ -336,6 +337,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         viz_bars: &viz_bars,
         viz_w,
         has_media,
+        media_label: &media_label,
         media_title_w,
         media_full_w,
         media_marquee_overflows,

@@ -216,6 +216,7 @@ fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
         PopupKind::Wallpapers => (780, 540),
         PopupKind::Palette => (560, 400),
         PopupKind::Switcher => (520, 420),
+        PopupKind::Media => (380, 480),
     };
     let mut popup = PopupState {
         kind: Some(kind),

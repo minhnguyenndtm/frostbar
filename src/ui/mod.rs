@@ -45,6 +45,7 @@ pub enum PopupKind {
     Wallpapers,
     Palette,
     Switcher,
+    Media,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -626,11 +627,17 @@ impl UiShell {
                 520.min((mon.logical_width() - 24).max(200)),
                 420.min((mon.logical_height() - 60).max(200)),
             ),
+            PopupKind::Media => (
+                380.min((mon.logical_width() - 24).max(200)),
+                480.min((mon.logical_height() - 60).max(200)),
+            ),
         };
         let pw = scale_px(lw, mon.dpi);
         let ph = scale_px(lh, mon.dpi);
         let (x, y) = match kind {
-            PopupKind::Calendar => (mon.left + (mon.width() - pw) / 2, mon.top + top_gap),
+            PopupKind::Calendar | PopupKind::Media => {
+                (mon.left + (mon.width() - pw) / 2, mon.top + top_gap)
+            }
             PopupKind::Control | PopupKind::System => {
                 (mon.right - pw - edge_pad, mon.top + top_gap)
             }
@@ -713,6 +720,7 @@ impl UiShell {
                     .unwrap_or_default();
                 self.popup.switcher_selected = 0;
             }
+            PopupKind::Media => {}
         }
 
         self.popup.surface = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
@@ -942,6 +950,7 @@ impl UiShell {
                     y,
                 );
             }
+            PopupKind::Media => {}
         }
     }
 
@@ -1482,12 +1491,23 @@ mod tests {
 
         // Short title should not overflow.
         if let Ok(mut m) = state.media.write() {
+            m.artist.clear();
             m.title = "Hi".into();
         }
         crate::ui::bar::render(&ctx, &state, &mut bw);
         assert!(!bw.media_marquee_overflows);
         assert_eq!(bw.media_marquee_px, 0.0);
         assert_eq!(bw.media_marquee_title, "Hi");
+
+        // Artist and title combine into the display label.
+        if let Ok(mut m) = state.media.write() {
+            m.artist = "Artist".into();
+        }
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert_eq!(bw.media_marquee_title, "Artist – Hi");
+        if let Ok(mut m) = state.media.write() {
+            m.artist.clear();
+        }
 
         // Long title should overflow and keep positive offset.
         let long_a = "Very Long Track Title One That Definitely Overflows The Center Media Width";

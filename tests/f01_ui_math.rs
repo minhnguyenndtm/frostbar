@@ -125,6 +125,7 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
         PopupKind::Wallpapers,
         PopupKind::Palette,
         PopupKind::Switcher,
+        PopupKind::Media,
     ];
 
     for mon in [&primary, &negative, &hidpi, &small] {
@@ -136,7 +137,7 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
             assert!(lw >= 200 && lh >= 200, "{kind:?}: logical dimensions");
             assert!(pw > 0 && ph > 0, "{kind:?}: physical dimensions");
             match kind {
-                PopupKind::Calendar => {
+                PopupKind::Calendar | PopupKind::Media => {
                     assert_eq!(x, mon.left + (mon.width() - pw) / 2);
                     assert_eq!(y, mon.top + top_gap);
                 }

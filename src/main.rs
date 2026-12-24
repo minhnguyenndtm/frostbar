@@ -182,6 +182,7 @@ fn handle_dirty(flags: usize) {
                     dirty
                 }
                 PopupKind::Switcher => false,
+                PopupKind::Media => (flags & DIRTY_MEDIA) != 0,
             };
             if need_popup {
                 sh.render_popup();

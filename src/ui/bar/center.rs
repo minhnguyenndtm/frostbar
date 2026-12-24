@@ -17,6 +17,7 @@ pub(super) struct CenterParams<'a> {
     pub viz_bars: &'a [u8; 8],
     pub viz_w: f32,
     pub has_media: bool,
+    pub media_label: &'a str,
     pub media_title_w: f32,
     pub media_full_w: f32,
     pub media_marquee_overflows: bool,
@@ -40,6 +41,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         viz_bars,
         viz_w,
         has_media,
+        media_label,
         media_title_w,
         media_full_w,
         media_marquee_overflows,
@@ -216,7 +218,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             for offset in [0.0, media_full_w + 32.0] {
                 surf.draw_text(
                     ctx,
-                    &media.title,
+                    media_label,
                     D2D_RECT_F {
                         left: x + offset,
                         top: title_r.top,
@@ -232,13 +234,39 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         } else {
             surf.draw_text(
                 ctx,
-                &media.title,
+                media_label,
                 title_r,
                 FontKind::Small11,
                 theme::TEXT,
                 TextAlign::Left,
             );
         }
+        if media.duration_ms > 0 {
+            let frac = (media.position_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0);
+            let bar_r = D2D_RECT_F {
+                left: title_r.left,
+                top: title_r.bottom - 2.0,
+                right: title_r.right,
+                bottom: title_r.bottom,
+            };
+            surf.fill_rect(bar_r, theme::DIVIDER);
+            if frac > 0.0 {
+                surf.fill_rect(
+                    D2D_RECT_F {
+                        left: bar_r.left,
+                        top: bar_r.top,
+                        right: bar_r.left + (bar_r.right - bar_r.left) * frac,
+                        bottom: bar_r.bottom,
+                    },
+                    theme::ACCENT_CYAN,
+                );
+            }
+        }
+        hits.push(HitRect {
+            rect: title_r,
+            action: HitAction::OpenPopup(PopupKind::Media),
+            tooltip: Some(s.media_open_tip.into()),
+        });
         cx += media_title_w + 6.0;
 
         if media.can_next {
