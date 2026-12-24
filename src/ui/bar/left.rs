@@ -1,7 +1,7 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::i18n::Strings;
-use crate::state::{GlazeMonitor, GlazeState, GlazeWindow};
+use crate::state::{GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace};
 use crate::surface::{rect_contains, D2DContext, FontKind, LayeredSurface, TextAlign};
 use crate::theme::{self, icons};
 use crate::ui::{HitAction, HitRect, PopupKind};
@@ -12,6 +12,7 @@ pub(super) struct LeftParams<'a> {
     pub s: &'static Strings,
     pub glaze: &'a GlazeState,
     pub gl_mon: Option<&'a GlazeMonitor>,
+    pub show_ws_count: bool,
     pub left_rect: D2D_RECT_F,
     pub ws_widths: &'a [f32],
     pub displayed_wins: &'a [GlazeWindow],
@@ -26,6 +27,17 @@ pub(super) struct LeftParams<'a> {
     pub ws_scroll_rect: &'a mut Option<D2D_RECT_F>,
 }
 
+pub(super) fn workspace_label(ws: &GlazeWorkspace, show_ws_count: bool) -> String {
+    let label = ws.display_name.as_deref().unwrap_or(&ws.name);
+    if let Some(ind) = ws.monocle_indicator.as_deref() {
+        format!("{label} {ind}")
+    } else if show_ws_count && !ws.windows.is_empty() && !crate::wm::tree::is_desk_name(&ws.name) {
+        format!("{label}·{}", ws.windows.len())
+    } else {
+        label.to_string()
+    }
+}
+
 pub(super) fn draw_left(p: LeftParams<'_>) {
     let LeftParams {
         ctx,
@@ -33,6 +45,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         s,
         glaze,
         gl_mon,
+        show_ws_count,
         left_rect,
         ws_widths,
         displayed_wins,
@@ -103,12 +116,8 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, theme::WS_PREV_DOT);
             }
 
-            let label = ws.display_name.as_deref().unwrap_or(&ws.name);
-            let label_with_indicator = ws
-                .monocle_indicator
-                .as_deref()
-                .map(|ind| format!("{label} {ind}"));
-            let rendered_label = label_with_indicator.as_deref().unwrap_or(label);
+            let rendered_label = workspace_label(ws, show_ws_count);
+            let rendered_label = rendered_label.as_str();
             let col = if ws.has_focus {
                 theme::TEXT_BRIGHT
             } else if ws.is_displayed || is_prev || hovered {

@@ -16,6 +16,8 @@ pub struct WmConfig {
     pub outer_left: i32,
     pub scale_with_dpi: bool,
     pub cursor_jump: bool,
+    #[serde(default = "default_true")]
+    pub follow_on_move: bool,
     pub workspaces: Vec<String>,
     /// Optional pin map: workspace name -> `"primary" | "secondary" | "0" | "DISPLAY2" | "\\\\.\\DISPLAY2"`.
     pub workspace_monitors: std::collections::BTreeMap<String, String>,
@@ -40,6 +42,7 @@ impl Default for WmConfig {
             outer_left: 8,
             scale_with_dpi: true,
             cursor_jump: true,
+            follow_on_move: true,
             workspaces: (1..=6).map(|i| i.to_string()).collect(),
             workspace_monitors: std::collections::BTreeMap::new(),
             workspace_names: std::collections::HashMap::new(),
@@ -146,6 +149,10 @@ pub struct WindowRule {
     pub border: Option<bool>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn trim_non_empty(value: Option<String>) -> Option<String> {
     value
         .map(|v| v.trim().to_string())
@@ -209,6 +216,8 @@ pub struct Config {
     pub bar_height: i32,
     pub bar_offset_y: i32,
     pub visualizer_enabled: bool,
+    #[serde(default)]
+    pub show_workspace_window_count: bool,
     pub wm: WmConfig,
     pub borders: BorderConfig,
 }
@@ -223,6 +232,7 @@ impl Default for Config {
             bar_height: 32,
             bar_offset_y: 6,
             visualizer_enabled: true,
+            show_workspace_window_count: false,
             wm: WmConfig::default(),
             borders: BorderConfig::default(),
         }

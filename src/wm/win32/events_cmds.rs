@@ -466,8 +466,12 @@ impl super::WmRuntime {
                 }
             }
             WmCommand::MoveToWorkspace { name, follow } => {
+                let effective_follow = follow && self.cfg.follow_on_move;
                 if let Some(fh) = self.tree.focused_hwnd {
-                    if self.tree.move_window_to_workspace(fh, &name, follow) {
+                    if self
+                        .tree
+                        .move_window_to_workspace(fh, &name, effective_follow)
+                    {
                         self.apply_layout(true, true);
                     }
                 }

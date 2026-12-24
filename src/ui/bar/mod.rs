@@ -233,15 +233,22 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let mut left_content_w = 0.0f32;
     let mut ws_widths: Vec<f32> = Vec::new();
     let mut displayed_wins = Vec::new();
+    let show_ws_count = state.config_snapshot().show_workspace_window_count;
     if let Some(m) = gl_mon {
         for ws in &m.workspaces {
             let label = ws.display_name.as_deref().unwrap_or(&ws.name);
-            let ww = (ctx.measure_text(label, FontKind::Semi12)
-                + ws.monocle_indicator
-                    .as_deref()
-                    .map_or(0.0, |ind| ctx.measure_text(ind, FontKind::Small10) + 4.0)
-                + 14.0)
-                .max(24.0);
+            let ww = if ws.monocle_indicator.is_some() {
+                (ctx.measure_text(label, FontKind::Semi12)
+                    + ws.monocle_indicator
+                        .as_deref()
+                        .map_or(0.0, |ind| ctx.measure_text(ind, FontKind::Small10) + 4.0)
+                    + 14.0)
+                    .max(24.0)
+            } else {
+                (ctx.measure_text(&left::workspace_label(ws, show_ws_count), FontKind::Semi12)
+                    + 14.0)
+                    .max(24.0)
+            };
             ws_widths.push(ww);
             left_content_w += ww;
         }
@@ -311,6 +318,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         s,
         glaze: &glaze,
         gl_mon,
+        show_ws_count,
         left_rect,
         ws_widths: &ws_widths,
         displayed_wins: &displayed_wins,

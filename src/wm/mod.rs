@@ -84,7 +84,7 @@ impl WmCommand {
                 } else if tokens.get(1) == Some(&"--workspace") {
                     Some(Self::MoveToWorkspace {
                         name: tokens.get(2)?.to_string(),
-                        follow: true,
+                        follow: !tokens.contains(&"--no-follow"),
                     })
                 } else {
                     None
