@@ -342,7 +342,10 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                 LRESULT(0)
             }
             TIMER_BRIGHT => {
-                with_shell(|sh| sh.flush_pending_brightness(false));
+                with_shell(|sh| {
+                    sh.flush_pending_brightness(false);
+                    sh.tick_media_marquee();
+                });
                 LRESULT(0)
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),

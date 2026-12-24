@@ -18,6 +18,9 @@ pub(super) struct CenterParams<'a> {
     pub viz_w: f32,
     pub has_media: bool,
     pub media_title_w: f32,
+    pub media_full_w: f32,
+    pub media_marquee_overflows: bool,
+    pub media_marquee_px: f32,
     pub pad_x: f32,
     pub gap: f32,
     pub h: f32,
@@ -38,6 +41,9 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         viz_w,
         has_media,
         media_title_w,
+        media_full_w,
+        media_marquee_overflows,
+        media_marquee_px,
         pad_x,
         gap,
         h,
@@ -204,14 +210,35 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             right: cx + media_title_w + 4.0,
             bottom: v24_b,
         };
-        surf.draw_text(
-            ctx,
-            &media.title,
-            title_r,
-            FontKind::Small11,
-            theme::TEXT,
-            TextAlign::Left,
-        );
+        if media_marquee_overflows {
+            surf.push_clip(title_r);
+            let x = title_r.left - media_marquee_px;
+            for offset in [0.0, media_full_w + 32.0] {
+                surf.draw_text(
+                    ctx,
+                    &media.title,
+                    D2D_RECT_F {
+                        left: x + offset,
+                        top: title_r.top,
+                        right: x + offset + media_full_w + 1.0,
+                        bottom: title_r.bottom,
+                    },
+                    FontKind::Small11,
+                    theme::TEXT,
+                    TextAlign::Left,
+                );
+            }
+            surf.pop_clip();
+        } else {
+            surf.draw_text(
+                ctx,
+                &media.title,
+                title_r,
+                FontKind::Small11,
+                theme::TEXT,
+                TextAlign::Left,
+            );
+        }
         cx += media_title_w + 6.0;
 
         if media.can_next {

@@ -226,6 +226,9 @@ pub struct BarWindow {
     pub tray_scroll_x: f32,
     pub tray_max_scroll_x: f32,
     pub hover_pt: Option<(f32, f32)>,
+    pub media_marquee_px: f32,
+    pub media_full_w: f32,
+    pub media_marquee_overflows: bool,
 }
 
 impl BarWindow {
@@ -537,6 +540,9 @@ impl UiShell {
                 tray_max_scroll_x: 0.0,
                 hover_pt: None,
                 tray_bmps: HashMap::new(),
+                media_marquee_px: 0.0,
+                media_full_w: 0.0,
+                media_marquee_overflows: false,
             };
             bar::render(&self.ctx, &self.svc.state, &mut bw);
             unsafe {
@@ -555,6 +561,36 @@ impl UiShell {
     pub fn render_bar_for_hwnd(&mut self, hwnd: HWND) {
         if let Some(bw) = self.bars.iter_mut().find(|b| b.hwnd == hwnd) {
             bar::render(&self.ctx, &self.svc.state, bw);
+        }
+    }
+
+    /// Advances the media marquee only while media is playing and the title
+    /// overflows its allotted width; re-renders only the affected bars.
+    pub fn tick_media_marquee(&mut self) {
+        let playing = self
+            .svc
+            .state
+            .media
+            .read()
+            .ok()
+            .is_some_and(|m| m.is_playing);
+        if !playing {
+            return;
+        }
+        let mut redraw = Vec::new();
+        for bw in &mut self.bars {
+            if !bw.media_marquee_overflows {
+                continue;
+            }
+            let wrap = bw.media_full_w + 32.0;
+            bw.media_marquee_px += 1.5;
+            if wrap > 0.0 && bw.media_marquee_px >= wrap {
+                bw.media_marquee_px -= wrap;
+            }
+            redraw.push(bw.hwnd);
+        }
+        for hwnd in redraw {
+            self.render_bar_for_hwnd(hwnd);
         }
     }
 
@@ -1299,6 +1335,9 @@ mod tests {
             tray_max_scroll_x: 0.0,
             hover_pt: None,
             tray_bmps: HashMap::new(),
+            media_marquee_px: 0.0,
+            media_full_w: 0.0,
+            media_marquee_overflows: false,
         }
     }
 
