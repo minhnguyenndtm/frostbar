@@ -234,7 +234,7 @@ impl WmTree {
             return false;
         };
         let focused_ws = self.focused_workspace_name();
-        if focused_ws.as_deref() == Some(ws_name.as_str()) && self.focused_hwnd == Some(hwnd) {
+        if focused_ws.as_deref() == Some(ws_name.as_str()) {
             return false;
         }
         let Some(ws) = self.workspaces.get_mut(&ws_name) else {

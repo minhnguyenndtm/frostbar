@@ -229,6 +229,7 @@ pub struct BarWindow {
     pub media_marquee_px: f32,
     pub media_full_w: f32,
     pub media_marquee_overflows: bool,
+    pub media_marquee_title: String,
 }
 
 impl BarWindow {
@@ -543,6 +544,7 @@ impl UiShell {
                 media_marquee_px: 0.0,
                 media_full_w: 0.0,
                 media_marquee_overflows: false,
+                media_marquee_title: String::new(),
             };
             bar::render(&self.ctx, &self.svc.state, &mut bw);
             unsafe {
@@ -651,10 +653,12 @@ impl UiShell {
     }
 
     pub fn open_popup(&mut self, kind: PopupKind, mon: MonitorInfo) {
-        // Click-to-toggle bounce guard (250ms)
-        if let Some((last_kind, at)) = self.popup.last_closed {
-            if last_kind == kind && at.elapsed() < Duration::from_millis(250) {
-                return;
+        // Click-to-toggle bounce guard (250ms); skip for keyboard-driven Alt+Tab switcher.
+        if kind != PopupKind::Switcher {
+            if let Some((last_kind, at)) = self.popup.last_closed {
+                if last_kind == kind && at.elapsed() < Duration::from_millis(250) {
+                    return;
+                }
             }
         }
         if self.popup.kind == Some(kind) {
@@ -1338,6 +1342,7 @@ mod tests {
             media_marquee_px: 0.0,
             media_full_w: 0.0,
             media_marquee_overflows: false,
+            media_marquee_title: String::new(),
         }
     }
 
@@ -1461,5 +1466,65 @@ mod tests {
             assert!(bw.ws_scroll_rect.is_some(), "workspace scroll rect missing");
             assert!(bw.vol_scroll_rect.is_some(), "volume scroll rect missing");
         }
+    }
+
+    #[test]
+    fn bar_render_handles_prev_ws_and_notification_dot_and_marquee_edges() {
+        let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+        let state = populated_state(Lang::En);
+        if let Ok(mut g) = state.glaze.write() {
+            g.prev_workspace = Some("2".into());
+            g.monitors[0].workspaces[1].has_notification = true;
+            g.monitors[0].workspaces[0].has_notification = true;
+        }
+        let mut bw = offscreen_bar(&ctx);
+
+        // Short title should not overflow.
+        if let Ok(mut m) = state.media.write() {
+            m.title = "Hi".into();
+        }
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert!(!bw.media_marquee_overflows);
+        assert_eq!(bw.media_marquee_px, 0.0);
+        assert_eq!(bw.media_marquee_title, "Hi");
+
+        // Long title should overflow and keep positive offset.
+        let long_a = "Very Long Track Title One That Definitely Overflows The Center Media Width";
+        if let Ok(mut m) = state.media.write() {
+            m.title = long_a.into();
+        }
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert!(bw.media_marquee_overflows);
+        assert!(bw.media_full_w > 155.0);
+        assert_eq!(bw.media_marquee_px, 0.0);
+
+        bw.media_marquee_px = 42.0;
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert_eq!(bw.media_marquee_px, 42.0);
+
+        // Track change resets marquee offset even when both tracks overflow.
+        let long_b = "Another Very Long Track Title Two That Also Overflows The Center Island";
+        if let Ok(mut m) = state.media.write() {
+            m.title = long_b.into();
+        }
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert!(bw.media_marquee_overflows);
+        assert_eq!(bw.media_marquee_px, 0.0);
+        assert_eq!(bw.media_marquee_title, long_b);
+
+        // Offset past wrap resets to 0.
+        bw.media_marquee_px = bw.media_full_w + 40.0;
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert_eq!(bw.media_marquee_px, 0.0);
+
+        // Clearing media clears overflow state and offset.
+        bw.media_marquee_px = 18.0;
+        if let Ok(mut m) = state.media.write() {
+            m.title.clear();
+        }
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert!(!bw.media_marquee_overflows);
+        assert_eq!(bw.media_marquee_px, 0.0);
+        assert_eq!(bw.media_marquee_title, "");
     }
 }

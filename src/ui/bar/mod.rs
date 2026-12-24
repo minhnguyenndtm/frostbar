@@ -106,6 +106,10 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     };
     let media_title_w = media_full_w.min(media_title_max);
     let media_marquee_overflows = has_media && media_full_w > media_title_w + 0.5;
+    if bw.media_marquee_title != media.title {
+        bw.media_marquee_title = media.title.clone();
+        bw.media_marquee_px = 0.0;
+    }
     bw.media_full_w = media_full_w;
     bw.media_marquee_overflows = media_marquee_overflows;
     if !media_marquee_overflows || bw.media_marquee_px >= media_full_w + 32.0 {

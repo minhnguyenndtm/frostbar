@@ -121,8 +121,8 @@ impl BuiltinWmSender {
 }
 
 mod helpers;
-pub use helpers::should_ignore_empty_ws_fallback;
 use helpers::*;
+pub use helpers::{is_unread_title_change, should_ignore_empty_ws_fallback};
 
 struct WmRuntime {
     state: Arc<AppState>,
