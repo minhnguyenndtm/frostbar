@@ -1,0 +1,361 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use systray_util::StableId;
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+
+use crate::actions::{ActionSender, SysAction};
+use crate::audio::AudioSender;
+use crate::media::MediaSender;
+use crate::state::AppState;
+use crate::surface::{rect_contains, LayeredSurface};
+use crate::systray::TraySender;
+use crate::wallpapers::{WallpaperItem, WallpaperManager};
+use crate::wm::WmSender;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopupKind {
+    Calendar,
+    Control,
+    System,
+    Wallpapers,
+    Palette,
+    Switcher,
+    Media,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SliderKind {
+    Brightness,
+    PlaybackVol,
+    RecordingVol,
+    MediaSeek,
+}
+
+#[derive(Clone, Debug)]
+pub enum HitAction {
+    // WM
+    FocusWorkspace(String),
+    ToggleTilingDir,
+    TogglePause,
+    DisableBindingMode(String),
+    FocusWindow(String), // container id
+    CloseWindow(isize),  // hwnd
+    // Popups
+    OpenPopup(PopupKind),
+    ClosePopup,
+    // Media
+    MediaPrev,
+    MediaToggle,
+    MediaNext,
+    MediaToggleShuffle,
+    MediaCycleRepeat,
+    MediaSelectSession(String),
+    // Audio
+    TogglePlaybackMute,
+    ToggleRecordingMute,
+    SelectPlaybackDevice(String),
+    SelectRecordingDevice(String),
+    ToggleOutDeviceMenu,
+    ToggleInDeviceMenu,
+    // Systray
+    ToggleTray,
+    TrayClick(StableId),
+    // Quick Actions
+    ToggleBluetooth,
+    ToggleDnd,
+    ToggleTheme,
+    Screenshot,
+    Notifications,
+    Settings,
+    SwitchWindows,
+    SetPowerPlan(String),
+    PowerConfirm(PowerOp),
+    Slider(SliderKind, D2D_RECT_F),
+    // Calendar
+    CalShiftMonth(i32),
+    CalToday,
+    // Wallpapers
+    WpFocusSearch,
+    WpRefresh,
+    WpSelectFolder(String),
+    WpApply(WallpaperItem),
+    WpLoadMore,
+    // Palette
+    PaletteRun(usize),
+    PaletteHover(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerOp {
+    Lock,
+    Sleep,
+    Restart,
+    Shutdown,
+}
+
+impl PowerOp {
+    pub fn to_sys_action(self) -> SysAction {
+        match self {
+            PowerOp::Lock => SysAction::Lock,
+            PowerOp::Sleep => SysAction::Sleep,
+            PowerOp::Restart => SysAction::Restart,
+            PowerOp::Shutdown => SysAction::Shutdown,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct HitRect {
+    pub rect: D2D_RECT_F,
+    pub action: HitAction,
+    pub tooltip: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MonitorInfo {
+    pub device_name: String,
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+    pub is_primary: bool,
+    pub dpi: f32,
+}
+
+impl MonitorInfo {
+    pub fn width(&self) -> i32 {
+        self.right - self.left
+    }
+    pub fn height(&self) -> i32 {
+        self.bottom - self.top
+    }
+    pub fn scale(&self) -> f32 {
+        (self.dpi / 96.0).max(0.5)
+    }
+    pub fn logical_width(&self) -> i32 {
+        ((self.width() as f32) / self.scale()).round().max(1.0) as i32
+    }
+    pub fn logical_height(&self) -> i32 {
+        ((self.height() as f32) / self.scale()).round().max(1.0) as i32
+    }
+}
+
+pub fn enum_monitors() -> Vec<MonitorInfo> {
+    unsafe extern "system" fn cb(
+        hmon: HMONITOR,
+        _hdc: HDC,
+        _rc: *mut RECT,
+        lparam: LPARAM,
+    ) -> BOOL {
+        let out = &mut *(lparam.0 as *mut Vec<MonitorInfo>);
+        let mut mi = MONITORINFOEXW::default();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hmon, &mut mi.monitorInfo).as_bool() {
+            let len = mi
+                .szDevice
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(mi.szDevice.len());
+            let device_name = String::from_utf16_lossy(&mi.szDevice[..len]);
+            let r = mi.monitorInfo.rcMonitor;
+            let is_primary = (mi.monitorInfo.dwFlags & 1) != 0;
+            let mut dx = 96u32;
+            let mut dy = 96u32;
+            let dpi = if GetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy).is_ok()
+                && dx >= 48
+            {
+                dx as f32
+            } else {
+                96.0
+            };
+            out.push(MonitorInfo {
+                device_name,
+                left: r.left,
+                top: r.top,
+                right: r.right,
+                bottom: r.bottom,
+                is_primary,
+                dpi,
+            });
+        }
+        BOOL(1)
+    }
+
+    let mut list: Vec<MonitorInfo> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(
+            HDC::default(),
+            None,
+            Some(cb),
+            LPARAM(&mut list as *mut Vec<MonitorInfo> as isize),
+        );
+    }
+    list
+}
+
+pub struct BarWindow {
+    pub hwnd: HWND,
+    pub monitor: MonitorInfo,
+    pub(super) tray_bmps: HashMap<String, (u64, ID2D1Bitmap)>,
+    pub surface: LayeredSurface,
+    pub hits: Vec<HitRect>,
+    pub tray_scroll_rect: Option<D2D_RECT_F>,
+    pub ws_scroll_rect: Option<D2D_RECT_F>,
+    pub vol_scroll_rect: Option<D2D_RECT_F>,
+    pub tray_expanded: bool,
+    pub tray_scroll_x: f32,
+    pub tray_max_scroll_x: f32,
+    pub hover_pt: Option<(f32, f32)>,
+    pub media_marquee_px: f32,
+    pub media_full_w: f32,
+    pub media_marquee_overflows: bool,
+    pub media_marquee_title: String,
+}
+
+impl BarWindow {
+    pub fn get_or_upload_tray_bmp(
+        &mut self,
+        id_key: &str,
+        hash: u64,
+        w: u32,
+        h: u32,
+        bgra: &[u8],
+    ) -> Option<ID2D1Bitmap> {
+        if let Some((h_old, bmp)) = self.tray_bmps.get(id_key) {
+            if *h_old == hash {
+                return Some(bmp.clone());
+            }
+        }
+        let bmp = self.surface.create_bitmap_bgra(w, h, bgra)?;
+        self.tray_bmps
+            .insert(id_key.to_string(), (hash, bmp.clone()));
+        Some(bmp)
+    }
+
+    pub fn prune_tray_bmps(&mut self, valid_keys: &[&str]) {
+        self.tray_bmps
+            .retain(|k, _| valid_keys.iter().any(|vk| vk == &k.as_str()));
+    }
+}
+
+pub struct PopupState {
+    pub kind: Option<PopupKind>,
+    pub monitor: Option<MonitorInfo>,
+    pub opened_at: Instant,
+    pub last_closed: Option<(PopupKind, Instant)>,
+    pub wp_bmps: HashMap<u64, ID2D1Bitmap>,
+    pub media_art_bmp: Option<(u64, ID2D1Bitmap)>,
+    pub surface: Option<LayeredSurface>,
+    pub hits: Vec<HitRect>,
+    pub hover_pt: Option<(f32, f32)>,
+    // Calendar
+    pub cal_year: i32,
+    pub cal_month: u32, // 1..=12
+    // Control
+    pub selected_out_id: String,
+    pub selected_in_id: String,
+    pub show_out_menu: bool,
+    pub show_in_menu: bool,
+    pub confirm_power: Option<(PowerOp, Instant)>,
+    pub dragging_slider: Option<(SliderKind, D2D_RECT_F)>,
+    pub pending_brightness: Option<(u8, Instant)>,
+    // System
+    pub sys_scroll_y: f32,
+    pub sys_max_scroll_y: f32,
+    // Wallpapers
+    pub wp_folder: String,
+    pub wp_query: String,
+    pub wp_search_focused: bool,
+    pub wp_limit: usize,
+    pub wp_scroll_y: f32,
+    pub wp_max_scroll_y: f32,
+    pub wp_folder_scroll_x: f32,
+    pub wp_folder_max_scroll_x: f32,
+    pub wp_folder_strip_rect: Option<D2D_RECT_F>,
+    pub wp_high_surrogate: Option<u16>,
+    // Palette
+    pub palette_query: String,
+    pub palette_entries: Vec<crate::palette::PaletteEntry>,
+    pub palette_selected: usize,
+    pub palette_scroll: usize,
+    pub palette_high_surrogate: Option<u16>,
+    // Switcher
+    pub switcher_entries: Vec<crate::state::SwitcherEntry>,
+    pub switcher_selected: usize,
+}
+
+impl Default for PopupState {
+    fn default() -> Self {
+        let (y, m, _) = local_ymd();
+        Self {
+            kind: None,
+            monitor: None,
+            opened_at: Instant::now(),
+            last_closed: None,
+            surface: None,
+            hits: Vec::new(),
+            hover_pt: None,
+            cal_year: y,
+            cal_month: m,
+            selected_out_id: String::new(),
+            selected_in_id: String::new(),
+            show_out_menu: false,
+            show_in_menu: false,
+            confirm_power: None,
+            dragging_slider: None,
+            pending_brightness: None,
+            sys_scroll_y: 0.0,
+            sys_max_scroll_y: 0.0,
+            wp_folder: "__ALL__".into(),
+            wp_query: String::new(),
+            wp_search_focused: false,
+            wp_limit: 24,
+            wp_scroll_y: 0.0,
+            wp_max_scroll_y: 0.0,
+            wp_folder_scroll_x: 0.0,
+            wp_folder_max_scroll_x: 0.0,
+            wp_folder_strip_rect: None,
+            wp_bmps: HashMap::new(),
+            media_art_bmp: None,
+            wp_high_surrogate: None,
+            palette_query: String::new(),
+            palette_entries: Vec::new(),
+            palette_selected: 0,
+            palette_scroll: 0,
+            palette_high_surrogate: None,
+            switcher_entries: Vec::new(),
+            switcher_selected: 0,
+        }
+    }
+}
+
+pub struct Services {
+    pub state: Arc<AppState>,
+    pub glaze: WmSender,
+    pub audio: AudioSender,
+    pub media: MediaSender,
+    pub actions: ActionSender,
+    pub tray: TraySender,
+    pub wallpapers: Arc<WallpaperManager>,
+}
+
+pub fn hit_test(hits: &[HitRect], x: f32, y: f32) -> Option<&HitRect> {
+    hits.iter().rev().find(|h| rect_contains(h.rect, x, y))
+}
+
+pub fn local_systemtime() -> windows::Win32::Foundation::SYSTEMTIME {
+    unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }
+}
+
+pub fn local_ymd() -> (i32, u32, u32) {
+    let st = local_systemtime();
+    (st.wYear as i32, st.wMonth as u32, st.wDay as u32)
+}
