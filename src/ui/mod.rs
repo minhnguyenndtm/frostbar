@@ -2,6 +2,7 @@ pub mod bar;
 pub mod popup_calendar;
 pub mod popup_control;
 pub mod popup_palette;
+pub mod popup_switcher;
 pub mod popup_system;
 pub mod popup_wallpapers;
 
@@ -43,6 +44,7 @@ pub enum PopupKind {
     System,
     Wallpapers,
     Palette,
+    Switcher,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,6 +294,9 @@ pub struct PopupState {
     pub palette_selected: usize,
     pub palette_scroll: usize,
     pub palette_high_surrogate: Option<u16>,
+    // Switcher
+    pub switcher_entries: Vec<crate::state::SwitcherEntry>,
+    pub switcher_selected: usize,
 }
 
 impl Default for PopupState {
@@ -332,6 +337,8 @@ impl Default for PopupState {
             palette_selected: 0,
             palette_scroll: 0,
             palette_high_surrogate: None,
+            switcher_entries: Vec::new(),
+            switcher_selected: 0,
         }
     }
 }
@@ -577,6 +584,10 @@ impl UiShell {
                 560.min((mon.logical_width() - 24).max(200)),
                 400.min((mon.logical_height() - 60).max(200)),
             ),
+            PopupKind::Switcher => (
+                520.min((mon.logical_width() - 24).max(200)),
+                420.min((mon.logical_height() - 60).max(200)),
+            ),
         };
         let pw = scale_px(lw, mon.dpi);
         let ph = scale_px(lh, mon.dpi);
@@ -586,6 +597,10 @@ impl UiShell {
                 (mon.right - pw - edge_pad, mon.top + top_gap)
             }
             PopupKind::Wallpapers => (
+                mon.left + (mon.width() - pw) / 2,
+                mon.top + (mon.height() - ph) / 2,
+            ),
+            PopupKind::Switcher => (
                 mon.left + (mon.width() - pw) / 2,
                 mon.top + (mon.height() - ph) / 2,
             ),
@@ -648,6 +663,16 @@ impl UiShell {
                 self.popup.palette_high_surrogate = None;
                 self.refresh_palette_entries();
             }
+            PopupKind::Switcher => {
+                self.popup.switcher_entries = self
+                    .svc
+                    .state
+                    .glaze
+                    .read()
+                    .map(|g| crate::state::build_switcher_entries(&g))
+                    .unwrap_or_default();
+                self.popup.switcher_selected = 0;
+            }
         }
 
         self.popup.surface = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
@@ -667,7 +692,7 @@ impl UiShell {
         }
     }
 
-    fn focused_or_primary_monitor(&self) -> Option<MonitorInfo> {
+    pub fn focused_or_primary_monitor(&self) -> Option<MonitorInfo> {
         let g = self.svc.state.glaze.read().ok();
         let focused_dev = g
             .as_ref()
@@ -785,6 +810,8 @@ impl UiShell {
         self.popup.palette_selected = 0;
         self.popup.palette_scroll = 0;
         self.popup.palette_high_surrogate = None;
+        self.popup.switcher_entries.clear();
+        self.popup.switcher_selected = 0;
         // Release popup DIB & wallpaper RAM immediately when hidden
         self.popup.surface = None;
         self.svc.wallpapers.clear_memory_cache();
@@ -865,6 +892,63 @@ impl UiShell {
                     y,
                 );
             }
+            PopupKind::Switcher => {
+                popup_switcher::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
+            }
+        }
+    }
+
+    pub fn switcher_step(&mut self, reverse: bool, mon: MonitorInfo) {
+        if self.popup.kind != Some(PopupKind::Switcher) {
+            self.open_popup(PopupKind::Switcher, mon);
+            if self.popup.kind != Some(PopupKind::Switcher) {
+                return;
+            }
+        }
+        let len = self.popup.switcher_entries.len();
+        if len == 0 {
+            self.close_popup();
+            return;
+        }
+        let cur = self.popup.switcher_selected.min(len - 1);
+        self.popup.switcher_selected = if len > 1 {
+            if reverse {
+                (cur + len - 1) % len
+            } else {
+                (cur + 1) % len
+            }
+        } else {
+            0
+        };
+        self.render_popup();
+    }
+
+    pub fn switcher_commit(&mut self) {
+        let Some(entry) = self
+            .popup
+            .switcher_entries
+            .get(self.popup.switcher_selected)
+            .cloned()
+        else {
+            self.close_popup();
+            return;
+        };
+        self.close_popup();
+        self.svc
+            .glaze
+            .send(format!("focus --container-id {}", entry.win_id));
+    }
+
+    pub fn switcher_cancel(&mut self) {
+        if self.popup.kind == Some(PopupKind::Switcher) {
+            self.close_popup();
         }
     }
 
@@ -892,7 +976,10 @@ impl UiShell {
             }
             HitAction::FocusWindow(cid) => {
                 self.svc.glaze.send(format!("focus --container-id {cid}"));
-                if self.popup.kind == Some(PopupKind::System) {
+                if matches!(
+                    self.popup.kind,
+                    Some(PopupKind::System | PopupKind::Switcher)
+                ) {
                     self.close_popup();
                 }
             }

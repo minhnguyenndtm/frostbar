@@ -8,7 +8,8 @@ use frostbar::config::Config;
 use frostbar::state::{
     AppState, DIRTY_AUDIO, DIRTY_BORDERS, DIRTY_GLAZEWM, DIRTY_MEDIA, DIRTY_SYSINFO,
     DIRTY_SYSSTATE, DIRTY_SYSTRAY, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, WM_APP_DIRTY,
-    WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_TOGGLE_DESKTOP,
+    WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT,
+    WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
 use frostbar::surface::rect_contains;
 use frostbar::ui::{HitAction, PopupKind, Services, UiShell};
@@ -180,6 +181,7 @@ fn handle_dirty(flags: usize) {
                     }
                     dirty
                 }
+                PopupKind::Switcher => false,
             };
             if need_popup {
                 sh.render_popup();
@@ -219,6 +221,23 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
         }
         WM_TOGGLE_DESKTOP => {
             with_shell(|sh| sh.svc.glaze.send_cmd(WmCommand::ToggleDesktop));
+            LRESULT(0)
+        }
+        WM_SWITCHER_STEP => {
+            let reverse = wp.0 != 0;
+            with_shell(|sh| {
+                if let Some(mon) = sh.focused_or_primary_monitor() {
+                    sh.switcher_step(reverse, mon);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_SWITCHER_COMMIT => {
+            with_shell(|sh| sh.switcher_commit());
+            LRESULT(0)
+        }
+        WM_SWITCHER_CANCEL => {
+            with_shell(|sh| sh.switcher_cancel());
             LRESULT(0)
         }
         WM_RELOAD_CONFIG => {

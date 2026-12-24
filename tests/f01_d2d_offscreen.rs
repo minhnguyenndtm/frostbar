@@ -4,7 +4,9 @@ use frostbar::config::Config;
 use frostbar::i18n::Lang;
 use frostbar::state::AppState;
 use frostbar::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
-use frostbar::ui::{popup_calendar, popup_control, popup_palette, popup_system, popup_wallpapers};
+use frostbar::ui::{
+    popup_calendar, popup_control, popup_palette, popup_switcher, popup_system, popup_wallpapers,
+};
 use frostbar::ui::{PopupKind, PopupState};
 use frostbar::wallpapers::WallpaperManager;
 use windows::Win32::Foundation::HWND;
@@ -213,6 +215,7 @@ fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
         PopupKind::System => (420, 460),
         PopupKind::Wallpapers => (780, 540),
         PopupKind::Palette => (560, 400),
+        PopupKind::Switcher => (520, 420),
     };
     let mut popup = PopupState {
         kind: Some(kind),
@@ -286,5 +289,33 @@ fn popup_palette_renders_hits_in_en_and_vi() {
             frostbar::palette::build_entries("", &Default::default(), state.lang());
         popup_palette::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
         assert!(!popup.hits.is_empty(), "palette should register hit rects");
+    }
+}
+
+#[test]
+fn popup_switcher_renders_hits_in_en_and_vi() {
+    let ctx = new_ctx();
+    for lang in [Lang::En, Lang::Vi] {
+        let state = make_state(lang, "");
+        let mut popup = popup_surface(&ctx, PopupKind::Switcher);
+        popup.switcher_entries = vec![
+            frostbar::state::SwitcherEntry {
+                hwnd: 1,
+                win_id: "win-1".into(),
+                process_name: "firefox.exe".into(),
+                title: "Example page title".into(),
+                workspace_label: "1".into(),
+            },
+            frostbar::state::SwitcherEntry {
+                hwnd: 2,
+                win_id: "win-2".into(),
+                process_name: String::new(),
+                title: "Terminal".into(),
+                workspace_label: "2".into(),
+            },
+        ];
+        popup.switcher_selected = 1;
+        popup_switcher::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        assert!(!popup.hits.is_empty(), "switcher should register hit rects");
     }
 }

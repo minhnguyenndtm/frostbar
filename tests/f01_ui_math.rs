@@ -124,6 +124,7 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
         PopupKind::System,
         PopupKind::Wallpapers,
         PopupKind::Palette,
+        PopupKind::Switcher,
     ];
 
     for mon in [&primary, &negative, &hidpi, &small] {
@@ -153,6 +154,10 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
                         .max(mon.top + top_gap)
                         .min((mon.bottom - ph - edge_pad).max(mon.top));
                     assert_eq!(y, expected_y);
+                }
+                PopupKind::Switcher => {
+                    assert_eq!(x, mon.left + (mon.width() - pw) / 2);
+                    assert_eq!(y, mon.top + (mon.height() - ph) / 2);
                 }
             }
         }

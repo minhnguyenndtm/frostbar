@@ -134,6 +134,7 @@ fn popup_dims_matrix_holds_across_dpis_portrait_ultrawide_and_negative_monitors(
                 PopupKind::System,
                 PopupKind::Wallpapers,
                 PopupKind::Palette,
+                PopupKind::Switcher,
             ] {
                 let (x, y, _lw, _lh, pw, ph) = UiShell::popup_dims_and_pos(kind, &mon, 6, 32);
                 assert!(pw > 0 && ph > 0, "dpi {dpi} geom ({l},{t},{r},{b})");
@@ -176,6 +177,18 @@ fn popup_dims_matrix_holds_across_dpis_portrait_ultrawide_and_negative_monitors(
                         assert!(
                             y + ph <= mon.bottom - edge_pad,
                             "palette above bottom edge at dpi {dpi}"
+                        );
+                    }
+                    PopupKind::Switcher => {
+                        assert_eq!(
+                            x,
+                            mon.left + (mon.width() - pw) / 2,
+                            "switcher centered at dpi {dpi}"
+                        );
+                        assert_eq!(
+                            y,
+                            mon.top + (mon.height() - ph) / 2,
+                            "switcher vcentered at dpi {dpi}"
                         );
                     }
                 }
