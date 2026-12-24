@@ -405,7 +405,18 @@ unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                             let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
                             let sy = bw.monitor.top
                                 + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32;
-                            (t, sx, sy, bw.monitor.dpi)
+                            (
+                                t,
+                                sx,
+                                sy,
+                                bw.monitor.dpi,
+                                (
+                                    bw.monitor.left,
+                                    bw.monitor.top,
+                                    bw.monitor.right,
+                                    bw.monitor.bottom,
+                                ),
+                            )
                         })
                     });
                     (changed, tip)
@@ -414,8 +425,9 @@ unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     sh.render_bar_for_hwnd(hwnd);
                 }
                 if sh.popup.kind.is_none() {
-                    if let Some((text, sx, sy, dpi)) = tip_info {
-                        sh.tooltip.show(&sh.ctx, &text, sx, sy, dpi);
+                    if let Some((text, sx, sy, dpi, bounds)) = tip_info {
+                        sh.tooltip
+                            .show_in_bounds(&sh.ctx, &text, sx, sy, dpi, Some(bounds));
                     } else {
                         sh.tooltip.hide();
                     }

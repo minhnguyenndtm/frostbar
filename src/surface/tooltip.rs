@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::theme;
 
-use super::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use super::{scale_px, D2DContext, FontKind, LayeredSurface, TextAlign};
 
 unsafe extern "system" fn tooltip_wnd_proc(
     hwnd: HWND,
@@ -20,10 +20,29 @@ unsafe extern "system" fn tooltip_wnd_proc(
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub fn clamp_tooltip_pos(
+    screen_x: i32,
+    screen_y: i32,
+    pw: i32,
+    ph: i32,
+    mon_left: i32,
+    mon_top: i32,
+    mon_right: i32,
+    mon_bottom: i32,
+    pad: i32,
+) -> (i32, i32) {
+    (
+        screen_x.clamp(mon_left + pad, (mon_right - pw - pad).max(mon_left + pad)),
+        screen_y.clamp(mon_top + pad, (mon_bottom - ph - pad).max(mon_top + pad)),
+    )
+}
+
 pub struct TooltipWindow {
     hwnd: HWND,
     surface: Option<LayeredSurface>,
     last_text: String,
+    last_dpi: f32,
     visible: bool,
 }
 
@@ -61,12 +80,25 @@ impl TooltipWindow {
                 hwnd,
                 surface: None,
                 last_text: String::new(),
+                last_dpi: 0.0,
                 visible: false,
             })
         }
     }
 
     pub fn show(&mut self, ctx: &D2DContext, text: &str, screen_x: i32, screen_y: i32, dpi: f32) {
+        self.show_in_bounds(ctx, text, screen_x, screen_y, dpi, None);
+    }
+
+    pub fn show_in_bounds(
+        &mut self,
+        ctx: &D2DContext,
+        text: &str,
+        screen_x: i32,
+        screen_y: i32,
+        dpi: f32,
+        mon_bounds: Option<(i32, i32, i32, i32)>,
+    ) {
         if text.is_empty() {
             self.hide();
             return;
@@ -89,7 +121,17 @@ impl TooltipWindow {
             let _ = surf.resize(w, h, safe_dpi);
         }
 
-        if self.last_text != text || !self.visible {
+        let pw = surf.phys_width;
+        let ph = surf.phys_height;
+        let (screen_x, screen_y) = match mon_bounds {
+            Some((left, top, right, bottom)) => {
+                let pad = scale_px(4, safe_dpi);
+                clamp_tooltip_pos(screen_x, screen_y, pw, ph, left, top, right, bottom, pad)
+            }
+            None => (screen_x, screen_y),
+        };
+
+        if self.last_text != text || !self.visible || (self.last_dpi - safe_dpi).abs() >= 0.01 {
             surf.begin();
             let rect = D2D_RECT_F {
                 left: 0.0,
@@ -114,10 +156,9 @@ impl TooltipWindow {
             );
             let _ = surf.end_and_present(self.hwnd, screen_x, screen_y);
             self.last_text = text.to_string();
+            self.last_dpi = safe_dpi;
         }
 
-        let pw = surf.phys_width;
-        let ph = surf.phys_height;
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
@@ -154,5 +195,66 @@ impl TooltipWindow {
             }
             self.hwnd = HWND::default();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{clamp_tooltip_pos, scale_px};
+
+    #[test]
+    fn clamp_in_bounds_keeps_position() {
+        assert_eq!(
+            clamp_tooltip_pos(200, 150, 90, 36, 0, 0, 1920, 1080, 5),
+            (200, 150)
+        );
+    }
+
+    #[test]
+    fn clamp_dpi_125_percent_right_and_bottom() {
+        // 125% DPI: 36x24 logical pill -> 45x30 physical, pad = scale_px(4, 120) = 5
+        let pw = scale_px(36, 120.0);
+        let ph = scale_px(24, 120.0);
+        let pad = scale_px(4, 120.0);
+        assert_eq!(
+            clamp_tooltip_pos(1900, 1060, pw, ph, 0, 0, 1920, 1080, pad),
+            (1920 - pw - pad, 1080 - ph - pad)
+        );
+    }
+
+    #[test]
+    fn clamp_dpi_150_percent_left_and_top() {
+        // 150% DPI: 36x24 logical pill -> 54x36 physical, pad = scale_px(4, 144) = 6
+        let pw = scale_px(36, 144.0);
+        let ph = scale_px(24, 144.0);
+        let pad = scale_px(4, 144.0);
+        assert_eq!(
+            clamp_tooltip_pos(-20, -10, pw, ph, 0, 0, 2560, 1440, pad),
+            (pad, pad)
+        );
+    }
+
+    #[test]
+    fn clamp_negative_monitor_coordinates() {
+        // Secondary monitor left of primary: (-1920, 0) .. (0, 1080)
+        let pw = scale_px(36, 144.0);
+        let ph = scale_px(24, 144.0);
+        let pad = scale_px(4, 144.0);
+        assert_eq!(
+            clamp_tooltip_pos(-1930, 1070, pw, ph, -1920, 0, 0, 1080, pad),
+            (-1920 + pad, 1080 - ph - pad)
+        );
+        assert_eq!(
+            clamp_tooltip_pos(-1900, 10, pw, ph, -1920, 0, 0, 1080, pad),
+            (-1900, 10)
+        );
+    }
+
+    #[test]
+    fn clamp_oversized_tooltip_falls_back_to_monitor_origin() {
+        assert_eq!(
+            clamp_tooltip_pos(100, 100, 3000, 3000, 0, 0, 1920, 1080, 5),
+            (5, 5)
+        );
     }
 }
