@@ -1,5 +1,7 @@
 use frostbar::config::WmConfig;
-use frostbar::wm::tree::{Direction, MonitorRect, Rect, SplitDir, WindowMode, WmTree};
+use frostbar::wm::tree::{
+    is_desk_name, Direction, MonitorRect, Rect, SplitDir, WindowMode, WmTree,
+};
 
 fn monitors_negative_mixed_dpi() -> Vec<MonitorRect> {
     vec![
@@ -284,4 +286,112 @@ fn split_direction_flip_reflows_existing_tree() {
     assert_eq!(first.rect.left, second.rect.left);
     assert!(second.rect.top > first.rect.bottom);
     assert_eq!(tree.tiling_direction, SplitDir::Vertical);
+}
+
+#[test]
+fn new_window_without_override_exits_desk_all_monitors_to_saved_workspace() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    let (mon1, mon2) = ("\\\\.\\DISPLAY1", "\\\\.\\DISPLAY2");
+    window(&mut tree, 1, "1", false, Rect::default());
+    window(&mut tree, 2, "2", false, Rect::default());
+    let mon1_rect = tree.monitors[0].rect;
+
+    assert!(tree.toggle_desktop());
+    assert_eq!(tree.displayed_ws.get(mon1).map(String::as_str), Some("0"));
+    assert_eq!(tree.displayed_ws.get(mon2).map(String::as_str), Some("0-2"));
+
+    assert!(tree.add_window(
+        3,
+        "Window 3".into(),
+        "app.exe".into(),
+        mon1_rect,
+        false,
+        None,
+    ));
+    assert!(!tree.any_monitor_on_desk());
+    assert_eq!(tree.displayed_ws.get(mon1).map(String::as_str), Some("1"));
+    assert_eq!(tree.displayed_ws.get(mon2).map(String::as_str), Some("2"));
+    assert_eq!(tree.windows[&3].workspace_id, "1");
+    assert_eq!(tree.focused_hwnd, Some(3));
+    assert!(tree.workspaces.keys().all(|name| !is_desk_name(name)));
+}
+
+#[test]
+fn new_window_with_real_workspace_rule_exits_desk_and_focuses_target() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    window(&mut tree, 1, "1", false, Rect::default());
+    window(&mut tree, 2, "2", false, Rect::default());
+    let mon1_rect = tree.monitors[0].rect;
+
+    assert!(tree.toggle_desktop());
+    assert!(tree.any_monitor_on_desk());
+    assert!(tree.add_window(
+        4,
+        "Window 4".into(),
+        "app.exe".into(),
+        mon1_rect,
+        false,
+        Some("3"),
+    ));
+    assert!(!tree.any_monitor_on_desk());
+    assert_eq!(tree.windows[&4].workspace_id, "3");
+    assert_eq!(tree.focused_workspace_name().as_deref(), Some("3"));
+    assert_eq!(tree.focused_hwnd, Some(4));
+    assert!(tree.workspaces.keys().all(|name| !is_desk_name(name)));
+}
+
+#[test]
+fn move_window_and_desk_override_cannot_place_windows_on_desk() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    window(&mut tree, 1, "1", false, Rect::default());
+    let original_ws = tree.windows[&1].workspace_id.clone();
+    let mon1_rect = tree.monitors[0].rect;
+
+    assert!(!tree.move_window_to_workspace(1, "0", false));
+    assert!(!tree.move_window_to_workspace(1, "0-2", true));
+    assert_eq!(tree.windows[&1].workspace_id, original_ws);
+    assert!(!tree.workspaces.contains_key("0"));
+    assert!(!tree.workspaces.contains_key("0-2"));
+
+    assert!(tree.toggle_desktop());
+    assert!(tree.add_window(
+        5,
+        "Window 5".into(),
+        "app.exe".into(),
+        mon1_rect,
+        false,
+        Some("0-2"),
+    ));
+    let placed_ws = &tree.windows[&5].workspace_id;
+    assert!(!is_desk_name(placed_ws));
+    assert_eq!(placed_ws, "1");
+    assert!(!tree.any_monitor_on_desk());
+}
+
+#[test]
+fn set_focus_from_desk_exits_all_monitors_and_scratchpad_still_works_on_desk() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    let (mon1, mon2) = ("\\\\.\\DISPLAY1", "\\\\.\\DISPLAY2");
+    window(&mut tree, 11, "1", false, Rect::default());
+    window(&mut tree, 10, "1", false, Rect::default());
+    assert!(tree.move_to_scratchpad(10));
+
+    assert!(tree.toggle_desktop());
+    assert!(tree.any_monitor_on_desk());
+    assert!(tree.toggle_scratchpad());
+    assert!(tree.scratchpad_visible);
+    assert!(tree.any_monitor_on_desk());
+    assert!(tree.toggle_scratchpad());
+    assert!(!tree.scratchpad_visible);
+    assert!(tree.any_monitor_on_desk());
+
+    assert!(tree.set_focus(11));
+    assert!(!tree.any_monitor_on_desk());
+    assert_eq!(tree.displayed_ws.get(mon1).map(String::as_str), Some("1"));
+    assert_eq!(tree.displayed_ws.get(mon2).map(String::as_str), Some("2"));
+    assert_eq!(tree.focused_hwnd, Some(11));
 }
