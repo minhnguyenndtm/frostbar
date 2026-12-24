@@ -374,6 +374,7 @@ unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             with_shell(|sh| {
                 sh.close_popup();
                 sh.rebuild_bars();
+                sh.svc.glaze.send_cmd(WmCommand::DisplayChanged);
             });
             LRESULT(0)
         }

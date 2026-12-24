@@ -134,33 +134,40 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
         let edge_pad = (8.0 * scale).round() as i32;
         for kind in kinds {
             let (x, y, lw, lh, pw, ph) = UiShell::popup_dims_and_pos(kind, mon, 6, 32);
-            assert!(lw >= 200 && lh >= 200, "{kind:?}: logical dimensions");
+            assert!(lw >= 200 && lh >= 180, "{kind:?}: logical dimensions");
             assert!(pw > 0 && ph > 0, "{kind:?}: physical dimensions");
-            match kind {
+            let (raw_x, raw_y) = match kind {
                 PopupKind::Calendar | PopupKind::Media => {
-                    assert_eq!(x, mon.left + (mon.width() - pw) / 2);
-                    assert_eq!(y, mon.top + top_gap);
+                    (mon.left + (mon.width() - pw) / 2, mon.top + top_gap)
                 }
                 PopupKind::Control | PopupKind::System => {
-                    assert_eq!(x, mon.right - pw - edge_pad);
-                    assert_eq!(y, mon.top + top_gap);
+                    (mon.right - pw - edge_pad, mon.top + top_gap)
                 }
-                PopupKind::Wallpapers => {
-                    assert_eq!(x, mon.left + (mon.width() - pw) / 2);
-                    assert_eq!(y, mon.top + (mon.height() - ph) / 2);
-                }
-                PopupKind::Palette => {
-                    assert_eq!(x, mon.left + (mon.width() - pw) / 2);
-                    let expected_y = (mon.top + ((mon.height() - ph) as f32 * 0.22).round() as i32)
+                PopupKind::Wallpapers => (
+                    mon.left + (mon.width() - pw) / 2,
+                    mon.top + (mon.height() - ph) / 2,
+                ),
+                PopupKind::Palette => (
+                    mon.left + (mon.width() - pw) / 2,
+                    (mon.top + ((mon.height() - ph) as f32 * 0.22).round() as i32)
                         .max(mon.top + top_gap)
-                        .min((mon.bottom - ph - edge_pad).max(mon.top));
-                    assert_eq!(y, expected_y);
-                }
-                PopupKind::Switcher => {
-                    assert_eq!(x, mon.left + (mon.width() - pw) / 2);
-                    assert_eq!(y, mon.top + (mon.height() - ph) / 2);
-                }
-            }
+                        .min((mon.bottom - ph - edge_pad).max(mon.top)),
+                ),
+                PopupKind::Switcher => (
+                    mon.left + (mon.width() - pw) / 2,
+                    mon.top + (mon.height() - ph) / 2,
+                ),
+            };
+            let expected_x = raw_x.clamp(
+                mon.left + edge_pad,
+                (mon.right - pw - edge_pad).max(mon.left),
+            );
+            let expected_y = raw_y.clamp(
+                mon.top + edge_pad,
+                (mon.bottom - ph - edge_pad).max(mon.top),
+            );
+            assert_eq!(x, expected_x, "{kind:?}: x position");
+            assert_eq!(y, expected_y, "{kind:?}: y position");
         }
     }
 

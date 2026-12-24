@@ -29,10 +29,12 @@ impl UiShell {
         let scale = mon.scale();
         let top_gap = ((bar_offset_y + bar_height + 6) as f32 * scale).round() as i32;
         let edge_pad = (8.0 * scale).round() as i32;
+        let max_lw = (mon.logical_width() - 24).max(200);
+        let max_lh = (mon.logical_height() - (bar_offset_y + bar_height + 16)).max(180);
         let (lw, lh) = match kind {
-            PopupKind::Calendar => (300, 316),
-            PopupKind::Control => (344, 540),
-            PopupKind::System => (420, 460),
+            PopupKind::Calendar => (300.min(max_lw), 316.min(max_lh)),
+            PopupKind::Control => (344.min(max_lw), 540.min(max_lh)),
+            PopupKind::System => (420.min(max_lw), 460.min(max_lh)),
             PopupKind::Wallpapers => (
                 780.min((mon.logical_width() - 24).max(200)),
                 540.min((mon.logical_height() - 60).max(200)),
@@ -75,6 +77,14 @@ impl UiShell {
                     .min((mon.bottom - ph - edge_pad).max(mon.top)),
             ),
         };
+        let x = x.clamp(
+            mon.left + edge_pad,
+            (mon.right - pw - edge_pad).max(mon.left),
+        );
+        let y = y.clamp(
+            mon.top + edge_pad,
+            (mon.bottom - ph - edge_pad).max(mon.top),
+        );
         (x, y, lw, lh, pw, ph)
     }
 

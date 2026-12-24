@@ -460,6 +460,114 @@ mod tests {
     }
 
     #[test]
+    fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
+        let kinds = [
+            PopupKind::Calendar,
+            PopupKind::Control,
+            PopupKind::System,
+            PopupKind::Wallpapers,
+            PopupKind::Palette,
+            PopupKind::Switcher,
+            PopupKind::Media,
+        ];
+        let monitors = [
+            MonitorInfo {
+                device_name: r"\\.\DISPLAY1".into(),
+                left: 0,
+                top: 0,
+                right: 1280,
+                bottom: 720,
+                is_primary: true,
+                dpi: 120.0,
+            },
+            MonitorInfo {
+                device_name: r"\\.\DISPLAY1".into(),
+                left: 0,
+                top: 0,
+                right: 1280,
+                bottom: 720,
+                is_primary: true,
+                dpi: 144.0,
+            },
+            MonitorInfo {
+                device_name: r"\\.\DISPLAY1".into(),
+                left: 0,
+                top: 0,
+                right: 1280,
+                bottom: 720,
+                is_primary: true,
+                dpi: 192.0,
+            },
+            MonitorInfo {
+                device_name: r"\\.\DISPLAY2".into(),
+                left: -1920,
+                top: -200,
+                right: 0,
+                bottom: 880,
+                is_primary: false,
+                dpi: 192.0,
+            },
+        ];
+        for mon in &monitors {
+            let scale = mon.scale();
+            let edge_pad = (8.0 * scale).round() as i32;
+            for &kind in &kinds {
+                let (x, y, lw, lh, pw, ph) = UiShell::popup_dims_and_pos(kind, mon, 0, 32);
+                assert!(lw > 0 && lh > 0 && pw > 0 && ph > 0);
+                let max_lw = (mon.logical_width() - 24).max(200);
+                let max_lh = (mon.logical_height() - (32 + 16)).max(180);
+                match kind {
+                    PopupKind::Calendar => {
+                        assert_eq!(lw, 300.min(max_lw));
+                        assert_eq!(lh, 316.min(max_lh));
+                    }
+                    PopupKind::Control => {
+                        assert_eq!(lw, 344.min(max_lw));
+                        assert_eq!(lh, 540.min(max_lh));
+                    }
+                    PopupKind::System => {
+                        assert_eq!(lw, 420.min(max_lw));
+                        assert_eq!(lh, 460.min(max_lh));
+                    }
+                    _ => {}
+                }
+                assert!(x >= mon.left + edge_pad, "{:?} x clipped on {mon:?}", kind);
+                assert!(
+                    x <= (mon.right - pw - edge_pad).max(mon.left),
+                    "{:?} x overflow on {mon:?}",
+                    kind
+                );
+                assert!(y >= mon.top + edge_pad, "{:?} y clipped on {mon:?}", kind);
+                assert!(
+                    y <= (mon.bottom - ph - edge_pad).max(mon.top),
+                    "{:?} y overflow on {mon:?}",
+                    kind
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn popup_top_anchored_stays_below_bar_when_fitting() {
+        let mon = MonitorInfo {
+            device_name: r"\\.\DISPLAY1".into(),
+            left: -1920,
+            top: -200,
+            right: 0,
+            bottom: 880,
+            is_primary: false,
+            dpi: 144.0,
+        };
+        let (x, y, _lw, _lh, _pw, _ph) =
+            UiShell::popup_dims_and_pos(PopupKind::Calendar, &mon, 0, 32);
+        let scale = mon.scale();
+        let top_gap = ((32 + 6) as f32 * scale).round() as i32;
+        assert_eq!(y, mon.top + top_gap);
+        assert!(x >= mon.left);
+        assert!(x <= mon.right);
+    }
+
+    #[test]
     fn bar_render_offscreen_populates_hits_and_scroll_rects_in_en_and_vi() {
         let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
         for lang in [Lang::En, Lang::Vi] {
