@@ -21,6 +21,7 @@ pub enum PaletteAction {
     WmCmd(WmCommand),
     OpenPopup(PopupKind),
     ShellExec(String),
+    RenameWorkspace(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -178,6 +179,24 @@ pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<Palette
                 }
             }
             if matches!(mode, PaletteMode::All | PaletteMode::Commands) {
+                let s = crate::i18n::strings(lang);
+                let mut prefix_chars = term.chars();
+                let prefix: String = prefix_chars.by_ref().take(7).collect();
+                if prefix.eq_ignore_ascii_case("rename ") {
+                    let target = prefix_chars.as_str().trim();
+                    if !target.is_empty() {
+                        let label: String = target.chars().take(24).collect();
+                        out.push(PaletteEntry {
+                            mode: PaletteMode::Commands,
+                            title: format!("{}: {label}", s.palette_rename_workspace),
+                            subtitle: "rename-workspace".into(),
+                            badge: "CMD".into(),
+                            action: PaletteAction::RenameWorkspace(Some(label)),
+                            score: i32::MAX,
+                            match_indices: Vec::new(),
+                        });
+                    }
+                }
                 push_command(
                     &mut out,
                     term,
@@ -375,6 +394,15 @@ pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<Palette
                     "Chọn hình nền",
                     "wallpapers",
                     PaletteAction::OpenPopup(PopupKind::Wallpapers),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    s.palette_clear_workspace_name,
+                    s.palette_clear_workspace_name,
+                    "rename-workspace --clear",
+                    PaletteAction::RenameWorkspace(None),
                 );
             }
         }

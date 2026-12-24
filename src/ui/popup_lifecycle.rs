@@ -284,6 +284,11 @@ impl UiShell {
                     .glaze
                     .send_cmd(crate::wm::WmCommand::ShellExec(cmd));
             }
+            crate::palette::PaletteAction::RenameWorkspace(label) => {
+                self.svc
+                    .glaze
+                    .send_cmd(crate::wm::WmCommand::RenameWorkspace(label));
+            }
         }
     }
 
