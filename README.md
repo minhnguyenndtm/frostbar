@@ -1,16 +1,16 @@
 # frostbar
 
-Ultra-lightweight **all-in-one native Rust** desktop shell (status bar + 4 popups + built-in BSP tiling WM + Direct2D window borders) for **Windows 10/11**.
+Ultra-lightweight **all-in-one native Rust** desktop shell (status bar + 5 popups + built-in BSP tiling WM + Direct2D window borders) for **Windows 10/11**.
 
 Rendered directly with **Win32 + Direct2D / DirectWrite** — no Electron, no WebView2, no Node.js bridge, no PowerShell polling, and **no separate GlazeWM or `tacky-borders` install required**.
 
 **English** | [Tiếng Việt](./README.vi.md)
 
-## Why frostbar v0.3.0?
+## Why frostbar v0.6.0?
 
-Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
+Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM; baseline numbers from v0.3.0):
 
-| Component | WebView2 Stack + Separate WM/Borders | Separate `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar v0.3.0 All-in-One** |
+| Component | WebView2 Stack + Separate WM/Borders | Separate `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar All-in-One (v0.3.0 baseline)** |
 |---|---:|---:|---:|
 | Status bar + 4 popups + systray | ~829 MB Private (14 procs) | ~18.8 MB (1 proc) | **Included** |
 | Local bridge + taskbar guard + visualizer | ~58 MB (3 procs) | Included | **Included** |
@@ -22,7 +22,7 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 
 ### All-in-One Desktop (BSP Split-Tree Tiling + Frost Midnight Gradient Borders)
 
-![frostbar v0.3.0 All-in-One desktop](./docs/assets/hero-desktop.png)
+![frostbar All-in-One desktop](./docs/assets/hero-desktop.png)
 
 ### Status Bar (Workspaces, `resize` Mode Badge, Split Toggle, Media & Visualizer, Tray, Sysinfo)
 
@@ -40,14 +40,14 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 
 ## Features
 
-- **Built-in BSP Tiling Window Manager**: split-tree tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, **per-workspace layouts (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspaces `1..6` + `0 Desk`, **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, **declarative window rules (`wm.rules`)**, floating/fullscreen/minimize, **hidden scratchpad (`Alt+Minus`)**, Sleep/Wake recovery, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI, and **atomic session persistence/restore (`%LOCALAPPDATA%\frostbar\session.json`)**.
+- **Built-in BSP Tiling Window Manager**: split-tree tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, **per-workspace layouts (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspaces `1..6` + `0 Desk`, **workspace notification dots** (`HSHELL_FLASH` and unread title badges `(N)`/`[N]`) + stronger dashed previous-workspace border, **cross-workspace `Alt+Tab` switcher while on `0 Desk`** (native Windows `Alt+Tab` preserved elsewhere), **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, **declarative window rules (`wm.rules`)**, floating/fullscreen/minimize, **hidden scratchpad (`Alt+Minus`)**, Sleep/Wake recovery, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI, and **atomic session persistence/restore (`%LOCALAPPDATA%\frostbar\session.json`)**.
 - **Built-in Direct2D Window Borders**: non-topmost click-through `FrostBarBorder` overlays with Frost Midnight linear-gradient active stroke, subtle inactive border, auto corner radius detection (Win10 `0px` / Win11 `8px`), hidden in fullscreen, capped at 12 overlays with immediate DIB release.
 - **Multi-monitor floating 3-island bar**: **Per-Monitor DPI v2**, negative monitor coordinates, dynamic vertical centering (`bar_height` `24–48`), normal z-order so fullscreen apps cover it.
 - **Built-in System Tray** (`systray-util`): expandable horizontal strip with mouse-wheel scroll, hover tooltips, left/middle/right clicks, and dead-HWND pruning.
 - **Built-in WASAPI loopback visualizer**: 256-pt pure-Rust radix-2 FFT, 8 bars (Float32 / PCM 16/24/32-bit + `NaN` guard), auto-sleeps on silence, recovers automatically on playback device change.
-- **Native System Info**: CPU, RAM (60s sparkline history), Battery (charging indicator), Wi-Fi SSID/signal or Ethernet/VPN status, SMTC media controls (with `VK_MEDIA_*` fallback).
-- **4 native Direct2D popups**: Calendar, Control Center (DND, theme, screenshot, notifications, Bluetooth WinRT, WMI brightness, **true Windows default audio endpoint switching via `IPolicyConfig`**, Power Plans, 2-click power actions), System & Open Windows, and Wallpaper Gallery (Unicode/IME & `Ctrl+V` search, disk-cached `256×144` JPEG thumbnails, 36-item in-RAM LRU cleared on close, `.webp → .png` conversion).
-- **Bilingual UI, Live Hot-Reload & Explorer-only Taskbar Guard**: English (default) and Vietnamese, automatic 2s `config.json` hot-reload (plus `Alt+Shift+R`) with broken-JSON protection, Nerd Font auto-probe, single **`~1.78 MiB`** release executable.
+- **Native System Info & Full SMTC Media**: CPU, RAM (60s sparkline history), Battery (charging indicator), Wi-Fi SSID/signal or Ethernet/VPN status, scrolling `Artist – Title` bar marquee (active only while playing and overflowing) with a `2px` progress bar, album art, seek/shuffle/repeat, and multi-session source switching (with `VK_MEDIA_*` fallback).
+- **5 native Direct2D popups** (shared window, memory freed on close): Calendar, Control Center (DND, theme, screenshot, notifications, Bluetooth WinRT, WMI brightness, **true Windows default audio endpoint switching via `IPolicyConfig`**, Power Plans, 2-click power actions), System & Open Windows, Wallpaper Gallery (Unicode/IME & `Ctrl+V` search, disk-cached `256×144` JPEG thumbnails, 36-item in-RAM LRU cleared on close, `.webp → .png` conversion), and **Media** (album art, seek bar, playback/shuffle/repeat controls, SMTC source switcher).
+- **Bilingual UI, Live Hot-Reload & Explorer-only Taskbar Guard**: English (default) and Vietnamese, automatic 2s `config.json` hot-reload (plus `Alt+Shift+R`) with broken-JSON protection, Nerd Font auto-probe, single **`~2.73 MiB`** CI release executable (MSVC; `~2.98 MiB` GNU).
 
 ## Default Keybindings
 
@@ -69,6 +69,7 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM):
 | `Alt + Shift + G` | Cycle workspace layout (`Bsp` → `MasterStack` → `Monocle`) |
 | `Alt + Shift + M` / `Alt + Shift + B` | Swap with master / balance BSP tree |
 | `Win + D` | Toggle empty `0 Desk` workspace on all monitors |
+| `Alt + Tab` *(on `0 Desk`)* | Open cross-workspace MRU window switcher |
 | `Alt + Shift + P` | Pause / resume WM & hotkeys |
 | `Alt + Shift + R` / `Alt + Shift + E` | Reload `config.json` / exit `frostbar` cleanly |
 

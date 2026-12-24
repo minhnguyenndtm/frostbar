@@ -1,16 +1,16 @@
 # frostbar
 
-Desktop shell **all-in-one viết bằng Rust thuần** (thanh trạng thái + 4 popup + tiling WM BSP nội bộ + viền cửa sổ Direct2D) cho **Windows 10/11**.
+Desktop shell **all-in-one viết bằng Rust thuần** (thanh trạng thái + 5 popup + tiling WM BSP nội bộ + viền cửa sổ Direct2D) cho **Windows 10/11**.
 
 Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ, và **không cần cài riêng GlazeWM hay `tacky-borders`**.
 
 [English](./README.md) | **Tiếng Việt**
 
-## Vì sao chọn frostbar v0.3.0?
+## Vì sao chọn frostbar v0.6.0?
 
-Đo thực tế trên Windows 10 Pro 22H2 (2 màn hình, 8 GB RAM):
+Đo thực tế trên Windows 10 Pro 22H2 (2 màn hình, 8 GB RAM; số liệu nền đo ở v0.3.0):
 
-| Thành phần | Bộ WebView2 + WM/viền rời | `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar v0.3.0 All-in-One** |
+| Thành phần | Bộ WebView2 + WM/viền rời | `frostbar` v0.1 + GlazeWM + `tacky-borders` | **frostbar All-in-One (mốc v0.3.0)** |
 |---|---:|---:|---:|
 | Bar + 4 popup + systray | ~829 MB Private (14 tiến trình) | ~18.8 MB (1 tiến trình) | **Tích hợp sẵn** |
 | Bridge + taskbar guard + sóng nhạc | ~58 MB (3 tiến trình) | Tích hợp sẵn | **Tích hợp sẵn** |
@@ -22,13 +22,13 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 ### Desktop All-in-One (Chia ô BSP + Viền gradient Frost Midnight)
 
-![Desktop All-in-One frostbar v0.3.0](./docs/assets/hero-desktop.png)
+![Desktop All-in-One frostbar](./docs/assets/hero-desktop.png)
 
 ### Thanh trạng thái (Workspace, badge `resize`, nút hướng chia, sóng nhạc, tray, thông số)
 
 ![Thanh bar frostbar](./docs/assets/bar.png)
 
-### 4 Popup dùng chung 1 cửa sổ (tự xả RAM ngay khi đóng)
+### Popup dùng chung 1 cửa sổ (tự xả RAM ngay khi đóng)
 
 | Lịch | Control Center |
 | :---: | :---: |
@@ -40,14 +40,14 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 ## Tính năng chính
 
-- **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, **layout theo từng workspace (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspace `1..6` + `0 Desk`, **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, **rule cửa sổ khai báo (`wm.rules`)**, floating/fullscreen/minimize, **scratchpad ẩn (`Alt+Minus`)**, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`, và **lưu/khôi phục phiên làm việc nguyên tử (`%LOCALAPPDATA%\frostbar\session.json`)**.
+- **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, **layout theo từng workspace (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspace `1..6` + `0 Desk`, **chấm báo thông báo workspace** (`HSHELL_FLASH` và badge chưa đọc `(N)`/`[N]`) + viền nét đứt workspace trước đậm hơn, **bộ chuyển cửa sổ `Alt+Tab` xuyên workspace khi ở `0 Desk`** (giữ nguyên Alt+Tab gốc của Windows trên workspace thường), **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, **rule cửa sổ khai báo (`wm.rules`)**, floating/fullscreen/minimize, **scratchpad ẩn (`Alt+Minus`)**, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`, và **lưu/khôi phục phiên làm việc nguyên tử (`%LOCALAPPDATA%\frostbar\session.json`)**.
 - **Viền cửa sổ Direct2D tích hợp sẵn**: overlay `FrostBarBorder` non-topmost click-through với viền chuyển màu Frost Midnight cho cửa sổ đang chọn, viền mờ cho cửa sổ nền, tự nhận bo góc Win10 (`0px`) / Win11 (`8px`), tự ẩn khi fullscreen, tối đa 12 overlay và xả DIB ngay khi ẩn.
 - **Thanh bar 3 đảo nổi trên nhiều màn hình**: **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên.
 - **System Tray gốc của Windows** (`systray-util`): bung ngang, cuộn chuột ngang, tooltip, click trái/giữa/phải và tự dọn icon chết.
 - **Sóng nhạc WASAPI loopback**: FFT radix-2 256 điểm thuần Rust, 8 cột (Float32 / PCM 16/24/32-bit + chặn `NaN`), tự ngủ khi im lặng, tự phục hồi khi đổi thiết bị phát.
-- **Thông số hệ thống native**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, điều khiển nhạc SMTC (có fallback `VK_MEDIA_*`).
-- **4 popup Direct2D**: Lịch, Control Center (DND, Dark/Light, Chụp MH, Thông báo, Bluetooth WinRT, độ sáng WMI, **đổi thật Loa/Mic mặc định qua `IPolicyConfig`**, Power Plan, 4 nút nguồn xác nhận 2 lần bấm), Hệ thống & Cửa sổ mở, và Hình nền (tìm kiếm Unicode/IME & dán `Ctrl+V`, cache JPEG `256×144`, tối đa 36 ảnh trong RAM, tự chuyển `.webp → .png`).
-- **Song ngữ, Hot-Reload trực tiếp & Ẩn Taskbar thông minh**: tiếng Anh (mặc định) và tiếng Việt, tự tải lại `config.json` mỗi 2 giây (cùng `Alt+Shift+R`) bảo vệ khi JSON lỗi, tự dò Nerd Font, file release **`~1.78 MiB`**.
+- **Thông số hệ thống & SMTC Media đầy đủ**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, chữ chạy `Artist – Title` trên thanh bar (chỉ cuộn khi đang phát và tràn chữ) kèm thanh tiến trình `2px`, ảnh bìa album, tua/shuffle/repeat và chọn phiên phát (có fallback `VK_MEDIA_*`).
+- **5 popup Direct2D** (dùng chung 1 cửa sổ, xả RAM ngay khi đóng): Lịch, Control Center (DND, Dark/Light, Chụp MH, Thông báo, Bluetooth WinRT, độ sáng WMI, **đổi thật Loa/Mic mặc định qua `IPolicyConfig`**, Power Plan, 4 nút nguồn xác nhận 2 lần bấm), Hệ thống & Cửa sổ mở, Hình nền (tìm kiếm Unicode/IME & dán `Ctrl+V`, cache JPEG `256×144`, tối đa 36 ảnh trong RAM, tự chuyển `.webp → .png`), và **Media** (ảnh bìa, thanh seek, điều khiển phát/shuffle/repeat, chuyển nguồn SMTC).
+- **Song ngữ, Hot-Reload trực tiếp & Ẩn Taskbar thông minh**: tiếng Anh (mặc định) và tiếng Việt, tự tải lại `config.json` mỗi 2 giây (cùng `Alt+Shift+R`) bảo vệ khi JSON lỗi, tự dò Nerd Font, file release CI **`~2.73 MiB`** (MSVC; `~2.98 MiB` GNU).
 
 ## Phím tắt mặc định
 
@@ -69,6 +69,7 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 | `Alt + Shift + G` | Chuyển layout workspace (`Bsp` → `MasterStack` → `Monocle`) |
 | `Alt + Shift + M` / `Alt + Shift + B` | Hoán đổi với cửa sổ master / cân bằng cây BSP |
 | `Win + D` | Bật/tắt workspace trống `0 Desk` trên mọi màn hình |
+| `Alt + Tab` *(khi ở `0 Desk`)* | Mở bộ chuyển cửa sổ MRU xuyên workspace |
 | `Alt + Shift + P` | Tạm dừng / tiếp tục WM & phím tắt |
 | `Alt + Shift + R` / `Alt + Shift + E` | Tải lại `config.json` / thoát sạch `frostbar` |
 
