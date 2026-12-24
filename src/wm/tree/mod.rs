@@ -364,7 +364,11 @@ impl WmTree {
         if self.windows.contains_key(&hwnd) {
             return false;
         }
-        let ws_name = if let Some(name) = workspace_override {
+        let override_ws = workspace_override
+            .map(str::trim)
+            .filter(|n| !n.is_empty() && !is_desk_name(n));
+        let exited_desk = self.exit_desktop_all();
+        let ws_name = if let Some(name) = override_ws {
             name.to_string()
         } else {
             let midx = self.monitor_idx_for_rect(current_rect);
@@ -375,8 +379,9 @@ impl WmTree {
                 .unwrap_or_default();
             self.displayed_ws
                 .get(&mid)
+                .filter(|n| !is_desk_name(n))
                 .cloned()
-                .or_else(|| self.focused_workspace_name())
+                .or_else(|| self.focused_workspace_name().filter(|n| !is_desk_name(n)))
                 .unwrap_or_else(|| "1".into())
         };
 
@@ -429,7 +434,7 @@ impl WmTree {
                 hwnd,
                 title,
                 process_name,
-                workspace_id: ws_name,
+                workspace_id: ws_name.clone(),
                 mode,
                 prev_non_fs_mode: None,
                 prev_non_min_mode: None,
@@ -437,6 +442,10 @@ impl WmTree {
             },
         );
         if ws_displayed {
+            self.focused_hwnd = Some(hwnd);
+        }
+        if exited_desk && override_ws.is_some() {
+            self.focus_workspace(&ws_name);
             self.focused_hwnd = Some(hwnd);
         }
         self.touch_mru(hwnd);
@@ -620,6 +629,9 @@ impl WmTree {
         }) else {
             return false;
         };
+        if !is_desk_name(&ws_name) && self.any_monitor_on_desk() {
+            self.exit_desktop_all();
+        }
         let Some(mon_id) = self
             .workspaces
             .get(&ws_name)

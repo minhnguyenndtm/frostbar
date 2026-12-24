@@ -139,6 +139,7 @@ impl super::WmRuntime {
                     {
                         if !self.in_movesize {
                             let floating = rule.action == RuleAction::Floating;
+                            let was_on_desk = self.tree.any_monitor_on_desk();
                             if self.tree.add_window(
                                 raw,
                                 title,
@@ -151,7 +152,7 @@ impl super::WmRuntime {
                                 self.empty_ws_guard_until = None;
                                 self.overlay_over_empty_ws = false;
                                 added = true;
-                                self.apply_layout(false, false);
+                                self.apply_layout(was_on_desk, false);
                             }
                         }
                     }
@@ -180,6 +181,7 @@ impl super::WmRuntime {
                         evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
                     {
                         let floating = rule.action == RuleAction::Floating;
+                        let was_on_desk = self.tree.any_monitor_on_desk();
                         if self.tree.add_window(
                             raw,
                             title,
@@ -191,7 +193,7 @@ impl super::WmRuntime {
                             self.apply_rule_match(raw, &rule);
                             self.empty_ws_guard_until = None;
                             self.overlay_over_empty_ws = false;
-                            self.apply_layout(false, false);
+                            self.apply_layout(was_on_desk, false);
                         }
                     } else if self.tree.focused_hwnd.is_none()
                         && unsafe { IsWindowVisible(hwnd).as_bool() }

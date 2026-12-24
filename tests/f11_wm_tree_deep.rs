@@ -190,13 +190,15 @@ fn desktop_double_toggle_restores_and_new_window_survives_on_desk() {
     let desk_ws = tree.focused_workspace_name().unwrap();
     assert!(desk_ws.starts_with('0'));
     window(&mut tree, 20, &desk_ws, false, Rect::default());
-    assert!(tree.toggle_desktop());
 
     assert_eq!(tree.displayed_ws, before);
     assert_eq!(tree.displayed_ws["\\\\.\\DISPLAY2"], "2");
     assert!(tree.windows.contains_key(&10));
     assert!(tree.windows.contains_key(&20));
-    assert_eq!(tree.windows[&20].workspace_id, desk_ws);
+    assert_ne!(tree.windows[&20].workspace_id, desk_ws);
+    assert_eq!(tree.windows[&20].workspace_id, "2");
+    assert!(!tree.workspaces.contains_key(&desk_ws));
+    assert_eq!(tree.focused_hwnd, Some(20));
     assert_eq!(tree.windows[&20].mode, WindowMode::Tiling);
 }
 

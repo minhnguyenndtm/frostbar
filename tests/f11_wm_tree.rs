@@ -827,7 +827,7 @@ fn toggle_desktop_with_window_opened_on_desk_and_partial_switch() {
     assert!(tree.toggle_desktop());
     assert!(tree.displayed_ws.values().all(|w| is_desk_name(w)));
 
-    // Open a window on "0" and switch m1 to "2" (partial switch).
+    // Opening a window on "0" immediately exits Desk across all monitors.
     tree.add_window(
         99,
         "Temp".into(),
@@ -836,8 +836,17 @@ fn toggle_desktop_with_window_opened_on_desk_and_partial_switch() {
         false,
         Some("0"),
     );
+    assert_eq!(tree.displayed_ws.get(m1).map(String::as_str), Some("1"));
+    assert_eq!(tree.displayed_ws.get(m2).map(String::as_str), Some("3"));
+    assert_eq!(tree.windows[&99].workspace_id, "1");
+    assert!(!tree.workspaces.contains_key("0"));
+    assert!(!tree.workspaces.contains_key("0-2"));
+
+    // Re-enter Desk, switch m1 to "2" (partial switch), then toggle again:
+    // save "2" for m1 while preserving m2's saved "3".
+    assert!(tree.toggle_desktop());
+    assert!(tree.displayed_ws.values().all(|w| is_desk_name(w)));
     assert!(tree.focus_workspace("2"));
-    // Pressing Win+D again should save "2" for m1 while preserving m2's saved "3".
     assert!(tree.toggle_desktop());
     assert!(tree.displayed_ws.values().all(|w| is_desk_name(w)));
     assert_eq!(
@@ -850,11 +859,11 @@ fn toggle_desktop_with_window_opened_on_desk_and_partial_switch() {
     );
     assert!(tree.workspaces.contains_key("0"));
 
-    // Restore brings m1 -> "2", m2 -> "3" and keeps non-empty "0" alive.
+    // Restore brings m1 -> "2", m2 -> "3" and drops empty "0".
     assert!(tree.toggle_desktop());
     assert_eq!(tree.displayed_ws.get(m1).map(String::as_str), Some("2"));
     assert_eq!(tree.displayed_ws.get(m2).map(String::as_str), Some("3"));
-    assert!(tree.workspaces.contains_key("0"));
+    assert!(!tree.workspaces.contains_key("0"));
 }
 
 #[test]
@@ -1010,19 +1019,19 @@ fn set_tiling_and_toggle_floating_edge_modes() {
     assert!(tree.set_tiling());
     assert_eq!(tree.windows[&10].mode, WindowMode::Tiling);
 
-    // Non-keep-alive workspace "0" is pruned when empty and undisplayed; keep-alive "1" remains.
+    // Non-keep-alive workspace "9" is pruned when empty and undisplayed; keep-alive "1" remains.
     tree.add_window(
         20,
         "D".into(),
         "app".into(),
         Rect::default(),
         false,
-        Some("0"),
+        Some("9"),
     );
-    tree.workspaces.get_mut("0").unwrap().keep_alive = false;
+    tree.workspaces.get_mut("9").unwrap().keep_alive = false;
     assert!(tree.focus_workspace("1"));
     assert!(tree.remove_window(20));
-    assert!(!tree.workspaces.contains_key("0"));
+    assert!(!tree.workspaces.contains_key("9"));
     assert!(tree.remove_window(10));
     assert!(tree.workspaces.contains_key("1"));
 }
