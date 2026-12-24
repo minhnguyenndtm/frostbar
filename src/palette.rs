@@ -290,6 +290,15 @@ pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<Palette
                     &mut out,
                     term,
                     lang,
+                    "Focus urgent workspace",
+                    "Tới workspace khẩn cấp",
+                    "focus --urgent-workspace",
+                    PaletteAction::WmCmd(WmCommand::FocusUrgentWorkspace),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
                     "Balance tree",
                     "Cân bằng bố cục",
                     "balance-tree",

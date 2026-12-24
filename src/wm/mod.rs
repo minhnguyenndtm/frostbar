@@ -19,6 +19,7 @@ pub enum WmCommand {
     FocusNextActiveWorkspace,
     FocusPrevActiveWorkspace,
     FocusRecentWorkspace,
+    FocusUrgentWorkspace,
     MoveWorkspaceDirection(Direction),
     FocusContainerId(isize),
     ToggleTilingDir,
@@ -70,6 +71,8 @@ impl WmCommand {
                     Some(Self::FocusPrevActiveWorkspace)
                 } else if tokens.get(1) == Some(&"--recent-workspace") {
                     Some(Self::FocusRecentWorkspace)
+                } else if tokens.get(1) == Some(&"--urgent-workspace") {
+                    Some(Self::FocusUrgentWorkspace)
                 } else {
                     None
                 }

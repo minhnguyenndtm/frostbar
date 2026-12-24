@@ -276,6 +276,27 @@ impl WmTree {
         false
     }
 
+    pub fn focus_urgent_workspace(&mut self) -> bool {
+        let focused = self.focused_workspace_name();
+        let mut candidates: Vec<&Workspace> = self
+            .workspaces
+            .values()
+            .filter(|ws| {
+                !is_desk_name(&ws.name)
+                    && ws.has_notification
+                    && focused.as_deref() != Some(ws.name.as_str())
+            })
+            .collect();
+        candidates.sort_by(|a, b| natural_ws_cmp(&a.name, &b.name));
+        let Some(target) = candidates.first().map(|ws| ws.name.clone()) else {
+            return false;
+        };
+        if self.any_monitor_on_desk() {
+            self.exit_desktop_all();
+        }
+        self.focus_workspace(&target)
+    }
+
     fn recenter_floating_to_monitor(&mut self, hwnd: isize, mon_id: &str) {
         let Some(mon_rect) = self
             .monitors

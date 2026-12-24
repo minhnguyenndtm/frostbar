@@ -487,6 +487,11 @@ impl super::WmRuntime {
                     self.apply_layout(true, true);
                 }
             }
+            WmCommand::FocusUrgentWorkspace => {
+                if self.tree.focus_urgent_workspace() {
+                    self.apply_layout(true, true);
+                }
+            }
             WmCommand::MoveWorkspaceDirection(dir) => {
                 if self.tree.move_workspace_direction(dir) {
                     self.apply_layout(true, true);
