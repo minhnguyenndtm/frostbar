@@ -354,6 +354,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 empty_ws_guard_until: None,
                 overlay_over_empty_ws: false,
             };
+            rt.sync_flags();
             rt.scan_initial_windows();
             let session_file = crate::wm::session::session_path();
             if let Some(snap) = crate::wm::session::load_session(&session_file) {

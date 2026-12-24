@@ -23,6 +23,10 @@ impl super::WmRuntime {
             Ordering::Release,
         );
         self.paused.store(self.tree.paused, Ordering::Release);
+        self.hk_handle
+            .set_on_desk(self.tree.is_focused_monitor_on_desk());
+        let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as isize;
+        self.hk_handle.set_ipc_hwnd(ipc);
     }
 
     pub(super) fn publish_state(&self) {

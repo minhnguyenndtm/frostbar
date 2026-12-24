@@ -1,22 +1,23 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
 
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     VIRTUAL_KEY, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_PACKET, VK_RCONTROL,
-    VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SPACE,
+    VK_RETURN, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
+    CallNextHookEx, GetMessageW, PeekMessageW, PostMessageW, PostThreadMessageW, SetWindowsHookExW,
     UnhookWindowsHookEx, HHOOK, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED, MSG,
-    PM_NOREMOVE, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
+    PM_NOREMOVE, WH_KEYBOARD_LL, WM_APP, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
+use crate::state::{WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP};
 use crate::wm::tree::Direction;
 use crate::wm::win32::BuiltinWmSender;
 use crate::wm::WmCommand;
@@ -328,6 +329,9 @@ struct HookCtx {
     resize_mode: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     keymap: Arc<RwLock<CustomKeymap>>,
+    on_desk: Arc<AtomicBool>,
+    switcher_active: Arc<AtomicBool>,
+    ipc_hwnd: Arc<AtomicIsize>,
 }
 
 fn current_modifiers() -> Modifiers {
@@ -395,9 +399,84 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) 
         let injected = is_injected_key_event(kb.flags, kb.dwExtraInfo, kb.vkCode);
         if !injected {
             let msg = wp.0 as u32;
+            let vk = kb.vkCode;
             let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+            // Always let Alt keyup reach Windows so Alt never gets stuck when the
+            // built-in switcher commits.
+            if is_up && (vk == VK_LMENU.0 as u32 || vk == VK_RMENU.0 as u32) {
+                HOOK_CTX.with(|cell| {
+                    if let Ok(borrow) = cell.try_borrow() {
+                        if let Some(ctx) = borrow.as_ref() {
+                            if ctx.switcher_active.swap(false, Ordering::AcqRel) {
+                                let ipc = ctx.ipc_hwnd.load(Ordering::Acquire);
+                                if ipc != 0 {
+                                    unsafe {
+                                        let _ = PostMessageW(
+                                            HWND(ipc as _),
+                                            WM_SWITCHER_COMMIT,
+                                            WPARAM(0),
+                                            LPARAM(0),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
             if is_down {
-                let vk = kb.vkCode;
+                let switcher_result = HOOK_CTX.with(|cell| -> Option<LRESULT> {
+                    let borrow = cell.try_borrow().ok()?;
+                    let ctx = borrow.as_ref()?;
+                    let ipc = ctx.ipc_hwnd.load(Ordering::Acquire);
+                    if ipc == 0 {
+                        return None;
+                    }
+                    if vk == VK_TAB.0 as u32 {
+                        let mods = current_modifiers();
+                        let active = ctx.switcher_active.load(Ordering::Acquire);
+                        let on_desk = ctx.on_desk.load(Ordering::Acquire);
+                        let paused = ctx.paused.load(Ordering::Acquire);
+                        if mods.alt
+                            && !mods.ctrl
+                            && !mods.any_win()
+                            && (on_desk || active)
+                            && !paused
+                        {
+                            ctx.switcher_active.store(true, Ordering::Release);
+                            let step_wp = WPARAM(if mods.shift { 1 } else { 0 });
+                            unsafe {
+                                let _ = PostMessageW(
+                                    HWND(ipc as _),
+                                    WM_SWITCHER_STEP,
+                                    step_wp,
+                                    LPARAM(0),
+                                );
+                            }
+                            return Some(LRESULT(1));
+                        }
+                    } else if vk == VK_ESCAPE.0 as u32
+                        && ctx.switcher_active.swap(false, Ordering::AcqRel)
+                    {
+                        unsafe {
+                            let _ = PostMessageW(
+                                HWND(ipc as _),
+                                WM_SWITCHER_CANCEL,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                        return Some(LRESULT(1));
+                    }
+                    None
+                });
+                if let Some(result) = switcher_result {
+                    return result;
+                }
+
                 let is_mod_key = vk == VK_LMENU.0 as u32
                     || vk == VK_RMENU.0 as u32
                     || vk == VK_LSHIFT.0 as u32
@@ -451,6 +530,8 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wp: WPARAM, lp: LPARAM) 
 pub struct HotkeyHandle {
     thread_id: Arc<AtomicU32>,
     keymap: Arc<RwLock<CustomKeymap>>,
+    on_desk: Arc<AtomicBool>,
+    ipc_hwnd: Arc<AtomicIsize>,
 }
 
 impl HotkeyHandle {
@@ -462,6 +543,14 @@ impl HotkeyHandle {
         if let Ok(mut g) = self.keymap.write() {
             *g = km;
         }
+    }
+
+    pub fn set_on_desk(&self, v: bool) {
+        self.on_desk.store(v, Ordering::Release);
+    }
+
+    pub fn set_ipc_hwnd(&self, h: isize) {
+        self.ipc_hwnd.store(h, Ordering::Release);
     }
 
     /// Reinstalls the low-level keyboard hook on the existing hotkey thread.
@@ -493,6 +582,12 @@ pub fn spawn(
     let tid_clone = thread_id.clone();
     let keymap = Arc::new(RwLock::new(initial_keymap));
     let km_clone = keymap.clone();
+    let on_desk = Arc::new(AtomicBool::new(false));
+    let switcher_active = Arc::new(AtomicBool::new(false));
+    let ipc_hwnd = Arc::new(AtomicIsize::new(0));
+    let on_desk_clone = on_desk.clone();
+    let switcher_active_clone = switcher_active.clone();
+    let ipc_hwnd_clone = ipc_hwnd.clone();
 
     let _ = thread::Builder::new()
         .name("frostbar-hotkeys".into())
@@ -508,6 +603,9 @@ pub fn spawn(
                     resize_mode,
                     paused,
                     keymap: km_clone,
+                    on_desk: on_desk_clone,
+                    switcher_active: switcher_active_clone,
+                    ipc_hwnd: ipc_hwnd_clone,
                 });
             });
 
@@ -548,5 +646,10 @@ pub fn spawn(
             tid_clone.store(0, Ordering::Release);
         });
 
-    HotkeyHandle { thread_id, keymap }
+    HotkeyHandle {
+        thread_id,
+        keymap,
+        on_desk,
+        ipc_hwnd,
+    }
 }
