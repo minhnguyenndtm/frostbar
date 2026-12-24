@@ -139,6 +139,7 @@ pub struct WmTree {
     pub mru_hwnds: Vec<isize>,
     configured_workspaces: Vec<String>,
     workspace_monitors: BTreeMap<String, String>,
+    workspace_names: HashMap<String, String>,
 }
 
 impl WmTree {
@@ -160,16 +161,31 @@ impl WmTree {
             mru_hwnds: Vec::new(),
             configured_workspaces: cfg.workspaces.clone(),
             workspace_monitors: cfg.workspace_monitors.clone(),
+            workspace_names: cfg.workspace_names.clone(),
         };
         tree.sync_monitors(monitors);
+        tree.apply_configured_names();
         tree
     }
 
     pub fn update_config(&mut self, cfg: &WmConfig) {
         self.configured_workspaces = cfg.workspaces.clone();
         self.workspace_monitors = cfg.workspace_monitors.clone();
+        self.workspace_names = cfg.workspace_names.clone();
         let mons = self.monitors.clone();
         self.sync_monitors(mons);
+        self.apply_configured_names();
+    }
+
+    fn apply_configured_names(&mut self) {
+        for (name, ws) in self.workspaces.iter_mut() {
+            if is_desk_name(name) {
+                continue;
+            }
+            if let Some(label) = self.workspace_names.get(name) {
+                ws.display_name = Some(label.clone());
+            }
+        }
     }
 
     fn primary_monitor_id(&self) -> Option<&str> {
@@ -202,9 +218,10 @@ impl WmTree {
                 .get(name)
                 .and_then(|sel| resolve_monitor_target(sel, &self.monitors))
                 .unwrap_or_else(|| primary_id.clone());
-            self.workspaces
-                .entry(name.clone())
-                .or_insert_with(|| Workspace::new(name.clone(), None, target_mon, true));
+            let configured_label = self.workspace_names.get(name).cloned();
+            self.workspaces.entry(name.clone()).or_insert_with(|| {
+                Workspace::new(name.clone(), configured_label, target_mon, true)
+            });
         }
 
         let valid_ids: Vec<String> = self.monitors.iter().map(|m| m.id.clone()).collect();
@@ -285,9 +302,10 @@ impl WmTree {
                         loop {
                             let cand = n.to_string();
                             if !self.workspaces.contains_key(&cand) {
+                                let label = self.workspace_names.get(&cand).cloned();
                                 self.workspaces.insert(
                                     cand.clone(),
-                                    Workspace::new(cand.clone(), None, mon.id.clone(), true),
+                                    Workspace::new(cand.clone(), label, mon.id.clone(), true),
                                 );
                                 break cand;
                             }
@@ -392,9 +410,10 @@ impl WmTree {
                 .focused_monitor()
                 .map(|m| m.id.clone())
                 .unwrap_or_default();
+            let label = self.workspace_names.get(&ws_name).cloned();
             self.workspaces.insert(
                 ws_name.clone(),
-                Workspace::new(ws_name.clone(), None, mid, true),
+                Workspace::new(ws_name.clone(), label, mid, true),
             );
         }
 

@@ -39,6 +39,7 @@ pub enum WmCommand {
     SetLayout(String),
     SwapMaster,
     BalanceTree,
+    RenameWorkspace(Option<String>),
     DisplayChanged,
     SystemResumed,
     Redraw,
@@ -153,6 +154,26 @@ impl WmCommand {
             "set-layout" => Some(Self::SetLayout(tokens.get(1)?.to_string())),
             "swap-master" => Some(Self::SwapMaster),
             "balance-tree" => Some(Self::BalanceTree),
+            "rename-workspace" => {
+                if tokens.get(1) == Some(&"--clear") {
+                    Some(Self::RenameWorkspace(None))
+                } else {
+                    let label: String = tokens[1..]
+                        .iter()
+                        .map(|t| t.trim())
+                        .filter(|t| !t.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(24)
+                        .collect();
+                    if label.is_empty() {
+                        None
+                    } else {
+                        Some(Self::RenameWorkspace(Some(label)))
+                    }
+                }
+            }
             "open-wallpapers" => Some(Self::OpenWallpapers),
             "open-palette" => Some(Self::OpenPalette),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),

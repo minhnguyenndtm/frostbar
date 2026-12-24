@@ -19,6 +19,8 @@ pub struct WmConfig {
     pub workspaces: Vec<String>,
     /// Optional pin map: workspace name -> `"primary" | "secondary" | "0" | "DISPLAY2" | "\\\\.\\DISPLAY2"`.
     pub workspace_monitors: std::collections::BTreeMap<String, String>,
+    /// Optional display labels: workspace name -> label.
+    pub workspace_names: std::collections::HashMap<String, String>,
     pub terminal: String,
     pub extra_ignore_processes: Vec<String>,
     pub extra_floating_processes: Vec<String>,
@@ -40,6 +42,7 @@ impl Default for WmConfig {
             cursor_jump: true,
             workspaces: (1..=6).map(|i| i.to_string()).collect(),
             workspace_monitors: std::collections::BTreeMap::new(),
+            workspace_names: std::collections::HashMap::new(),
             terminal: "wt".into(),
             extra_ignore_processes: Vec::new(),
             extra_floating_processes: Vec::new(),
@@ -74,6 +77,20 @@ impl WmConfig {
             })
             .collect();
         self.workspace_monitors = cleaned;
+        let cleaned_names: std::collections::HashMap<String, String> = self
+            .workspace_names
+            .iter()
+            .filter_map(|(k, v)| {
+                let tk = k.trim();
+                let label: String = v.trim().chars().take(24).collect();
+                if tk.is_empty() || label.is_empty() || tk == "0" || tk.starts_with("0-") {
+                    None
+                } else {
+                    Some((tk.to_string(), label))
+                }
+            })
+            .collect();
+        self.workspace_names = cleaned_names;
         for ws in self.workspace_monitors.keys() {
             if !self.workspaces.iter().any(|w| w == ws) {
                 self.workspaces.push(ws.clone());

@@ -615,6 +615,11 @@ impl super::WmRuntime {
                     self.apply_layout(false, false);
                 }
             }
+            WmCommand::RenameWorkspace(label) => {
+                if self.tree.rename_focused_workspace(label) {
+                    self.publish_state();
+                }
+            }
         }
         false
     }

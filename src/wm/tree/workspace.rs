@@ -177,7 +177,7 @@ impl WmTree {
             let display = if is_desk_name(target_name) {
                 Some("0 Desk".to_string())
             } else {
-                None
+                self.workspace_names.get(target_name).cloned()
             };
             self.workspaces.insert(
                 target_name.to_string(),
@@ -433,9 +433,10 @@ impl WmTree {
                 .focused_monitor()
                 .map(|m| m.id.clone())
                 .unwrap_or_default();
+            let label = self.workspace_names.get(target_ws).cloned();
             self.workspaces.insert(
                 target_ws.to_string(),
-                Workspace::new(target_ws.to_string(), None, mid, !is_desk_name(target_ws)),
+                Workspace::new(target_ws.to_string(), label, mid, !is_desk_name(target_ws)),
             );
         }
         let target_mon_id = self
@@ -533,6 +534,31 @@ impl WmTree {
             }
         }
         self.focused_monitor_idx = target_mon_idx;
+        true
+    }
+
+    pub fn rename_focused_workspace(&mut self, label: Option<String>) -> bool {
+        let Some(name) = self.focused_workspace_name() else {
+            return false;
+        };
+        if is_desk_name(&name) {
+            return false;
+        }
+        let label = label.and_then(|raw| {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.chars().take(24).collect::<String>())
+            }
+        });
+        let Some(ws) = self.workspaces.get_mut(&name) else {
+            return false;
+        };
+        if ws.display_name == label {
+            return false;
+        }
+        ws.display_name = label;
         true
     }
 
