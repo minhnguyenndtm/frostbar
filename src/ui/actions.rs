@@ -1,0 +1,294 @@
+use super::*;
+use std::time::{Duration, Instant};
+
+use systray_util::SystrayIconAction;
+
+use crate::actions::SysAction;
+
+impl UiShell {
+    pub fn handle_action(
+        &mut self,
+        action: HitAction,
+        mon: Option<MonitorInfo>,
+        is_right: bool,
+        is_middle: bool,
+    ) {
+        match action {
+            HitAction::FocusWorkspace(name) => {
+                self.svc.glaze.send(format!("focus --workspace {name}"));
+            }
+            HitAction::ToggleTilingDir => {
+                self.svc.glaze.send("toggle-tiling-direction");
+            }
+            HitAction::TogglePause => {
+                self.svc.glaze.send("wm-toggle-pause");
+            }
+            HitAction::DisableBindingMode(name) => {
+                self.svc
+                    .glaze
+                    .send(format!("wm-disable-binding-mode --name {name}"));
+            }
+            HitAction::FocusWindow(cid) => {
+                self.svc.glaze.send(format!("focus --container-id {cid}"));
+                if matches!(
+                    self.popup.kind,
+                    Some(PopupKind::System | PopupKind::Switcher)
+                ) {
+                    self.close_popup();
+                }
+            }
+            HitAction::CloseWindow(hwnd) => {
+                self.svc.actions.send(SysAction::CloseWindow(hwnd));
+            }
+            HitAction::OpenPopup(kind) => {
+                if let Some(m) = mon.or_else(|| {
+                    self.bars
+                        .iter()
+                        .find(|b| b.monitor.is_primary)
+                        .or_else(|| self.bars.first())
+                        .map(|b| b.monitor.clone())
+                }) {
+                    self.open_popup(kind, m);
+                }
+            }
+            HitAction::ClosePopup => self.close_popup(),
+            HitAction::MediaPrev => self.svc.media.prev(),
+            HitAction::MediaToggle => self.svc.media.toggle(),
+            HitAction::MediaNext => self.svc.media.next(),
+            HitAction::MediaToggleShuffle => self.svc.media.toggle_shuffle(),
+            HitAction::MediaCycleRepeat => self.svc.media.cycle_repeat(),
+            HitAction::MediaSelectSession(id) => self.svc.media.select_session(id),
+            HitAction::TogglePlaybackMute => {
+                let target = self.svc.state.audio.read().ok().and_then(|a| {
+                    let dev = if !self.popup.selected_out_id.is_empty()
+                        && self.popup.kind == Some(PopupKind::Control)
+                    {
+                        a.playback
+                            .iter()
+                            .find(|d| d.id == self.popup.selected_out_id)
+                            .or_else(|| a.default_playback())
+                    } else {
+                        a.default_playback()
+                    };
+                    dev.map(|d| (d.id.clone(), !d.is_muted))
+                });
+                if let Some((id, mute)) = target {
+                    self.svc.audio.set_mute(id, mute);
+                }
+            }
+            HitAction::ToggleRecordingMute => {
+                let target = self.svc.state.audio.read().ok().and_then(|a| {
+                    let dev = a
+                        .recording
+                        .iter()
+                        .find(|d| d.id == self.popup.selected_in_id)
+                        .or_else(|| a.default_recording());
+                    dev.map(|d| (d.id.clone(), !d.is_muted))
+                });
+                if let Some((id, mute)) = target {
+                    self.svc.audio.set_mute(id, mute);
+                }
+            }
+            HitAction::SelectPlaybackDevice(id) => {
+                self.svc.audio.set_default(id.clone());
+                self.popup.selected_out_id = id;
+                self.popup.show_out_menu = false;
+                self.render_popup();
+            }
+            HitAction::SelectRecordingDevice(id) => {
+                self.svc.audio.set_default(id.clone());
+                self.popup.selected_in_id = id;
+                self.popup.show_in_menu = false;
+                self.render_popup();
+            }
+            HitAction::ToggleOutDeviceMenu => {
+                self.popup.show_out_menu = !self.popup.show_out_menu;
+                self.popup.show_in_menu = false;
+                self.render_popup();
+            }
+            HitAction::ToggleInDeviceMenu => {
+                self.popup.show_in_menu = !self.popup.show_in_menu;
+                self.popup.show_out_menu = false;
+                self.render_popup();
+            }
+            HitAction::ToggleTray => {} // handled in main with specific bar index
+            HitAction::TrayClick(id) => {
+                let act = if is_right {
+                    SystrayIconAction::RightClick
+                } else if is_middle {
+                    SystrayIconAction::MiddleClick
+                } else {
+                    SystrayIconAction::LeftClick
+                };
+                self.svc.tray.send(id, act);
+            }
+            HitAction::ToggleBluetooth => self.svc.actions.send(SysAction::ToggleBluetooth),
+            HitAction::ToggleDnd => self.svc.actions.send(SysAction::ToggleDnd),
+            HitAction::ToggleTheme => self.svc.actions.send(SysAction::ToggleTheme),
+            HitAction::Screenshot => {
+                self.svc.actions.send(SysAction::Screenshot);
+                self.close_popup();
+            }
+            HitAction::Notifications => {
+                let was_popup = self.popup.kind.is_some();
+                if was_popup {
+                    self.close_popup();
+                }
+                self.svc.actions.send(SysAction::Notifications);
+            }
+            HitAction::Settings => {
+                self.svc.actions.send(SysAction::Settings);
+                self.close_popup();
+            }
+            HitAction::SwitchWindows => {
+                self.svc.actions.send(SysAction::SwitchWindows);
+                self.close_popup();
+            }
+            HitAction::SetPowerPlan(guid) => self.svc.actions.send(SysAction::SetPowerPlan(guid)),
+            HitAction::PowerConfirm(op) => {
+                let confirmed = self
+                    .popup
+                    .confirm_power
+                    .is_some_and(|(cur, at)| cur == op && at.elapsed() < Duration::from_secs(4));
+                if confirmed {
+                    self.popup.confirm_power = None;
+                    self.svc.actions.send(op.to_sys_action());
+                    if matches!(op, PowerOp::Lock | PowerOp::Sleep) {
+                        self.close_popup();
+                    }
+                } else {
+                    self.popup.confirm_power = Some((op, Instant::now()));
+                    self.render_popup();
+                }
+            }
+            HitAction::Slider(kind, rect) => {
+                self.popup.dragging_slider = Some((kind, rect));
+            }
+            HitAction::CalShiftMonth(delta) => {
+                let mut total =
+                    self.popup.cal_year * 12 + (self.popup.cal_month as i32 - 1) + delta;
+                if total < 0 {
+                    total = 0;
+                }
+                self.popup.cal_year = total / 12;
+                self.popup.cal_month = (total % 12 + 1) as u32;
+                self.render_popup();
+            }
+            HitAction::CalToday => {
+                let (y, m, _) = local_ymd();
+                self.popup.cal_year = y;
+                self.popup.cal_month = m;
+                self.render_popup();
+            }
+            HitAction::WpFocusSearch => {
+                self.popup.wp_search_focused = true;
+                self.render_popup();
+            }
+            HitAction::WpRefresh => {
+                let _ = self.svc.wallpapers.scan(true);
+                self.popup.wp_bmps.clear();
+                self.svc.wallpapers.clear_memory_cache();
+                self.popup.wp_limit = 24;
+                self.popup.wp_scroll_y = 0.0;
+                self.render_popup();
+            }
+            HitAction::WpSelectFolder(folder) => {
+                self.popup.wp_folder = folder;
+                self.popup.wp_limit = 24;
+                self.popup.wp_scroll_y = 0.0;
+                self.popup.wp_search_focused = false;
+                self.render_popup();
+            }
+            HitAction::WpApply(item) => {
+                self.svc
+                    .actions
+                    .send(SysAction::SetWallpaper(item.full_path));
+            }
+            HitAction::WpLoadMore => {
+                self.popup.wp_limit += 24;
+                self.render_popup();
+            }
+            HitAction::PaletteHover(idx) => {
+                if self.popup.palette_selected != idx && idx < self.popup.palette_entries.len() {
+                    self.popup.palette_selected = idx;
+                    self.render_popup();
+                }
+            }
+            HitAction::PaletteRun(idx) => {
+                self.run_palette_entry(idx);
+            }
+        }
+    }
+
+    pub fn update_slider_at(&mut self, x: f32) {
+        let Some((kind, rect)) = self.popup.dragging_slider else {
+            return;
+        };
+        let w = (rect.right - rect.left).max(1.0);
+        let pct = (((x - rect.left) / w) * 100.0).round().clamp(0.0, 100.0) as u8;
+        match kind {
+            SliderKind::Brightness => {
+                if let Ok(mut c) = self.svc.state.control.write() {
+                    c.brightness = Some(pct);
+                }
+                self.popup.pending_brightness =
+                    Some((pct, Instant::now() + Duration::from_millis(80)));
+                self.render_popup();
+            }
+            SliderKind::PlaybackVol => {
+                let id = self.svc.state.audio.read().ok().and_then(|a| {
+                    a.playback
+                        .iter()
+                        .find(|d| d.id == self.popup.selected_out_id)
+                        .or_else(|| a.default_playback())
+                        .map(|d| d.id.clone())
+                });
+                if let Some(id) = id {
+                    if let Ok(mut a) = self.svc.state.audio.write() {
+                        if let Some(d) = a.playback.iter_mut().find(|d| d.id == id) {
+                            d.volume = pct;
+                        }
+                    }
+                    self.svc.audio.set_volume(id, pct);
+                    self.render_popup();
+                }
+            }
+            SliderKind::RecordingVol => {
+                let id = self.svc.state.audio.read().ok().and_then(|a| {
+                    a.recording
+                        .iter()
+                        .find(|d| d.id == self.popup.selected_in_id)
+                        .or_else(|| a.default_recording())
+                        .map(|d| d.id.clone())
+                });
+                if let Some(id) = id {
+                    if let Ok(mut a) = self.svc.state.audio.write() {
+                        if let Some(d) = a.recording.iter_mut().find(|d| d.id == id) {
+                            d.volume = pct;
+                        }
+                    }
+                    self.svc.audio.set_volume(id, pct);
+                    self.render_popup();
+                }
+            }
+            SliderKind::MediaSeek => {
+                let duration = self
+                    .svc
+                    .state
+                    .media
+                    .read()
+                    .map(|m| m.duration_ms)
+                    .unwrap_or(0);
+                if duration > 0 {
+                    let target_ms = ((pct as f64 / 100.0) * duration as f64).round() as u64;
+                    let target_ms = target_ms.min(duration);
+                    if let Ok(mut m) = self.svc.state.media.write() {
+                        m.position_ms = target_ms;
+                    }
+                    self.svc.media.seek_ms(target_ms);
+                    self.render_popup();
+                }
+            }
+        }
+    }
+}
