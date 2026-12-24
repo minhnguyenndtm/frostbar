@@ -1428,6 +1428,7 @@ mod tests {
                 is_playing: true,
                 can_prev: true,
                 can_next: true,
+                ..Default::default()
             };
         }
 

@@ -212,6 +212,22 @@ impl AudioState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MediaRepeatMode {
+    #[default]
+    Off,
+    Track,
+    List,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MediaSessionSummary {
+    pub id: String,
+    pub label: String,
+    pub title: String,
+    pub is_playing: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MediaState {
     pub title: String,
@@ -219,6 +235,41 @@ pub struct MediaState {
     pub is_playing: bool,
     pub can_prev: bool,
     pub can_next: bool,
+    pub album: String,
+    pub source_app: String,
+    pub position_ms: u64,
+    pub duration_ms: u64,
+    pub can_seek: bool,
+    pub shuffle: Option<bool>,
+    pub repeat: Option<MediaRepeatMode>,
+    pub art_hash: u64,
+    pub art_w: u32,
+    pub art_h: u32,
+    pub art_bgra: Vec<u8>,
+    pub active_session_id: String,
+    pub sessions: Vec<MediaSessionSummary>,
+}
+
+impl MediaState {
+    pub fn display_label(&self) -> String {
+        if !self.artist.is_empty() && !self.title.is_empty() {
+            format!("{} – {}", self.artist, self.title)
+        } else {
+            self.title.clone()
+        }
+    }
+
+    pub fn format_time_ms(ms: u64) -> String {
+        let total_secs = ms / 1000;
+        let hours = total_secs / 3600;
+        let minutes = (total_secs % 3600) / 60;
+        let seconds = total_secs % 60;
+        if hours > 0 {
+            format!("{hours}:{minutes:02}:{seconds:02}")
+        } else {
+            format!("{minutes:02}:{seconds:02}")
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -386,5 +437,43 @@ impl AppState {
             });
         }
         self.notify(DIRTY_TOAST);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MediaState;
+
+    #[test]
+    fn display_label_uses_artist_and_title_when_both_present() {
+        let media = MediaState {
+            artist: "M83".into(),
+            title: "Midnight City".into(),
+            ..Default::default()
+        };
+        assert_eq!(media.display_label(), "M83 – Midnight City");
+    }
+
+    #[test]
+    fn display_label_falls_back_to_title() {
+        let media = MediaState {
+            title: "Midnight City".into(),
+            ..Default::default()
+        };
+        assert_eq!(media.display_label(), "Midnight City");
+
+        let media = MediaState {
+            artist: "M83".into(),
+            ..Default::default()
+        };
+        assert_eq!(media.display_label(), "");
+    }
+
+    #[test]
+    fn format_time_ms_formats_minutes_and_hours() {
+        assert_eq!(MediaState::format_time_ms(0), "00:00");
+        assert_eq!(MediaState::format_time_ms(59_000), "00:59");
+        assert_eq!(MediaState::format_time_ms(65_000), "01:05");
+        assert_eq!(MediaState::format_time_ms(3_723_000), "1:02:03");
     }
 }

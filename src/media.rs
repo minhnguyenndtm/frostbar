@@ -223,5 +223,6 @@ fn read_media_state(
         is_playing,
         can_prev,
         can_next,
+        ..Default::default()
     }
 }
