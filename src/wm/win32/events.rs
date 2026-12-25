@@ -114,6 +114,7 @@ impl super::WmRuntime {
                         }
                         if was_hidden {
                             unmark_hidden(raw);
+                            self.restore_owned_companions_for(raw);
                             persist_hidden_windows();
                         }
                         let unminimized = !unsafe { IsIconic(hwnd).as_bool() }
@@ -209,6 +210,57 @@ impl super::WmRuntime {
                         {
                             self.overlay_over_empty_ws = true;
                         }
+                    } else if unsafe { IsWindowVisible(hwnd).as_bool() } {
+                        let hidden_managed_owners: HashSet<isize> = self
+                            .tree
+                            .windows
+                            .keys()
+                            .copied()
+                            .filter(|raw| is_hidden_by_us(*raw))
+                            .collect();
+                        if !hidden_managed_owners.is_empty() {
+                            let cls = get_window_class(hwnd);
+                            let rect = extended_frame_rect(hwnd)
+                                .map(rect_to_wm)
+                                .unwrap_or_default();
+                            if should_track_owned_companion(&cls, rect, true, false) {
+                                if let Some(owner) = owner_chain_match(hwnd, &hidden_managed_owners)
+                                {
+                                    if is_hidden_by_us(owner) {
+                                        mark_hidden(raw);
+                                        let res = unsafe {
+                                            SetWindowPos(
+                                                hwnd,
+                                                HWND::default(),
+                                                0,
+                                                0,
+                                                0,
+                                                0,
+                                                SWP_HIDEWINDOW
+                                                    | SWP_NOACTIVATE
+                                                    | SWP_NOMOVE
+                                                    | SWP_NOSIZE
+                                                    | SWP_NOZORDER,
+                                            )
+                                        };
+                                        if res.is_err() {
+                                            unmark_hidden(raw);
+                                            if unsafe { GetLastError() } == ERROR_ACCESS_DENIED {
+                                                self.ignored_uipi.insert(raw);
+                                            }
+                                        } else {
+                                            self.hidden_companions
+                                                .entry(owner)
+                                                .or_default()
+                                                .push(raw);
+                                            persist_hidden_windows();
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        self.publish_borders(false);
                     }
                 } else {
                     self.publish_borders(false);
@@ -219,6 +271,11 @@ impl super::WmRuntime {
                     return;
                 }
                 if self.tree.remove_window(raw) {
+                    if let Some(comps) = self.hidden_companions.remove(&raw) {
+                        for comp in comps {
+                            unmark_hidden(comp);
+                        }
+                    }
                     self.last_placed_rects.remove(&raw);
                     self.apply_layout(false, false);
                     self.arm_empty_ws_guard_if_needed();
@@ -226,6 +283,11 @@ impl super::WmRuntime {
             }
             EVENT_OBJECT_DESTROY => {
                 unmark_hidden(raw);
+                if let Some(comps) = self.hidden_companions.remove(&raw) {
+                    for comp in comps {
+                        unmark_hidden(comp);
+                    }
+                }
                 self.last_placed_rects.remove(&raw);
                 if self.tree.remove_window(raw) {
                     persist_hidden_windows();
@@ -240,6 +302,8 @@ impl super::WmRuntime {
             }
             EVENT_SYSTEM_MINIMIZEEND if self.tree.set_minimized(raw, false) => {
                 unmark_hidden(raw);
+                self.restore_owned_companions_for(raw);
+                persist_hidden_windows();
                 self.empty_ws_guard_until = None;
                 self.overlay_over_empty_ws = false;
                 self.tree.set_focus(raw);
@@ -291,8 +355,31 @@ impl super::WmRuntime {
         if let Ok(mut s) = hidden_set().lock() {
             s.retain(|&raw| unsafe { IsWindow(HWND(raw as _)).as_bool() });
         }
-        if changed {
+        let mut companions_changed = false;
+        self.hidden_companions.retain(|_, comps| {
+            let before = comps.len();
+            comps.retain(|raw| {
+                let alive = unsafe { IsWindow(HWND(*raw as _)).as_bool() };
+                if !alive {
+                    unmark_hidden(*raw);
+                }
+                alive
+            });
+            companions_changed |= before != comps.len();
+            !comps.is_empty()
+        });
+        let hidden_managed_owners: Vec<isize> = self
+            .tree
+            .windows
+            .keys()
+            .copied()
+            .filter(|raw| is_hidden_by_us(*raw))
+            .collect();
+        self.hide_owned_companions_for(&hidden_managed_owners);
+        if changed || companions_changed {
             persist_hidden_windows();
+        }
+        if changed {
             self.apply_layout(false, false);
             return;
         }

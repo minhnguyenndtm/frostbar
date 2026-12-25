@@ -1,5 +1,76 @@
 use super::detect_clamped_min_size;
+use super::helpers::should_track_owned_companion;
 use crate::wm::tree::Rect;
+
+#[test]
+fn owned_companion_filter_excludes_unsafe_classes_and_invalid_windows() {
+    let rect = |width, height| Rect {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    };
+    assert!(should_track_owned_companion(
+        "WindowShadow",
+        rect(10, 1046),
+        true,
+        false
+    ));
+    assert!(should_track_owned_companion(
+        "WinUI3Host",
+        rect(800, 480),
+        true,
+        false
+    ));
+    for class in [
+        "PseudoConsoleWindow",
+        "FrostBar",
+        "FrostBarBorder",
+        "FrostBarTooltip",
+        "IME",
+        "MSCTFIME UI",
+        "Shell_TrayWnd",
+        "Progman",
+        "WorkerW",
+    ] {
+        assert!(!should_track_owned_companion(
+            class,
+            rect(100, 50),
+            true,
+            false
+        ));
+    }
+    assert!(!should_track_owned_companion(
+        "PseudoConsoleWindow",
+        rect(0, 0),
+        true,
+        false
+    ));
+    assert!(!should_track_owned_companion(
+        "WindowShadow",
+        rect(0, 100),
+        true,
+        false
+    ));
+    assert!(!should_track_owned_companion(
+        "WindowShadow",
+        rect(100, 0),
+        true,
+        false
+    ));
+    assert!(!should_track_owned_companion(
+        "WindowShadow",
+        rect(100, 50),
+        true,
+        true
+    ));
+    assert!(!should_track_owned_companion(
+        "WindowShadow",
+        rect(100, 50),
+        false,
+        false
+    ));
+}
 
 #[test]
 fn clamped_min_size_updates_when_timeout_but_position_accepted() {

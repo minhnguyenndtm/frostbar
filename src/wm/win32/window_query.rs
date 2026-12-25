@@ -1,5 +1,67 @@
 use super::*;
 
+pub(super) fn owner_chain_match(hwnd: HWND, targets: &HashSet<isize>) -> Option<isize> {
+    let mut cur = hwnd;
+    let mut seen = HashSet::new();
+    for _ in 0..8 {
+        let raw = cur.0 as isize;
+        if !seen.insert(raw) {
+            return None;
+        }
+        let next = unsafe { GetWindow(cur, GW_OWNER).ok()? };
+        if next.0.is_null() || next == cur {
+            return None;
+        }
+        let next_raw = next.0 as isize;
+        if targets.contains(&next_raw) {
+            return Some(next_raw);
+        }
+        cur = next;
+    }
+    None
+}
+
+pub(super) fn find_owned_companions(
+    owners: &HashSet<isize>,
+    managed: &HashSet<isize>,
+) -> HashMap<isize, Vec<isize>> {
+    struct Ctx<'a> {
+        owners: &'a HashSet<isize>,
+        managed: &'a HashSet<isize>,
+        found: HashMap<isize, Vec<isize>>,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &mut *(lp.0 as *mut Ctx<'_>);
+        let raw = hwnd.0 as isize;
+        if !IsWindowVisible(hwnd).as_bool() || ctx.managed.contains(&raw) {
+            return BOOL(1);
+        }
+        if let Some(owner) = owner_chain_match(hwnd, ctx.owners) {
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_ok()
+                && should_track_owned_companion(
+                    &get_window_class(hwnd),
+                    rect_to_wm(rect),
+                    true,
+                    false,
+                )
+            {
+                ctx.found.entry(owner).or_default().push(raw);
+            }
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx {
+        owners,
+        managed,
+        found: HashMap::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut _ as isize));
+    }
+    ctx.found
+}
+
 pub(super) fn focus_window_reliable(hwnd: HWND) {
     unsafe {
         if !IsWindow(hwnd).as_bool() {

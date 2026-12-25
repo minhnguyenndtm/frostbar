@@ -151,6 +151,59 @@ impl super::WmRuntime {
         }
     }
 
+    pub(super) fn hide_owned_companions_for(&mut self, owner_hwnds: &[isize]) {
+        if owner_hwnds.is_empty() {
+            return;
+        }
+        let owners: HashSet<isize> = owner_hwnds.iter().copied().collect();
+        let managed: HashSet<isize> = self.tree.windows.keys().copied().collect();
+        let found = find_owned_companions(&owners, &managed);
+        for (owner, comps) in found {
+            for comp in comps {
+                if self.ignored_uipi.contains(&comp) {
+                    continue;
+                }
+                let hwnd = HWND(comp as _);
+                if !unsafe { IsWindowVisible(hwnd).as_bool() } {
+                    continue;
+                }
+                mark_hidden(comp);
+                let res = unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        HWND::default(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                    )
+                };
+                if res.is_err() {
+                    unmark_hidden(comp);
+                    let err = unsafe { GetLastError() };
+                    if err == ERROR_ACCESS_DENIED {
+                        self.ignored_uipi.insert(comp);
+                    }
+                } else {
+                    let list = self.hidden_companions.entry(owner).or_default();
+                    if !list.contains(&comp) {
+                        list.push(comp);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn restore_owned_companions_for(&mut self, owner_raw: isize) {
+        if let Some(comps) = self.hidden_companions.remove(&owner_raw) {
+            for comp in comps {
+                unmark_hidden(comp);
+                unhide_hwnd(comp);
+            }
+        }
+    }
+
     pub(super) fn apply_layout(&mut self, do_focus: bool, allow_cursor_jump: bool) {
         if self.tree.paused {
             self.publish_state();
@@ -344,6 +397,10 @@ impl super::WmRuntime {
                 }
             }
 
+            for raw in &plan.show_hwnds {
+                self.restore_owned_companions_for(*raw);
+            }
+
             // 3. Hide windows on non-displayed workspaces.
             for raw in &plan.hide_hwnds {
                 if self.ignored_uipi.contains(raw) {
@@ -384,6 +441,7 @@ impl super::WmRuntime {
                 }
             }
 
+            self.hide_owned_companions_for(&plan.hide_hwnds);
             last_plan = Some(plan);
             if !removed_uipi && !need_relayout {
                 break;

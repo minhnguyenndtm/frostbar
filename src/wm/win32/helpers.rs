@@ -1,5 +1,29 @@
 use super::*;
 
+pub fn should_track_owned_companion(
+    class_name: &str,
+    rect: Rect,
+    is_visible: bool,
+    is_managed: bool,
+) -> bool {
+    is_visible
+        && !is_managed
+        && rect.width() > 0
+        && rect.height() > 0
+        && ![
+            "PseudoConsoleWindow",
+            "IME",
+            "MSCTFIME UI",
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+            "Progman",
+            "WorkerW",
+        ]
+        .iter()
+        .any(|name| class_name.eq_ignore_ascii_case(name))
+        && !class_name.to_ascii_lowercase().starts_with("frostbar")
+}
+
 pub(super) fn evaluate_window_eligibility(
     hwnd: HWND,
     cfg: &WmConfig,
