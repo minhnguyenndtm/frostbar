@@ -253,6 +253,17 @@ impl super::WmRuntime {
                     self.apply_layout(false, false);
                 }
             }
+            WmCommand::MergeDirection(dir) => {
+                if self.tree.binding_mode.as_deref() == Some("merge") {
+                    self.tree.set_binding_mode(None);
+                }
+                if self.tree.merge_direction(dir, &self.cfg) {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(true, true);
+                } else {
+                    self.publish_state();
+                }
+            }
             WmCommand::SwapMaster => {
                 if self.tree.swap_master() {
                     self.last_placed_rects.clear();

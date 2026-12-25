@@ -378,7 +378,12 @@ impl WmTree {
             if in_floating {
                 ws.floating_order.push(hwnd);
             } else if let Some(ref mut root) = ws.root {
-                root.insert_rightmost(hwnd, self.tiling_direction);
+                if !ws
+                    .last_focused
+                    .is_some_and(|anchor| root.insert_after(anchor, hwnd, self.tiling_direction))
+                {
+                    root.insert_rightmost(hwnd, self.tiling_direction);
+                }
             } else {
                 ws.root = Some(BspNode::Leaf(hwnd));
             }

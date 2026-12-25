@@ -150,6 +150,74 @@ impl WmTree {
         false
     }
 
+    pub fn merge_direction(&mut self, dir: Direction, cfg: &WmConfig) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(win) = self.windows.get(&hwnd) else {
+            return false;
+        };
+        if !matches!(win.mode, WindowMode::Tiling) {
+            return false;
+        }
+        let ws_name = win.workspace_id.clone();
+        let layout_mode = self
+            .workspaces
+            .get(&ws_name)
+            .map(|ws| ws.layout_mode)
+            .unwrap_or(LayoutMode::Bsp);
+        let rects = self.current_tiled_rects(&ws_name, cfg);
+        if layout_mode != LayoutMode::Bsp {
+            let Some(target) = Self::find_neighbor(&rects, hwnd, dir) else {
+                return false;
+            };
+            if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                if let Some(root) = ws.root.as_mut() {
+                    root.swap_leaves(hwnd, target);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if let Some(target) = Self::find_neighbor(&rects, hwnd, dir) {
+            let (Some(cur_rect), Some(target_rect)) = (
+                rects.iter().find(|(h, _)| *h == hwnd).map(|(_, r)| *r),
+                rects.iter().find(|(h, _)| *h == target).map(|(_, r)| *r),
+            ) else {
+                return false;
+            };
+            let split_dir = match dir {
+                Direction::Left | Direction::Right => SplitDir::Vertical,
+                Direction::Up | Direction::Down => SplitDir::Horizontal,
+            };
+            let place_before = match split_dir {
+                SplitDir::Vertical => cur_rect.center().1 < target_rect.center().1,
+                SplitDir::Horizontal => cur_rect.center().0 < target_rect.center().0,
+            };
+            let Some(ws) = self.workspaces.get_mut(&ws_name) else {
+                return false;
+            };
+            BspNode::remove(&mut ws.root, hwnd);
+            if let Some(ref mut root) = ws.root {
+                let inserted = if place_before {
+                    root.insert_before(target, hwnd, split_dir)
+                } else {
+                    root.insert_after(target, hwnd, split_dir)
+                };
+                if !inserted {
+                    root.insert_rightmost(hwnd, split_dir);
+                }
+            } else {
+                ws.root = Some(BspNode::Leaf(hwnd));
+            }
+            true
+        } else {
+            self.workspaces
+                .get_mut(&ws_name)
+                .is_some_and(|ws| BspNode::promote_to_edge(&mut ws.root, hwnd, dir))
+        }
+    }
+
     pub fn cycle_focus(&mut self) -> bool {
         let Some(ws_name) = self.focused_workspace_name() else {
             return false;

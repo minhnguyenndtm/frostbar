@@ -38,6 +38,7 @@ pub enum WmCommand {
     CycleLayout,
     SetLayout(String),
     SwapMaster,
+    MergeDirection(Direction),
     BalanceTree,
     RenameWorkspace(Option<String>),
     DisplayChanged,
@@ -153,6 +154,13 @@ impl WmCommand {
             "cycle-layout" => Some(Self::CycleLayout),
             "set-layout" => Some(Self::SetLayout(tokens.get(1)?.to_string())),
             "swap-master" => Some(Self::SwapMaster),
+            "merge" => {
+                if tokens.get(1) == Some(&"--direction") {
+                    Some(Self::MergeDirection(parse_dir(tokens.get(2)?)?))
+                } else {
+                    None
+                }
+            }
             "balance-tree" => Some(Self::BalanceTree),
             "rename-workspace" => {
                 if tokens.get(1) == Some(&"--clear") {

@@ -2,6 +2,7 @@ use frostbar::core::config::WmConfig;
 use frostbar::wm::tree::{
     is_desk_name, Direction, MonitorRect, Rect, SplitDir, WindowMode, WmTree,
 };
+use frostbar::wm::WmCommand;
 
 fn monitors_negative_mixed_dpi() -> Vec<MonitorRect> {
     vec![
@@ -394,4 +395,92 @@ fn set_focus_from_desk_exits_all_monitors_and_scratchpad_still_works_on_desk() {
     assert_eq!(tree.displayed_ws.get(mon1).map(String::as_str), Some("1"));
     assert_eq!(tree.displayed_ws.get(mon2).map(String::as_str), Some("2"));
     assert_eq!(tree.focused_hwnd, Some(11));
+}
+
+fn placement_rect(tree: &WmTree, cfg: &WmConfig, hwnd: isize) -> Rect {
+    tree.compute_layout(cfg)
+        .placements
+        .into_iter()
+        .find(|p| p.hwnd == hwnd)
+        .unwrap()
+        .rect
+}
+
+#[test]
+fn move_window_to_workspace_inserts_at_target_last_focused() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    window(&mut tree, 1, "1", false, Rect::default());
+    window(&mut tree, 2, "1", false, Rect::default());
+    tree.toggle_tiling_dir();
+    window(&mut tree, 3, "1", false, Rect::default());
+    window(&mut tree, 4, "2", false, Rect::default());
+    assert!(tree.set_focus(1));
+    assert_eq!(tree.tiling_direction, SplitDir::Vertical);
+
+    assert!(tree.move_window_to_workspace(4, "1", false));
+    let r1 = placement_rect(&tree, &cfg, 1);
+    let r2 = placement_rect(&tree, &cfg, 2);
+    let r3 = placement_rect(&tree, &cfg, 3);
+    let r4 = placement_rect(&tree, &cfg, 4);
+    assert_eq!(r1.left, r4.left);
+    assert_eq!(r1.right, r4.right);
+    assert_ne!(r1.top, r4.top);
+    assert_eq!(r2.left, r3.left);
+    assert_ne!(r2.top, r3.top);
+    assert!(r1.right < r2.left);
+}
+
+#[test]
+fn merge_direction_left_merges_right_column_pane() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    window(&mut tree, 1, "1", false, Rect::default());
+    window(&mut tree, 2, "1", false, Rect::default());
+    tree.toggle_tiling_dir();
+    window(&mut tree, 3, "1", false, Rect::default());
+    window(&mut tree, 4, "1", false, Rect::default());
+    assert!(tree.set_focus(3));
+
+    assert!(tree.merge_direction(Direction::Left, &cfg));
+    let r1 = placement_rect(&tree, &cfg, 1);
+    let r2 = placement_rect(&tree, &cfg, 2);
+    let r3 = placement_rect(&tree, &cfg, 3);
+    let r4 = placement_rect(&tree, &cfg, 4);
+    assert_eq!(r1.left, r3.left);
+    assert_eq!(r1.right, r3.right);
+    assert_ne!(r1.top, r3.top);
+    assert_eq!(r2.left, r4.left);
+    assert_eq!(r2.right, r4.right);
+    assert_ne!(r2.top, r4.top);
+    assert!(r1.right < r2.left);
+}
+
+#[test]
+fn merge_direction_left_promotes_bottom_left_pane_to_edge() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(monitors_negative_mixed_dpi(), &cfg);
+    window(&mut tree, 1, "1", false, Rect::default());
+    window(&mut tree, 2, "1", false, Rect::default());
+    tree.toggle_tiling_dir();
+    window(&mut tree, 3, "1", false, Rect::default());
+    assert!(tree.set_focus(1));
+    window(&mut tree, 4, "1", false, Rect::default());
+    assert!(tree.set_focus(4));
+
+    assert!(tree.merge_direction(Direction::Left, &cfg));
+    let root = tree.workspaces["1"].root.as_ref().unwrap();
+    assert!(root.is_outermost_edge(4, Direction::Left));
+    let r4 = placement_rect(&tree, &cfg, 4);
+    let r1 = placement_rect(&tree, &cfg, 1);
+    assert!(r4.left < r1.left);
+    assert!(r4.right < r1.right);
+}
+
+#[test]
+fn merge_command_parses_direction() {
+    assert_eq!(
+        WmCommand::parse("merge --direction left"),
+        Some(WmCommand::MergeDirection(Direction::Left))
+    );
 }
