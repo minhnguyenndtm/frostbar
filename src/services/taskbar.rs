@@ -7,7 +7,7 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Shell::{
-    SHAppBarMessage, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA,
+    SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SW_HIDE,
@@ -93,13 +93,17 @@ pub fn set_explorer_taskbar_autohide(auto_hide: bool) {
         let mut abd = APPBARDATA {
             cbSize: std::mem::size_of::<APPBARDATA>() as u32,
             hWnd: hwnd,
-            lParam: LPARAM(if auto_hide {
-                ABS_AUTOHIDE as isize
-            } else {
-                ABS_ALWAYSONTOP as isize
-            }),
             ..Default::default()
         };
+        let cur = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut abd) } as u32;
+        if ((cur & ABS_AUTOHIDE) != 0) == auto_hide {
+            continue;
+        }
+        abd.lParam = LPARAM(if auto_hide {
+            ABS_AUTOHIDE as isize
+        } else {
+            ABS_ALWAYSONTOP as isize
+        });
         unsafe {
             let _ = SHAppBarMessage(ABM_SETSTATE, &mut abd);
         }

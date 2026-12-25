@@ -107,6 +107,12 @@ impl BuiltinWmSender {
 
     pub fn shutdown(&self) {
         self.send(WmCommand::Shutdown);
+        for _ in 0..30 {
+            if self.wm_hwnd.load(Ordering::Acquire) == 0 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
         unhide_all_tracked();
     }
 

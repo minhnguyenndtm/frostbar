@@ -183,7 +183,15 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         },
-        WM_CLOSE | WM_ENDSESSION => {
+        WM_CLOSE => {
+            let _ = KillTimer(hwnd, TIMER_GUARD);
+            let _ = KillTimer(hwnd, TIMER_CLOCK);
+            let _ = KillTimer(hwnd, TIMER_BRIGHT);
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        WM_ENDSESSION => {
+            frostbar::wm::win32::unhide_all_tracked();
             taskbar::restore_on_exit();
             let _ = KillTimer(hwnd, TIMER_GUARD);
             let _ = KillTimer(hwnd, TIMER_CLOCK);
@@ -192,7 +200,6 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
-            taskbar::restore_on_exit();
             PostQuitMessage(0);
             LRESULT(0)
         }
