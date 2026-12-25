@@ -1,0 +1,12 @@
+mod core {
+    mod borders;
+    mod borders_palette_deep;
+    mod config_deep;
+    mod config_i18n;
+    mod config_unit;
+    mod i18n_deep;
+    mod i18n_unit;
+    mod palette;
+    mod state;
+    mod theme;
+}
