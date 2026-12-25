@@ -2,27 +2,27 @@ use frostbar::i18n::Lang;
 use frostbar::palette::{
     build_entries, fuzzy_score, parse_query, PaletteAction, PaletteMode, MAX_PALETTE_ITEMS,
 };
-use frostbar::state::{GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace};
+use frostbar::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
 
-fn sample_state() -> GlazeState {
-    GlazeState {
+fn sample_state() -> WmState {
+    WmState {
         connected: true,
-        monitors: vec![GlazeMonitor {
+        monitors: vec![WmMonitor {
             id: "1".into(),
             device_name: "\\\\.\\DISPLAY1".into(),
             workspaces: vec![
-                GlazeWorkspace {
+                WmWorkspace {
                     name: "1".into(),
                     display_name: Some("Main".into()),
                     is_displayed: true,
                     windows: vec![
-                        GlazeWindow {
+                        WmWindow {
                             handle: 11,
                             title: "Visual Studio Code".into(),
                             process_name: "Code.exe".into(),
                             ..Default::default()
                         },
-                        GlazeWindow {
+                        WmWindow {
                             handle: 22,
                             title: "Spotify".into(),
                             process_name: "Spotify.exe".into(),
@@ -32,7 +32,7 @@ fn sample_state() -> GlazeState {
                     ],
                     ..Default::default()
                 },
-                GlazeWorkspace {
+                WmWorkspace {
                     name: "2".into(),
                     ..Default::default()
                 },
@@ -113,21 +113,21 @@ fn command_mode_filters_and_localizes() {
 
 #[test]
 fn entries_are_capped_at_max_items() {
-    let mut ws = GlazeWorkspace {
+    let mut ws = WmWorkspace {
         name: "1".into(),
         ..Default::default()
     };
     for i in 0..60 {
-        ws.windows.push(GlazeWindow {
+        ws.windows.push(WmWindow {
             handle: i,
             title: format!("Window {i:02}"),
             process_name: "app.exe".into(),
             ..Default::default()
         });
     }
-    let st = GlazeState {
+    let st = WmState {
         connected: true,
-        monitors: vec![GlazeMonitor {
+        monitors: vec![WmMonitor {
             id: "1".into(),
             workspaces: vec![ws],
             ..Default::default()

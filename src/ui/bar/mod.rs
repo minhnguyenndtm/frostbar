@@ -34,12 +34,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let hover = bw.hover_pt;
 
     // Snapshot state briefly so we never hold locks during Direct2D drawing
-    let glaze = state
-        .glaze
-        .read()
-        .ok()
-        .map(|g| g.clone())
-        .unwrap_or_default();
+    let wm = state.wm.read().ok().map(|g| g.clone()).unwrap_or_default();
     let sys = state
         .sysinfo
         .read()
@@ -78,9 +73,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         })
         .collect();
 
-    let gl_mon = glaze
+    let gl_mon = wm
         .find_monitor_idx(&bw.monitor.device_name, bw.monitor.left, bw.monitor.top)
-        .map(|idx| &glaze.monitors[idx]);
+        .map(|idx| &wm.monitors[idx]);
 
     let st = local_systemtime();
     let date_str = format!(
@@ -255,10 +250,10 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         if !ws_widths.is_empty() {
             left_content_w += (ws_widths.len() - 1) as f32 * 4.0;
         }
-        if glaze.paused {
+        if wm.paused {
             left_content_w += gap + 56.0;
         }
-        for (_, disp) in &glaze.binding_modes {
+        for (_, disp) in &wm.binding_modes {
             left_content_w +=
                 gap + ctx.measure_text(disp.as_deref().unwrap_or("mode"), FontKind::Small11) + 16.0;
         }
@@ -316,7 +311,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         ctx,
         surf,
         s,
-        glaze: &glaze,
+        wm: &wm,
         gl_mon,
         show_ws_count,
         left_rect,

@@ -30,11 +30,11 @@ impl super::WmRuntime {
     }
 
     pub(super) fn publish_state(&self) {
-        let gs = self.tree.to_glaze_state();
-        if let Ok(mut guard) = self.state.glaze.write() {
+        let gs = self.tree.to_wm_state();
+        if let Ok(mut guard) = self.state.wm.write() {
             *guard = gs;
         }
-        self.state.notify(DIRTY_GLAZEWM);
+        self.state.notify(DIRTY_WM);
         self.sync_flags();
     }
 

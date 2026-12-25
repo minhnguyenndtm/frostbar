@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use frostbar::config::WmConfig;
 use frostbar::i18n::Lang;
 use frostbar::palette::{build_entries, PaletteAction};
-use frostbar::state::GlazeState;
+use frostbar::state::WmState;
 use frostbar::surface::clamp_tooltip_pos;
 use frostbar::ui::{MonitorInfo, PopupKind, UiShell};
 use frostbar::wm::hotkeys::{match_hotkey, Modifiers};
@@ -294,7 +294,7 @@ fn rename_workspace_command_parses_label_and_clear() {
 
 #[test]
 fn palette_rename_workspace_query_builds_action() {
-    let state = GlazeState::default();
+    let state = WmState::default();
     let entries = build_entries("> rename coding", &state, Lang::En);
     assert!(
         entries
@@ -315,7 +315,7 @@ fn palette_workspace_commands_match_in_both_languages() {
         (Lang::Vi, "Xóa tên workspace", "Tới workspace khẩn cấp"),
     ];
     for (lang, clear_title, urgent_title) in cases {
-        let state = GlazeState::default();
+        let state = WmState::default();
 
         let clear = build_entries(&format!(">{clear_title}"), &state, lang);
         assert!(

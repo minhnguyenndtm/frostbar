@@ -210,7 +210,7 @@ fn monocle_shows_only_active_and_indicator() {
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].hwnd, 101);
 
-    let gs = tree.to_glaze_state();
+    let gs = tree.to_wm_state();
     let ws = gs
         .monitors
         .iter()
@@ -221,7 +221,7 @@ fn monocle_shows_only_active_and_indicator() {
     assert_eq!(ws.monocle_indicator, Some("[2/2]".to_string()));
 
     tree.focused_hwnd = Some(100);
-    let gs2 = tree.to_glaze_state();
+    let gs2 = tree.to_wm_state();
     let ws2 = gs2
         .monitors
         .iter()
@@ -231,7 +231,7 @@ fn monocle_shows_only_active_and_indicator() {
     assert_eq!(ws2.monocle_indicator, Some("[1/2]".to_string()));
 
     assert!(tree.remove_window(101));
-    let gs3 = tree.to_glaze_state();
+    let gs3 = tree.to_wm_state();
     let ws3 = gs3
         .monitors
         .iter()
@@ -722,7 +722,7 @@ fn grid_session_roundtrip_and_palette_commands() {
     );
     assert_eq!(LayoutMode::from_name(" GRID "), Some(LayoutMode::Grid));
 
-    let gs = tree.to_glaze_state();
+    let gs = tree.to_wm_state();
     let entries = frostbar::palette::build_entries(">grid", &gs, frostbar::i18n::Lang::En);
     assert!(entries.iter().any(|e| e.title == "Layout: Grid"
         && e.action

@@ -30,12 +30,7 @@ pub fn render(
         .ok()
         .map(|s| s.clone())
         .unwrap_or_default();
-    let glaze = state
-        .glaze
-        .read()
-        .ok()
-        .map(|g| g.clone())
-        .unwrap_or_default();
+    let wm = state.wm.read().ok().map(|g| g.clone()).unwrap_or_default();
     let cpu_hist: Vec<u8> = sys.history.iter().map(|&(c, _)| c).collect();
     let mem_hist: Vec<u8> = sys.history.iter().map(|&(_, m)| m).collect();
 
@@ -235,7 +230,7 @@ pub fn render(
     );
 
     // Scrollable window list grouped by workspace
-    let total_wins = glaze.total_windows();
+    let total_wins = wm.total_windows();
     let list_label_y = card_y + card_h + 10.0;
     surf.draw_text(
         ctx,
@@ -257,7 +252,7 @@ pub fn render(
         right: w - 12.0,
         bottom: h - 12.0,
     };
-    let groups: Vec<_> = glaze
+    let groups: Vec<_> = wm
         .monitors
         .iter()
         .flat_map(|m| &m.workspaces)

@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::config::WmConfig;
 use crate::state::{
-    AppState, BorderTarget, DIRTY_BORDERS, DIRTY_GLAZEWM, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS,
+    AppState, BorderTarget, DIRTY_BORDERS, DIRTY_WM, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS,
     WM_RELOAD_CONFIG,
 };
 use crate::taskbar;

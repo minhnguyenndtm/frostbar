@@ -3,7 +3,7 @@ use frostbar::i18n::{
     dow_long, dow_short, format_date_long, format_load_more, format_month_year,
     format_open_windows, format_tray_tip, format_wp_applied, format_wp_title, strings, Lang,
 };
-use frostbar::state::{AppState, DIRTY_BORDERS, DIRTY_GLAZEWM, DIRTY_VIZ};
+use frostbar::state::{AppState, DIRTY_BORDERS, DIRTY_VIZ, DIRTY_WM};
 
 #[test]
 fn config_ignores_legacy_glazewm_fields_and_clamps_bounds() {
@@ -25,10 +25,10 @@ fn app_state_notify_coalesces_dirty_flags() {
     let st = AppState::new(Config::default());
     assert_eq!(st.take_dirty(), 0);
     st.notify(DIRTY_VIZ);
-    st.notify(DIRTY_GLAZEWM);
+    st.notify(DIRTY_WM);
     st.notify(DIRTY_BORDERS);
     let flags = st.take_dirty();
-    assert_eq!(flags, DIRTY_VIZ | DIRTY_GLAZEWM | DIRTY_BORDERS);
+    assert_eq!(flags, DIRTY_VIZ | DIRTY_WM | DIRTY_BORDERS);
     assert_eq!(st.take_dirty(), 0);
 }
 

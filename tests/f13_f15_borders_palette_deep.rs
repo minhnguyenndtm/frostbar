@@ -3,7 +3,7 @@ use frostbar::i18n::Lang;
 use frostbar::palette::{
     build_entries, fuzzy_score, parse_query, PaletteAction, PaletteMode, MAX_PALETTE_ITEMS,
 };
-use frostbar::state::{GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace};
+use frostbar::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
 
 fn assert_color(input: &str, expected: [u8; 4]) {
     let c = parse_hex_color(input).unwrap_or_else(|| panic!("failed to parse {input:?}"));
@@ -108,9 +108,9 @@ fn fuzzy_matching_scores_and_indices_are_sound() {
 
 #[test]
 fn palette_modes_localization_cap_and_empty_multimonitor_states() {
-    let mut state = GlazeState::default();
+    let mut state = WmState::default();
     let windows: Vec<_> = (0..60)
-        .map(|i| GlazeWindow {
+        .map(|i| WmWindow {
             handle: i,
             title: format!("Window {i:02}"),
             process_name: "app.exe".into(),
@@ -118,9 +118,9 @@ fn palette_modes_localization_cap_and_empty_multimonitor_states() {
         })
         .collect();
     state.monitors = vec![
-        GlazeMonitor {
+        WmMonitor {
             id: "A".into(),
-            workspaces: vec![GlazeWorkspace {
+            workspaces: vec![WmWorkspace {
                 name: "1".into(),
                 display_name: Some("Main".into()),
                 windows,
@@ -128,9 +128,9 @@ fn palette_modes_localization_cap_and_empty_multimonitor_states() {
             }],
             ..Default::default()
         },
-        GlazeMonitor {
+        WmMonitor {
             id: "B".into(),
-            workspaces: vec![GlazeWorkspace {
+            workspaces: vec![WmWorkspace {
                 name: "2".into(),
                 display_name: Some("Second".into()),
                 ..Default::default()
@@ -174,7 +174,7 @@ fn palette_modes_localization_cap_and_empty_multimonitor_states() {
         .iter()
         .any(|entry| entry.title == "Mở hình nền"));
 
-    let empty = GlazeState::default();
+    let empty = WmState::default();
     // With no windows or workspaces, an empty query only yields the built-in commands.
     let empty_all = build_entries("", &empty, Lang::En);
     assert!(!empty_all.is_empty());

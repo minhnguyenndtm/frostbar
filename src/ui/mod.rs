@@ -146,7 +146,7 @@ impl UiShell {
         }
         self.sync_borders();
         self.svc
-            .glaze
+            .wm
             .send_cmd(crate::wm::WmCommand::ApplyReloadedConfig);
 
         let s = strings(self.svc.state.lang());
@@ -312,8 +312,8 @@ mod tests {
     use crate::config::Config;
     use crate::i18n::Lang;
     use crate::state::{
-        AppState, AudioDevice, AudioState, GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace,
-        MediaState, SysInfoState,
+        AppState, AudioDevice, AudioState, MediaState, SysInfoState, WmMonitor, WmState, WmWindow,
+        WmWorkspace,
     };
 
     /// Builds an offscreen bar window with a fake HWND and a 1920x32 surface at 96 DPI.
@@ -360,20 +360,20 @@ mod tests {
         let state = Arc::new(AppState::new(Config::default()));
         state.set_lang(lang);
 
-        if let Ok(mut glaze) = state.glaze.write() {
-            *glaze = GlazeState {
+        if let Ok(mut wm) = state.wm.write() {
+            *wm = WmState {
                 connected: true,
                 paused: false,
                 tiling_direction: "horizontal".into(),
                 binding_modes: Vec::new(),
-                monitors: vec![GlazeMonitor {
+                monitors: vec![WmMonitor {
                     id: "m1".into(),
                     device_name: r"\\.\DISPLAY1".into(),
                     x: 0,
                     y: 0,
                     has_focus: true,
                     workspaces: vec![
-                        GlazeWorkspace {
+                        WmWorkspace {
                             name: "1".into(),
                             display_name: None,
                             has_focus: false,
@@ -383,13 +383,13 @@ mod tests {
                             layout_mode: "bsp".into(),
                             monocle_indicator: None,
                         },
-                        GlazeWorkspace {
+                        WmWorkspace {
                             name: "2".into(),
                             display_name: Some("web".into()),
                             has_focus: true,
                             is_displayed: true,
                             has_notification: false,
-                            windows: vec![GlazeWindow {
+                            windows: vec![WmWindow {
                                 id: "w1".into(),
                                 handle: 1234,
                                 title: "Frostbar — Docs".into(),
@@ -589,7 +589,7 @@ mod tests {
     fn bar_render_handles_prev_ws_and_notification_dot_and_marquee_edges() {
         let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
         let state = populated_state(Lang::En);
-        if let Ok(mut g) = state.glaze.write() {
+        if let Ok(mut g) = state.wm.write() {
             g.prev_workspace = Some("2".into());
             g.monitors[0].workspaces[1].has_notification = true;
             g.monitors[0].workspaces[0].has_notification = true;
@@ -665,7 +665,7 @@ mod tests {
             ..Config::default()
         };
         state.update_config(cfg);
-        if let Ok(mut g) = state.glaze.write() {
+        if let Ok(mut g) = state.wm.write() {
             let ws = &mut g.monitors[0].workspaces[1];
             ws.display_name = Some("Dev".into());
             ws.has_notification = true;

@@ -15,21 +15,21 @@ impl UiShell {
     ) {
         match action {
             HitAction::FocusWorkspace(name) => {
-                self.svc.glaze.send(format!("focus --workspace {name}"));
+                self.svc.wm.send(format!("focus --workspace {name}"));
             }
             HitAction::ToggleTilingDir => {
-                self.svc.glaze.send("toggle-tiling-direction");
+                self.svc.wm.send("toggle-tiling-direction");
             }
             HitAction::TogglePause => {
-                self.svc.glaze.send("wm-toggle-pause");
+                self.svc.wm.send("wm-toggle-pause");
             }
             HitAction::DisableBindingMode(name) => {
                 self.svc
-                    .glaze
+                    .wm
                     .send(format!("wm-disable-binding-mode --name {name}"));
             }
             HitAction::FocusWindow(cid) => {
-                self.svc.glaze.send(format!("focus --container-id {cid}"));
+                self.svc.wm.send(format!("focus --container-id {cid}"));
                 if matches!(
                     self.popup.kind,
                     Some(PopupKind::System | PopupKind::Switcher)

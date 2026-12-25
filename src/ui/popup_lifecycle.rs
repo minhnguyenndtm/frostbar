@@ -159,7 +159,7 @@ impl UiShell {
                 self.popup.switcher_entries = self
                     .svc
                     .state
-                    .glaze
+                    .wm
                     .read()
                     .map(|g| crate::state::build_switcher_entries(&g))
                     .unwrap_or_default();
@@ -186,7 +186,7 @@ impl UiShell {
     }
 
     pub fn focused_or_primary_monitor(&self) -> Option<MonitorInfo> {
-        let g = self.svc.state.glaze.read().ok();
+        let g = self.svc.state.wm.read().ok();
         let focused_dev = g
             .as_ref()
             .and_then(|st| st.focused_monitor())
@@ -227,7 +227,7 @@ impl UiShell {
         let entries = self
             .svc
             .state
-            .glaze
+            .wm
             .read()
             .map(|g| crate::palette::build_entries(&self.popup.palette_query, &g, lang))
             .unwrap_or_default();
@@ -263,16 +263,16 @@ impl UiShell {
         match action {
             crate::palette::PaletteAction::FocusWindow(h) => {
                 self.svc
-                    .glaze
+                    .wm
                     .send_cmd(crate::wm::WmCommand::FocusContainerId(h));
             }
             crate::palette::PaletteAction::FocusWorkspace(name) => {
                 self.svc
-                    .glaze
+                    .wm
                     .send_cmd(crate::wm::WmCommand::FocusWorkspace(name));
             }
             crate::palette::PaletteAction::WmCmd(cmd) => {
-                self.svc.glaze.send_cmd(cmd);
+                self.svc.wm.send_cmd(cmd);
             }
             crate::palette::PaletteAction::OpenPopup(kind) => {
                 if let Some(m) = mon.or_else(|| self.focused_or_primary_monitor()) {
@@ -280,13 +280,11 @@ impl UiShell {
                 }
             }
             crate::palette::PaletteAction::ShellExec(cmd) => {
-                self.svc
-                    .glaze
-                    .send_cmd(crate::wm::WmCommand::ShellExec(cmd));
+                self.svc.wm.send_cmd(crate::wm::WmCommand::ShellExec(cmd));
             }
             crate::palette::PaletteAction::RenameWorkspace(label) => {
                 self.svc
-                    .glaze
+                    .wm
                     .send_cmd(crate::wm::WmCommand::RenameWorkspace(label));
             }
         }
@@ -466,7 +464,7 @@ impl UiShell {
         };
         self.close_popup();
         self.svc
-            .glaze
+            .wm
             .send(format!("focus --container-id {}", entry.win_id));
     }
 

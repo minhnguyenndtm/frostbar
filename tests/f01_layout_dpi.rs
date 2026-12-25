@@ -1,6 +1,6 @@
 use frostbar::config::Config;
 use frostbar::state::{
-    AppState, AudioDevice, AudioState, GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace,
+    AppState, AudioDevice, AudioState, WmMonitor, WmState, WmWindow, WmWorkspace,
 };
 use frostbar::surface::{
     build_font_probe_list, rect_contains, rgba_to_premul_bgra, scale_px, TooltipWindow,
@@ -251,20 +251,20 @@ fn hit_test_returns_topmost_overlapping_rect_and_rgba_premul_bgra() {
 
 #[test]
 fn glaze_state_monitor_lookup_and_audio_default_fallbacks() {
-    let gs = GlazeState {
-        monitors: vec![GlazeMonitor {
+    let gs = WmState {
+        monitors: vec![WmMonitor {
             id: "m1".into(),
             device_name: r"\\.\DISPLAY2".into(),
             x: -1080,
             y: -1080,
             has_focus: false,
-            workspaces: vec![GlazeWorkspace {
+            workspaces: vec![WmWorkspace {
                 name: "1".into(),
                 display_name: None,
                 has_focus: true,
                 is_displayed: true,
                 has_notification: false,
-                windows: vec![GlazeWindow::default(), GlazeWindow::default()],
+                windows: vec![WmWindow::default(), WmWindow::default()],
                 layout_mode: "bsp".into(),
                 monocle_indicator: None,
             }],

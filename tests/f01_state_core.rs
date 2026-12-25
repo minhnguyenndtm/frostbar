@@ -3,21 +3,21 @@ use std::time::Instant;
 use frostbar::config::Config;
 use frostbar::i18n::Lang;
 use frostbar::state::{
-    build_switcher_entries, AppState, AudioDevice, AudioState, GlazeMonitor, GlazeState,
-    GlazeWindow, GlazeWorkspace, DIRTY_AUDIO, DIRTY_GLAZEWM, DIRTY_TOAST,
+    build_switcher_entries, AppState, AudioDevice, AudioState, WmMonitor, WmState, WmWindow,
+    WmWorkspace, DIRTY_AUDIO, DIRTY_TOAST, DIRTY_WM,
 };
 
 #[test]
 fn find_monitor_idx_prefers_case_insensitive_device_name_then_coordinates() {
-    let state = GlazeState {
+    let state = WmState {
         monitors: vec![
-            GlazeMonitor {
+            WmMonitor {
                 device_name: "DISPLAY-A".into(),
                 x: -1920,
                 y: -20,
                 ..Default::default()
             },
-            GlazeMonitor {
+            WmMonitor {
                 device_name: "Display-B".into(),
                 x: 0,
                 y: 0,
@@ -35,53 +35,53 @@ fn find_monitor_idx_prefers_case_insensitive_device_name_then_coordinates() {
 
 #[test]
 fn focused_monitor_uses_monitor_or_workspace_focus() {
-    let monitor_focus = GlazeMonitor {
+    let monitor_focus = WmMonitor {
         has_focus: true,
         ..Default::default()
     };
-    let workspace_focus = GlazeMonitor {
+    let workspace_focus = WmMonitor {
         id: "workspace-focused".into(),
-        workspaces: vec![GlazeWorkspace {
+        workspaces: vec![WmWorkspace {
             has_focus: true,
             ..Default::default()
         }],
         ..Default::default()
     };
-    let state = GlazeState {
+    let state = WmState {
         monitors: vec![monitor_focus, workspace_focus.clone()],
         ..Default::default()
     };
     assert!(state.focused_monitor().unwrap().has_focus);
 
-    let state = GlazeState {
+    let state = WmState {
         monitors: vec![workspace_focus],
         ..Default::default()
     };
     assert_eq!(state.focused_monitor().unwrap().id, "workspace-focused");
-    assert!(GlazeState::default().focused_monitor().is_none());
+    assert!(WmState::default().focused_monitor().is_none());
 }
 
 #[test]
 fn total_windows_sums_every_workspace_and_monitor() {
-    let window = GlazeWindow::default();
-    assert_eq!(GlazeState::default().total_windows(), 0);
-    let state = GlazeState {
+    let window = WmWindow::default();
+    assert_eq!(WmState::default().total_windows(), 0);
+    let state = WmState {
         monitors: vec![
-            GlazeMonitor {
+            WmMonitor {
                 workspaces: vec![
-                    GlazeWorkspace {
+                    WmWorkspace {
                         windows: vec![window.clone(), window.clone()],
                         ..Default::default()
                     },
-                    GlazeWorkspace {
+                    WmWorkspace {
                         windows: vec![window.clone()],
                         ..Default::default()
                     },
                 ],
                 ..Default::default()
             },
-            GlazeMonitor {
-                workspaces: vec![GlazeWorkspace {
+            WmMonitor {
+                workspaces: vec![WmWorkspace {
                     windows: vec![window; 3],
                     ..Default::default()
                 }],
@@ -160,9 +160,9 @@ fn app_state_core_methods_keep_config_and_runtime_values_in_sync() {
     state.set_lang(Lang::Vi);
     assert_eq!(state.lang(), Lang::Vi);
 
-    state.notify(DIRTY_GLAZEWM);
+    state.notify(DIRTY_WM);
     state.notify(DIRTY_AUDIO);
-    assert_eq!(state.take_dirty(), DIRTY_GLAZEWM | DIRTY_AUDIO);
+    assert_eq!(state.take_dirty(), DIRTY_WM | DIRTY_AUDIO);
     assert_eq!(state.take_dirty(), 0);
     assert_eq!(state.ipc_hwnd.load(std::sync::atomic::Ordering::Relaxed), 0);
 
@@ -200,35 +200,35 @@ fn app_state_core_methods_keep_config_and_runtime_values_in_sync() {
 
 #[test]
 fn build_switcher_entries_orders_by_mru_and_labels_workspaces() {
-    let win = |handle: isize, title: &str| GlazeWindow {
+    let win = |handle: isize, title: &str| WmWindow {
         id: format!("w{handle}"),
         handle,
         title: title.into(),
         process_name: "app.exe".into(),
         ..Default::default()
     };
-    let state = GlazeState {
+    let state = WmState {
         monitors: vec![
-            GlazeMonitor {
+            WmMonitor {
                 id: "m1".into(),
                 has_focus: true,
                 workspaces: vec![
-                    GlazeWorkspace {
+                    WmWorkspace {
                         name: "1".into(),
                         display_name: Some("Main".into()),
                         windows: vec![win(10, "one"), win(11, "two")],
                         ..Default::default()
                     },
-                    GlazeWorkspace {
+                    WmWorkspace {
                         name: "0".into(),
                         ..Default::default()
                     },
                 ],
                 ..Default::default()
             },
-            GlazeMonitor {
+            WmMonitor {
                 id: "m2".into(),
-                workspaces: vec![GlazeWorkspace {
+                workspaces: vec![WmWorkspace {
                     name: "2".into(),
                     windows: vec![win(20, "other"), win(21, "more")],
                     ..Default::default()

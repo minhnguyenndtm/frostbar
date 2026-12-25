@@ -504,7 +504,7 @@ impl super::WmTree {
         plan
     }
 
-    pub fn to_glaze_state(&self) -> GlazeState {
+    pub fn to_wm_state(&self) -> WmState {
         let mut monitors_out = Vec::with_capacity(self.monitors.len());
         let focused_mon_id = self.focused_monitor().map(|m| m.id.as_str());
         for mon in &self.monitors {
@@ -555,7 +555,7 @@ impl super::WmTree {
                         .all_hwnds()
                         .into_iter()
                         .filter_map(|hwnd| self.windows.get(&hwnd))
-                        .map(|w| GlazeWindow {
+                        .map(|w| WmWindow {
                             id: w.hwnd.to_string(),
                             handle: w.hwnd,
                             title: w.title.clone(),
@@ -564,7 +564,7 @@ impl super::WmTree {
                             is_minimized: matches!(w.mode, WindowMode::Minimized),
                         })
                         .collect();
-                    GlazeWorkspace {
+                    WmWorkspace {
                         name: ws.name.clone(),
                         display_name: ws.display_name.clone(),
                         has_focus: ws_focus,
@@ -577,7 +577,7 @@ impl super::WmTree {
                 })
                 .collect();
 
-            monitors_out.push(GlazeMonitor {
+            monitors_out.push(WmMonitor {
                 id: mon.id.clone(),
                 device_name: mon.device_name.clone(),
                 x: mon.rect.left,
@@ -593,7 +593,7 @@ impl super::WmTree {
             .map(|m| (m.clone(), Some(m.clone())))
             .collect();
 
-        GlazeState {
+        WmState {
             connected: true,
             paused: self.paused,
             tiling_direction: self.tiling_direction.as_str().to_string(),

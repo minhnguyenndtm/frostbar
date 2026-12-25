@@ -1,7 +1,7 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::i18n::Strings;
-use crate::state::{GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace};
+use crate::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
 use crate::surface::{rect_contains, D2DContext, FontKind, LayeredSurface, TextAlign};
 use crate::theme::{self, icons};
 use crate::ui::{HitAction, HitRect, PopupKind};
@@ -10,12 +10,12 @@ pub(super) struct LeftParams<'a> {
     pub ctx: &'a D2DContext,
     pub surf: &'a LayeredSurface,
     pub s: &'static Strings,
-    pub glaze: &'a GlazeState,
-    pub gl_mon: Option<&'a GlazeMonitor>,
+    pub wm: &'a WmState,
+    pub gl_mon: Option<&'a WmMonitor>,
     pub show_ws_count: bool,
     pub left_rect: D2D_RECT_F,
     pub ws_widths: &'a [f32],
-    pub displayed_wins: &'a [GlazeWindow],
+    pub displayed_wins: &'a [WmWindow],
     pub visible_count: usize,
     pub pill_widths: &'a [f32],
     pub extra_count: usize,
@@ -27,7 +27,7 @@ pub(super) struct LeftParams<'a> {
     pub ws_scroll_rect: &'a mut Option<D2D_RECT_F>,
 }
 
-pub(super) fn workspace_label(ws: &GlazeWorkspace, show_ws_count: bool) -> String {
+pub(super) fn workspace_label(ws: &WmWorkspace, show_ws_count: bool) -> String {
     let label = ws.display_name.as_deref().unwrap_or(&ws.name);
     if let Some(ind) = ws.monocle_indicator.as_deref() {
         format!("{label} {ind}")
@@ -43,7 +43,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         ctx,
         surf,
         s,
-        glaze,
+        wm,
         gl_mon,
         show_ws_count,
         left_rect,
@@ -82,11 +82,8 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 right: lx + ww,
                 bottom: v22_b,
             };
-            let is_prev = !ws.has_focus
-                && glaze
-                    .prev_workspace
-                    .as_deref()
-                    .is_some_and(|p| p == ws.name);
+            let is_prev =
+                !ws.has_focus && wm.prev_workspace.as_deref().is_some_and(|p| p == ws.name);
             let hovered = is_hover(r);
 
             if ws.has_focus {
@@ -154,7 +151,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             });
         }
 
-        if glaze.paused {
+        if wm.paused {
             lx += gap;
             let pr = D2D_RECT_F {
                 left: lx,
@@ -180,7 +177,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             lx += 56.0;
         }
 
-        for (name, disp) in &glaze.binding_modes {
+        for (name, disp) in &wm.binding_modes {
             lx += gap;
             let label = disp.as_deref().unwrap_or(name.as_str());
             let bw_w = ctx.measure_text(label, FontKind::Small11) + 14.0;
@@ -225,7 +222,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             },
         );
         surf.stroke_rounded_rect(dr, 6.0, theme::BTN_ICON_BORDER, 1.0, None);
-        let dir_icon = if glaze.tiling_direction == "horizontal" {
+        let dir_icon = if wm.tiling_direction == "horizontal" {
             icons::SWAP_H
         } else {
             icons::SWAP_V

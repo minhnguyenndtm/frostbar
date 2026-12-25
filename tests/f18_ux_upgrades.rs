@@ -3,8 +3,7 @@ use std::sync::Arc;
 use frostbar::config::{Config, WmConfig};
 use frostbar::i18n::Lang;
 use frostbar::state::{
-    build_switcher_entries, AppState, GlazeMonitor, GlazeState, GlazeWindow, GlazeWorkspace,
-    SwitcherEntry,
+    build_switcher_entries, AppState, SwitcherEntry, WmMonitor, WmState, WmWindow, WmWorkspace,
 };
 use frostbar::surface::{D2DContext, LayeredSurface};
 use frostbar::theme;
@@ -93,7 +92,7 @@ fn notification_marks_unfocused_ws_once_and_clears_on_focus_or_set_focus() {
         !tree.mark_window_notification(2),
         "second mark must return false"
     );
-    let gs = tree.to_glaze_state();
+    let gs = tree.to_wm_state();
     let ws2 = gs.monitors[0]
         .workspaces
         .iter()
@@ -130,7 +129,7 @@ fn notification_isolated_across_multiple_monitors() {
     tree.focus_workspace("2");
     assert_eq!(tree.prev_workspace.as_deref(), Some("1"));
     assert!(tree.mark_window_notification(10));
-    let gs = tree.to_glaze_state();
+    let gs = tree.to_wm_state();
     assert_eq!(gs.prev_workspace.as_deref(), Some("1"));
     let ws1 = gs
         .monitors
@@ -223,36 +222,36 @@ fn on_desk_flag_tracks_toggle_and_focus_jump_from_desk() {
 
     assert!(tree.toggle_desktop());
     assert!(tree.is_focused_monitor_on_desk());
-    assert!(tree.to_glaze_state().on_desk);
+    assert!(tree.to_wm_state().on_desk);
 
     // Jumping directly to a window from 0 Desk switches out of desk on that monitor.
     assert!(tree.set_focus(22));
     assert!(!tree.is_focused_monitor_on_desk());
-    assert!(!tree.to_glaze_state().on_desk);
+    assert!(!tree.to_wm_state().on_desk);
 }
 
 #[test]
 fn build_switcher_entries_handles_empty_stale_dupes_and_display_names() {
-    let empty = GlazeState::default();
+    let empty = WmState::default();
     assert!(build_switcher_entries(&empty).is_empty());
 
-    let glaze = GlazeState {
+    let wm = WmState {
         monitors: vec![
-            GlazeMonitor {
+            WmMonitor {
                 id: "m1".into(),
                 workspaces: vec![
-                    GlazeWorkspace {
+                    WmWorkspace {
                         name: "1".into(),
                         display_name: Some("Code".into()),
                         windows: vec![
-                            GlazeWindow {
+                            WmWindow {
                                 id: "10".into(),
                                 handle: 10,
                                 title: "main.rs".into(),
                                 process_name: "code".into(),
                                 ..Default::default()
                             },
-                            GlazeWindow {
+                            WmWindow {
                                 id: "11".into(),
                                 handle: 11,
                                 title: "term".into(),
@@ -262,7 +261,7 @@ fn build_switcher_entries_handles_empty_stale_dupes_and_display_names() {
                         ],
                         ..Default::default()
                     },
-                    GlazeWorkspace {
+                    WmWorkspace {
                         name: "__desk_0".into(),
                         display_name: Some("0 Desk".into()),
                         windows: vec![],
@@ -271,12 +270,12 @@ fn build_switcher_entries_handles_empty_stale_dupes_and_display_names() {
                 ],
                 ..Default::default()
             },
-            GlazeMonitor {
+            WmMonitor {
                 id: "m2".into(),
-                workspaces: vec![GlazeWorkspace {
+                workspaces: vec![WmWorkspace {
                     name: "3".into(),
                     display_name: None,
-                    windows: vec![GlazeWindow {
+                    windows: vec![WmWindow {
                         id: "30".into(),
                         handle: 30,
                         title: "Docs".into(),
@@ -294,7 +293,7 @@ fn build_switcher_entries_handles_empty_stale_dupes_and_display_names() {
         ..Default::default()
     };
 
-    let entries = build_switcher_entries(&glaze);
+    let entries = build_switcher_entries(&wm);
     let hwnds: Vec<isize> = entries.iter().map(|e| e.hwnd).collect();
     assert_eq!(hwnds, vec![30, 10, 11]);
     assert_eq!(entries[0].workspace_label, "3");

@@ -18,7 +18,7 @@ pub const WM_SWITCHER_STEP: u32 = WM_APP + 6;
 pub const WM_SWITCHER_COMMIT: u32 = WM_APP + 7;
 pub const WM_SWITCHER_CANCEL: u32 = WM_APP + 8;
 
-pub const DIRTY_GLAZEWM: usize = 1 << 0;
+pub const DIRTY_WM: usize = 1 << 0;
 pub const DIRTY_SYSINFO: usize = 1 << 1;
 pub const DIRTY_AUDIO: usize = 1 << 2;
 pub const DIRTY_MEDIA: usize = 1 << 3;
@@ -39,7 +39,7 @@ pub struct BorderTarget {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct GlazeWindow {
+pub struct WmWindow {
     pub id: String,
     pub handle: isize,
     pub title: String,
@@ -49,34 +49,34 @@ pub struct GlazeWindow {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct GlazeWorkspace {
+pub struct WmWorkspace {
     pub name: String,
     pub display_name: Option<String>,
     pub has_focus: bool,
     pub is_displayed: bool,
     pub has_notification: bool,
-    pub windows: Vec<GlazeWindow>,
+    pub windows: Vec<WmWindow>,
     pub layout_mode: String,
     pub monocle_indicator: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct GlazeMonitor {
+pub struct WmMonitor {
     pub id: String,
     pub device_name: String,
     pub x: i32,
     pub y: i32,
     pub has_focus: bool,
-    pub workspaces: Vec<GlazeWorkspace>,
+    pub workspaces: Vec<WmWorkspace>,
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct GlazeState {
+pub struct WmState {
     pub connected: bool,
     pub paused: bool,
     pub tiling_direction: String,
     pub binding_modes: Vec<(String, Option<String>)>,
-    pub monitors: Vec<GlazeMonitor>,
+    pub monitors: Vec<WmMonitor>,
     pub prev_workspace: Option<String>,
     pub last_focused_ws: Option<String>,
     /// Window handles, most recently used first.
@@ -96,9 +96,9 @@ pub struct SwitcherEntry {
 
 /// Lists every window across all monitors and workspaces (empty desk workspaces are
 /// skipped), MRU windows first, then the rest in monitor/workspace order.
-pub fn build_switcher_entries(glaze: &GlazeState) -> Vec<SwitcherEntry> {
+pub fn build_switcher_entries(wm: &WmState) -> Vec<SwitcherEntry> {
     let mut all: Vec<SwitcherEntry> = Vec::new();
-    for mon in &glaze.monitors {
+    for mon in &wm.monitors {
         for ws in &mon.workspaces {
             let workspace_label = ws.display_name.as_deref().unwrap_or(&ws.name).to_string();
             for w in &ws.windows {
@@ -113,8 +113,7 @@ pub fn build_switcher_entries(glaze: &GlazeState) -> Vec<SwitcherEntry> {
         }
     }
     let rank = |hwnd: isize| {
-        glaze
-            .mru_hwnds
+        wm.mru_hwnds
             .iter()
             .position(|&h| h == hwnd)
             .unwrap_or(usize::MAX)
@@ -124,7 +123,7 @@ pub fn build_switcher_entries(glaze: &GlazeState) -> Vec<SwitcherEntry> {
     all
 }
 
-impl GlazeState {
+impl WmState {
     pub fn find_monitor_idx(&self, device_name: &str, x: i32, y: i32) -> Option<usize> {
         if !device_name.is_empty() {
             if let Some(i) = self
@@ -140,7 +139,7 @@ impl GlazeState {
             .position(|m| (m.x - x).abs() <= 4 && (m.y - y).abs() <= 4)
     }
 
-    pub fn focused_monitor(&self) -> Option<&GlazeMonitor> {
+    pub fn focused_monitor(&self) -> Option<&WmMonitor> {
         self.monitors
             .iter()
             .find(|m| m.has_focus || m.workspaces.iter().any(|w| w.has_focus))
@@ -314,7 +313,7 @@ pub struct AppState {
     pub ipc_hwnd: AtomicU64,
     pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
-    pub glaze: RwLock<GlazeState>,
+    pub wm: RwLock<WmState>,
     pub sysinfo: RwLock<SysInfoState>,
     pub audio: RwLock<AudioState>,
     pub media: RwLock<MediaState>,
@@ -335,7 +334,7 @@ impl AppState {
             ipc_hwnd: AtomicU64::new(0),
             pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
-            glaze: RwLock::new(GlazeState {
+            wm: RwLock::new(WmState {
                 tiling_direction: "horizontal".into(),
                 ..Default::default()
             }),

@@ -255,7 +255,7 @@ fn glaze_state_snapshot_reflects_tree() {
     );
     tree.toggle_pause();
     tree.set_binding_mode(Some("resize".into()));
-    let gs = tree.to_glaze_state();
+    let gs = tree.to_wm_state();
     assert!(gs.connected);
     assert!(gs.paused);
     assert_eq!(gs.binding_modes.len(), 1);

@@ -70,7 +70,7 @@ fn expected_master_right(usable: Rect, gap: i32, ratio: f32) -> i32 {
 }
 
 fn indicator(tree: &WmTree) -> Option<String> {
-    tree.to_glaze_state()
+    tree.to_wm_state()
         .monitors
         .iter()
         .flat_map(|m| &m.workspaces)

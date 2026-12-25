@@ -1,5 +1,5 @@
 use crate::i18n::Lang;
-use crate::state::GlazeState;
+use crate::state::WmState;
 use crate::ui::PopupKind;
 use crate::wm::WmCommand;
 
@@ -105,7 +105,7 @@ fn push_command(
     }
 }
 
-pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<PaletteEntry> {
+pub fn build_entries(query: &str, wm: &WmState, lang: Lang) -> Vec<PaletteEntry> {
     let (mode, term) = parse_query(query);
     let mut out: Vec<PaletteEntry> = Vec::new();
     match mode {
@@ -125,7 +125,7 @@ pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<Palette
         }
         _ => {
             if matches!(mode, PaletteMode::All | PaletteMode::Windows) {
-                for mon in &glaze.monitors {
+                for mon in &wm.monitors {
                     for ws in &mon.workspaces {
                         for w in &ws.windows {
                             let title = if w.title.is_empty() {
@@ -161,7 +161,7 @@ pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<Palette
                 }
             }
             if matches!(mode, PaletteMode::All | PaletteMode::Workspaces) {
-                for mon in &glaze.monitors {
+                for mon in &wm.monitors {
                     for ws in &mon.workspaces {
                         let name = ws.display_name.clone().unwrap_or_else(|| ws.name.clone());
                         if let Some((score, match_indices)) = fuzzy_score(term, &name) {

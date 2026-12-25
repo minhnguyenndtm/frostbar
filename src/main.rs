@@ -6,8 +6,8 @@ use std::time::{Instant, SystemTime};
 
 use frostbar::config::Config;
 use frostbar::state::{
-    AppState, DIRTY_AUDIO, DIRTY_BORDERS, DIRTY_GLAZEWM, DIRTY_MEDIA, DIRTY_SYSINFO,
-    DIRTY_SYSSTATE, DIRTY_SYSTRAY, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, WM_APP_DIRTY,
+    AppState, DIRTY_AUDIO, DIRTY_BORDERS, DIRTY_MEDIA, DIRTY_SYSINFO, DIRTY_SYSSTATE,
+    DIRTY_SYSTRAY, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, DIRTY_WM, WM_APP_DIRTY,
     WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT,
     WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
@@ -158,7 +158,7 @@ fn handle_dirty(flags: usize) {
         if flags & DIRTY_BORDERS != 0 {
             sh.sync_borders();
         }
-        let bar_flags = DIRTY_GLAZEWM
+        let bar_flags = DIRTY_WM
             | DIRTY_SYSINFO
             | DIRTY_AUDIO
             | DIRTY_MEDIA
@@ -172,10 +172,10 @@ fn handle_dirty(flags: usize) {
             let need_popup = match kind {
                 PopupKind::Calendar => false,
                 PopupKind::Control => (flags & (DIRTY_SYSSTATE | DIRTY_AUDIO | DIRTY_TOAST)) != 0,
-                PopupKind::System => (flags & (DIRTY_SYSINFO | DIRTY_GLAZEWM)) != 0,
+                PopupKind::System => (flags & (DIRTY_SYSINFO | DIRTY_WM)) != 0,
                 PopupKind::Wallpapers => (flags & (DIRTY_WALLPAPERS | DIRTY_TOAST)) != 0,
                 PopupKind::Palette => {
-                    let dirty = (flags & (DIRTY_GLAZEWM | DIRTY_TOAST)) != 0;
+                    let dirty = (flags & (DIRTY_WM | DIRTY_TOAST)) != 0;
                     if dirty {
                         sh.refresh_palette_entries();
                     }
@@ -221,7 +221,7 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             LRESULT(0)
         }
         WM_TOGGLE_DESKTOP => {
-            with_shell(|sh| sh.svc.glaze.send_cmd(WmCommand::ToggleDesktop));
+            with_shell(|sh| sh.svc.wm.send_cmd(WmCommand::ToggleDesktop));
             LRESULT(0)
         }
         WM_SWITCHER_STEP => {
@@ -251,7 +251,7 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             with_shell(|sh| {
                 sh.close_popup();
                 sh.rebuild_bars();
-                sh.svc.glaze.send_cmd(WmCommand::DisplayChanged);
+                sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });
             LRESULT(0)
         }
@@ -259,7 +259,7 @@ unsafe extern "system" fn ipc_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             with_shell(|sh| {
                 sh.close_popup();
                 sh.rebuild_bars();
-                sh.svc.glaze.send_cmd(WmCommand::SystemResumed);
+                sh.svc.wm.send_cmd(WmCommand::SystemResumed);
             });
             LRESULT(1)
         }
@@ -374,7 +374,7 @@ unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
             with_shell(|sh| {
                 sh.close_popup();
                 sh.rebuild_bars();
-                sh.svc.glaze.send_cmd(WmCommand::DisplayChanged);
+                sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });
             LRESULT(0)
         }
@@ -517,9 +517,9 @@ unsafe extern "system" fn bar_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
                     sh.render_bar_for_hwnd(hwnd);
                 } else if ws_r.is_some_and(|r| rect_contains(r, lx, ly)) {
                     if delta > 0.0 {
-                        sh.svc.glaze.send("focus --prev-active-workspace");
+                        sh.svc.wm.send("focus --prev-active-workspace");
                     } else {
-                        sh.svc.glaze.send("focus --next-active-workspace");
+                        sh.svc.wm.send("focus --next-active-workspace");
                     }
                 } else if vol_r.is_some_and(|r| rect_contains(r, lx, ly)) {
                     let step: i32 = if delta > 0.0 { 5 } else { -5 };
@@ -913,7 +913,7 @@ fn main() {
     }
 
     // Start background providers
-    let glaze = WmSender::spawn(state.clone());
+    let wm = WmSender::spawn(state.clone());
     sysinfo::spawn(state.clone());
     let audio = audio::spawn(state.clone());
     if viz_enabled {
@@ -926,7 +926,7 @@ fn main() {
 
     let svc = Services {
         state: state.clone(),
-        glaze,
+        wm,
         audio,
         media,
         actions,
@@ -954,7 +954,7 @@ fn main() {
     SHELL.with(|cell| {
         if let Ok(mut b) = cell.try_borrow_mut() {
             if let Some(mut sh) = b.take() {
-                sh.svc.glaze.shutdown();
+                sh.svc.wm.shutdown();
                 sh.shutdown();
             }
         }

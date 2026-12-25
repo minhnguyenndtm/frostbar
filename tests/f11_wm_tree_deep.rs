@@ -223,7 +223,7 @@ fn natural_workspace_order_is_numeric_then_lexical() {
         is_primary: true,
     };
     let tree = WmTree::new(vec![monitor], &cfg);
-    let state = tree.to_glaze_state();
+    let state = tree.to_wm_state();
     let names: Vec<&str> = state.monitors[0]
         .workspaces
         .iter()

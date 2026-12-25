@@ -339,7 +339,7 @@ impl Default for PopupState {
 
 pub struct Services {
     pub state: Arc<AppState>,
-    pub glaze: WmSender,
+    pub wm: WmSender,
     pub audio: AudioSender,
     pub media: MediaSender,
     pub actions: ActionSender,
