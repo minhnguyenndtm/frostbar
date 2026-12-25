@@ -150,3 +150,30 @@ fn atomic_write_preserves_prior_file_and_parses_corrupt_json() {
     assert!(super::ledger::parse_hidden_state("{corrupt").is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+static LEDGER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn unmark_hidden_reports_whether_entry_was_removed() {
+    let _guard = LEDGER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let raw = 0x7FFF_FFFE_isize;
+    super::ledger::mark_hidden(raw);
+    assert!(super::ledger::unmark_hidden(raw));
+    assert!(!super::ledger::unmark_hidden(raw));
+}
+
+#[test]
+fn unhide_all_tracked_reads_and_removes_leftover_persisted_entries() {
+    let _guard = LEDGER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("frostbar-unhide-test-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("hidden.json");
+    let orphan = 0x7FFF_FFFE_isize;
+    super::ledger::write_file_atomic(&path, format!("[{orphan}]").as_bytes())
+        .expect("write leftover ledger");
+    super::ledger::mark_hidden(orphan);
+    super::ledger::unhide_all_tracked_at(&path);
+    assert!(!path.exists());
+    assert!(!super::ledger::is_hidden_by_us(orphan));
+    let _ = std::fs::remove_dir_all(&dir);
+}

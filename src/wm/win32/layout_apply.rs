@@ -250,7 +250,7 @@ impl super::WmRuntime {
             }
 
             // Compute outer rects accounting for Windows invisible frame insets.
-            let mut outer_rects: Vec<(isize, i32, i32, i32, i32, bool)> =
+            let mut outer_rects: Vec<(isize, i32, i32, i32, i32, bool, Rect)> =
                 Vec::with_capacity(to_place.len());
             for p in &to_place {
                 let hwnd = HWND(p.hwnd as _);
@@ -269,8 +269,7 @@ impl super::WmRuntime {
                         .get(&p.hwnd)
                         .is_some_and(|r| *r == p.rect);
                 if !unchanged || need_show {
-                    outer_rects.push((p.hwnd, x, y, w, h, need_show));
-                    self.last_placed_rects.insert(p.hwnd, p.rect);
+                    outer_rects.push((p.hwnd, x, y, w, h, need_show, p.rect));
                 }
             }
 
@@ -279,7 +278,7 @@ impl super::WmRuntime {
                 unsafe {
                     if let Ok(mut hdwp) = BeginDeferWindowPos(outer_rects.len() as i32) {
                         let mut all_ok = true;
-                        for &(raw, x, y, w, h, need_show) in &outer_rects {
+                        for &(raw, x, y, w, h, need_show, _) in &outer_rects {
                             let flags = SWP_NOACTIVATE
                                 | SWP_NOZORDER
                                 | SWP_FRAMECHANGED
@@ -310,8 +309,12 @@ impl super::WmRuntime {
                         }
                     }
                 }
-                if !batch_ok {
-                    for &(raw, x, y, w, h, need_show) in &outer_rects {
+                if batch_ok {
+                    for &(raw, _, _, _, _, _, rect) in &outer_rects {
+                        self.last_placed_rects.insert(raw, rect);
+                    }
+                } else {
+                    for &(raw, x, y, w, h, need_show, rect) in &outer_rects {
                         let flags = SWP_NOACTIVATE
                             | SWP_NOZORDER
                             | SWP_FRAMECHANGED
@@ -324,14 +327,16 @@ impl super::WmRuntime {
                             SetWindowPos(HWND(raw as _), HWND::default(), x, y, w, h, flags)
                         };
                         if res.is_err() {
+                            self.last_placed_rects.remove(&raw);
                             let err = unsafe { GetLastError() };
                             if err == ERROR_ACCESS_DENIED {
                                 self.ignored_uipi.insert(raw);
-                                self.last_placed_rects.remove(&raw);
                                 if self.tree.remove_window(raw) {
                                     removed_uipi = true;
                                 }
                             }
+                        } else {
+                            self.last_placed_rects.insert(raw, rect);
                         }
                     }
                 }

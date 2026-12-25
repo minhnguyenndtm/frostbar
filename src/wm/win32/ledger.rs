@@ -24,10 +24,8 @@ pub(super) fn mark_hidden(raw: isize) {
     }
 }
 
-pub(super) fn unmark_hidden(raw: isize) {
-    if let Ok(mut s) = hidden_set().lock() {
-        s.remove(&raw);
-    }
+pub(super) fn unmark_hidden(raw: isize) -> bool {
+    hidden_set().lock().is_ok_and(|mut s| s.remove(&raw))
 }
 
 pub(super) fn is_hidden_by_us(raw: isize) -> bool {
@@ -91,16 +89,23 @@ pub fn unhide_hwnd(raw: isize) {
     }
 }
 
-/// Restores all windows previously hidden by this instance (safe for Drop / panic hook).
-pub fn unhide_all_tracked() {
-    let hwnds: Vec<isize> = hidden_set()
+pub(super) fn unhide_all_tracked_at(path: &std::path::Path) {
+    let mut hwnds: HashSet<isize> = hidden_set()
         .lock()
         .map(|mut s| s.drain().collect())
         .unwrap_or_default();
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        hwnds.extend(parse_hidden_state(&raw));
+    }
     for raw in hwnds {
         unhide_hwnd(raw);
     }
-    let _ = std::fs::remove_file(hidden_state_path());
+    let _ = std::fs::remove_file(path);
+}
+
+/// Restores all windows previously hidden by this instance (safe for Drop / panic hook).
+pub fn unhide_all_tracked() {
+    unhide_all_tracked_at(&hidden_state_path());
 }
 
 /// Emergency CLI recovery (`--restore-windows`): restores persisted hidden HWNDs

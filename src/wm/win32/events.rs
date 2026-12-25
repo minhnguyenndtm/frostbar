@@ -134,6 +134,19 @@ impl super::WmRuntime {
                         }
                     }
                 } else {
+                    let managed: HashSet<isize> = self.tree.windows.keys().copied().collect();
+                    if let Some(owner_raw) = owner_chain_match(hwnd, &managed) {
+                        self.empty_ws_guard_until = None;
+                        self.overlay_over_empty_ws = false;
+                        if is_hidden_by_us(owner_raw) {
+                            unmark_hidden(owner_raw);
+                            self.restore_owned_companions_for(owner_raw);
+                            persist_hidden_windows();
+                            self.tree.set_focus(owner_raw);
+                            self.apply_layout(false, false);
+                        }
+                        return;
+                    }
                     let mut added = false;
                     if let Some((rule, title, proc_name, rect)) =
                         evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
@@ -282,15 +295,18 @@ impl super::WmRuntime {
                 }
             }
             EVENT_OBJECT_DESTROY => {
-                unmark_hidden(raw);
+                let mut unmarked = unmark_hidden(raw);
                 if let Some(comps) = self.hidden_companions.remove(&raw) {
                     for comp in comps {
-                        unmark_hidden(comp);
+                        unmarked |= unmark_hidden(comp);
                     }
                 }
                 self.last_placed_rects.remove(&raw);
-                if self.tree.remove_window(raw) {
+                let removed_from_tree = self.tree.remove_window(raw);
+                if unmarked || removed_from_tree {
                     persist_hidden_windows();
+                }
+                if removed_from_tree {
                     self.apply_layout(false, false);
                     self.arm_empty_ws_guard_if_needed();
                 }
@@ -347,13 +363,16 @@ impl super::WmRuntime {
             })
             .collect();
         let mut changed = false;
+        let mut hidden_changed = false;
         for raw in stale {
-            unmark_hidden(raw);
+            hidden_changed |= unmark_hidden(raw);
             self.last_placed_rects.remove(&raw);
             changed |= self.tree.remove_window(raw);
         }
         if let Ok(mut s) = hidden_set().lock() {
+            let before = s.len();
             s.retain(|&raw| unsafe { IsWindow(HWND(raw as _)).as_bool() });
+            hidden_changed |= s.len() != before;
         }
         let mut companions_changed = false;
         self.hidden_companions.retain(|_, comps| {
@@ -376,7 +395,7 @@ impl super::WmRuntime {
             .filter(|raw| is_hidden_by_us(*raw))
             .collect();
         self.hide_owned_companions_for(&hidden_managed_owners);
-        if changed || companions_changed {
+        if changed || companions_changed || hidden_changed {
             persist_hidden_windows();
         }
         if changed {
