@@ -48,6 +48,9 @@ public static class FrostInstallStop {
         Start-Sleep -Milliseconds 80
     }
     Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue | Stop-Process -Force
+    if (Test-Path -LiteralPath $exeDst -PathType Leaf) {
+        & $exeDst --restore-windows 2>$null
+    }
     return $true
 }
 

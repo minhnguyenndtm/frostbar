@@ -11,9 +11,10 @@ use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, IsIconic, IsWindow, IsWindowVisible,
-    LoadCursorW, RegisterClassW, SetWindowPos, GW_HWNDPREV, HWND_TOP, IDC_ARROW, SWP_NOACTIVATE,
-    SWP_NOZORDER, SWP_SHOWWINDOW, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetWindow,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, LoadCursorW, PostMessageW,
+    RegisterClassW, SetWindowPos, GW_HWNDPREV, HWND_TOP, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, WM_CLOSE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -134,6 +135,18 @@ fn config_hash(cfg: &BorderConfig) -> u64 {
 }
 
 unsafe extern "system" fn border_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_CLOSE {
+        if let Ok(ipc) = FindWindowW(w!("FrostBarIpc"), None) {
+            if !ipc.0.is_null() {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(ipc, Some(&mut pid));
+                if pid == std::process::id() {
+                    let _ = PostMessageW(ipc, WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+        return LRESULT(0);
+    }
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 

@@ -360,6 +360,9 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 overlay_over_empty_ws: false,
             };
             rt.sync_flags();
+            // Recover windows left hidden in the persisted ledger by a crashed or killed
+            // prior instance before scan_initial_windows() and apply_layout() overwrite it.
+            unhide_all_tracked();
             rt.scan_initial_windows();
             let session_file = crate::wm::session::session_path();
             if let Some(snap) = crate::wm::session::load_session(&session_file) {

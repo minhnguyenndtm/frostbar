@@ -177,3 +177,20 @@ fn unhide_all_tracked_reads_and_removes_leftover_persisted_entries() {
     assert!(!super::ledger::is_hidden_by_us(orphan));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn startup_unhide_recovers_disk_only_ledger_entries_with_empty_ram_set() {
+    let _guard = LEDGER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("frostbar-startup-unhide-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("hidden.json");
+    let orphan = 0x7FFF_FFFD_isize;
+    super::ledger::unmark_hidden(orphan);
+    super::ledger::write_file_atomic(&path, format!("[{orphan}]").as_bytes())
+        .expect("write leftover ledger");
+    assert!(!super::ledger::is_hidden_by_us(orphan));
+    super::ledger::unhide_all_tracked_at(&path);
+    assert!(!path.exists());
+    assert!(!super::ledger::is_hidden_by_us(orphan));
+    let _ = std::fs::remove_dir_all(&dir);
+}

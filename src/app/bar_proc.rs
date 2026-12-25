@@ -1,9 +1,12 @@
+use std::sync::atomic::Ordering;
+
 use frostbar::surface::rect_contains;
 use frostbar::ui::{HitAction, UiShell};
 use frostbar::wm::WmCommand;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    DefWindowProcW, PostMessageW, WM_CLOSE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONDOWN,
 };
 
 use super::{hi_i16, lo_i16, track_leave, wheel_delta, with_shell, WM_DPICHANGED, WM_MOUSELEAVE};
@@ -15,6 +18,15 @@ pub unsafe extern "system" fn bar_wnd_proc(
     lp: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_CLOSE => {
+            with_shell(|sh| {
+                let ipc = sh.svc.state.ipc_hwnd.load(Ordering::Acquire);
+                if ipc != 0 {
+                    let _ = PostMessageW(HWND(ipc as _), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            });
+            LRESULT(0)
+        }
         WM_DPICHANGED => {
             with_shell(|sh| {
                 sh.close_popup();
