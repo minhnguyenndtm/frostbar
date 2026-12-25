@@ -155,12 +155,21 @@ pub(super) fn draw_quick_tiles(
         push_hit(hits, tr, action);
     }
 
-    // Full-width Bluetooth row
+    // Bluetooth and Caffeine split row
+    let row_top = y + 24.0 + 2.0 * (tile_h + tile_gap);
+    let row_w = cw - 20.0;
+    let row_half_w = (row_w - 6.0) / 2.0;
     let bt_r = D2D_RECT_F {
         left: 22.0,
-        top: y + 24.0 + 2.0 * (tile_h + tile_gap),
-        right: 22.0 + cw - 20.0,
-        bottom: y + 24.0 + 2.0 * (tile_h + tile_gap) + 28.0,
+        top: row_top,
+        right: 22.0 + row_half_w,
+        bottom: row_top + 28.0,
+    };
+    let cf_r = D2D_RECT_F {
+        left: 22.0 + row_half_w + 6.0,
+        top: row_top,
+        right: 22.0 + row_w,
+        bottom: row_top + 28.0,
     };
     let bt_active = ctrl.bluetooth == Some(true);
     if bt_active {
@@ -207,5 +216,41 @@ pub(super) fn draw_quick_tiles(
         TextAlign::Center,
     );
     push_hit(hits, bt_r, HitAction::ToggleBluetooth);
+
+    let cf_active = ctrl.caffeine;
+    if cf_active {
+        surf.fill_gradient_rounded_rect(
+            cf_r,
+            8.0,
+            theme::rgba(56, 189, 248, 0.30),
+            theme::rgba(129, 140, 248, 0.30),
+            false,
+        );
+        surf.stroke_rounded_rect(cf_r, 8.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+    } else {
+        surf.fill_rounded_rect(
+            cf_r,
+            8.0,
+            if is_hover(cf_r) {
+                theme::CARD_HOVER
+            } else {
+                theme::rgba(15, 23, 42, 0.65)
+            },
+        );
+        surf.stroke_rounded_rect(cf_r, 8.0, theme::BORDER_SUBTLE, 1.0, None);
+    }
+    surf.draw_text(
+        ctx,
+        &format!("{}  {}", icons::COFFEE, s.caffeine),
+        cf_r,
+        FontKind::Small11,
+        if cf_active {
+            theme::TEXT_BRIGHT
+        } else {
+            theme::TEXT
+        },
+        TextAlign::Center,
+    );
+    push_hit(hits, cf_r, HitAction::ToggleCaffeine);
     card1_h
 }

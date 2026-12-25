@@ -70,6 +70,7 @@ pub enum HitAction {
     TrayClick(StableId),
     // Quick Actions
     ToggleBluetooth,
+    ToggleCaffeine,
     ToggleDnd,
     ToggleTheme,
     Screenshot,

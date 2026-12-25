@@ -123,6 +123,7 @@ impl UiShell {
                 self.svc.tray.send(id, act);
             }
             HitAction::ToggleBluetooth => self.svc.actions.send(SysAction::ToggleBluetooth),
+            HitAction::ToggleCaffeine => self.svc.actions.send(SysAction::ToggleCaffeine),
             HitAction::ToggleDnd => self.svc.actions.send(SysAction::ToggleDnd),
             HitAction::ToggleTheme => self.svc.actions.send(SysAction::ToggleTheme),
             HitAction::Screenshot => {

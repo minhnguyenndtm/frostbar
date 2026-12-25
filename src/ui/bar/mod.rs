@@ -54,6 +54,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         .map(|m| m.clone())
         .unwrap_or_default();
     let bt_on = state.control.read().ok().and_then(|c| c.bluetooth);
+    let caffeine_on = state.control.read().ok().is_some_and(|c| c.caffeine);
     let tray_items = state
         .tray
         .read()
@@ -363,6 +364,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             sys: &sys,
             audio_def: audio_def.as_ref(),
             bt_on,
+            caffeine_on,
             tray_items: &tray_items,
             tray_bmps: &tray_bmps,
             tray_count,

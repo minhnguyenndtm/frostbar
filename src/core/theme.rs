@@ -108,6 +108,7 @@ pub mod icons {
     pub const TUNE: &str = "\u{F1542}";
     pub const BELL: &str = "\u{F009C}";
     pub const BELL_OFF: &str = "\u{F0A91}";
+    pub const COFFEE: &str = "\u{F0176}";
     pub const CLOSE: &str = "\u{F0156}";
     pub const REFRESH: &str = "\u{F0450}";
     pub const MOON: &str = "\u{F0594}";

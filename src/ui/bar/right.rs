@@ -15,6 +15,7 @@ pub(super) struct RightParams<'a> {
     pub sys: &'a SysInfoState,
     pub audio_def: Option<&'a AudioDevice>,
     pub bt_on: Option<bool>,
+    pub caffeine_on: bool,
     pub tray_items: &'a [TrayItem],
     pub tray_bmps: &'a [Option<ID2D1Bitmap>],
     pub tray_count: usize,
@@ -43,6 +44,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         sys,
         audio_def,
         bt_on,
+        caffeine_on,
         tray_items,
         tray_bmps,
         tray_count,
@@ -79,8 +81,8 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
     // Lay out right-to-left from right edge so action buttons are always visible
     let mut rx = right_rect.right - pad_x;
 
-    // 4 Action buttons: Bell, Control, Wallpapers, Bluetooth
-    let action_specs = [
+    // Action buttons: Bell, Control, Wallpapers, Bluetooth, and Caffeine when active
+    let mut action_specs = vec![
         (
             icons::BELL,
             HitAction::Notifications,
@@ -118,6 +120,14 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             },
         ),
     ];
+    if caffeine_on {
+        action_specs.push((
+            icons::COFFEE,
+            HitAction::ToggleCaffeine,
+            theme::ACCENT_CYAN,
+            s.caffeine_tip.to_string(),
+        ));
+    }
 
     for (icon, action, col, tip) in action_specs {
         rx -= 22.0;
