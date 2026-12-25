@@ -4,7 +4,8 @@ use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    IsWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    GetWindowThreadProcessId, IsWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SWP_NOZORDER, SWP_SHOWWINDOW,
 };
 
 use crate::services::taskbar;
@@ -52,14 +53,57 @@ pub(super) fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io
     Ok(())
 }
 
-pub(super) fn parse_hidden_state(raw: &str) -> Vec<isize> {
-    serde_json::from_str::<Vec<isize>>(raw).unwrap_or_default()
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum PersistedEntry {
+    Legacy(isize),
+    Tagged { hwnd: isize, pid: u32 },
+}
+
+#[derive(serde::Serialize)]
+struct PersistedOut {
+    hwnd: isize,
+    pid: u32,
+}
+
+fn window_pid(raw: isize) -> u32 {
+    if raw == 0 {
+        return 0;
+    }
+    let mut pid = 0u32;
+    unsafe {
+        if GetWindowThreadProcessId(HWND(raw as _), Some(&mut pid)) == 0 {
+            return 0;
+        }
+    }
+    pid
+}
+
+pub(super) fn parse_hidden_state(raw: &str) -> Vec<(isize, u32)> {
+    serde_json::from_str::<Vec<PersistedEntry>>(raw)
+        .map(|entries| {
+            entries
+                .into_iter()
+                .map(|entry| match entry {
+                    PersistedEntry::Legacy(hwnd) => (hwnd, 0),
+                    PersistedEntry::Tagged { hwnd, pid } => (hwnd, pid),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub fn persist_hidden_windows() {
-    let list: Vec<isize> = hidden_set()
+    let list: Vec<PersistedOut> = hidden_set()
         .lock()
-        .map(|s| s.iter().copied().collect())
+        .map(|s| {
+            s.iter()
+                .filter_map(|&hwnd| {
+                    let pid = window_pid(hwnd);
+                    (pid != 0).then_some(PersistedOut { hwnd, pid })
+                })
+                .collect()
+        })
         .unwrap_or_default();
     let path = hidden_state_path();
     if list.is_empty() {
@@ -67,6 +111,14 @@ pub fn persist_hidden_windows() {
     } else if let Ok(json) = serde_json::to_vec(&list) {
         let _ = write_file_atomic(&path, &json);
     }
+}
+
+pub(super) fn unhide_persisted(hwnd: isize, pid: u32) {
+    // shortcut: PID-only identity (no process creation time); upgrade if PID+HWND reuse is observed.
+    if pid != 0 && window_pid(hwnd) != pid {
+        return;
+    }
+    unhide_hwnd(hwnd);
 }
 
 pub fn unhide_hwnd(raw: isize) {
@@ -90,15 +142,19 @@ pub fn unhide_hwnd(raw: isize) {
 }
 
 pub(super) fn unhide_all_tracked_at(path: &std::path::Path) {
-    let mut hwnds: HashSet<isize> = hidden_set()
+    let hwnds: HashSet<isize> = hidden_set()
         .lock()
         .map(|mut s| s.drain().collect())
         .unwrap_or_default();
-    if let Ok(raw) = std::fs::read_to_string(path) {
-        hwnds.extend(parse_hidden_state(&raw));
-    }
-    for raw in hwnds {
+    for &raw in &hwnds {
         unhide_hwnd(raw);
+    }
+    if let Ok(raw) = std::fs::read_to_string(path) {
+        for (hwnd, pid) in parse_hidden_state(&raw) {
+            if !hwnds.contains(&hwnd) {
+                unhide_persisted(hwnd, pid);
+            }
+        }
     }
     let _ = std::fs::remove_file(path);
 }
@@ -112,8 +168,8 @@ pub fn unhide_all_tracked() {
 /// and brings back the native Explorer taskbar.
 pub fn restore_all_windows() {
     if let Ok(raw) = std::fs::read_to_string(hidden_state_path()) {
-        for h in parse_hidden_state(&raw) {
-            unhide_hwnd(h);
+        for (h, pid) in parse_hidden_state(&raw) {
+            unhide_persisted(h, pid);
         }
     }
     unhide_all_tracked();
