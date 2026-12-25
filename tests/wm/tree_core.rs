@@ -1,8 +1,8 @@
 use frostbar::core::config::{Config, WmConfig};
 use frostbar::wm::rules::{evaluate_rules, matches_pattern, RuleAction, WindowMatchInfo};
 use frostbar::wm::tree::{
-    desk_name, is_desk_name, resolve_monitor_target, BspNode, Direction, MonitorRect, Rect,
-    WindowMode, WmTree,
+    desk_name, is_desk_name, resolve_monitor_target, BspNode, Direction, LayoutMode, MonitorRect,
+    Rect, WindowMode, WmTree,
 };
 use frostbar::wm::WmCommand;
 
@@ -1868,4 +1868,89 @@ fn relocate_window_to_drop_monitor_rejects_same_workspace() {
     };
     assert!(!tree.relocate_window_to_drop_monitor(10, dropped));
     assert_eq!(tree.windows[&10].workspace_id, "1");
+}
+
+#[test]
+fn smart_gaps_disabled_keeps_outer_margins_on_single_window() {
+    let cfg = WmConfig::default();
+    assert!(!cfg.smart_gaps);
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+
+    let plan = tree.compute_layout(&cfg);
+    let rect = plan.placements[0].rect;
+    assert_eq!(rect.left, 8);
+    assert_eq!(rect.top, 46);
+    assert_eq!(rect.right, 1912);
+    assert_eq!(rect.bottom, 1072);
+}
+
+#[test]
+fn smart_gaps_enabled_expands_single_window_keeping_scaled_outer_top() {
+    let cfg = WmConfig {
+        smart_gaps: true,
+        ..WmConfig::default()
+    };
+    let hd_monitor = MonitorRect {
+        id: "\\\\.\\DISPLAY1".into(),
+        device_name: "\\\\.\\DISPLAY1".into(),
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        },
+        dpi: 120.0,
+        is_primary: true,
+    };
+    let mut tree = WmTree::new(vec![hd_monitor], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+
+    let plan = tree.compute_layout(&cfg);
+    let rect = plan.placements[0].rect;
+    assert_eq!(rect.left, 0);
+    assert_eq!(rect.top, 58);
+    assert_eq!(rect.right, 1920);
+    assert_eq!(rect.bottom, 1080);
+}
+
+#[test]
+fn smart_gaps_enabled_keeps_outer_margins_with_two_tiled_windows() {
+    let cfg = WmConfig {
+        smart_gaps: true,
+        ..WmConfig::default()
+    };
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+
+    let plan = tree.compute_layout(&cfg);
+    let a = plan.placements.iter().find(|p| p.hwnd == 10).unwrap().rect;
+    let b = plan.placements.iter().find(|p| p.hwnd == 20).unwrap().rect;
+    assert_eq!(a.left, 8);
+    assert_eq!(a.top, 46);
+    assert_eq!(b.right, 1912);
+    assert_eq!(b.bottom, 1072);
+    assert_eq!(b.left - a.right, cfg.inner_gap);
+}
+
+#[test]
+fn smart_gaps_enabled_expands_monocle_with_two_windows() {
+    let cfg = WmConfig {
+        smart_gaps: true,
+        ..WmConfig::default()
+    };
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    tree.add_window(20, "B".into(), "app".into(), Rect::default(), false, None);
+    tree.workspaces.get_mut("1").unwrap().layout_mode = LayoutMode::Monocle;
+
+    let plan = tree.compute_layout(&cfg);
+    let shown: Vec<_> = plan.placements.iter().filter(|p| p.visible).collect();
+    assert_eq!(shown.len(), 1);
+    let rect = shown[0].rect;
+    assert_eq!(rect.left, 0);
+    assert_eq!(rect.top, 46);
+    assert_eq!(rect.right, 1920);
+    assert_eq!(rect.bottom, 1080);
 }

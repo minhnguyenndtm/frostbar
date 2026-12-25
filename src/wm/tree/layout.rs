@@ -39,6 +39,34 @@ impl super::WmTree {
         }
     }
 
+    pub fn is_solo_workspace(&self, ws: &Workspace) -> bool {
+        if ws.layout_mode == LayoutMode::Monocle {
+            return true;
+        }
+        let Some(root) = &ws.root else {
+            return true;
+        };
+        let is_visible = |h: isize| {
+            !matches!(
+                self.windows.get(&h).map(|w| w.mode),
+                Some(WindowMode::Minimized)
+            )
+        };
+        let mut leaves = Vec::new();
+        root.collect_visible_leaves(&is_visible, &mut leaves);
+        leaves.len() <= 1
+    }
+
+    fn workspace_area(&self, ws: &Workspace, mon: &MonitorRect, cfg: &WmConfig) -> Rect {
+        let mut area = self.usable_area(mon, cfg);
+        if cfg.smart_gaps && self.is_solo_workspace(ws) {
+            area.left = mon.rect.left;
+            area.right = mon.rect.right;
+            area.bottom = mon.rect.bottom;
+        }
+        area
+    }
+
     pub fn scaled_inner_gap(&self, mon: &MonitorRect, cfg: &WmConfig) -> i32 {
         let scale = if cfg.scale_with_dpi {
             (mon.dpi / 96.0).max(0.5)
@@ -236,7 +264,7 @@ impl super::WmTree {
         let Some(mon) = self.monitors.iter().find(|m| m.id == ws.monitor_id) else {
             return Vec::new();
         };
-        let area = self.usable_area(mon, cfg);
+        let area = self.workspace_area(ws, mon, cfg);
         let gap = self.scaled_inner_gap(mon, cfg);
         self.layout_workspace_tiled(ws, area, gap)
             .into_iter()
@@ -253,7 +281,8 @@ impl super::WmTree {
             let usable = self.usable_area(mon, cfg);
             let gap = self.scaled_inner_gap(mon, cfg);
             if let Some(ws) = self.workspaces.get(displayed) {
-                let tiled_rects = self.layout_workspace_tiled(ws, usable, gap);
+                let area = self.workspace_area(ws, mon, cfg);
+                let tiled_rects = self.layout_workspace_tiled(ws, area, gap);
                 let mut all_leaves = Vec::new();
                 if let Some(root) = &ws.root {
                     root.collect_leaves(&mut all_leaves);

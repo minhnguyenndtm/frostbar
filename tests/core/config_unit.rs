@@ -13,6 +13,11 @@ fn parses_partial_json_and_expands_paths() {
     assert!(cfg.hide_taskbar);
     assert!(cfg.visualizer_enabled);
 
+    let missing_flags: Config = serde_json::from_str(r#"{"language":"en"}"#)
+        .expect("parse config without smart gaps/borders");
+    assert!(!missing_flags.wm.smart_gaps);
+    assert!(!missing_flags.wm.smart_borders);
+
     let def = Config::default();
     assert_eq!(def.lang(), Lang::En);
 

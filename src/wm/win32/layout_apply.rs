@@ -42,6 +42,7 @@ impl super::WmRuntime {
     }
 
     pub(super) fn publish_borders(&mut self, force_zorder: bool) {
+        let smart_borders = self.cfg.smart_borders;
         let enabled = self
             .state
             .live_borders_cfg
@@ -60,7 +61,11 @@ impl super::WmRuntime {
                 let Some(ws) = self.tree.workspaces.get(ws_name) else {
                     continue;
                 };
+                let solo = smart_borders && self.tree.is_solo_workspace(ws);
                 for hwnd_raw in ws.all_hwnds() {
+                    if solo && !ws.floating_order.contains(&hwnd_raw) {
+                        continue;
+                    }
                     let Some(w) = self.tree.windows.get(&hwnd_raw) else {
                         continue;
                     };

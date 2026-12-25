@@ -10,6 +10,10 @@ use crate::core::theme;
 #[serde(default)]
 pub struct WmConfig {
     pub inner_gap: i32,
+    /// Expand a solo (or monocle) workspace tiled area to monitor left/right/bottom edges.
+    pub smart_gaps: bool,
+    /// Hide window borders when the workspace is solo (or monocle); floating windows keep borders.
+    pub smart_borders: bool,
     #[serde(default = "default_resize_step")]
     pub resize_step: f32,
     pub outer_top: i32,
@@ -40,6 +44,8 @@ impl Default for WmConfig {
     fn default() -> Self {
         Self {
             inner_gap: 8,
+            smart_gaps: false,
+            smart_borders: false,
             resize_step: 5.0,
             outer_top: 46,
             outer_right: 8,
