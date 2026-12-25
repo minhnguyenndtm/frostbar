@@ -6,13 +6,16 @@ pub mod ipc_proc;
 pub mod popup_proc;
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use frostbar::ui::UiShell;
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
-use windows::Win32::UI::WindowsAndMessaging::{LoadCursorW, RegisterClassW, IDC_ARROW, WNDCLASSW};
+use windows::Win32::UI::WindowsAndMessaging::{
+    LoadCursorW, RegisterClassW, RegisterWindowMessageW, IDC_ARROW, WNDCLASSW,
+};
 
 pub const WM_POWERBROADCAST: u32 = 0x0218;
 pub const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
@@ -22,6 +25,8 @@ pub const WM_DPICHANGED: u32 = 0x02E0;
 pub const TIMER_GUARD: usize = 1;
 pub const TIMER_CLOCK: usize = 2;
 pub const TIMER_BRIGHT: usize = 3;
+
+pub(super) static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
 
 thread_local! {
     static SHELL: RefCell<Option<UiShell>> = const { RefCell::new(None) };
@@ -85,6 +90,10 @@ pub fn track_leave(hwnd: HWND) {
 
 pub fn register_classes(hinstance: HINSTANCE) {
     unsafe {
+        TASKBAR_CREATED_MSG.store(
+            RegisterWindowMessageW(w!("TaskbarCreated")),
+            Ordering::Release,
+        );
         let classes: [(
             _,
             unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,

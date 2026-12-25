@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, BringWindowToTop, SetForegroundWindow, SetWindowPos, ShowWindow,
     ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -214,6 +215,11 @@ impl UiShell {
         self.popup.monitor = None;
         self.popup.hits.clear();
         self.popup.hover_pt = None;
+        if self.popup.dragging_slider.is_some() || unsafe { GetCapture() == self.popup_hwnd } {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
         self.popup.dragging_slider = None;
         self.popup.wp_search_focused = false;
         self.popup.wp_high_surrogate = None;

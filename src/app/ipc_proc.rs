@@ -1,3 +1,4 @@
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use frostbar::core::config::Config;
@@ -16,8 +17,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dirty::handle_dirty;
 use super::{
-    with_shell, CFG_POLL_TICK, LAST_CFG_MTIME, LAST_MINUTE, PBT_APMRESUMEAUTOMATIC, TIMER_BRIGHT,
-    TIMER_CLOCK, TIMER_GUARD, WM_DPICHANGED, WM_POWERBROADCAST,
+    with_shell, CFG_POLL_TICK, LAST_CFG_MTIME, LAST_MINUTE, PBT_APMRESUMEAUTOMATIC,
+    TASKBAR_CREATED_MSG, TIMER_BRIGHT, TIMER_CLOCK, TIMER_GUARD, WM_DPICHANGED, WM_POWERBROADCAST,
 };
 
 pub unsafe extern "system" fn ipc_wnd_proc(
@@ -26,6 +27,14 @@ pub unsafe extern "system" fn ipc_wnd_proc(
     wp: WPARAM,
     lp: LPARAM,
 ) -> LRESULT {
+    let tb_msg = TASKBAR_CREATED_MSG.load(Ordering::Acquire);
+    if tb_msg != 0 && msg == tb_msg {
+        if with_shell(|sh| sh.svc.state.hide_taskbar()).unwrap_or(false) {
+            taskbar::set_explorer_taskbar_autohide(true);
+            taskbar::set_explorer_taskbar_visible(false);
+        }
+        return LRESULT(0);
+    }
     match msg {
         WM_APP_DIRTY => {
             let flags = with_shell(|sh| sh.svc.state.take_dirty()).unwrap_or(0) | wp.0;
@@ -72,6 +81,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             with_shell(|sh| {
                 sh.close_popup();
+                sh.tooltip.hide();
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });
@@ -80,6 +90,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
         WM_POWERBROADCAST if wp.0 == PBT_APMRESUMEAUTOMATIC => {
             with_shell(|sh| {
                 sh.close_popup();
+                sh.tooltip.hide();
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::SystemResumed);
             });

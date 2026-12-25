@@ -8,6 +8,9 @@ use super::with_shell;
 
 pub fn handle_dirty(flags: usize) {
     with_shell(|sh| {
+        if flags & DIRTY_WM != 0 {
+            sh.tooltip.hide();
+        }
         if flags & DIRTY_BORDERS != 0 {
             sh.sync_borders();
         }

@@ -18,6 +18,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
         WM_DPICHANGED => {
             with_shell(|sh| {
                 sh.close_popup();
+                sh.tooltip.hide();
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });

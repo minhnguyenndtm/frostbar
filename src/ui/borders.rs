@@ -6,13 +6,14 @@ use std::sync::OnceLock;
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, IsWindow, LoadCursorW,
-    RegisterClassW, SetWindowPos, GW_HWNDPREV, HWND_TOP, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindow, IsIconic, IsWindow, IsWindowVisible,
+    LoadCursorW, RegisterClassW, SetWindowPos, GW_HWNDPREV, HWND_TOP, IDC_ARROW, SWP_NOACTIVATE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -240,7 +241,23 @@ impl BorderManager {
 
         for target in filtered {
             let target_hwnd = HWND(target.hwnd as _);
-            if !unsafe { IsWindow(target_hwnd).as_bool() } {
+            let valid = unsafe {
+                IsWindow(target_hwnd).as_bool()
+                    && IsWindowVisible(target_hwnd).as_bool()
+                    && !IsIconic(target_hwnd).as_bool()
+            };
+            let mut cloaked: u32 = 0;
+            let is_cloaked = unsafe {
+                DwmGetWindowAttribute(
+                    target_hwnd,
+                    DWMWA_CLOAKED,
+                    &mut cloaked as *mut u32 as *mut _,
+                    std::mem::size_of::<u32>() as u32,
+                )
+                .is_ok()
+                    && cloaked != 0
+            };
+            if !valid || is_cloaked {
                 self.overlays.remove(&target.hwnd);
                 continue;
             }
