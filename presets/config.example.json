@@ -9,6 +9,7 @@
   "show_workspace_window_count": false,
   "wm": {
     "inner_gap": 8,
+    "resize_step": 5.0,
     "outer_top": 46,
     "outer_right": 8,
     "outer_bottom": 8,

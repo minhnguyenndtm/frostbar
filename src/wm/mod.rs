@@ -14,6 +14,7 @@ pub enum WmCommand {
     FocusDirection(Direction),
     MoveDirection(Direction),
     Resize { dw_pct: f32, dh_pct: f32 },
+    ResizeEdge { dx_pct: f32, dy_pct: f32 },
     FocusWorkspace(String),
     MoveToWorkspace { name: String, follow: bool },
     FocusNextActiveWorkspace,
@@ -116,6 +117,31 @@ impl WmCommand {
                     Some(Self::Resize {
                         dw_pct: dw,
                         dh_pct: dh,
+                    })
+                } else {
+                    None
+                }
+            }
+            "resize-edge" => {
+                let mut dx = 0.0f32;
+                let mut dy = 0.0f32;
+                let mut i = 1;
+                while i + 1 < tokens.len() {
+                    let val_str = tokens[i + 1].trim_end_matches('%');
+                    let val = val_str.parse::<f32>().ok()?;
+                    match tokens[i] {
+                        "--x" => dx = val,
+                        "--y" => dy = val,
+                        _ => {}
+                    }
+                    i += 2;
+                }
+                if (dx.is_finite() && dx.abs() > f32::EPSILON)
+                    || (dy.is_finite() && dy.abs() > f32::EPSILON)
+                {
+                    Some(Self::ResizeEdge {
+                        dx_pct: dx,
+                        dy_pct: dy,
                     })
                 } else {
                     None

@@ -120,9 +120,15 @@ impl super::WmTree {
                             let stack = &leaves[1..=k];
                             let stack_min_hs: Vec<i32> =
                                 stack.iter().map(|&h| min_of(h).1).collect();
+                            let default_stack_w = vec![1.0f32; k];
+                            let stack_w = if ws.stack_weights.len() == k {
+                                ws.stack_weights.as_slice()
+                            } else {
+                                &default_stack_w
+                            };
                             let heights = bsp::allocate_1d(
                                 (uh - g * (k as i32 - 1)).max(0),
-                                &vec![1.0f32; k],
+                                stack_w,
                                 &stack_min_hs,
                             );
                             let mut y = usable.top;
@@ -174,7 +180,14 @@ impl super::WmTree {
                         let g = gap.max(0);
                         let mut placed = false;
                         for k in (2..=n).rev() {
-                            if let Some(rects) = try_layout_grid(usable, g, &leaves[..k], &min_of) {
+                            if let Some(rects) = try_layout_grid(
+                                usable,
+                                g,
+                                &leaves[..k],
+                                &min_of,
+                                &ws.grid_row_weights,
+                                &ws.grid_col_weights,
+                            ) {
                                 out.extend(rects);
                                 if k < n {
                                     bsp::push_overflow_cascade(

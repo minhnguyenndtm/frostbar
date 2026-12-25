@@ -106,6 +106,11 @@ impl super::WmRuntime {
                     self.apply_layout(false, false);
                 }
             }
+            WmCommand::ResizeEdge { dx_pct, dy_pct } => {
+                if self.tree.resize_edge(dx_pct, dy_pct, &self.cfg) {
+                    self.apply_layout(false, false);
+                }
+            }
             WmCommand::FocusWorkspace(name) => {
                 if self.tree.focus_workspace(&name) {
                     self.apply_layout(true, true);

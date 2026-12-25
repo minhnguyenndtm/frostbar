@@ -10,6 +10,8 @@ use crate::core::theme;
 #[serde(default)]
 pub struct WmConfig {
     pub inner_gap: i32,
+    #[serde(default = "default_resize_step")]
+    pub resize_step: f32,
     pub outer_top: i32,
     pub outer_right: i32,
     pub outer_bottom: i32,
@@ -38,6 +40,7 @@ impl Default for WmConfig {
     fn default() -> Self {
         Self {
             inner_gap: 8,
+            resize_step: 5.0,
             outer_top: 46,
             outer_right: 8,
             outer_bottom: 8,
@@ -64,6 +67,10 @@ impl Default for WmConfig {
 impl WmConfig {
     pub fn normalize(&mut self) {
         self.inner_gap = self.inner_gap.clamp(0, 64);
+        if !self.resize_step.is_finite() {
+            self.resize_step = 5.0;
+        }
+        self.resize_step = self.resize_step.clamp(1.0, 25.0);
         self.outer_top = self.outer_top.clamp(0, 128);
         self.outer_right = self.outer_right.clamp(0, 128);
         self.outer_bottom = self.outer_bottom.clamp(0, 128);
@@ -169,6 +176,10 @@ pub struct WindowRule {
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub border: Option<bool>,
+}
+
+fn default_resize_step() -> f32 {
+    5.0
 }
 
 fn default_true() -> bool {

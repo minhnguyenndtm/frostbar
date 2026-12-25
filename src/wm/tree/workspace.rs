@@ -64,6 +64,9 @@ pub struct Workspace {
     pub floating_order: Vec<isize>,
     pub last_focused: Option<isize>,
     pub layout_mode: LayoutMode,
+    pub stack_weights: Vec<f32>,
+    pub grid_row_weights: Vec<f32>,
+    pub grid_col_weights: Vec<Vec<f32>>,
     pub has_notification: bool,
 }
 
@@ -83,6 +86,9 @@ impl Workspace {
             floating_order: Vec::new(),
             last_focused: None,
             layout_mode: LayoutMode::Bsp,
+            stack_weights: Vec::new(),
+            grid_row_weights: Vec::new(),
+            grid_col_weights: Vec::new(),
             has_notification: false,
         }
     }
