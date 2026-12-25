@@ -6,7 +6,7 @@ Rendered directly with **Win32 + Direct2D / DirectWrite** — no Electron, no We
 
 **English** | [Tiếng Việt](./README.vi.md)
 
-## Why frostbar v0.6.0?
+## Why frostbar v0.7.0?
 
 Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM; baseline numbers from v0.3.0):
 
@@ -44,7 +44,7 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM; baseline numbers from 
 
 ## Features
 
-- **Built-in BSP Tiling Window Manager**: split-tree tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, **per-workspace layouts (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspaces `1..6` + `0 Desk`, **workspace notification dots** (`HSHELL_FLASH` and unread title badges `(N)`/`[N]`) + stronger dashed previous-workspace border, **cross-workspace `Alt+Tab` switcher while on `0 Desk`** (native Windows `Alt+Tab` preserved elsewhere), **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, **declarative window rules (`wm.rules`)**, floating/fullscreen/minimize, **hidden scratchpad (`Alt+Minus`)**, Sleep/Wake recovery, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI, and **atomic session persistence/restore (`%LOCALAPPDATA%\frostbar\session.json`)**.
+- **Built-in BSP Tiling Window Manager**: split-tree tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, **per-workspace layouts (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspaces `1..6` + `0 Desk`, **workspace notification dots** (`HSHELL_FLASH` and unread title badges `(N)`/`[N]`) + stronger dashed previous-workspace border, **urgent workspace jump (`Alt+Shift+U`)**, **configured & inline workspace renaming (`wm.workspace_names`, `> rename`)**, **optional `wm.follow_on_move` / `show_workspace_window_count`**, **cross-workspace `Alt+Tab` switcher while on `0 Desk`** (native Windows `Alt+Tab` preserved elsewhere), **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, **declarative window rules (`wm.rules`)**, floating/fullscreen/minimize, **hidden scratchpad (`Alt+Minus`)**, Sleep/Wake recovery, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with persisted recovery ledger + panic hook + `--restore-windows` CLI, and **atomic session persistence/restore (`%LOCALAPPDATA%\frostbar\session.json`)**.
 - **Built-in Direct2D Window Borders**: non-topmost click-through `FrostBarBorder` overlays with Frost Midnight linear-gradient active stroke, subtle inactive border, auto corner radius detection (Win10 `0px` / Win11 `8px`), hidden in fullscreen, capped at 12 overlays with immediate DIB release.
 - **Multi-monitor floating 3-island bar**: **Per-Monitor DPI v2**, negative monitor coordinates, dynamic vertical centering (`bar_height` `24–48`), normal z-order so fullscreen apps cover it.
 - **Built-in System Tray** (`systray-util`): expandable horizontal strip with mouse-wheel scroll, hover tooltips, left/middle/right clicks, and dead-HWND pruning.
@@ -68,6 +68,8 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM; baseline numbers from 
 | `Alt + F` / `Alt + M` | Toggle fullscreen / minimize |
 | `Alt + C` / `Alt + Shift + Q` | Cycle focus / close focused window |
 | `Alt + Enter` | Launch terminal (`wm.terminal`, default `wt`) |
+| `Alt + Shift + U` | Jump to workspace with unread notification |
+| `Alt + Space` | Open Command Palette (fuzzy switcher, commands, `> rename <name>`) |
 | `Alt + W` | Open Wallpaper Gallery on focused monitor |
 | `Alt + Minus` / `Alt + Shift + Minus` | Toggle scratchpad / move focused window to scratchpad |
 | `Alt + Shift + G` | Cycle workspace layout (`Bsp` → `MasterStack` → `Monocle`) |
@@ -119,7 +121,8 @@ See [presets/config.example.json](./presets/config.example.json):
 | `bar_height` | number | `32` | Bar height in px (`24–48`) |
 | `bar_offset_y` | number | `6` | Top margin in px (`0–32`) |
 | `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer *(restart required on change)* |
-| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, `keybindings`, `rules`, extra ignore/floating rules |
+| `show_workspace_window_count` | bool | `false` | Show window count next to non-empty workspace labels on the bar |
+| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `follow_on_move`, `workspaces`, `workspace_monitors`, `workspace_names`, `terminal`, `keybindings`, `rules`, extra ignore/floating rules |
 | `borders` | object | Frost Midnight | Border overlay `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ### Pinning Workspaces & Custom Keybindings

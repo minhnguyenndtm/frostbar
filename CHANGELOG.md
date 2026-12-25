@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.7.0 — 2026-12-25
+
+Architecture modularization, Per-Monitor DPI hardening, and new workspace navigation/customization features.
+
+### Added
+- **Jump to urgent workspace (`src/wm/mod.rs`, `src/wm/tree/workspace.rs`, `src/wm/hotkeys.rs`, `src/palette.rs`)**: added `focus --urgent-workspace` (`Alt+Shift+U` default hotkey and bilingual Command Palette entry) that jumps to the lowest-numbered unfocused workspace with an unread notification dot, exiting `0 Desk` across all monitors if active.
+- **Configured & inline workspace renaming (`src/config.rs`, `src/wm/tree/`, `src/palette.rs`, `src/ui/popup_lifecycle.rs`)**: added hot-reloadable `wm.workspace_names` map, `rename-workspace <label>` / `rename-workspace --clear` commands (24-char cap, rejecting `0 Desk`), and inline Command Palette `> rename <label>` + `Clear Workspace Name`.
+- **Opt-in `wm.follow_on_move` & `show_workspace_window_count` (`src/config.rs`, `src/wm/mod.rs`, `src/wm/win32/events_cmds.rs`, `src/ui/bar/left.rs`)**: added `wm.follow_on_move` (default `true`) plus `--no-follow` flag on `move --workspace <name>`, and `show_workspace_window_count` (default `false`) to show per-workspace window counts on the bar.
+- **v0.7.0 regression tests (`tests/f19_v07_features.rs`, `src/ui/mod.rs`)**: added integration coverage for urgent jump, workspace renaming, `follow_on_move`, multi-DPI popup/tooltip clamping, and a `125%` (`120.0` DPI) Direct2D offscreen bar test.
+
+### Fixed
+- **Per-Monitor DPI hardening (`src/main.rs`, `src/ui/popup_lifecycle.rs`, `src/surface/tooltip.rs`)**: synced WM layout via `WmCommand::DisplayChanged` on bar `WM_DPICHANGED`, clamped all 7 popups within signed monitor bounds across 125%–200% DPI and negative coordinates, re-rendered `TooltipWindow` on DPI change, and clamped tooltip placement inside monitor bounds (`clamp_tooltip_pos`).
+
+### Changed
+- **Modularized large source files**: split `src/surface.rs` into `src/surface/{mod,font,tooltip}.rs`, extracted `src/ui/{types,actions,popup_lifecycle}.rs` from `src/ui/mod.rs`, and split `src/wm/tree/{navigation,window_ops}.rs` from `src/wm/tree/mod.rs` with zero behavior change.
+- Updated `presets/config.example.json` to document `show_workspace_window_count`, `wm.follow_on_move`, `wm.workspace_names`, and `alt+shift+u`.
+
 ## v0.6.1 — 2026-12-24
 
 Patch release hardening `0 Desk` workspace behavior and refreshing documentation with `v0.6.0` screenshots.

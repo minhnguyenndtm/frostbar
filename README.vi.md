@@ -6,7 +6,7 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 [English](./README.md) | **Tiếng Việt**
 
-## Vì sao chọn frostbar v0.6.0?
+## Vì sao chọn frostbar v0.7.0?
 
 Đo thực tế trên Windows 10 Pro 22H2 (2 màn hình, 8 GB RAM; số liệu nền đo ở v0.3.0):
 
@@ -44,7 +44,7 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 ## Tính năng chính
 
-- **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, **layout theo từng workspace (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspace `1..6` + `0 Desk`, **chấm báo thông báo workspace** (`HSHELL_FLASH` và badge chưa đọc `(N)`/`[N]`) + viền nét đứt workspace trước đậm hơn, **bộ chuyển cửa sổ `Alt+Tab` xuyên workspace khi ở `0 Desk`** (giữ nguyên Alt+Tab gốc của Windows trên workspace thường), **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, **rule cửa sổ khai báo (`wm.rules`)**, floating/fullscreen/minimize, **scratchpad ẩn (`Alt+Minus`)**, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`, và **lưu/khôi phục phiên làm việc nguyên tử (`%LOCALAPPDATA%\frostbar\session.json`)**.
+- **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, **layout theo từng workspace (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspace `1..6` + `0 Desk`, **chấm báo thông báo workspace** (`HSHELL_FLASH` và badge chưa đọc `(N)`/`[N]`) + viền nét đứt workspace trước đậm hơn, **nhảy nhanh tới workspace có thông báo (`Alt+Shift+U`)**, **đổi tên workspace trong config & Command Palette (`wm.workspace_names`, `> rename`)**, tùy chọn **`wm.follow_on_move` / `show_workspace_window_count`**, **bộ chuyển cửa sổ `Alt+Tab` xuyên workspace khi ở `0 Desk`** (giữ nguyên Alt+Tab gốc của Windows trên workspace thường), **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, **rule cửa sổ khai báo (`wm.rules`)**, floating/fullscreen/minimize, **scratchpad ẩn (`Alt+Minus`)**, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`, và **lưu/khôi phục phiên làm việc nguyên tử (`%LOCALAPPDATA%\frostbar\session.json`)**.
 - **Viền cửa sổ Direct2D tích hợp sẵn**: overlay `FrostBarBorder` non-topmost click-through với viền chuyển màu Frost Midnight cho cửa sổ đang chọn, viền mờ cho cửa sổ nền, tự nhận bo góc Win10 (`0px`) / Win11 (`8px`), tự ẩn khi fullscreen, tối đa 12 overlay và xả DIB ngay khi ẩn.
 - **Thanh bar 3 đảo nổi trên nhiều màn hình**: **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên.
 - **System Tray gốc của Windows** (`systray-util`): bung ngang, cuộn chuột ngang, tooltip, click trái/giữa/phải và tự dọn icon chết.
@@ -68,6 +68,8 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 | `Alt + F` / `Alt + M` | Toàn màn hình / thu nhỏ |
 | `Alt + C` / `Alt + Shift + Q` | Đổi focus vòng tròn / đóng cửa sổ đang chọn |
 | `Alt + Enter` | Mở terminal (`wm.terminal`, mặc định `wt`) |
+| `Alt + Shift + U` | Nhảy tới workspace đang có chấm thông báo |
+| `Alt + Space` | Mở Command Palette (tìm nhanh, lệnh, `> rename <tên>`) |
 | `Alt + W` | Mở popup kho hình nền trên màn đang đứng |
 | `Alt + Minus` / `Alt + Shift + Minus` | Bật/tắt scratchpad / đưa cửa sổ đang chọn vào scratchpad |
 | `Alt + Shift + G` | Chuyển layout workspace (`Bsp` → `MasterStack` → `Monocle`) |
@@ -118,7 +120,8 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | `bar_height` | number | `32` | Chiều cao thanh bar (px, `24–48`) |
 | `bar_offset_y` | number | `6` | Khoảng cách mép trên màn hình (px, `0–32`) |
 | `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI *(cần khởi động lại khi đổi)* |
-| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `workspaces`, `workspace_monitors`, `terminal`, `keybindings`, `rules`, thêm rule ignore/floating |
+| `show_workspace_window_count` | bool | `false` | Hiện số cửa sổ cạnh tên workspace trên thanh bar |
+| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `follow_on_move`, `workspaces`, `workspace_monitors`, `workspace_names`, `terminal`, `keybindings`, `rules`, thêm rule ignore/floating |
 | `borders` | object | Frost Midnight | Viền cửa sổ: `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ### Ghim workspace & Tùy biến phím tắt

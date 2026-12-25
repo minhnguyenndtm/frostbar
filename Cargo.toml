@@ -1,6 +1,6 @@
 [package]
 name = "frostbar"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 description = "All-in-one ultra-lightweight native Rust desktop shell (status bar, popups, BSP tiling WM, Direct2D borders) for Windows 10/11"
 license = "MIT"
