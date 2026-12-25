@@ -1,0 +1,200 @@
+mod brightness;
+mod power;
+mod registry;
+mod wallpaper;
+
+#[cfg(test)]
+mod tests;
+
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::thread;
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Wmi::IWbemServices;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
+
+use crate::core::i18n::{format_wp_applied, strings};
+use crate::core::state::{AppState, ControlState, DIRTY_SYSSTATE};
+
+pub(super) const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+pub enum SysAction {
+    RefreshState,
+    ToggleBluetooth,
+    ToggleDnd,
+    ToggleTheme,
+    SetBrightness(u8),
+    SetPowerPlan(String),
+    Screenshot,
+    Notifications,
+    Settings,
+    SwitchWindows,
+    Lock,
+    Sleep,
+    Restart,
+    Shutdown,
+    CloseWindow(isize),
+    SetWallpaper(PathBuf),
+}
+
+#[derive(Clone)]
+pub struct ActionSender {
+    tx: mpsc::Sender<SysAction>,
+}
+
+impl ActionSender {
+    pub fn send(&self, action: SysAction) {
+        let _ = self.tx.send(action);
+    }
+}
+
+pub fn spawn(state: Arc<AppState>) -> ActionSender {
+    let (tx, rx) = mpsc::channel::<SysAction>();
+    let tx_init = tx.clone();
+    thread::Builder::new()
+        .name("actions".into())
+        .spawn(move || unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let wmi = brightness::init_wmi();
+
+            // Initial state load
+            refresh_control_state(&state, &wmi);
+
+            while let Ok(action) = rx.recv() {
+                match action {
+                    SysAction::RefreshState => refresh_control_state(&state, &wmi),
+                    SysAction::ToggleBluetooth => {
+                        let s = strings(state.lang());
+                        match registry::toggle_bluetooth(s.toast_bt_missing) {
+                            Ok(on) => {
+                                if let Ok(mut c) = state.control.write() {
+                                    c.bluetooth = Some(on);
+                                }
+                                state.notify(DIRTY_SYSSTATE);
+                                state.set_toast(
+                                    if on { s.toast_bt_on } else { s.toast_bt_off },
+                                    false,
+                                    2000,
+                                );
+                            }
+                            Err(e) => {
+                                state.set_toast(format!("{}: {e}", s.toast_bt_err), true, 2500)
+                            }
+                        }
+                    }
+                    SysAction::ToggleDnd => {
+                        let s = strings(state.lang());
+                        let on = registry::toggle_dnd();
+                        if let Ok(mut c) = state.control.write() {
+                            c.dnd = on;
+                        }
+                        state.notify(DIRTY_SYSSTATE);
+                        state.set_toast(
+                            if on { s.toast_dnd_on } else { s.toast_dnd_off },
+                            false,
+                            2000,
+                        );
+                    }
+                    SysAction::ToggleTheme => {
+                        let s = strings(state.lang());
+                        let dark = registry::toggle_theme();
+                        if let Ok(mut c) = state.control.write() {
+                            c.dark_mode = dark;
+                        }
+                        state.notify(DIRTY_SYSSTATE);
+                        state.set_toast(s.toast_theme, false, 2000);
+                    }
+                    SysAction::SetBrightness(val) => {
+                        let v = val.min(100);
+                        if brightness::set_brightness_wmi(&wmi, v) {
+                            if let Ok(mut c) = state.control.write() {
+                                c.brightness = Some(v);
+                            }
+                            state.notify(DIRTY_SYSSTATE);
+                        }
+                    }
+                    SysAction::SetPowerPlan(guid_str) => {
+                        if power::set_power_plan(&guid_str) {
+                            let plans = power::read_power_plans();
+                            let name = plans
+                                .iter()
+                                .find(|p| p.active)
+                                .map(|p| p.name.clone())
+                                .unwrap_or_default();
+                            if let Ok(mut c) = state.control.write() {
+                                c.power_plans = plans;
+                            }
+                            state.notify(DIRTY_SYSSTATE);
+                            state.set_toast(format!("Power: {name}"), false, 2000);
+                        }
+                    }
+                    SysAction::Screenshot => power::shell_open("ms-screenclip:"),
+                    SysAction::Notifications => power::send_win_a(),
+                    SysAction::Settings => power::shell_open("ms-settings:"),
+                    SysAction::SwitchWindows => power::switch_to_windows_mode(),
+                    SysAction::Lock => power::lock_workstation(),
+                    SysAction::Sleep => {
+                        let _ = SetSuspendState(false, false, false);
+                    }
+                    SysAction::Restart => {
+                        let _ = Command::new("shutdown.exe")
+                            .args(["/r", "/t", "0"])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .spawn();
+                    }
+                    SysAction::Shutdown => {
+                        let _ = Command::new("shutdown.exe")
+                            .args(["/s", "/t", "0"])
+                            .creation_flags(CREATE_NO_WINDOW)
+                            .spawn();
+                    }
+                    SysAction::CloseWindow(hwnd) => {
+                        if hwnd != 0 {
+                            let _ = PostMessageW(HWND(hwnd as _), WM_CLOSE, WPARAM(0), LPARAM(0));
+                        }
+                    }
+                    SysAction::SetWallpaper(path) => {
+                        let lang = state.lang();
+                        match wallpaper::apply_wallpaper(&path, lang) {
+                            Ok(name) => {
+                                state.set_toast(format_wp_applied(lang, &name), false, 2200)
+                            }
+                            Err(e) => state.set_toast(e, true, 2800),
+                        }
+                    }
+                }
+            }
+            CoUninitialize();
+        })
+        .expect("spawn actions thread");
+    ActionSender { tx: tx_init }
+}
+
+pub(super) fn wide_null(s: &str) -> Vec<u16> {
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn refresh_control_state(state: &AppState, wmi: &Option<IWbemServices>) {
+    let next = ControlState {
+        brightness: brightness::get_brightness_wmi(wmi),
+        dark_mode: registry::read_dark_mode(),
+        dnd: registry::read_dnd(),
+        bluetooth: registry::read_bluetooth().ok().flatten(),
+        power_plans: power::read_power_plans(),
+    };
+    if let Ok(mut c) = state.control.write() {
+        *c = next;
+    }
+    state.notify(DIRTY_SYSSTATE);
+}

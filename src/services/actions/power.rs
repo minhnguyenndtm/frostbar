@@ -1,0 +1,213 @@
+use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
+use std::process::Command;
+use std::thread;
+
+use windows::core::{w, GUID, PCWSTR};
+use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL, HWND};
+use windows::Win32::System::Power::{
+    PowerEnumerate, PowerGetActiveScheme, PowerReadFriendlyName, PowerSetActiveScheme,
+    ACCESS_SCHEME,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN,
+};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+use super::{wide_null, CREATE_NO_WINDOW};
+use crate::core::state::PowerPlan;
+
+pub(super) fn guid_to_string(g: &GUID) -> String {
+    format!(
+        "{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        g.data1,
+        g.data2,
+        g.data3,
+        g.data4[0],
+        g.data4[1],
+        g.data4[2],
+        g.data4[3],
+        g.data4[4],
+        g.data4[5],
+        g.data4[6],
+        g.data4[7]
+    )
+}
+
+pub(super) fn parse_guid(s: &str) -> Option<GUID> {
+    let clean = s.replace('-', "");
+    if clean.len() != 32 {
+        return None;
+    }
+    let data1 = u32::from_str_radix(&clean[0..8], 16).ok()?;
+    let data2 = u16::from_str_radix(&clean[8..12], 16).ok()?;
+    let data3 = u16::from_str_radix(&clean[12..16], 16).ok()?;
+    let mut data4 = [0u8; 8];
+    for i in 0..8 {
+        data4[i] = u8::from_str_radix(&clean[16 + i * 2..18 + i * 2], 16).ok()?;
+    }
+    Some(GUID::from_values(data1, data2, data3, data4))
+}
+
+pub(super) fn read_power_plans() -> Vec<PowerPlan> {
+    let mut plans = Vec::new();
+    unsafe {
+        let mut active_ptr: *mut GUID = std::ptr::null_mut();
+        let active_str = if PowerGetActiveScheme(None, &mut active_ptr) == ERROR_SUCCESS
+            && !active_ptr.is_null()
+        {
+            let s = guid_to_string(&*active_ptr);
+            let _ = LocalFree(HLOCAL(active_ptr as *mut _));
+            s
+        } else {
+            String::new()
+        };
+
+        let mut index = 0u32;
+        loop {
+            let mut g = GUID::zeroed();
+            let mut size = std::mem::size_of::<GUID>() as u32;
+            let err = PowerEnumerate(
+                None,
+                None,
+                None,
+                ACCESS_SCHEME,
+                index,
+                Some(&mut g as *mut GUID as *mut u8),
+                &mut size,
+            );
+            if err != ERROR_SUCCESS {
+                break;
+            }
+            let guid_s = guid_to_string(&g);
+            let mut name_size = 0u32;
+            let _ = PowerReadFriendlyName(None, Some(&g), None, None, None, &mut name_size);
+            let name = if name_size > 0 {
+                let mut buf = vec![0u8; name_size as usize];
+                if PowerReadFriendlyName(
+                    None,
+                    Some(&g),
+                    None,
+                    None,
+                    Some(buf.as_mut_ptr()),
+                    &mut name_size,
+                ) == ERROR_SUCCESS
+                {
+                    let u16s: Vec<u16> = buf
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                        .take_while(|&c| c != 0)
+                        .collect();
+                    String::from_utf16_lossy(&u16s)
+                } else {
+                    guid_s.clone()
+                }
+            } else {
+                guid_s.clone()
+            };
+            let active = guid_s.eq_ignore_ascii_case(&active_str);
+            plans.push(PowerPlan {
+                guid: guid_s,
+                name,
+                active,
+            });
+            index += 1;
+        }
+    }
+    plans
+}
+
+pub(super) fn set_power_plan(guid_str: &str) -> bool {
+    let Some(g) = parse_guid(guid_str) else {
+        return false;
+    };
+    unsafe { PowerSetActiveScheme(None, Some(&g)) == ERROR_SUCCESS }
+}
+
+pub(super) fn shell_open(target: &str) {
+    let target = target.to_string();
+    // ShellExecuteW recommends STA (COINIT_APARTMENTTHREADED).
+    let _ = thread::Builder::new()
+        .name("shell-open".into())
+        .spawn(move || {
+            let t = wide_null(&target);
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(
+                    None,
+                    windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+                );
+                let _ = ShellExecuteW(
+                    HWND::default(),
+                    w!("open"),
+                    PCWSTR(t.as_ptr()),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    SW_SHOWNORMAL,
+                );
+                windows::Win32::System::Com::CoUninitialize();
+            }
+        });
+}
+
+pub(super) fn send_win_a() {
+    let make_key = |vk: u16, flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(flags),
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let inputs = [
+        make_key(VK_LWIN.0, 0),
+        make_key(0x41, 0), // 'A'
+        make_key(0x41, KEYEVENTF_KEYUP.0),
+        make_key(VK_LWIN.0, KEYEVENTF_KEYUP.0),
+    ];
+    unsafe {
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+pub(super) fn lock_workstation() {
+    unsafe {
+        #[link(name = "user32")]
+        extern "system" {
+            fn LockWorkStation() -> i32;
+        }
+        let _ = LockWorkStation();
+    }
+}
+
+pub(super) fn switch_to_windows_mode() {
+    let Ok(profile) = std::env::var("USERPROFILE") else {
+        return;
+    };
+    let script = PathBuf::from(&profile)
+        .join(".config")
+        .join("frostbar")
+        .join("switch-mode.ps1");
+    if !script.exists() {
+        return;
+    }
+    let _ = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-File",
+        ])
+        .arg(script)
+        .args(["-Mode", "Windows"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+}
