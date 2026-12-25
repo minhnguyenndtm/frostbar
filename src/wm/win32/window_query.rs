@@ -1,4 +1,5 @@
 use super::*;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
 pub(super) fn owner_chain_match(hwnd: HWND, targets: &HashSet<isize>) -> Option<isize> {
     let mut cur = hwnd;
@@ -200,6 +201,10 @@ pub(super) fn extended_frame_rect(hwnd: HWND) -> Option<RECT> {
     }
 }
 
+pub(super) fn frame_inset_limit(dpi: u32) -> i32 {
+    ((24 * dpi.max(96)) as i32 + 48) / 96
+}
+
 pub(super) fn invisible_frame_insets(hwnd: HWND) -> (i32, i32, i32, i32) {
     let mut wr = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut wr) }.is_err() {
@@ -217,11 +222,12 @@ pub(super) fn invisible_frame_insets(hwnd: HWND) -> (i32, i32, i32, i32) {
     if hr.is_err() {
         return (0, 0, 0, 0);
     }
+    let lim = frame_inset_limit(unsafe { GetDpiForWindow(hwnd) });
     (
-        (frame.left - wr.left).clamp(-24, 24),
-        (frame.top - wr.top).clamp(-24, 24),
-        (wr.right - frame.right).clamp(-24, 24),
-        (wr.bottom - frame.bottom).clamp(-24, 24),
+        (frame.left - wr.left).clamp(-lim, lim),
+        (frame.top - wr.top).clamp(-lim, lim),
+        (wr.right - frame.right).clamp(-lim, lim),
+        (wr.bottom - frame.bottom).clamp(-lim, lim),
     )
 }
 

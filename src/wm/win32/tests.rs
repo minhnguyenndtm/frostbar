@@ -1,6 +1,15 @@
 use super::detect_clamped_min_size;
+use super::frame_inset_limit;
 use super::helpers::should_track_owned_companion;
 use crate::wm::tree::Rect;
+
+#[test]
+fn frame_inset_limit_scales_with_window_dpi() {
+    assert_eq!(frame_inset_limit(0), 24);
+    assert_eq!(frame_inset_limit(96), 24);
+    assert_eq!(frame_inset_limit(144), 36);
+    assert_eq!(frame_inset_limit(192), 48);
+}
 
 #[test]
 fn owned_companion_filter_excludes_unsafe_classes_and_invalid_windows() {
