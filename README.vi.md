@@ -55,6 +55,8 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 ## Phím tắt mặc định
 
+[Hướng dẫn chia ô cửa sổ (tiling, chuyển workspace, nhập nhánh và chỉnh cỡ)](./docs/LAYOUT_GUIDE.md)
+
 | Phím tắt | Chức năng |
 |---|---|
 | `Alt + 1..6` | Chuyển workspace (`Alt+A`/`S`/`D`: trước / sau / gần nhất) |
