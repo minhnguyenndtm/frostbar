@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-use super::{match_hotkey_with_map, CustomKeymap, Modifiers};
+use super::{match_hotkey_ext, CustomKeymap, Modifiers};
 use crate::core::state::{WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP};
 use crate::wm::win32::BuiltinWmSender;
 
@@ -28,6 +28,8 @@ pub(super) struct HookCtx {
     pub(super) on_desk: Arc<AtomicBool>,
     pub(super) switcher_active: Arc<AtomicBool>,
     pub(super) ipc_hwnd: Arc<AtomicIsize>,
+    pub(super) merge_mode: Arc<AtomicBool>,
+    pub(super) resize_step_bits: Arc<AtomicU32>,
 }
 
 thread_local! {
@@ -207,14 +209,19 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                             return false;
                         };
                         let resize_mode = ctx.resize_mode.load(Ordering::Acquire);
+                        let merge_mode = ctx.merge_mode.load(Ordering::Acquire);
+                        let resize_step =
+                            f32::from_bits(ctx.resize_step_bits.load(Ordering::Acquire));
                         let paused = ctx.paused.load(Ordering::Acquire);
                         // Never block the WH_KEYBOARD_LL hook thread waiting on a writer.
                         let km_guard = ctx.keymap.try_read().ok();
-                        if let Some(cmd) = match_hotkey_with_map(
+                        if let Some(cmd) = match_hotkey_ext(
                             vk,
                             mods,
                             resize_mode,
+                            merge_mode,
                             paused,
+                            resize_step,
                             "__TERMINAL__",
                             km_guard.as_deref(),
                         ) {

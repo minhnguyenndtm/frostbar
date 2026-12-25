@@ -170,16 +170,16 @@ fn resize_mode_and_paused_passthrough() {
     let none = Modifiers::default();
     assert_eq!(
         match_hotkey(b'H' as u32, none, true, false, "wt"),
-        Some(WmCommand::Resize {
-            dw_pct: -2.0,
-            dh_pct: 0.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: -5.0,
+            dy_pct: 0.0
         })
     );
     assert_eq!(
         match_hotkey(b'K' as u32, none, true, false, "wt"),
-        Some(WmCommand::Resize {
-            dw_pct: 0.0,
-            dh_pct: 2.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: 0.0,
+            dy_pct: -5.0
         })
     );
     assert_eq!(
@@ -219,7 +219,10 @@ fn resize_mode_and_paused_passthrough() {
     };
     assert_eq!(
         match_hotkey(b'H' as u32, ctrl_alt, false, false, "wt"),
-        None
+        Some(WmCommand::ResizeEdge {
+            dx_pct: -5.0,
+            dy_pct: 0.0
+        })
     );
 }
 
@@ -281,30 +284,30 @@ fn all_remaining_preset_bindings_match() {
     let none = Modifiers::default();
     assert_eq!(
         match_hotkey(0x25, none, true, false, "wt"),
-        Some(WmCommand::Resize {
-            dw_pct: -2.0,
-            dh_pct: 0.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: -5.0,
+            dy_pct: 0.0
         })
     );
     assert_eq!(
         match_hotkey(0x27, none, true, false, "wt"),
-        Some(WmCommand::Resize {
-            dw_pct: 2.0,
-            dh_pct: 0.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: 5.0,
+            dy_pct: 0.0
         })
     );
     assert_eq!(
         match_hotkey(0x26, none, true, false, "wt"),
-        Some(WmCommand::Resize {
-            dw_pct: 0.0,
-            dh_pct: 2.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: 0.0,
+            dy_pct: -5.0
         })
     );
     assert_eq!(
         match_hotkey(0x28, none, true, false, "wt"),
-        Some(WmCommand::Resize {
-            dw_pct: 0.0,
-            dh_pct: -2.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: 0.0,
+            dy_pct: 5.0
         })
     );
 }
@@ -347,7 +350,13 @@ fn unbound_system_win_and_modifier_combos_never_swallowed() {
         ..Default::default()
     };
     assert_eq!(match_hotkey(b'H' as u32, alt(), true, false, "wt"), None);
-    assert_eq!(match_hotkey(b'H' as u32, ctrl, true, false, "wt"), None);
+    assert_eq!(
+        match_hotkey(b'H' as u32, ctrl, true, false, "wt"),
+        Some(WmCommand::ResizeEdge {
+            dx_pct: -1.0,
+            dy_pct: 0.0
+        })
+    );
     assert_eq!(match_hotkey(b'D' as u32, lwin(), true, false, "wt"), None);
     assert_eq!(
         match_hotkey(0x1B, alt(), true, false, "wt"),

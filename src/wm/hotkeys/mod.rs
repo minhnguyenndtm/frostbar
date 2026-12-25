@@ -2,7 +2,9 @@ mod hook;
 mod keymap;
 
 pub use hook::{is_injected_key_event, FROSTBAR_INJECTED_TAG};
-pub use keymap::{compile_keybindings, match_hotkey, match_hotkey_with_map, parse_key_combo};
+pub use keymap::{
+    compile_keybindings, match_hotkey, match_hotkey_ext, match_hotkey_with_map, parse_key_combo,
+};
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
@@ -50,12 +52,27 @@ pub struct CustomKeymap {
     pub entries: Vec<(KeyCombo, Option<WmCommand>)>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct HotkeyHandle {
     thread_id: Arc<AtomicU32>,
     keymap: Arc<RwLock<CustomKeymap>>,
     on_desk: Arc<AtomicBool>,
     ipc_hwnd: Arc<AtomicIsize>,
+    merge_mode: Arc<AtomicBool>,
+    resize_step_bits: Arc<AtomicU32>,
+}
+
+impl Default for HotkeyHandle {
+    fn default() -> Self {
+        Self {
+            thread_id: Arc::new(AtomicU32::new(0)),
+            keymap: Arc::new(RwLock::new(CustomKeymap::default())),
+            on_desk: Arc::new(AtomicBool::new(false)),
+            ipc_hwnd: Arc::new(AtomicIsize::new(0)),
+            merge_mode: Arc::new(AtomicBool::new(false)),
+            resize_step_bits: Arc::new(AtomicU32::new(5.0_f32.to_bits())),
+        }
+    }
 }
 
 impl HotkeyHandle {
@@ -75,6 +92,20 @@ impl HotkeyHandle {
 
     pub fn set_ipc_hwnd(&self, h: isize) {
         self.ipc_hwnd.store(h, Ordering::Release);
+    }
+
+    pub fn set_merge_mode(&self, v: bool) {
+        self.merge_mode.store(v, Ordering::Release);
+    }
+
+    pub fn set_resize_step(&self, step: f32) {
+        let clamped = if step.is_finite() {
+            step.clamp(1.0, 25.0)
+        } else {
+            5.0
+        };
+        self.resize_step_bits
+            .store(clamped.to_bits(), Ordering::Release);
     }
 
     /// Reinstalls the low-level keyboard hook on the existing hotkey thread.
@@ -109,9 +140,13 @@ pub fn spawn(
     let on_desk = Arc::new(AtomicBool::new(false));
     let switcher_active = Arc::new(AtomicBool::new(false));
     let ipc_hwnd = Arc::new(AtomicIsize::new(0));
+    let merge_mode = Arc::new(AtomicBool::new(false));
+    let resize_step_bits = Arc::new(AtomicU32::new(5.0_f32.to_bits()));
     let on_desk_clone = on_desk.clone();
     let switcher_active_clone = switcher_active.clone();
     let ipc_hwnd_clone = ipc_hwnd.clone();
+    let merge_mode_clone = merge_mode.clone();
+    let resize_step_bits_clone = resize_step_bits.clone();
 
     let _ = thread::Builder::new()
         .name("frostbar-hotkeys".into())
@@ -129,6 +164,8 @@ pub fn spawn(
                 on_desk: on_desk_clone,
                 switcher_active: switcher_active_clone,
                 ipc_hwnd: ipc_hwnd_clone,
+                merge_mode: merge_mode_clone,
+                resize_step_bits: resize_step_bits_clone,
             });
 
             struct HookGuard(Option<HHOOK>);
@@ -175,5 +212,7 @@ pub fn spawn(
         keymap,
         on_desk,
         ipc_hwnd,
+        merge_mode,
+        resize_step_bits,
     }
 }

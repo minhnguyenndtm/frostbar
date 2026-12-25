@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RETURN, VK_SPACE};
 
 use super::{CustomKeymap, KeyCombo, Modifiers};
 use crate::wm::tree::Direction;
@@ -112,8 +112,6 @@ pub fn compile_keybindings(map: &BTreeMap<String, String>) -> (CustomKeymap, Vec
     (CustomKeymap { entries }, invalid)
 }
 
-/// Pure hotkey matcher with optional custom override/unbind table.
-/// Safety branches (`paused` and `resize_mode`) always use built-in defaults.
 pub fn match_hotkey_with_map(
     vk: u32,
     mods: Modifiers,
@@ -122,8 +120,117 @@ pub fn match_hotkey_with_map(
     terminal_cmd: &str,
     custom: Option<&CustomKeymap>,
 ) -> Option<WmCommand> {
-    if paused || resize_mode {
-        return match_hotkey(vk, mods, resize_mode, paused, terminal_cmd);
+    match_hotkey_ext(
+        vk,
+        mods,
+        resize_mode,
+        false,
+        paused,
+        5.0,
+        terminal_cmd,
+        custom,
+    )
+}
+
+pub fn match_hotkey(
+    vk: u32,
+    mods: Modifiers,
+    resize_mode: bool,
+    paused: bool,
+    terminal_cmd: &str,
+) -> Option<WmCommand> {
+    match_hotkey_ext(
+        vk,
+        mods,
+        resize_mode,
+        false,
+        paused,
+        5.0,
+        terminal_cmd,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn match_hotkey_ext(
+    vk: u32,
+    mods: Modifiers,
+    resize_mode: bool,
+    merge_mode: bool,
+    paused: bool,
+    resize_step: f32,
+    terminal_cmd: &str,
+    custom: Option<&CustomKeymap>,
+) -> Option<WmCommand> {
+    let base = if resize_step.is_finite() {
+        resize_step.clamp(1.0, 25.0)
+    } else {
+        5.0
+    };
+    if paused {
+        if mods.alt && mods.shift && !mods.ctrl && !mods.any_win() {
+            return match vk {
+                0x50 => Some(WmCommand::TogglePause),
+                0x45 => Some(WmCommand::WmExit),
+                _ => None,
+            };
+        }
+        return None;
+    }
+    if merge_mode {
+        if (mods.alt && !mods.shift && !mods.ctrl && !mods.any_win() && vk == 0x47)
+            || vk == 0x1B
+            || vk == 0x0D
+        {
+            return Some(WmCommand::DisableBindingMode("merge".into()));
+        }
+        if !mods.alt && !mods.shift && !mods.ctrl && !mods.any_win() {
+            return match vk {
+                0x48 | 0x25 => Some(WmCommand::MergeDirection(Direction::Left)),
+                0x4C | 0x27 => Some(WmCommand::MergeDirection(Direction::Right)),
+                0x4B | 0x26 => Some(WmCommand::MergeDirection(Direction::Up)),
+                0x4A | 0x28 => Some(WmCommand::MergeDirection(Direction::Down)),
+                _ => None,
+            };
+        }
+        return None;
+    }
+    if resize_mode {
+        if (mods.alt && !mods.shift && !mods.ctrl && !mods.any_win() && vk == 0x52)
+            || vk == 0x1B
+            || vk == 0x0D
+        {
+            return Some(WmCommand::DisableBindingMode("resize".into()));
+        }
+        if !mods.alt && !mods.any_win() {
+            let step = if mods.ctrl {
+                1.0
+            } else if mods.shift {
+                (base * 2.0).min(25.0)
+            } else {
+                base
+            };
+            return match vk {
+                0x48 | 0x25 => Some(WmCommand::ResizeEdge {
+                    dx_pct: -step,
+                    dy_pct: 0.0,
+                }),
+                0x4C | 0x27 => Some(WmCommand::ResizeEdge {
+                    dx_pct: step,
+                    dy_pct: 0.0,
+                }),
+                0x4B | 0x26 => Some(WmCommand::ResizeEdge {
+                    dx_pct: 0.0,
+                    dy_pct: -step,
+                }),
+                0x4A | 0x28 => Some(WmCommand::ResizeEdge {
+                    dx_pct: 0.0,
+                    dy_pct: step,
+                }),
+                _ => None,
+            };
+        }
+        return None;
     }
     if let Some(km) = custom {
         for (combo, action) in &km.entries {
@@ -143,68 +250,38 @@ pub fn match_hotkey_with_map(
             }
         }
     }
-    match_hotkey(vk, mods, resize_mode, paused, terminal_cmd)
-}
-
-/// Pure default hotkey matcher (Alt-based tiling WM keymap).
-pub fn match_hotkey(
-    vk: u32,
-    mods: Modifiers,
-    resize_mode: bool,
-    paused: bool,
-    terminal_cmd: &str,
-) -> Option<WmCommand> {
-    // Allow unpause / exit even while paused.
-    if paused {
-        if mods.alt && mods.shift && !mods.ctrl && !mods.any_win() {
-            return match vk {
-                0x50 => Some(WmCommand::TogglePause), // Alt+Shift+P
-                0x45 => Some(WmCommand::WmExit),      // Alt+Shift+E
-                _ => None,
-            };
-        }
-        return None;
-    }
-
-    // Binding mode: resize
-    if resize_mode {
-        if !mods.alt && !mods.ctrl && !mods.any_win() {
-            return match vk {
-                0x48 | 0x25 => Some(WmCommand::Resize {
-                    dw_pct: -2.0,
-                    dh_pct: 0.0,
-                }), // H / Left
-                0x4C | 0x27 => Some(WmCommand::Resize {
-                    dw_pct: 2.0,
-                    dh_pct: 0.0,
-                }), // L / Right
-                0x4B | 0x26 => Some(WmCommand::Resize {
-                    dw_pct: 0.0,
-                    dh_pct: 2.0,
-                }), // K / Up
-                0x4A | 0x28 => Some(WmCommand::Resize {
-                    dw_pct: 0.0,
-                    dh_pct: -2.0,
-                }), // J / Down
-                0x1B | 0x0D => Some(WmCommand::DisableBindingMode("resize".into())), // Esc / Enter
-                _ => None,
-            };
-        }
-        if vk == VK_ESCAPE.0 as u32 {
-            return Some(WmCommand::DisableBindingMode("resize".into()));
-        }
-        return None;
-    }
-
-    // Win+D (LWin or RWin) -> empty desktop toggle (keeps frostbar visible).
     if mods.any_win() && !mods.alt && !mods.ctrl && !mods.shift && vk == 0x44 {
         return Some(WmCommand::ToggleDesktop);
     }
-
+    if mods.alt && mods.ctrl && !mods.any_win() {
+        let step = if mods.shift {
+            (base * 2.0).min(25.0)
+        } else {
+            base
+        };
+        return match vk {
+            0x48 | 0x25 => Some(WmCommand::ResizeEdge {
+                dx_pct: -step,
+                dy_pct: 0.0,
+            }),
+            0x4C | 0x27 => Some(WmCommand::ResizeEdge {
+                dx_pct: step,
+                dy_pct: 0.0,
+            }),
+            0x4B | 0x26 => Some(WmCommand::ResizeEdge {
+                dx_pct: 0.0,
+                dy_pct: -step,
+            }),
+            0x4A | 0x28 => Some(WmCommand::ResizeEdge {
+                dx_pct: 0.0,
+                dy_pct: step,
+            }),
+            _ => return None,
+        };
+    }
     if !mods.alt || mods.ctrl || mods.any_win() {
         return None;
     }
-
     if mods.shift {
         return match vk {
             0x48 | 0x25 => Some(WmCommand::MoveDirection(Direction::Left)),
@@ -257,7 +334,8 @@ pub fn match_hotkey(
             dw_pct: 0.0,
             dh_pct: -2.0,
         }),
-        0x52 => Some(WmCommand::EnableBindingMode("resize".into())),
+        0x52 => Some(WmCommand::EnableBindingMode("resize".into())), // Alt+R
+        0x47 => Some(WmCommand::EnableBindingMode("merge".into())),  // Alt+G
         0x56 => Some(WmCommand::ToggleTilingDir),
         0x43 => Some(WmCommand::CycleFocus),
         0x54 => Some(WmCommand::SetTiling),

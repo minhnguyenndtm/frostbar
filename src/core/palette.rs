@@ -381,6 +381,24 @@ pub fn build_entries(query: &str, wm: &WmState, lang: Lang) -> Vec<PaletteEntry>
                     &mut out,
                     term,
                     lang,
+                    "Merge mode",
+                    "Chế độ nhập/tách nhánh",
+                    "wm-enable-binding-mode --name merge",
+                    PaletteAction::WmCmd(WmCommand::EnableBindingMode("merge".into())),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Resize mode",
+                    "Chế độ chỉnh cỡ",
+                    "wm-enable-binding-mode --name resize",
+                    PaletteAction::WmCmd(WmCommand::EnableBindingMode("resize".into())),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
                     "Toggle desktop",
                     "Ẩn hiện desktop",
                     "toggle-desktop",

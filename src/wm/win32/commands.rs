@@ -75,6 +75,7 @@ impl super::WmRuntime {
                 self.tree.update_config(&self.cfg);
                 let (km, _) = crate::wm::hotkeys::compile_keybindings(&self.cfg.keybindings);
                 self.hk_handle.update_keymap(km);
+                self.hk_handle.set_resize_step(self.cfg.resize_step);
                 self.last_placed_rects.clear();
                 self.apply_layout(false, false);
             }

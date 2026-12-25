@@ -22,6 +22,9 @@ impl super::WmRuntime {
             self.tree.binding_mode.as_deref() == Some("resize"),
             Ordering::Release,
         );
+        self.hk_handle
+            .set_merge_mode(self.tree.binding_mode.as_deref() == Some("merge"));
+        self.hk_handle.set_resize_step(self.cfg.resize_step);
         self.paused.store(self.tree.paused, Ordering::Release);
         self.hk_handle
             .set_on_desk(self.tree.is_focused_monitor_on_desk());

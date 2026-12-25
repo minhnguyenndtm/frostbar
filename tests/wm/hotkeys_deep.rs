@@ -246,9 +246,9 @@ fn match_hotkey_with_map_resize_mode_uses_defaults() {
             "wt",
             Some(&km)
         ),
-        Some(WmCommand::Resize {
-            dw_pct: -2.0,
-            dh_pct: 0.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: -5.0,
+            dy_pct: 0.0
         })
     );
     assert_eq!(
@@ -260,9 +260,9 @@ fn match_hotkey_with_map_resize_mode_uses_defaults() {
             "wt",
             Some(&km)
         ),
-        Some(WmCommand::Resize {
-            dw_pct: 2.0,
-            dh_pct: 0.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: 5.0,
+            dy_pct: 0.0
         })
     );
     assert_eq!(
@@ -274,9 +274,9 @@ fn match_hotkey_with_map_resize_mode_uses_defaults() {
             "wt",
             Some(&km)
         ),
-        Some(WmCommand::Resize {
-            dw_pct: 0.0,
-            dh_pct: 2.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: 0.0,
+            dy_pct: -5.0
         })
     );
     assert_eq!(
@@ -288,9 +288,9 @@ fn match_hotkey_with_map_resize_mode_uses_defaults() {
             "wt",
             Some(&km)
         ),
-        Some(WmCommand::Resize {
-            dw_pct: 0.0,
-            dh_pct: -2.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: 0.0,
+            dy_pct: 5.0
         })
     );
     assert_eq!(
@@ -303,9 +303,9 @@ fn match_hotkey_with_map_resize_mode_uses_defaults() {
     );
     assert_eq!(
         match_hotkey_with_map(0x25, Modifiers::default(), true, false, "wt", Some(&km)),
-        Some(WmCommand::Resize {
-            dw_pct: -2.0,
-            dh_pct: 0.0
+        Some(WmCommand::ResizeEdge {
+            dx_pct: -5.0,
+            dy_pct: 0.0
         })
     );
     assert_eq!(
