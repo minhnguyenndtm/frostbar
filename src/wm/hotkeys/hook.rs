@@ -1,0 +1,239 @@
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Arc, RwLock};
+
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+    VIRTUAL_KEY, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_PACKET, VK_RCONTROL,
+    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_TAB,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, PostMessageW, HHOOK, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED,
+    WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+};
+
+use super::{match_hotkey_with_map, CustomKeymap, Modifiers};
+use crate::core::state::{WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP};
+use crate::wm::win32::BuiltinWmSender;
+
+pub const FROSTBAR_INJECTED_TAG: usize = 0xF505_7B4A;
+const VK_UNASSIGNED_MASK: u16 = 0xE8;
+
+pub(super) struct HookCtx {
+    pub(super) sender: BuiltinWmSender,
+    pub(super) resize_mode: Arc<AtomicBool>,
+    pub(super) paused: Arc<AtomicBool>,
+    pub(super) keymap: Arc<RwLock<CustomKeymap>>,
+    pub(super) on_desk: Arc<AtomicBool>,
+    pub(super) switcher_active: Arc<AtomicBool>,
+    pub(super) ipc_hwnd: Arc<AtomicIsize>,
+}
+
+thread_local! {
+    static HOOK_CTX: RefCell<Option<HookCtx>> = const { RefCell::new(None) };
+}
+
+pub(super) fn install_ctx(ctx: HookCtx) {
+    HOOK_CTX.with(|cell| {
+        *cell.borrow_mut() = Some(ctx);
+    });
+}
+
+pub(super) fn clear_ctx() {
+    HOOK_CTX.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
+fn current_modifiers() -> Modifiers {
+    unsafe {
+        let down = |vk: VIRTUAL_KEY| GetAsyncKeyState(vk.0 as i32) < 0;
+        Modifiers {
+            alt: down(VK_LMENU) || down(VK_RMENU),
+            shift: down(VK_LSHIFT) || down(VK_RSHIFT),
+            ctrl: down(VK_LCONTROL) || down(VK_RCONTROL),
+            lwin: down(VK_LWIN),
+            rwin: down(VK_RWIN),
+        }
+    }
+}
+
+fn send_unassigned_mask_key() {
+    let inputs = [
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(VK_UNASSIGNED_MASK),
+                    dwExtraInfo: FROSTBAR_INJECTED_TAG,
+                    ..Default::default()
+                },
+            },
+        },
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(VK_UNASSIGNED_MASK),
+                    dwFlags: KEYEVENTF_KEYUP,
+                    dwExtraInfo: FROSTBAR_INJECTED_TAG,
+                    ..Default::default()
+                },
+            },
+        },
+    ];
+    unsafe {
+        let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+pub fn is_injected_key_event(
+    flags: KBDLLHOOKSTRUCT_FLAGS,
+    extra_info: usize,
+    vk_code: u32,
+) -> bool {
+    (flags.0 & LLKHF_INJECTED.0) != 0
+        || extra_info == FROSTBAR_INJECTED_TAG
+        || vk_code == VK_PACKET.0 as u32
+}
+
+pub(super) unsafe extern "system" fn keyboard_hook_proc(
+    code: i32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    if code >= 0 && lp.0 != 0 {
+        let kb = &*(lp.0 as *const KBDLLHOOKSTRUCT);
+        // Ignore only our own mask-key injections, OS-injected events (`LLKHF_INJECTED`),
+        // and IME Unicode packets (`VK_PACKET`), so Remote Desktop, macro pads, PowerToys,
+        // and automated E2E key tests still work.
+        let injected = is_injected_key_event(kb.flags, kb.dwExtraInfo, kb.vkCode);
+        if !injected {
+            let msg = wp.0 as u32;
+            let vk = kb.vkCode;
+            let is_down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            let is_up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+
+            // Always let Alt keyup reach Windows so Alt never gets stuck when the
+            // built-in switcher commits.
+            if is_up && (vk == VK_LMENU.0 as u32 || vk == VK_RMENU.0 as u32) {
+                HOOK_CTX.with(|cell| {
+                    if let Ok(borrow) = cell.try_borrow() {
+                        if let Some(ctx) = borrow.as_ref() {
+                            if ctx.switcher_active.swap(false, Ordering::AcqRel) {
+                                let ipc = ctx.ipc_hwnd.load(Ordering::Acquire);
+                                if ipc != 0 {
+                                    unsafe {
+                                        let _ = PostMessageW(
+                                            HWND(ipc as _),
+                                            WM_SWITCHER_COMMIT,
+                                            WPARAM(0),
+                                            LPARAM(0),
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            if is_down {
+                let switcher_result = HOOK_CTX.with(|cell| -> Option<LRESULT> {
+                    let borrow = cell.try_borrow().ok()?;
+                    let ctx = borrow.as_ref()?;
+                    let ipc = ctx.ipc_hwnd.load(Ordering::Acquire);
+                    if ipc == 0 {
+                        return None;
+                    }
+                    if vk == VK_TAB.0 as u32 {
+                        let mods = current_modifiers();
+                        let active = ctx.switcher_active.load(Ordering::Acquire);
+                        let on_desk = ctx.on_desk.load(Ordering::Acquire);
+                        let paused = ctx.paused.load(Ordering::Acquire);
+                        if mods.alt
+                            && !mods.ctrl
+                            && !mods.any_win()
+                            && (on_desk || active)
+                            && !paused
+                        {
+                            ctx.switcher_active.store(true, Ordering::Release);
+                            let step_wp = WPARAM(if mods.shift { 1 } else { 0 });
+                            unsafe {
+                                let _ = PostMessageW(
+                                    HWND(ipc as _),
+                                    WM_SWITCHER_STEP,
+                                    step_wp,
+                                    LPARAM(0),
+                                );
+                            }
+                            return Some(LRESULT(1));
+                        }
+                    } else if vk == VK_ESCAPE.0 as u32
+                        && ctx.switcher_active.swap(false, Ordering::AcqRel)
+                    {
+                        unsafe {
+                            let _ = PostMessageW(
+                                HWND(ipc as _),
+                                WM_SWITCHER_CANCEL,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                        return Some(LRESULT(1));
+                    }
+                    None
+                });
+                if let Some(result) = switcher_result {
+                    return result;
+                }
+
+                let is_mod_key = vk == VK_LMENU.0 as u32
+                    || vk == VK_RMENU.0 as u32
+                    || vk == VK_LSHIFT.0 as u32
+                    || vk == VK_RSHIFT.0 as u32
+                    || vk == VK_LCONTROL.0 as u32
+                    || vk == VK_RCONTROL.0 as u32
+                    || vk == VK_LWIN.0 as u32
+                    || vk == VK_RWIN.0 as u32;
+                if !is_mod_key {
+                    let mods = current_modifiers();
+                    let swallow = HOOK_CTX.with(|cell| {
+                        let Ok(borrow) = cell.try_borrow() else {
+                            return false;
+                        };
+                        let Some(ctx) = borrow.as_ref() else {
+                            return false;
+                        };
+                        let resize_mode = ctx.resize_mode.load(Ordering::Acquire);
+                        let paused = ctx.paused.load(Ordering::Acquire);
+                        // Never block the WH_KEYBOARD_LL hook thread waiting on a writer.
+                        let km_guard = ctx.keymap.try_read().ok();
+                        if let Some(cmd) = match_hotkey_with_map(
+                            vk,
+                            mods,
+                            resize_mode,
+                            paused,
+                            "__TERMINAL__",
+                            km_guard.as_deref(),
+                        ) {
+                            if mods.alt || mods.any_win() {
+                                send_unassigned_mask_key();
+                            }
+                            ctx.sender.send(cmd);
+                            return true;
+                        }
+                        false
+                    });
+
+                    if swallow {
+                        return LRESULT(1);
+                    }
+                }
+            }
+        }
+    }
+
+    CallNextHookEx(HHOOK::default(), code, wp, lp)
+}

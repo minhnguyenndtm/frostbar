@@ -1,0 +1,179 @@
+mod hook;
+mod keymap;
+
+pub use hook::{is_injected_key_event, FROSTBAR_INJECTED_TAG};
+pub use keymap::{compile_keybindings, match_hotkey, match_hotkey_with_map, parse_key_combo};
+
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::{Arc, RwLock};
+use std::thread;
+
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
+    MSG, PM_NOREMOVE, WH_KEYBOARD_LL, WM_APP, WM_QUIT,
+};
+
+use crate::wm::win32::BuiltinWmSender;
+use crate::wm::WmCommand;
+
+pub const WM_HOTKEY_REINSTALL: u32 = WM_APP + 1;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Modifiers {
+    pub alt: bool,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub lwin: bool,
+    pub rwin: bool,
+}
+
+impl Modifiers {
+    pub fn any_win(self) -> bool {
+        self.lwin || self.rwin
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyCombo {
+    pub alt: bool,
+    pub shift: bool,
+    pub ctrl: bool,
+    pub win: bool,
+    pub vk: u32,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CustomKeymap {
+    /// `Some(cmd)` overrides combo; `None` explicitly unbinds a default combo.
+    pub entries: Vec<(KeyCombo, Option<WmCommand>)>,
+}
+
+#[derive(Clone, Default)]
+pub struct HotkeyHandle {
+    thread_id: Arc<AtomicU32>,
+    keymap: Arc<RwLock<CustomKeymap>>,
+    on_desk: Arc<AtomicBool>,
+    ipc_hwnd: Arc<AtomicIsize>,
+}
+
+impl HotkeyHandle {
+    pub fn thread_id(&self) -> u32 {
+        self.thread_id.load(Ordering::Acquire)
+    }
+
+    pub fn update_keymap(&self, km: CustomKeymap) {
+        if let Ok(mut g) = self.keymap.write() {
+            *g = km;
+        }
+    }
+
+    pub fn set_on_desk(&self, v: bool) {
+        self.on_desk.store(v, Ordering::Release);
+    }
+
+    pub fn set_ipc_hwnd(&self, h: isize) {
+        self.ipc_hwnd.store(h, Ordering::Release);
+    }
+
+    /// Reinstalls the low-level keyboard hook on the existing hotkey thread.
+    pub fn reinstall(&self) -> bool {
+        let tid = self.thread_id.load(Ordering::Acquire);
+        if tid == 0 {
+            return false;
+        }
+        unsafe { PostThreadMessageW(tid, WM_HOTKEY_REINSTALL, WPARAM(0), LPARAM(0)).is_ok() }
+    }
+
+    pub fn stop(&self) {
+        let tid = self.thread_id.load(Ordering::Acquire);
+        if tid != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+}
+
+pub fn spawn(
+    sender: BuiltinWmSender,
+    resize_mode: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    initial_keymap: CustomKeymap,
+) -> HotkeyHandle {
+    let thread_id = Arc::new(AtomicU32::new(0));
+    let tid_clone = thread_id.clone();
+    let keymap = Arc::new(RwLock::new(initial_keymap));
+    let km_clone = keymap.clone();
+    let on_desk = Arc::new(AtomicBool::new(false));
+    let switcher_active = Arc::new(AtomicBool::new(false));
+    let ipc_hwnd = Arc::new(AtomicIsize::new(0));
+    let on_desk_clone = on_desk.clone();
+    let switcher_active_clone = switcher_active.clone();
+    let ipc_hwnd_clone = ipc_hwnd.clone();
+
+    let _ = thread::Builder::new()
+        .name("frostbar-hotkeys".into())
+        .spawn(move || unsafe {
+            let tid = windows::Win32::System::Threading::GetCurrentThreadId();
+            let mut msg = MSG::default();
+            // Ensure the thread message queue exists before exposing `thread_id`.
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+
+            hook::install_ctx(hook::HookCtx {
+                sender,
+                resize_mode,
+                paused,
+                keymap: km_clone,
+                on_desk: on_desk_clone,
+                switcher_active: switcher_active_clone,
+                ipc_hwnd: ipc_hwnd_clone,
+            });
+
+            struct HookGuard(Option<HHOOK>);
+            impl Drop for HookGuard {
+                fn drop(&mut self) {
+                    if let Some(hh) = self.0.take() {
+                        unsafe {
+                            let _ = UnhookWindowsHookEx(hh);
+                        }
+                    }
+                    hook::clear_ctx();
+                }
+            }
+
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let mut guard = HookGuard(
+                SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook::keyboard_hook_proc), hinst, 0).ok(),
+            );
+            if guard.0.is_some() {
+                tid_clone.store(tid, Ordering::Release);
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    if msg.message == WM_HOTKEY_REINSTALL {
+                        if let Some(hh) = guard.0.take() {
+                            let _ = UnhookWindowsHookEx(hh);
+                        }
+                        match SetWindowsHookExW(
+                            WH_KEYBOARD_LL,
+                            Some(hook::keyboard_hook_proc),
+                            hinst,
+                            0,
+                        ) {
+                            Ok(new_hh) => guard.0 = Some(new_hh),
+                            Err(_) => break,
+                        }
+                    }
+                }
+            }
+            drop(guard);
+            tid_clone.store(0, Ordering::Release);
+        });
+
+    HotkeyHandle {
+        thread_id,
+        keymap,
+        on_desk,
+        ipc_hwnd,
+    }
+}

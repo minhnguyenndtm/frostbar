@@ -1,8 +1,11 @@
-mod events_cmds;
+mod commands;
+mod events;
 mod layout_apply;
 mod ledger;
+mod window_query;
 use ledger::{hidden_set, is_hidden_by_us, mark_hidden, unmark_hidden};
 pub use ledger::{persist_hidden_windows, restore_all_windows, unhide_all_tracked, unhide_hwnd};
+use window_query::*;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
