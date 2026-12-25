@@ -258,6 +258,7 @@ pub struct ControlState {
     pub dnd: bool,
     pub bluetooth: Option<bool>,
     pub power_plans: Vec<PowerPlan>,
+    pub caffeine: bool,
 }
 
 #[derive(Clone, Debug)]

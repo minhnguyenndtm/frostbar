@@ -17,7 +17,10 @@ use std::thread;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-use windows::Win32::System::Power::SetSuspendState;
+use windows::Win32::System::Power::{
+    SetSuspendState, SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED,
+    ES_SYSTEM_REQUIRED,
+};
 use windows::Win32::System::Wmi::IWbemServices;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
@@ -31,6 +34,7 @@ pub enum SysAction {
     ToggleBluetooth,
     ToggleDnd,
     ToggleTheme,
+    ToggleCaffeine,
     SetBrightness(u8),
     SetPowerPlan(String),
     Screenshot,
@@ -112,6 +116,35 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         state.notify(DIRTY_SYSSTATE);
                         state.set_toast(s.toast_theme, false, 2000);
                     }
+                    SysAction::ToggleCaffeine => {
+                        // SetThreadExecutionState is per-thread; this actions thread lives for the app lifetime.
+                        let s = strings(state.lang());
+                        let cur = state.control.read().map(|c| c.caffeine).unwrap_or(false);
+                        let on = !cur;
+                        let flags = if on {
+                            ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+                        } else {
+                            ES_CONTINUOUS
+                        };
+                        let prev = SetThreadExecutionState(flags);
+                        if prev.0 == 0 {
+                            state.set_toast(s.toast_caffeine_err, true, 2500);
+                        } else {
+                            if let Ok(mut c) = state.control.write() {
+                                c.caffeine = on;
+                            }
+                            state.notify(DIRTY_SYSSTATE);
+                            state.set_toast(
+                                if on {
+                                    s.toast_caffeine_on
+                                } else {
+                                    s.toast_caffeine_off
+                                },
+                                false,
+                                2000,
+                            );
+                        }
+                    }
                     SysAction::SetBrightness(val) => {
                         let v = val.min(100);
                         if brightness::set_brightness_wmi(&wmi, v) {
@@ -186,12 +219,14 @@ pub(super) fn wide_null(s: &str) -> Vec<u16> {
 }
 
 fn refresh_control_state(state: &AppState, wmi: &Option<IWbemServices>) {
+    let caffeine = state.control.read().map(|c| c.caffeine).unwrap_or(false);
     let next = ControlState {
         brightness: brightness::get_brightness_wmi(wmi),
         dark_mode: registry::read_dark_mode(),
         dnd: registry::read_dnd(),
         bluetooth: registry::read_bluetooth().ok().flatten(),
         power_plans: power::read_power_plans(),
+        caffeine,
     };
     if let Ok(mut c) = state.control.write() {
         *c = next;

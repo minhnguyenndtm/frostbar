@@ -27,6 +27,8 @@ const STRINGS_TEXT_FIELDS: &[&str] = &[
     "control_title",
     "quick_controls",
     "dnd",
+    "caffeine",
+    "caffeine_tip",
     "dark",
     "light",
     "screenshot",
@@ -75,6 +77,9 @@ const STRINGS_TEXT_FIELDS: &[&str] = &[
     "toast_cfg_restart",
     "toast_cfg_err",
     "toast_cfg_bad_keys",
+    "toast_caffeine_on",
+    "toast_caffeine_off",
+    "toast_caffeine_err",
 ];
 
 #[test]
@@ -106,6 +111,8 @@ fn every_strings_text_field_is_non_empty_for_en_and_vi() {
             s.control_title,
             s.quick_controls,
             s.dnd,
+            s.caffeine,
+            s.caffeine_tip,
             s.dark,
             s.light,
             s.screenshot,
@@ -154,6 +161,9 @@ fn every_strings_text_field_is_non_empty_for_en_and_vi() {
             s.toast_cfg_restart,
             s.toast_cfg_err,
             s.toast_cfg_bad_keys,
+            s.toast_caffeine_on,
+            s.toast_caffeine_off,
+            s.toast_caffeine_err,
         ];
         assert_eq!(
             non_empty.len(),

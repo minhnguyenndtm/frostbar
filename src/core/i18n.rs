@@ -36,6 +36,8 @@ pub struct Strings {
     pub control_title: &'static str,
     pub quick_controls: &'static str,
     pub dnd: &'static str,
+    pub caffeine: &'static str,
+    pub caffeine_tip: &'static str,
     pub dark: &'static str,
     pub light: &'static str,
     pub screenshot: &'static str,
@@ -86,6 +88,9 @@ pub struct Strings {
     pub toast_cfg_restart: &'static str,
     pub toast_cfg_err: &'static str,
     pub toast_cfg_bad_keys: &'static str,
+    pub toast_caffeine_on: &'static str,
+    pub toast_caffeine_off: &'static str,
+    pub toast_caffeine_err: &'static str,
 }
 
 static EN: Strings = Strings {
@@ -120,6 +125,8 @@ static EN: Strings = Strings {
     control_title: "Control Center",
     quick_controls: "QUICK CONTROLS",
     dnd: "DND",
+    caffeine: "Caffeine",
+    caffeine_tip: "Caffeine on — click to allow sleep",
     dark: "Dark",
     light: "Light",
     screenshot: "Capture",
@@ -170,6 +177,9 @@ static EN: Strings = Strings {
     toast_cfg_restart: "Config reloaded (restart for visualizer)",
     toast_cfg_err: "Invalid config.json — kept previous settings",
     toast_cfg_bad_keys: "Config reloaded (some keybindings ignored)",
+    toast_caffeine_on: "Caffeine on: display stays awake",
+    toast_caffeine_off: "Caffeine off",
+    toast_caffeine_err: "Caffeine failed",
 };
 
 static VI: Strings = Strings {
@@ -204,6 +214,8 @@ static VI: Strings = Strings {
     control_title: "Control Center",
     quick_controls: "ĐIỀU KHIỂN NHANH",
     dnd: "DND",
+    caffeine: "Caffeine",
+    caffeine_tip: "Đang chống ngủ — bấm để tắt",
     dark: "Dark",
     light: "Light",
     screenshot: "Chụp MH",
@@ -254,6 +266,9 @@ static VI: Strings = Strings {
     toast_cfg_restart: "Đã tải lại config (khởi động lại cho visualizer)",
     toast_cfg_err: "config.json lỗi — giữ cấu hình cũ",
     toast_cfg_bad_keys: "Đã tải lại config (bỏ qua phím sai cú pháp)",
+    toast_caffeine_on: "Đã bật chống ngủ màn hình",
+    toast_caffeine_off: "Đã tắt chống ngủ",
+    toast_caffeine_err: "Không bật được chống ngủ",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {
