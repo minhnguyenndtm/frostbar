@@ -145,3 +145,101 @@ Phạm vi: chỉ đọc các file Win32/tree/rules được yêu cầu. Các dò
 ## Ghi chú xác nhận
 
 Đây là kiểm toán tĩnh, không chạy repro trên máy Windows và không xác minh trực tiếp PID/window tree của Telegram hoặc WinUI3. Các tình huống được user xác nhận được giữ nguyên làm trigger/triệu chứng, không suy diễn thêm dữ liệu runtime. Các đề xuất fix là hướng tối thiểu; cần test trên Windows với mixed DPI, elevated/UIPI và Windows Terminal trước khi triển khai.
+
+## Phần 2: Rác hiển thị Overlays, Borders, Popups, Tooltip, Taskbar & Systray
+
+### UI-01 — P1 — Border overlay không được validate visibility/cloak/minimize của target
+- **Vị trí:** `src/ui/borders.rs:241-245`, `BorderManager::sync`.
+- **Nguyên nhân:** Chỉ `IsWindow` được kiểm tra. HWND còn sống nhưng hidden, minimized hoặc cloaked vẫn có thể nằm trong `targets`; overlay được tạo/show lại mà không xét trạng thái hiển thị thực tế. Với danh sách target cũ trong transition workspace/`0 Desk`/scratchpad, border có thể thành vệt nổi không gắn với cửa sổ đang thấy.
+- **Tái hiện:** Chuyển target sang workspace khác, minimize hoặc cloak mà target vẫn còn trong snapshot; quan sát border còn hiển thị.
+- **Sửa tối thiểu:** Chỉ render target được xác nhận visible, không minimized/cloaked và thuộc desk hiện hành; xóa overlay khi trạng thái target không còn eligible, không chỉ khi HWND destroy.
+
+### UI-02 — P1 — Non-topmost border có thể tranh Z-order với popup/dialog/topmost app
+- **Vị trí:** `src/ui/borders.rs:347-361`, `BorderManager::sync`.
+- **Nguyên nhân:** Chèn overlay ngay trên target bằng `GW_HWNDPREV`/`HWND_TOP`, không đồng bộ owner/activation hoặc topmost band của target. Khi dialog/topmost window phủ target, border có thể nhảy lên trên dialog hoặc bị cửa sổ khác che; thao tác sửa Z-order lặp mỗi sync có thể tạo flicker.
+- **Tái hiện:** Bật border, mở dialog/topmost window phủ một target hoặc đổi focus liên tục; quan sát border nhấp nháy/đè dialog.
+- **Sửa tối thiểu:** Chỉ đặt border trong cùng Z-order band và phía trên target khi target thực sự ở trước; ẩn border khi dialog/modal che target thay vì nâng overlay độc lập.
+
+### UI-03 — P2 — Tooltip không bị hide khi workspace đổi/Win+D/scratchpad transition
+- **Vị trí:** `src/app/bar_proc.rs:72-81`, `bar_wnd_proc`; lifecycle đóng popup tại `src/app/ipc_proc.rs:72-85`, `ipc_wnd_proc`.
+- **Nguyên nhân:** Tooltip chỉ ẩn khi mouse-leave, click, popup-open hoặc display/power message. Workspace switch/Win+D/scratchpad không đi qua các nhánh hide này; `FrostBarTooltip` là topmost và không phụ thuộc visibility của bar nên có thể treo trên desktop/cửa sổ khác.
+- **Tái hiện:** Hover hit có tooltip rồi đổi workspace bằng hotkey/Win+D hoặc đưa cửa sổ vào scratchpad khi con trỏ vẫn đứng yên.
+- **Sửa tối thiểu:** Hide tooltip ngay trên dirty WM/desktop transition và khi bar bị ẩn/rebuild; reset hover state để tooltip chỉ xuất hiện lại sau pointer movement hợp lệ.
+
+### UI-04 — P2 — Tooltip cũ có thể còn khi monitor disconnect
+- **Vị trí:** `src/app/ipc_proc.rs:72-78`, `ipc_wnd_proc`; `src/surface/tooltip.rs:162-175`, `TooltipWindow::show_in_bounds`.
+- **Nguyên nhân:** Display-change handler đóng popup và rebuild bars nhưng không hide tooltip trước khi monitor topology đổi. Nếu tooltip trước đó visible, HWND topmost giữ tọa độ/bitmap cũ cho tới mouse-leave hoặc lần show tiếp theo.
+- **Tái hiện:** Hiện tooltip ở monitor phụ rồi tháo monitor ngay khi pointer không phát sinh leave event.
+- **Sửa tối thiểu:** Gọi `tooltip.hide()` trước `rebuild_bars()` ở display/DPI/resume paths; không giữ surface/visible state qua topology thay đổi.
+
+### UI-05 — P1 — Popup có thể đóng nhầm do activation đến trong khoảng grace 220 ms
+- **Vị trí:** `src/app/popup_proc.rs:26-35`, `popup_wnd_proc` (`WM_ACTIVATE`); mở popup tại `src/ui/popups/lifecycle.rs:176-182`, `open_popup`.
+- **Nguyên nhân:** `WA_INACTIVE` sau 220ms đóng popup vô điều kiện, dù activation có thể là chuyển focus tạm thời do foreground negotiation/Windows hoặc hành động popup phụ. Grace ngắn hơn invariant 250ms debounce và không phân biệt HWND nhận focus.
+- **Tái hiện:** Mở popup rồi gây activation/focus transition chậm hơn 220ms nhưng không phải click-outside (ví dụ foreground app/dialog hoặc accessibility interaction).
+- **Sửa tối thiểu:** Xác minh HWND foreground/đích activation và chỉ close khi focus thực sự rời popup theo chính sách; giữ grace/debounce đã định, không đóng theo timer đơn thuần.
+
+### UI-06 — P2 — Capture slider không được release nếu popup đóng giữa drag
+- **Vị trí:** `src/app/popup_proc.rs:85-103`, `popup_wnd_proc`; cleanup tại `src/ui/popups/lifecycle.rs:210-243`, `close_popup`.
+- **Nguyên nhân:** Slider gọi `SetCapture`, nhưng `close_popup` không gọi `ReleaseCapture`/xóa trạng thái dragging. ESC, WA_INACTIVE, display change hoặc close khác giữa mouse-down/up có thể giữ capture tới lúc hệ thống tự chuyển, khiến release/mouse-up sau đó tác động lên popup đã đóng hoặc hover state stale.
+- **Tái hiện:** Bắt đầu drag slider rồi nhấn ESC, chuyển focus hoặc đổi display trước khi thả nút chuột.
+- **Sửa tối thiểu:** Trong mọi đường đóng popup, release capture nếu capture thuộc `popup_hwnd`, đồng thời xóa dragging/hover; mouse-up chỉ flush nếu popup còn mở và drag hợp lệ.
+
+### UI-07 — P2 — Taskbar visibility/autohide không được phục hồi tự động sau Explorer restart
+- **Vị trí:** `src/services/taskbar.rs:88-119`, `set_explorer_taskbar_autohide`/`set_explorer_taskbar_visible`; gọi lặp chỉ ở `src/app/ipc_proc.rs:88-95`, `TIMER_GUARD`.
+- **Nguyên nhân:** Không đăng ký/xử lý `TaskbarCreated`; khi Explorer restart, HWND taskbar cũ bị hủy và HWND mới xuất hiện với trạng thái mặc định. Timer chỉ set visibility nếu hide flag đang bật (autohide không được apply tại timer), nên primary taskbar có thể hiện lại và trạng thái autohide lệch tới khi có lệnh khác.
+- **Tái hiện:** Bật hide/autohide rồi restart Explorer; đợi taskbar mới tạo.
+- **Sửa tối thiểu:** Nhận `TaskbarCreated`, enumerate Explorer taskbars mới và áp lại cả visibility lẫn autohide theo state hiện hành; luôn kiểm tra HWND còn sống trước thao tác.
+
+### UI-08 — P2 — Secondary taskbar bị bỏ qua khi đổi autohide
+- **Vị trí:** `src/services/taskbar.rs:88-92`, `set_explorer_taskbar_autohide`.
+- **Nguyên nhân:** Enumeration nhận cả `Shell_TrayWnd` và `Shell_SecondaryTrayWnd`, nhưng hàm chỉ gửi `ABM_SETSTATE` cho primary. Trên cấu hình nhiều monitor, secondary taskbar không theo trạng thái autohide mà FrostBar áp cho primary.
+- **Tái hiện:** Có taskbar trên monitor phụ, bật/tắt autohide từ FrostBar và so sánh taskbar phụ.
+- **Sửa tối thiểu:** Áp trạng thái lên mọi Explorer taskbar HWND hợp lệ; nếu Windows chỉ hỗ trợ state toàn cục qua primary, xác minh behavior và đồng bộ visibility secondary riêng.
+
+### UI-09 — P2 — Tray item HWND dead chỉ bị prune theo tick, icon zombie tồn tại tới 5 giây
+- **Vị trí:** `src/services/systray.rs:77-87`, `spawn` prune tick; kiểm tra HWND ở `:98-103`, `is_valid_hwnd`.
+- **Nguyên nhân:** Dead window chỉ được loại theo chu kỳ 5 giây hoặc sau action gửi thất bại. Trong khoảng đó icon stale vẫn được render/clickable; nếu `IsWindow` true cho HWND tái sử dụng thì kiểm tra cũng không xác nhận process/icon identity.
+- **Tái hiện:** Đóng app sở hữu tray icon mà không nhận `IconRemove`, rồi click icon ngay hoặc để hệ thống tái sử dụng handle.
+- **Sửa tối thiểu:** Prune theo sự kiện/lúc render hoặc giảm độ trễ bằng notification lifecycle; xác thực owner identity nếu library cung cấp PID/generation, không chỉ `IsWindow`.
+
+### Areas audited clean
+- `BorderOverlay::drop` hủy surface trước `DestroyWindow`, và `destroy_all` clear toàn bộ map (`src/ui/borders.rs:156-165,367-369`); không thấy leak HWND trong đường cleanup thông thường.
+- `close_popup` clear `wp_bmps`, `media_art_bmp`, `popup.surface` và wallpaper memory cache (`src/ui/popups/lifecycle.rs:210-231`); các invariant release hiện có được giữ.
+- `TooltipWindow::hide` giải phóng surface và xóa text khi visible (`src/surface/tooltip.rs:177-187`); không thấy buffer leak ở hide bình thường.
+- Taskbar enumeration xác thực cả class và executable `explorer.exe`, và visibility restore xử lý primary lẫn secondary (`src/services/taskbar.rs:27-85,109-124`); không phát hiện lọc nhầm tiến trình trong phạm vi đã đọc.
+- Systray worker dùng runtime current-thread và có prune dead HWND định kỳ; không thấy handle OS hoặc image buffer bị giữ vô hạn trong đường remove/prune chuẩn (`src/services/systray.rs:26-95,137-160`).
+- Đây là audit tĩnh, chưa repro trên Windows; các mục UI-01–UI-09 cần kiểm thử thực tế với mixed-DPI, Explorer restart, `0 Desk`, fullscreen và virtual desktop.
+
+## Bảng tổng hợp ưu tiên
+
+| ID | Mức độ | Khu vực | File:Line | Tóm tắt |
+|---|---|---|---|---|
+| WM-01 | P1 | Owned windows | `src/wm/win32/layout_apply.rs:347-373` | Owned companion không ẩn theo owner |
+| WM-02 | P2 | Dialog eligibility | `src/wm/win32/helpers.rs:25-33` | Owned dialog bị loại khỏi quản lý |
+| WM-03 | P1 | Activation | `src/wm/win32/events.rs:70-134` | Foreground owned dialog có thể đổi workspace sai |
+| WM-04 | P2 | Activation guard | `src/wm/win32/events.rs:89-110` | Guard chặn activation thật sau chuyển workspace |
+| WM-05 | P2 | Window events | `src/wm/win32/events.rs:175-197` | Show/uncloak background có thể vào workspace hiện tại |
+| WM-06 | P1 | Hidden ledger | `src/wm/win32/events.rs:227-234` | Destroy không trong tree để lại ledger stale |
+| WM-07 | P1 | Recovery | `src/wm/win32/ledger.rs:94-104` | Cleanup bỏ qua ledger persisted phiên cũ |
+| WM-08 | P2 | Recovery | `src/wm/win32/ledger.rs:57-115` | HWND tái sử dụng có thể bị restore nhầm |
+| WM-09 | P2 | UWP lifecycle | `src/wm/win32/events.rs:217-297` | Cloak/suspend có thể làm mất association/ghost |
+| WM-10 | P2 | Minimize ledger | `src/wm/win32/commands.rs:183-196` | Unminimize không persist ledger ngay |
+| WM-11 | P1 | Placement | `src/wm/win32/layout_apply.rs:224-284` | Partial placement failure làm cache lệch |
+| WM-12 | P2 | Geometry/DPI | `src/wm/win32/window_query.rs:141-163` | Insets clamp cố định không theo DPI |
+| WM-13 | P2 | Multi-monitor | `src/wm/win32/events.rs:34-51` | Move giữa monitor không cập nhật workspace monitor |
+| WM-14 | P2 | Display topology | `src/wm/win32/commands.rs:82-90` | Snapshot monitor rỗng giữ geometry cũ |
+| WM-15 | P1 | Eligibility | `src/wm/rules.rs:154-203` | IME provider ngoài whitelist có thể bị tile |
+| WM-16 | P1 | Dialog eligibility | `src/wm/win32/helpers.rs:25-33` | Owned app dialog hợp lệ bị loại |
+| WM-17 | P2 | Eligibility | `src/wm/win32/helpers.rs:25-33` | Tool window có APPWINDOW có thể bị tile |
+| WM-18 | P2 | Popup eligibility | `src/wm/win32/helpers.rs:14-68` | Popup/tooltip top-level lọt vào tiling |
+| WM-19 | P2 | PiP rules | `src/wm/rules.rs:206-211` | PiP detection phụ thuộc title/class cứng |
+| WM-20 | P2 | UWP rules | `src/wm/rules.rs:251-255` | ApplicationFrameHost title heuristic thiếu ổn định |
+| UI-01 | P1 | Borders | `src/ui/borders.rs:241-245` | Overlay không lọc hidden/minimized/cloaked target |
+| UI-02 | P1 | Border Z-order | `src/ui/borders.rs:347-361` | Border tranh Z-order với dialog/topmost windows |
+| UI-03 | P2 | Tooltip | `src/app/bar_proc.rs:72-81` | Tooltip có thể treo qua WS switch/Win+D/scratchpad |
+| UI-04 | P2 | Tooltip/display | `src/app/ipc_proc.rs:72-78` | Display disconnect không hide tooltip trước rebuild |
+| UI-05 | P1 | Popup focus | `src/app/popup_proc.rs:26-35` | WA_INACTIVE đóng popup không kiểm tra đích focus |
+| UI-06 | P2 | Popup capture | `src/app/popup_proc.rs:85-103` | Capture slider không release nếu close giữa drag |
+| UI-07 | P2 | Taskbar/Explorer | `src/services/taskbar.rs:88-119` | Explorer restart không reapply hide/autohide |
+| UI-08 | P2 | Multi-monitor taskbar | `src/services/taskbar.rs:88-92` | Autohide chỉ áp lên primary taskbar |
+| UI-09 | P2 | Systray | `src/services/systray.rs:77-103` | Dead HWND icon có thể tồn tại tới prune tick |
