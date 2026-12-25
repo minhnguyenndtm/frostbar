@@ -1,6 +1,7 @@
 mod center;
 mod left;
 mod right;
+mod right_widgets;
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 

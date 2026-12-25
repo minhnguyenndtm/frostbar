@@ -1,0 +1,288 @@
+mod grid;
+
+use std::time::Instant;
+
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use crate::core::i18n::{format_wp_title, strings};
+use crate::core::state::AppState;
+use crate::core::theme::{self, icons};
+use crate::services::wallpapers::WallpaperManager;
+use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::ui::popups::common::{draw_close_btn, draw_icon_btn, draw_panel, draw_toast, push_hit};
+use crate::ui::{HitAction, PopupState};
+
+pub fn render(
+    ctx: &D2DContext,
+    hwnd: HWND,
+    state: &AppState,
+    wp_mgr: &WallpaperManager,
+    popup: &mut PopupState,
+    win_x: i32,
+    win_y: i32,
+) {
+    let lang = state.lang();
+    let s = strings(lang);
+    let Some(surf) = popup.surface.as_ref() else {
+        return;
+    };
+    let w = surf.width as f32;
+    let h = surf.height as f32;
+    let hover = popup.hover_pt;
+    let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
+
+    let catalog = wp_mgr.scan(false);
+    let q = popup.wp_query.trim().to_lowercase();
+    let filtered: Vec<_> = catalog
+        .items
+        .iter()
+        .filter(|it| {
+            if popup.wp_folder != "__ALL__" && it.folder != popup.wp_folder {
+                return false;
+            }
+            if !q.is_empty() && !it.rel.to_lowercase().contains(&q) {
+                return false;
+            }
+            true
+        })
+        .collect();
+    let toast = state.toast.read().ok().and_then(|t| {
+        t.as_ref()
+            .filter(|m| Instant::now() < m.expires_at)
+            .cloned()
+    });
+
+    // Keep bitmap cache bounded to match WallpaperManager LRU
+    if popup.wp_bmps.len() > 48 {
+        popup.wp_bmps.clear();
+    }
+
+    surf.begin();
+    draw_panel(surf, w, h);
+
+    // Header
+    surf.draw_text(
+        ctx,
+        icons::IMG,
+        D2D_RECT_F {
+            left: 12.0,
+            top: 12.0,
+            right: 28.0,
+            bottom: 38.0,
+        },
+        FontKind::Icon15,
+        theme::ACCENT_CYAN,
+        TextAlign::Left,
+    );
+    surf.draw_text(
+        ctx,
+        &format_wp_title(lang, filtered.len()),
+        D2D_RECT_F {
+            left: 32.0,
+            top: 12.0,
+            right: w - 350.0,
+            bottom: 38.0,
+        },
+        FontKind::Title13,
+        theme::TEXT_BRIGHT,
+        TextAlign::Left,
+    );
+
+    let close_r = D2D_RECT_F {
+        left: w - 38.0,
+        top: 11.0,
+        right: w - 12.0,
+        bottom: 37.0,
+    };
+    let refresh_r = D2D_RECT_F {
+        left: close_r.left - 32.0,
+        top: 11.0,
+        right: close_r.left - 6.0,
+        bottom: 37.0,
+    };
+    let search_r = D2D_RECT_F {
+        left: refresh_r.left - 246.0,
+        top: 11.0,
+        right: refresh_r.left - 6.0,
+        bottom: 37.0,
+    };
+
+    // Search box (pure D2D, no child HWND)
+    surf.fill_rounded_rect(search_r, 7.0, theme::INPUT_BG);
+    surf.stroke_rounded_rect(
+        search_r,
+        7.0,
+        if popup.wp_search_focused {
+            theme::rgba(125, 207, 255, 0.65)
+        } else {
+            theme::BORDER_SUBTLE
+        },
+        1.0,
+        None,
+    );
+    let search_text = if popup.wp_query.is_empty() && !popup.wp_search_focused {
+        s.wp_search_placeholder
+    } else {
+        &popup.wp_query
+    };
+    let search_col = if popup.wp_query.is_empty() && !popup.wp_search_focused {
+        theme::TEXT_MUTED
+    } else {
+        theme::TEXT_BRIGHT
+    };
+    surf.draw_text(
+        ctx,
+        search_text,
+        D2D_RECT_F {
+            left: search_r.left + 9.0,
+            top: search_r.top,
+            right: search_r.right - 9.0,
+            bottom: search_r.bottom,
+        },
+        FontKind::Small11,
+        search_col,
+        TextAlign::Left,
+    );
+    if popup.wp_search_focused {
+        let tw = ctx.measure_text(&popup.wp_query, FontKind::Small11);
+        let cx = (search_r.left + 10.0 + tw).min(search_r.right - 8.0);
+        surf.draw_line(
+            (cx, search_r.top + 6.0),
+            (cx, search_r.bottom - 6.0),
+            theme::ACCENT_CYAN,
+            1.4,
+            None,
+        );
+    }
+    push_hit(&mut popup.hits, search_r, HitAction::WpFocusSearch);
+
+    draw_icon_btn(
+        ctx,
+        surf,
+        &mut popup.hits,
+        refresh_r,
+        icons::REFRESH,
+        is_hover(refresh_r),
+        HitAction::WpRefresh,
+    );
+    draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
+
+    surf.fill_rect(
+        D2D_RECT_F {
+            left: 12.0,
+            top: 44.0,
+            right: w - 12.0,
+            bottom: 45.0,
+        },
+        theme::BORDER_SUBTLE,
+    );
+
+    // Folder pills strip (horizontal scroll)
+    let strip_r = D2D_RECT_F {
+        left: 12.0,
+        top: 52.0,
+        right: w - 12.0,
+        bottom: 78.0,
+    };
+    popup.wp_folder_strip_rect = Some(strip_r);
+    let mut all_folders: Vec<(String, String)> = Vec::with_capacity(catalog.folders.len() + 1);
+    all_folders.push(("__ALL__".to_string(), s.wp_all.to_string()));
+    all_folders.extend(catalog.folders.iter().cloned().map(|f| (f.clone(), f)));
+
+    let widths: Vec<f32> = all_folders
+        .iter()
+        .map(|(_, label)| ctx.measure_text(label, FontKind::Small11) + 18.0)
+        .collect();
+    let total_fw: f32 = widths.iter().sum::<f32>() + (widths.len().saturating_sub(1)) as f32 * 5.0;
+    popup.wp_folder_max_scroll_x = (total_fw - (strip_r.right - strip_r.left)).max(0.0);
+    popup.wp_folder_scroll_x = popup
+        .wp_folder_scroll_x
+        .clamp(0.0, popup.wp_folder_max_scroll_x);
+
+    surf.push_clip(strip_r);
+    let mut fx = strip_r.left - popup.wp_folder_scroll_x;
+    for (i, (key, label)) in all_folders.iter().enumerate() {
+        let fw = widths[i];
+        let fr = D2D_RECT_F {
+            left: fx,
+            top: strip_r.top + 1.0,
+            right: fx + fw,
+            bottom: strip_r.bottom - 1.0,
+        };
+        if fr.right >= strip_r.left && fr.left <= strip_r.right {
+            let active = &popup.wp_folder == key;
+            if active {
+                surf.fill_gradient_rounded_rect(
+                    fr,
+                    7.0,
+                    theme::rgba(56, 189, 248, 0.28),
+                    theme::rgba(129, 140, 248, 0.28),
+                    false,
+                );
+                surf.stroke_rounded_rect(fr, 7.0, theme::rgba(125, 207, 255, 0.55), 1.0, None);
+            } else {
+                surf.fill_rounded_rect(
+                    fr,
+                    7.0,
+                    if is_hover(fr) {
+                        theme::CARD_HOVER
+                    } else {
+                        theme::CARD_BG
+                    },
+                );
+                surf.stroke_rounded_rect(fr, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+            }
+            surf.draw_text(
+                ctx,
+                label,
+                fr,
+                FontKind::Small11,
+                if active {
+                    theme::TEXT_BRIGHT
+                } else {
+                    theme::TEXT
+                },
+                TextAlign::Center,
+            );
+            let clipped = D2D_RECT_F {
+                left: fr.left.max(strip_r.left),
+                top: fr.top,
+                right: fr.right.min(strip_r.right),
+                bottom: fr.bottom,
+            };
+            if clipped.right > clipped.left {
+                push_hit(
+                    &mut popup.hits,
+                    clipped,
+                    HitAction::WpSelectFolder(key.clone()),
+                );
+            }
+        }
+        fx += fw + 5.0;
+    }
+    surf.pop_clip();
+
+    grid::draw_grid(
+        ctx,
+        wp_mgr,
+        popup,
+        lang,
+        s,
+        &filtered,
+        w,
+        h,
+        toast.is_some(),
+        is_hover,
+    );
+
+    if let Some(t) = toast.as_ref() {
+        if let Some(surf) = popup.surface.as_ref() {
+            draw_toast(ctx, surf, w, h, t);
+        }
+    }
+
+    if let Some(surf) = popup.surface.as_ref() {
+        let _ = surf.end_and_present(hwnd, win_x, win_y);
+    }
+}

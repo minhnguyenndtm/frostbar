@@ -1,8 +1,9 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
+use super::right_widgets;
 use crate::core::i18n::{format_tray_tip, Lang, Strings};
-use crate::core::state::{AudioDevice, NetworkKind, SysInfoState, TrayItem};
+use crate::core::state::{AudioDevice, SysInfoState, TrayItem};
 use crate::core::theme::{self, icons};
 use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
 use crate::ui::{BarWindow, HitAction, HitRect, PopupKind};
@@ -68,7 +69,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
     let (v16_t, v16_b) = super::vband(h, 16.0);
     let (v14_t, v14_b) = super::vband(h, 14.0);
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
-    // ---- RIGHT ISLAND ----
+
     surf.push_clip(D2D_RECT_F {
         left: right_rect.left + 4.0,
         top: 0.0,
@@ -265,305 +266,15 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         rx -= 1.0 + gap;
     }
 
-    // Battery
-    if sys.has_battery {
-        rx -= bat_w;
-        let br = D2D_RECT_F {
-            left: rx,
-            top: v24_t,
-            right: rx + bat_w,
-            bottom: v24_b,
-        };
-        let bat_col = if sys.is_charging {
-            theme::ACCENT_TEAL
-        } else if sys.battery_pct <= 25 {
-            theme::ACCENT_DANGER
-        } else {
-            theme::TEXT
-        };
-        let mut bx = br.left + 2.0;
-        if sys.is_charging {
-            surf.draw_text(
-                ctx,
-                icons::BOLT,
-                D2D_RECT_F {
-                    left: bx,
-                    top: br.top,
-                    right: bx + 11.0,
-                    bottom: br.bottom,
-                },
-                FontKind::Icon13,
-                theme::ACCENT_TEAL,
-                TextAlign::Center,
-            );
-            bx += 12.0;
-        }
-        let bicon = if sys.battery_pct > 90 {
-            icons::BAT_4
-        } else if sys.battery_pct > 70 {
-            icons::BAT_3
-        } else if sys.battery_pct > 40 {
-            icons::BAT_2
-        } else if sys.battery_pct > 20 {
-            icons::BAT_1
-        } else {
-            icons::BAT_0
-        };
-        surf.draw_text(
-            ctx,
-            bicon,
-            D2D_RECT_F {
-                left: bx,
-                top: br.top,
-                right: bx + 15.0,
-                bottom: br.bottom,
-            },
-            FontKind::Icon13,
-            bat_col,
-            TextAlign::Center,
-        );
-        surf.draw_text(
-            ctx,
-            bat_txt,
-            D2D_RECT_F {
-                left: bx + 18.0,
-                top: br.top,
-                right: br.right,
-                bottom: br.bottom,
-            },
-            FontKind::Regular12,
-            bat_col,
-            TextAlign::Left,
-        );
-        rx -= 4.0;
-    }
-
-    // RAM
-    rx -= ram_w;
-    let ram_r = D2D_RECT_F {
-        left: rx,
-        top: v24_t,
-        right: rx + ram_w,
-        bottom: v24_b,
-    };
-    if is_hover(ram_r) {
-        surf.fill_rounded_rect(ram_r, 6.0, theme::WS_HOVER_BG);
-    }
-    let ram_col = if sys.mem_usage > 85.0 {
-        theme::ACCENT_DANGER
-    } else {
-        theme::TEXT
-    };
-    surf.draw_text(
-        ctx,
-        icons::RAM,
-        D2D_RECT_F {
-            left: ram_r.left + 2.0,
-            top: ram_r.top,
-            right: ram_r.left + 16.0,
-            bottom: ram_r.bottom,
-        },
-        FontKind::Icon13,
-        if sys.mem_usage > 85.0 {
-            theme::ACCENT_DANGER
-        } else {
-            theme::ACCENT_INDIGO
-        },
-        TextAlign::Center,
-    );
-    surf.draw_text(
-        ctx,
-        ram_txt,
-        D2D_RECT_F {
-            left: ram_r.left + 19.0,
-            top: ram_r.top,
-            right: ram_r.right - 2.0,
-            bottom: ram_r.bottom,
-        },
-        FontKind::Regular12,
-        ram_col,
-        TextAlign::Left,
-    );
-    bw.hits.push(HitRect {
-        rect: ram_r,
-        action: HitAction::OpenPopup(PopupKind::System),
-        tooltip: Some(format!(
-            "RAM {:.1}/{:.1} GB",
-            sys.mem_used_gb, sys.mem_total_gb
-        )),
-    });
-    rx -= 4.0;
-
-    // CPU
-    rx -= cpu_w;
-    let cpu_r = D2D_RECT_F {
-        left: rx,
-        top: v24_t,
-        right: rx + cpu_w,
-        bottom: v24_b,
-    };
-    if is_hover(cpu_r) {
-        surf.fill_rounded_rect(cpu_r, 6.0, theme::WS_HOVER_BG);
-    }
-    let cpu_col = if sys.cpu_usage > 85.0 {
-        theme::ACCENT_DANGER
-    } else {
-        theme::TEXT
-    };
-    surf.draw_text(
-        ctx,
-        icons::CPU,
-        D2D_RECT_F {
-            left: cpu_r.left + 2.0,
-            top: cpu_r.top,
-            right: cpu_r.left + 16.0,
-            bottom: cpu_r.bottom,
-        },
-        FontKind::Icon13,
-        if sys.cpu_usage > 85.0 {
-            theme::ACCENT_DANGER
-        } else {
-            theme::ACCENT_CYAN
-        },
-        TextAlign::Center,
-    );
-    surf.draw_text(
-        ctx,
-        cpu_txt,
-        D2D_RECT_F {
-            left: cpu_r.left + 19.0,
-            top: cpu_r.top,
-            right: cpu_r.right - 2.0,
-            bottom: cpu_r.bottom,
-        },
-        FontKind::Regular12,
-        cpu_col,
-        TextAlign::Left,
-    );
-    bw.hits.push(HitRect {
-        rect: cpu_r,
-        action: HitAction::OpenPopup(PopupKind::System),
-        tooltip: Some(s.cpu_tip.into()),
-    });
-    rx -= 4.0;
-
-    // Network
-    rx -= net_w;
-    let net_r = D2D_RECT_F {
-        left: rx,
-        top: v24_t,
-        right: rx + net_w,
-        bottom: v24_b,
-    };
-    let nicon = match sys.net_kind {
-        NetworkKind::Ethernet => icons::ETHERNET,
-        NetworkKind::Vpn => icons::VPN,
-        NetworkKind::Wifi => match sys.wifi_signal {
-            80..=100 => icons::WIFI_4,
-            65..=79 => icons::WIFI_3,
-            40..=64 => icons::WIFI_2,
-            25..=39 => icons::WIFI_1,
-            _ => icons::WIFI_0,
-        },
-        NetworkKind::Offline => icons::WIFI_OFF,
-    };
-    surf.draw_text(
-        ctx,
-        nicon,
-        D2D_RECT_F {
-            left: net_r.left + 2.0,
-            top: net_r.top,
-            right: net_r.left + 17.0,
-            bottom: net_r.bottom,
-        },
-        FontKind::Icon13,
-        if sys.net_kind == NetworkKind::Offline {
-            theme::TEXT_MUTED
-        } else {
-            theme::ACCENT_CYAN
-        },
-        TextAlign::Center,
-    );
-    if !sys.net_ssid.is_empty() {
-        surf.draw_text(
-            ctx,
-            &sys.net_ssid,
-            D2D_RECT_F {
-                left: net_r.left + 20.0,
-                top: net_r.top,
-                right: net_r.right - 2.0,
-                bottom: net_r.bottom,
-            },
-            FontKind::Small11,
-            theme::TEXT_MUTED,
-            TextAlign::Left,
-        );
-    }
-    rx -= 4.0;
-
-    // Volume
+    rx = right_widgets::draw_battery(ctx, surf, sys, bat_txt, bat_w, rx, v24_t, v24_b);
+    rx = right_widgets::draw_ram(bw, ctx, sys, ram_txt, ram_w, rx, v24_t, v24_b, &is_hover);
+    rx = right_widgets::draw_cpu(bw, ctx, s, sys, cpu_txt, cpu_w, rx, v24_t, v24_b, &is_hover);
+    rx = right_widgets::draw_network(ctx, &bw.surface, sys, net_w, rx, v24_t, v24_b);
     if let Some(dev) = audio_def {
-        rx -= vol_w;
-        let vr = D2D_RECT_F {
-            left: rx,
-            top: v24_t,
-            right: rx + vol_w,
-            bottom: v24_b,
-        };
-        if is_hover(vr) {
-            surf.fill_rounded_rect(vr, 6.0, theme::WS_HOVER_BG);
-        }
-        let vicon = if dev.is_muted || dev.volume == 0 {
-            icons::VOL_OFF
-        } else if dev.volume < 35 {
-            icons::VOL_LOW
-        } else if dev.volume < 70 {
-            icons::VOL_MED
-        } else {
-            icons::VOL_HIGH
-        };
-        let vcol = if dev.is_muted {
-            theme::TEXT_MUTED
-        } else {
-            theme::TEXT
-        };
-        surf.draw_text(
-            ctx,
-            vicon,
-            D2D_RECT_F {
-                left: vr.left + 2.0,
-                top: vr.top,
-                right: vr.left + 17.0,
-                bottom: vr.bottom,
-            },
-            FontKind::Icon13,
-            if dev.is_muted {
-                theme::TEXT_MUTED
-            } else {
-                theme::ACCENT_CYAN
-            },
-            TextAlign::Center,
+        right_widgets::draw_volume(
+            bw, ctx, s, dev, vol_text, vol_w, rx, v24_t, v24_b, &is_hover,
         );
-        surf.draw_text(
-            ctx,
-            vol_text,
-            D2D_RECT_F {
-                left: vr.left + 20.0,
-                top: vr.top,
-                right: vr.right - 2.0,
-                bottom: vr.bottom,
-            },
-            FontKind::Regular12,
-            vcol,
-            TextAlign::Left,
-        );
-        bw.vol_scroll_rect = Some(vr);
-        bw.hits.push(HitRect {
-            rect: vr,
-            action: HitAction::TogglePlaybackMute,
-            tooltip: Some(s.vol_tip.into()),
-        });
     }
 
-    surf.pop_clip();
+    bw.surface.pop_clip();
 }

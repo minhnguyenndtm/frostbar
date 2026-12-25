@@ -1,8 +1,10 @@
 pub mod calendar;
+pub(crate) mod common;
 pub mod control;
 mod lifecycle;
 pub mod media;
 pub mod palette;
+mod palette_switcher;
 pub mod switcher;
 pub mod system;
 pub mod wallpapers;

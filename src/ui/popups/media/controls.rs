@@ -1,0 +1,382 @@
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+use crate::core::i18n::Strings;
+use crate::core::state::{MediaRepeatMode, MediaState};
+use crate::core::theme::{self, icons};
+use crate::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::ui::popups::common::push_hit;
+use crate::ui::{HitAction, HitRect, SliderKind};
+
+pub(super) fn draw_seek_bar(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    hits: &mut Vec<HitRect>,
+    s: &Strings,
+    media: &MediaState,
+    w: f32,
+) {
+    let seek_top = 114.0;
+    let track_r = D2D_RECT_F {
+        left: 14.0,
+        top: seek_top + 8.0,
+        right: w - 14.0,
+        bottom: seek_top + 13.0,
+    };
+    let seek_hit_r = D2D_RECT_F {
+        left: track_r.left - 4.0,
+        top: seek_top,
+        right: track_r.right + 4.0,
+        bottom: seek_top + 24.0,
+    };
+    let frac = if media.duration_ms > 0 {
+        (media.position_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    surf.fill_rounded_rect(track_r, 2.5, theme::SLIDER_TRACK);
+    let thumb_x = track_r.left + frac * (track_r.right - track_r.left);
+    if thumb_x > track_r.left {
+        surf.fill_rounded_rect(
+            D2D_RECT_F {
+                left: track_r.left,
+                top: track_r.top,
+                right: thumb_x,
+                bottom: track_r.bottom,
+            },
+            2.5,
+            if media.can_seek {
+                theme::ACCENT_SKY
+            } else {
+                theme::TEXT_DIM
+            },
+        );
+    }
+    if media.duration_ms > 0 && media.can_seek {
+        let cy = (track_r.top + track_r.bottom) * 0.5;
+        surf.fill_circle(thumb_x, cy, 7.5, theme::rgba(125, 207, 255, 0.25));
+        surf.fill_circle(thumb_x, cy, 5.0, theme::ACCENT_CYAN);
+        surf.stroke_circle(thumb_x, cy, 5.0, theme::SLIDER_THUMB_BORDER, 1.6);
+    }
+    if media.can_seek && media.duration_ms > 0 {
+        hits.push(HitRect {
+            rect: seek_hit_r,
+            action: HitAction::Slider(SliderKind::MediaSeek, track_r),
+            tooltip: Some(s.media_seek_tip.into()),
+        });
+    }
+    surf.draw_text(
+        ctx,
+        &MediaState::format_time_ms(media.position_ms),
+        D2D_RECT_F {
+            left: 14.0,
+            top: seek_top + 18.0,
+            right: 120.0,
+            bottom: seek_top + 32.0,
+        },
+        FontKind::Small10,
+        theme::TEXT_MUTED,
+        TextAlign::Left,
+    );
+    surf.draw_text(
+        ctx,
+        &MediaState::format_time_ms(media.duration_ms),
+        D2D_RECT_F {
+            left: w - 120.0,
+            top: seek_top + 18.0,
+            right: w - 14.0,
+            bottom: seek_top + 32.0,
+        },
+        FontKind::Small10,
+        theme::TEXT_MUTED,
+        TextAlign::Right,
+    );
+}
+
+pub(super) fn draw_transport(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    hits: &mut Vec<HitRect>,
+    s: &Strings,
+    media: &MediaState,
+    is_hover: impl Fn(D2D_RECT_F) -> bool,
+) {
+    let shuffle_active = media.shuffle == Some(true);
+    let repeat_mode = media.repeat.unwrap_or(MediaRepeatMode::Off);
+    let repeat_active = repeat_mode != MediaRepeatMode::Off;
+
+    let icon_buttons: [(D2D_RECT_F, &str, bool, bool, HitAction, &str); 4] = [
+        (
+            D2D_RECT_F {
+                left: 60.0,
+                top: 158.0,
+                right: 90.0,
+                bottom: 190.0,
+            },
+            icons::SWAP_H,
+            shuffle_active,
+            true,
+            HitAction::MediaToggleShuffle,
+            s.media_shuffle_tip,
+        ),
+        (
+            D2D_RECT_F {
+                left: 108.0,
+                top: 158.0,
+                right: 140.0,
+                bottom: 190.0,
+            },
+            icons::PREV,
+            false,
+            media.can_prev,
+            HitAction::MediaPrev,
+            s.media_prev_tip,
+        ),
+        (
+            D2D_RECT_F {
+                left: 208.0,
+                top: 158.0,
+                right: 240.0,
+                bottom: 190.0,
+            },
+            icons::NEXT,
+            false,
+            media.can_next,
+            HitAction::MediaNext,
+            s.media_next_tip,
+        ),
+        (
+            D2D_RECT_F {
+                left: 258.0,
+                top: 158.0,
+                right: 288.0,
+                bottom: 190.0,
+            },
+            icons::REFRESH,
+            repeat_active,
+            true,
+            HitAction::MediaCycleRepeat,
+            s.media_repeat_tip,
+        ),
+    ];
+
+    for (r, icon, active, enabled, action, tip) in icon_buttons {
+        if active {
+            surf.fill_gradient_rounded_rect(
+                r,
+                8.0,
+                theme::rgba(56, 189, 248, 0.30),
+                theme::rgba(129, 140, 248, 0.30),
+                false,
+            );
+            surf.stroke_rounded_rect(r, 8.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+        } else {
+            surf.fill_rounded_rect(
+                r,
+                8.0,
+                if enabled && is_hover(r) {
+                    theme::CARD_HOVER
+                } else {
+                    theme::CARD_BG
+                },
+            );
+            surf.stroke_rounded_rect(
+                r,
+                8.0,
+                if enabled && is_hover(r) {
+                    theme::rgba(125, 207, 255, 0.40)
+                } else {
+                    theme::BORDER_SUBTLE
+                },
+                1.0,
+                None,
+            );
+        }
+        let icon_color = if !enabled {
+            theme::TEXT_DIM
+        } else if active {
+            theme::TEXT_BRIGHT
+        } else {
+            theme::TEXT
+        };
+        surf.draw_text(
+            ctx,
+            icon,
+            r,
+            FontKind::Icon13,
+            icon_color,
+            TextAlign::Center,
+        );
+        if matches!(action, HitAction::MediaCycleRepeat) && repeat_mode == MediaRepeatMode::Track {
+            let badge_cx = r.right - 6.0;
+            let badge_cy = r.top + 7.0;
+            surf.fill_circle(badge_cx, badge_cy, 7.0, theme::ACCENT_SKY);
+            surf.draw_text(
+                ctx,
+                "1",
+                D2D_RECT_F {
+                    left: badge_cx - 7.0,
+                    top: badge_cy - 8.0,
+                    right: badge_cx + 7.0,
+                    bottom: badge_cy + 7.0,
+                },
+                FontKind::Small10Semi,
+                theme::DARK_TEXT,
+                TextAlign::Center,
+            );
+        }
+        if enabled {
+            hits.push(HitRect {
+                rect: r,
+                action,
+                tooltip: Some(tip.into()),
+            });
+        }
+    }
+
+    let play_r = D2D_RECT_F {
+        left: 152.0,
+        top: 152.0,
+        right: 196.0,
+        bottom: 196.0,
+    };
+    let play_hover = is_hover(play_r);
+    let pcx = (play_r.left + play_r.right) * 0.5;
+    let pcy = (play_r.top + play_r.bottom) * 0.5;
+    surf.fill_circle(
+        pcx,
+        pcy,
+        22.0,
+        theme::rgba(125, 207, 255, if play_hover { 0.30 } else { 0.18 }),
+    );
+    surf.fill_circle(
+        pcx,
+        pcy,
+        18.0,
+        if play_hover {
+            theme::ACCENT_CYAN
+        } else {
+            theme::ACCENT_SKY
+        },
+    );
+    surf.stroke_circle(pcx, pcy, 18.0, theme::SLIDER_THUMB_BORDER, 1.5);
+    surf.draw_text(
+        ctx,
+        if media.is_playing {
+            icons::PAUSE
+        } else {
+            icons::PLAY
+        },
+        play_r,
+        FontKind::Icon15,
+        theme::DARK_TEXT,
+        TextAlign::Center,
+    );
+    hits.push(HitRect {
+        rect: play_r,
+        action: HitAction::MediaToggle,
+        tooltip: Some(
+            if media.is_playing {
+                s.media_pause_tip
+            } else {
+                s.media_play_tip
+            }
+            .into(),
+        ),
+    });
+}
+
+pub(super) fn draw_sessions(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    hits: &mut Vec<HitRect>,
+    media: &MediaState,
+    w: f32,
+    is_hover: impl Fn(D2D_RECT_F) -> bool,
+) {
+    if media.sessions.len() <= 1 {
+        return;
+    }
+    surf.fill_rect(
+        D2D_RECT_F {
+            left: 12.0,
+            top: 206.0,
+            right: w - 12.0,
+            bottom: 207.0,
+        },
+        theme::BORDER_SUBTLE,
+    );
+    let max_x = w - 14.0;
+    let mut sx = 14.0;
+    for sess in &media.sessions {
+        let label = if sess.label.is_empty() {
+            sess.id.as_str()
+        } else {
+            sess.label.as_str()
+        };
+        if label.is_empty() {
+            continue;
+        }
+        let chip_w = (ctx.measure_text(label, FontKind::Small10) + 18.0).clamp(46.0, 130.0);
+        if sx + chip_w > max_x + 0.5 {
+            break;
+        }
+        let chip_r = D2D_RECT_F {
+            left: sx,
+            top: 214.0,
+            right: sx + chip_w,
+            bottom: 242.0,
+        };
+        let active = sess.id == media.active_session_id
+            || (media.active_session_id.is_empty() && sess.id == media.source_app);
+        if active {
+            surf.fill_gradient_rounded_rect(
+                chip_r,
+                7.0,
+                theme::rgba(56, 189, 248, 0.30),
+                theme::rgba(129, 140, 248, 0.30),
+                false,
+            );
+            surf.stroke_rounded_rect(chip_r, 7.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+        } else {
+            surf.fill_rounded_rect(
+                chip_r,
+                7.0,
+                if is_hover(chip_r) {
+                    theme::CARD_HOVER
+                } else {
+                    theme::CARD_BG
+                },
+            );
+            surf.stroke_rounded_rect(
+                chip_r,
+                7.0,
+                if is_hover(chip_r) {
+                    theme::rgba(125, 207, 255, 0.40)
+                } else {
+                    theme::BORDER_SUBTLE
+                },
+                1.0,
+                None,
+            );
+        }
+        surf.draw_text(
+            ctx,
+            label,
+            D2D_RECT_F {
+                left: chip_r.left + 6.0,
+                top: chip_r.top,
+                right: chip_r.right - 6.0,
+                bottom: chip_r.bottom,
+            },
+            FontKind::Small10,
+            if active {
+                theme::TEXT_BRIGHT
+            } else {
+                theme::TEXT
+            },
+            TextAlign::Center,
+        );
+        push_hit(hits, chip_r, HitAction::MediaSelectSession(sess.id.clone()));
+        sx += chip_w + 6.0;
+    }
+}
