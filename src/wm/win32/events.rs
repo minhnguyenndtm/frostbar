@@ -39,9 +39,14 @@ impl super::WmRuntime {
                 if let Some(win) = self.tree.windows.get(&raw).cloned() {
                     if let Some(frame) = extended_frame_rect(hwnd) {
                         let r = rect_to_wm(frame);
+                        let moved = self.tree.relocate_window_to_drop_monitor(raw, r);
                         if matches!(win.mode, WindowMode::Floating(_)) {
-                            self.tree.update_floating_rect(raw, r);
-                            self.publish_borders(true);
+                            if moved {
+                                self.apply_layout(false, false);
+                            } else {
+                                self.tree.update_floating_rect(raw, r);
+                                self.publish_borders(true);
+                            }
                         } else {
                             // Re-snap tiled window back into its BSP cell.
                             self.last_placed_rects.remove(&raw);

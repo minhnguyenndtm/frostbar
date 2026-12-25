@@ -324,6 +324,38 @@ impl WmTree {
         }
     }
 
+    pub fn relocate_window_to_drop_monitor(&mut self, hwnd: isize, rect: Rect) -> bool {
+        if self.scratchpad.contains(&hwnd) {
+            return false;
+        }
+        let Some(win) = self.windows.get(&hwnd) else {
+            return false;
+        };
+        let mode = win.mode;
+        let cur_ws = win.workspace_id.clone();
+        if matches!(mode, WindowMode::Fullscreen | WindowMode::Minimized) {
+            return false;
+        }
+        let Some(idx) = self.monitor_idx_for_drop(rect) else {
+            return false;
+        };
+        let Some(target_ws) = self.displayed_ws.get(&self.monitors[idx].id).cloned() else {
+            return false;
+        };
+        if is_desk_name(&target_ws) || target_ws == cur_ws {
+            return false;
+        }
+        let was_floating = matches!(mode, WindowMode::Floating(_));
+        let follow = self.focused_hwnd == Some(hwnd);
+        if !self.move_window_to_workspace(hwnd, &target_ws, follow) {
+            return false;
+        }
+        if was_floating {
+            self.update_floating_rect(hwnd, rect);
+        }
+        true
+    }
+
     pub fn move_window_to_workspace(&mut self, hwnd: isize, target_ws: &str, follow: bool) -> bool {
         if is_desk_name(target_ws.trim()) {
             return false;

@@ -173,4 +173,44 @@ impl WmTree {
         self.focused_monitor_idx
             .min(self.monitors.len().saturating_sub(1))
     }
+
+    pub fn monitor_idx_for_drop(&self, rect: Rect) -> Option<usize> {
+        if self.monitors.is_empty() {
+            return None;
+        }
+        let (cx, cy) = rect.center();
+        if let Some(i) = self
+            .monitors
+            .iter()
+            .position(|m| m.rect.contains_point(cx, cy))
+        {
+            return Some(i);
+        }
+        let mut best_overlap: Option<(usize, i64)> = None;
+        for (i, m) in self.monitors.iter().enumerate() {
+            let x1 = rect.left.max(m.rect.left) as i64;
+            let y1 = rect.top.max(m.rect.top) as i64;
+            let x2 = rect.right.min(m.rect.right) as i64;
+            let y2 = rect.bottom.min(m.rect.bottom) as i64;
+            let area = (x2 - x1).max(0) * (y2 - y1).max(0);
+            if area > 0 && best_overlap.is_none_or(|(_, best)| area > best) {
+                best_overlap = Some((i, area));
+            }
+        }
+        if let Some((i, _)) = best_overlap {
+            return Some(i);
+        }
+        let mut nearest: Option<(usize, i64)> = None;
+        for (i, m) in self.monitors.iter().enumerate() {
+            let mx = (cx as i64).clamp(m.rect.left as i64, m.rect.right as i64);
+            let my = (cy as i64).clamp(m.rect.top as i64, m.rect.bottom as i64);
+            let dx = cx as i64 - mx;
+            let dy = cy as i64 - my;
+            let dist = dx * dx + dy * dy;
+            if nearest.is_none_or(|(_, best)| dist < best) {
+                nearest = Some((i, dist));
+            }
+        }
+        nearest.map(|(i, _)| i)
+    }
 }

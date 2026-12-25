@@ -1765,3 +1765,107 @@ fn promote_to_edge_moves_corner_leaf_and_rejects_outermost_or_single() {
     assert!(!BspNode::promote_to_edge(&mut single, 9, Direction::Left));
     assert!(single.is_some());
 }
+
+fn pinned_dual_monitor_cfg() -> WmConfig {
+    let mut cfg = WmConfig::default();
+    for ws in ["1", "2", "3", "4"] {
+        cfg.workspace_monitors.insert(ws.into(), "secondary".into());
+    }
+    for ws in ["5", "6"] {
+        cfg.workspace_monitors.insert(ws.into(), "primary".into());
+    }
+    cfg
+}
+
+#[test]
+fn monitor_idx_for_drop_prefers_negative_coordinate_secondary_monitor() {
+    let cfg = WmConfig::default();
+    let secondary = MonitorRect {
+        id: "\\\\.\\DISPLAY2".into(),
+        device_name: "\\\\.\\DISPLAY2".into(),
+        rect: Rect {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        },
+        dpi: 96.0,
+        is_primary: false,
+    };
+    let tree = WmTree::new(vec![mon_1080(), secondary], &cfg);
+    let rect = Rect {
+        left: -700,
+        top: 300,
+        right: -300,
+        bottom: 600,
+    };
+    assert_eq!(tree.monitor_idx_for_drop(rect), Some(1));
+}
+
+#[test]
+fn monitor_idx_for_drop_falls_back_to_nearest_outside_monitors() {
+    let cfg = WmConfig::default();
+    let tree = WmTree::new(dual_monitors(), &cfg);
+    let left_outside = Rect {
+        left: -400,
+        top: 100,
+        right: -200,
+        bottom: 300,
+    };
+    assert_eq!(tree.monitor_idx_for_drop(left_outside), Some(0));
+    let right_outside = Rect {
+        left: 4000,
+        top: 100,
+        right: 4200,
+        bottom: 300,
+    };
+    assert_eq!(tree.monitor_idx_for_drop(right_outside), Some(1));
+}
+
+#[test]
+fn relocate_tiled_window_to_drop_monitor_switches_displayed_workspace() {
+    let cfg = pinned_dual_monitor_cfg();
+    let mut tree = WmTree::new(dual_monitors(), &cfg);
+    assert!(tree.add_window(
+        10,
+        "A".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("5"),
+    ));
+    let secondary_ws = tree.displayed_ws["\\\\.\\DISPLAY2"].clone();
+    assert_eq!(tree.windows[&10].workspace_id, "5");
+
+    let dropped = Rect {
+        left: 2200,
+        top: 200,
+        right: 2800,
+        bottom: 600,
+    };
+    assert!(tree.relocate_window_to_drop_monitor(10, dropped));
+    assert_eq!(tree.windows[&10].workspace_id, secondary_ws);
+    assert_eq!(tree.workspaces[&secondary_ws].monitor_id, "\\\\.\\DISPLAY2");
+}
+
+#[test]
+fn relocate_window_to_drop_monitor_rejects_same_workspace() {
+    let cfg = pinned_dual_monitor_cfg();
+    let mut tree = WmTree::new(dual_monitors(), &cfg);
+    assert!(tree.add_window(
+        10,
+        "A".into(),
+        "app".into(),
+        Rect::default(),
+        false,
+        Some("1"),
+    ));
+    let dropped = Rect {
+        left: 2200,
+        top: 200,
+        right: 2800,
+        bottom: 600,
+    };
+    assert!(!tree.relocate_window_to_drop_monitor(10, dropped));
+    assert_eq!(tree.windows[&10].workspace_id, "1");
+}
