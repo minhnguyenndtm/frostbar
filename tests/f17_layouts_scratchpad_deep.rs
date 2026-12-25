@@ -205,7 +205,7 @@ fn master_stack_closing_master_promotes_stack_window() {
 }
 
 #[test]
-fn cycle_layout_walks_bsp_master_monocle_and_back() {
+fn cycle_layout_walks_bsp_master_grid_monocle_and_back() {
     let mut tree = new_tree();
     assert_eq!(
         tree.workspaces.get("1").unwrap().layout_mode,
@@ -215,6 +215,11 @@ fn cycle_layout_walks_bsp_master_monocle_and_back() {
     assert_eq!(
         tree.workspaces.get("1").unwrap().layout_mode,
         LayoutMode::MasterStack { master_ratio: 0.55 }
+    );
+    assert!(tree.cycle_layout());
+    assert_eq!(
+        tree.workspaces.get("1").unwrap().layout_mode,
+        LayoutMode::Grid
     );
     assert!(tree.cycle_layout());
     assert_eq!(
