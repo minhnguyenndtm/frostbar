@@ -10,12 +10,13 @@ use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetWindow,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, GetWindow, GetWindowLongW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, LoadCursorW, PostMessageW,
-    RegisterClassW, SetWindowPos, GW_HWNDPREV, HWND_TOP, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, WM_CLOSE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    RegisterClassW, SetWindowPos, GWL_EXSTYLE, GW_HWNDPREV, HWND_TOP, IDC_ARROW, SWP_NOACTIVATE,
+    SWP_NOZORDER, SWP_SHOWWINDOW, WM_CLOSE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::core::config::BorderConfig;
@@ -378,10 +379,13 @@ impl BorderManager {
             unsafe {
                 let prev = GetWindow(target_hwnd, GW_HWNDPREV).unwrap_or_default();
                 let mut flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
-                let insert_after = if prev == entry.hwnd {
+                let insert_after = if !IsWindowEnabled(target_hwnd).as_bool() || prev == entry.hwnd
+                {
                     flags |= SWP_NOZORDER;
                     HWND::default()
-                } else if prev.0.is_null() {
+                } else if prev.0.is_null()
+                    || (GetWindowLongW(prev, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0
+                {
                     HWND_TOP
                 } else {
                     prev
