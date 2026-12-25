@@ -318,6 +318,11 @@ mod tests {
 
     /// Builds an offscreen bar window with a fake HWND and a 1920x32 surface at 96 DPI.
     fn offscreen_bar(ctx: &D2DContext) -> BarWindow {
+        offscreen_bar_at_dpi(ctx, 96.0)
+    }
+
+    /// Builds an offscreen bar window with a fake HWND and a 1920x32 logical surface at `dpi`.
+    fn offscreen_bar_at_dpi(ctx: &D2DContext, dpi: f32) -> BarWindow {
         let monitor = MonitorInfo {
             device_name: r"\\.\DISPLAY1".into(),
             left: 0,
@@ -325,9 +330,9 @@ mod tests {
             right: 1920,
             bottom: 1080,
             is_primary: true,
-            dpi: 96.0,
+            dpi,
         };
-        let surface = LayeredSurface::new(ctx, 1920, 32, 96.0)
+        let surface = LayeredSurface::new(ctx, 1920, 32, dpi)
             .expect("offscreen bar surface should be created");
         BarWindow {
             hwnd: HWND::default(),
@@ -649,5 +654,27 @@ mod tests {
         assert!(!bw.media_marquee_overflows);
         assert_eq!(bw.media_marquee_px, 0.0);
         assert_eq!(bw.media_marquee_title, "");
+    }
+
+    #[test]
+    fn bar_render_offscreen_at_125_percent_dpi_with_window_counts_and_custom_names() {
+        let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+        let state = populated_state(Lang::En);
+        let cfg = Config {
+            show_workspace_window_count: true,
+            ..Config::default()
+        };
+        state.update_config(cfg);
+        if let Ok(mut g) = state.glaze.write() {
+            let ws = &mut g.monitors[0].workspaces[1];
+            ws.display_name = Some("Dev".into());
+            ws.has_notification = true;
+        }
+        let mut bw = offscreen_bar_at_dpi(&ctx, 120.0);
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert!(
+            !bw.hits.is_empty(),
+            "125% DPI bar should register hit rects"
+        );
     }
 }

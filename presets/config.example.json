@@ -6,6 +6,7 @@
   "bar_height": 32,
   "bar_offset_y": 6,
   "visualizer_enabled": true,
+  "show_workspace_window_count": false,
   "wm": {
     "inner_gap": 8,
     "outer_top": 46,
@@ -14,8 +15,10 @@
     "outer_left": 8,
     "scale_with_dpi": true,
     "cursor_jump": true,
+    "follow_on_move": true,
     "workspaces": ["1", "2", "3", "4", "5", "6"],
     "workspace_monitors": {},
+    "workspace_names": {},
     "terminal": "wt",
     "extra_ignore_processes": [],
     "extra_floating_processes": [],
@@ -26,7 +29,8 @@
       "alt+shift+minus": "move-to-scratchpad",
       "alt+shift+g": "cycle-layout",
       "alt+shift+m": "swap-master",
-      "alt+shift+b": "balance-tree"
+      "alt+shift+b": "balance-tree",
+      "alt+shift+u": "focus --urgent-workspace"
     }
   },
   "borders": {
