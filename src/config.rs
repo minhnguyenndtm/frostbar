@@ -23,6 +23,8 @@ pub struct WmConfig {
     pub workspace_monitors: std::collections::BTreeMap<String, String>,
     /// Optional display labels: workspace name -> label.
     pub workspace_names: std::collections::HashMap<String, String>,
+    /// Ordered layout names used by `cycle-layout` (defaults to `bsp`, `master`, `grid`, `monocle`).
+    pub layout_cycle: Vec<String>,
     pub terminal: String,
     pub extra_ignore_processes: Vec<String>,
     pub extra_floating_processes: Vec<String>,
@@ -46,6 +48,10 @@ impl Default for WmConfig {
             workspaces: (1..=6).map(|i| i.to_string()).collect(),
             workspace_monitors: std::collections::BTreeMap::new(),
             workspace_names: std::collections::HashMap::new(),
+            layout_cycle: crate::wm::tree::DEFAULT_LAYOUT_CYCLE
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
             terminal: "wt".into(),
             extra_ignore_processes: Vec::new(),
             extra_floating_processes: Vec::new(),
@@ -99,6 +105,22 @@ impl WmConfig {
                 self.workspaces.push(ws.clone());
             }
         }
+        let mut normalized_cycle: Vec<String> = Vec::new();
+        for name in &self.layout_cycle {
+            let trimmed = name.trim().to_ascii_lowercase();
+            if crate::wm::tree::LayoutMode::from_name(&trimmed).is_some()
+                && !normalized_cycle.iter().any(|existing| existing == &trimmed)
+            {
+                normalized_cycle.push(trimmed);
+            }
+        }
+        if normalized_cycle.is_empty() {
+            normalized_cycle = crate::wm::tree::DEFAULT_LAYOUT_CYCLE
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect();
+        }
+        self.layout_cycle = normalized_cycle;
         if self.terminal.trim().is_empty() {
             self.terminal = "wt".into();
         }

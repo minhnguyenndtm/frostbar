@@ -3,6 +3,8 @@
 
 use super::*;
 
+pub const DEFAULT_LAYOUT_CYCLE: [&str; 4] = ["bsp", "master", "grid", "monocle"];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum LayoutMode {
     #[default]
@@ -10,6 +12,7 @@ pub enum LayoutMode {
     MasterStack {
         master_ratio: f32,
     },
+    Grid,
     Monocle,
 }
 
@@ -18,20 +21,34 @@ impl LayoutMode {
         match self {
             Self::Bsp => "bsp",
             Self::MasterStack { .. } => "master",
+            Self::Grid => "grid",
             Self::Monocle => "monocle",
         }
     }
     pub fn next(self) -> Self {
         match self {
             Self::Bsp => Self::MasterStack { master_ratio: 0.55 },
-            Self::MasterStack { .. } => Self::Monocle,
+            Self::MasterStack { .. } => Self::Grid,
+            Self::Grid => Self::Monocle,
             Self::Monocle => Self::Bsp,
         }
     }
+    pub fn next_in(self, cycle: &[LayoutMode]) -> Self {
+        if cycle.is_empty() {
+            return self.next();
+        }
+        let cur = self.as_str();
+        if let Some(i) = cycle.iter().position(|m| m.as_str() == cur) {
+            cycle[(i + 1) % cycle.len()]
+        } else {
+            cycle[0]
+        }
+    }
     pub fn from_name(s: &str) -> Option<Self> {
-        match s {
+        match s.trim().to_ascii_lowercase().as_str() {
             "bsp" => Some(Self::Bsp),
             "master" => Some(Self::MasterStack { master_ratio: 0.55 }),
+            "grid" => Some(Self::Grid),
             "monocle" => Some(Self::Monocle),
             _ => None,
         }

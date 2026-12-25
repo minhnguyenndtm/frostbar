@@ -300,6 +300,42 @@ pub fn build_entries(query: &str, glaze: &GlazeState, lang: Lang) -> Vec<Palette
                     &mut out,
                     term,
                     lang,
+                    "Layout: BSP",
+                    "Bố cục: BSP",
+                    "set-layout bsp",
+                    PaletteAction::WmCmd(WmCommand::SetLayout("bsp".into())),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Layout: Master-Stack",
+                    "Bố cục: Cửa sổ chính",
+                    "set-layout master",
+                    PaletteAction::WmCmd(WmCommand::SetLayout("master".into())),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Layout: Grid",
+                    "Bố cục: Lưới",
+                    "set-layout grid",
+                    PaletteAction::WmCmd(WmCommand::SetLayout("grid".into())),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Layout: Monocle",
+                    "Bố cục: Đơn cửa sổ",
+                    "set-layout monocle",
+                    PaletteAction::WmCmd(WmCommand::SetLayout("monocle".into())),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
                     "Swap master",
                     "Đổi cửa sổ chính",
                     "swap-master",

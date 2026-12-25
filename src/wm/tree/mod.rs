@@ -107,6 +107,7 @@ mod workspace;
 use workspace::natural_ws_cmp;
 pub use workspace::{
     desk_name, is_desk_name, resolve_monitor_target, DesktopToggleState, LayoutMode, Workspace,
+    DEFAULT_LAYOUT_CYCLE,
 };
 mod layout;
 pub use layout::{LayoutPlan, WindowPlacement};
@@ -140,6 +141,26 @@ pub struct WmTree {
     configured_workspaces: Vec<String>,
     workspace_monitors: BTreeMap<String, String>,
     workspace_names: HashMap<String, String>,
+    layout_cycle: Vec<LayoutMode>,
+}
+
+fn compile_layout_cycle(names: &[String]) -> Vec<LayoutMode> {
+    let mut out = Vec::new();
+    for raw in names {
+        if let Some(mode) = LayoutMode::from_name(raw) {
+            if !out.iter().any(|m: &LayoutMode| m.as_str() == mode.as_str()) {
+                out.push(mode);
+            }
+        }
+    }
+    if out.is_empty() {
+        DEFAULT_LAYOUT_CYCLE
+            .iter()
+            .filter_map(|s| LayoutMode::from_name(s))
+            .collect()
+    } else {
+        out
+    }
 }
 
 impl WmTree {
@@ -162,6 +183,7 @@ impl WmTree {
             configured_workspaces: cfg.workspaces.clone(),
             workspace_monitors: cfg.workspace_monitors.clone(),
             workspace_names: cfg.workspace_names.clone(),
+            layout_cycle: compile_layout_cycle(&cfg.layout_cycle),
         };
         tree.sync_monitors(monitors);
         tree.apply_configured_names();
@@ -172,6 +194,7 @@ impl WmTree {
         self.configured_workspaces = cfg.workspaces.clone();
         self.workspace_monitors = cfg.workspace_monitors.clone();
         self.workspace_names = cfg.workspace_names.clone();
+        self.layout_cycle = compile_layout_cycle(&cfg.layout_cycle);
         let mons = self.monitors.clone();
         self.sync_monitors(mons);
         self.apply_configured_names();

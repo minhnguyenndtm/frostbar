@@ -363,24 +363,7 @@ impl BspNode {
             out.push((overflow[0], area, false));
             return;
         }
-        let aw = area.width();
-        let ah = area.height();
-        for (i, hwnd) in overflow.into_iter().enumerate() {
-            let (mw, mh) = min_of(hwnd);
-            let fw = mw.max((aw as f32 * 0.6).round() as i32);
-            let fh = mh.max((ah as f32 * 0.65).round() as i32);
-            let mut r = area.centered(fw, fh);
-            let off = ((i as i32) % 6) * 24;
-            let max_dx = (area.right - r.right).max(0);
-            let max_dy = (area.bottom - r.bottom).max(0);
-            let dx = off.min(max_dx);
-            let dy = off.min(max_dy);
-            r.left += dx;
-            r.right += dx;
-            r.top += dy;
-            r.bottom += dy;
-            out.push((hwnd, r, true));
-        }
+        push_overflow_cascade(area, overflow, min_of, out);
     }
 
     fn layout_run_with_mins<F: Fn(isize) -> bool, M: Fn(isize) -> (i32, i32)>(
@@ -593,9 +576,36 @@ fn sub_rect(area: Rect, dir: SplitDir, start: i32, size: i32) -> Rect {
     }
 }
 
+/// Places overflowing windows as temp-floating centered rects cascaded inside `area`.
+pub(super) fn push_overflow_cascade<M: Fn(isize) -> (i32, i32)>(
+    area: Rect,
+    overflow: Vec<isize>,
+    min_of: &M,
+    out: &mut Vec<(isize, Rect, bool)>,
+) {
+    let aw = area.width();
+    let ah = area.height();
+    for (i, hwnd) in overflow.into_iter().enumerate() {
+        let (mw, mh) = min_of(hwnd);
+        let fw = mw.max((aw as f32 * 0.6).round() as i32);
+        let fh = mh.max((ah as f32 * 0.65).round() as i32);
+        let mut r = area.centered(fw, fh);
+        let off = ((i as i32) % 6) * 24;
+        let max_dx = (area.right - r.right).max(0);
+        let max_dy = (area.bottom - r.bottom).max(0);
+        let dx = off.min(max_dx);
+        let dy = off.min(max_dy);
+        r.left += dx;
+        r.right += dx;
+        r.top += dy;
+        r.bottom += dy;
+        out.push((hwnd, r, true));
+    }
+}
+
 /// Distributes `avail` pixels across items using water-filling so items under
 /// `mins[i]` are locked at their minimum and borrow slack from unlocked siblings.
-fn allocate_1d(avail: i32, weights: &[f32], mins: &[i32]) -> Vec<i32> {
+pub(super) fn allocate_1d(avail: i32, weights: &[f32], mins: &[i32]) -> Vec<i32> {
     let n = weights.len();
     if n == 0 {
         return Vec::new();

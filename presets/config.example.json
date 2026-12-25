@@ -19,6 +19,7 @@
     "workspaces": ["1", "2", "3", "4", "5", "6"],
     "workspace_monitors": {},
     "workspace_names": {},
+    "layout_cycle": ["bsp", "master", "grid", "monocle"],
     "terminal": "wt",
     "extra_ignore_processes": [],
     "extra_floating_processes": [],

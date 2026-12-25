@@ -300,30 +300,76 @@ impl WmTree {
         let Some(ws_name) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
             return false;
         };
-        let Some(ws) = self.workspaces.get_mut(&ws_name) else {
+        let Some(mode) = self.workspaces.get(&ws_name).map(|ws| ws.layout_mode) else {
             return false;
         };
-        let Some(root) = ws.root.as_mut() else {
-            return false;
-        };
-        let mut changed = false;
-        if dw_pct.is_finite() && dw_pct.abs() > f32::EPSILON {
-            changed |= root.resize_ancestor(hwnd, SplitDir::Horizontal, dw_pct / 100.0);
+        match mode {
+            LayoutMode::Bsp => {
+                let Some(ws) = self.workspaces.get_mut(&ws_name) else {
+                    return false;
+                };
+                let Some(root) = ws.root.as_mut() else {
+                    return false;
+                };
+                let mut changed = false;
+                if dw_pct.is_finite() && dw_pct.abs() > f32::EPSILON {
+                    changed |= root.resize_ancestor(hwnd, SplitDir::Horizontal, dw_pct / 100.0);
+                }
+                if dh_pct.is_finite() && dh_pct.abs() > f32::EPSILON {
+                    changed |= root.resize_ancestor(hwnd, SplitDir::Vertical, dh_pct / 100.0);
+                }
+                changed
+            }
+            LayoutMode::MasterStack { master_ratio } => {
+                if !dw_pct.is_finite() || dw_pct.abs() <= f32::EPSILON {
+                    return false;
+                }
+                let mut leaves = Vec::new();
+                if let Some(root) = self
+                    .workspaces
+                    .get(&ws_name)
+                    .and_then(|ws| ws.root.as_ref())
+                {
+                    let is_visible = |h: isize| {
+                        !matches!(
+                            self.windows.get(&h).map(|w| w.mode),
+                            Some(WindowMode::Minimized)
+                        )
+                    };
+                    root.collect_visible_leaves(&is_visible, &mut leaves);
+                }
+                if leaves.len() < 2 || !leaves.contains(&hwnd) {
+                    return false;
+                }
+                let sign = if leaves[0] == hwnd { 1.0 } else { -1.0 };
+                let next = (master_ratio + (dw_pct / 100.0) * sign).clamp(0.25, 0.80);
+                if (next - master_ratio).abs() <= f32::EPSILON {
+                    return false;
+                }
+                if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                    ws.layout_mode = LayoutMode::MasterStack { master_ratio: next };
+                    true
+                } else {
+                    false
+                }
+            }
+            LayoutMode::Grid | LayoutMode::Monocle => false,
         }
-        if dh_pct.is_finite() && dh_pct.abs() > f32::EPSILON {
-            changed |= root.resize_ancestor(hwnd, SplitDir::Vertical, dh_pct / 100.0);
-        }
-        changed
     }
 
     pub fn cycle_layout(&mut self) -> bool {
         let Some(name) = self.focused_workspace_name() else {
             return false;
         };
+        let cycle = self.layout_cycle.clone();
         let Some(ws) = self.workspaces.get_mut(&name) else {
             return false;
         };
-        ws.layout_mode = ws.layout_mode.next();
+        let next = ws.layout_mode.next_in(&cycle);
+        if next.as_str() == ws.layout_mode.as_str() {
+            return false;
+        }
+        ws.layout_mode = next;
         true
     }
 
@@ -361,10 +407,22 @@ impl WmTree {
         let Some(ws) = self.workspaces.get_mut(&name) else {
             return false;
         };
-        let Some(root) = ws.root.as_mut() else {
-            return false;
-        };
-        root.balance_ratios();
-        true
+        match ws.layout_mode {
+            LayoutMode::Bsp => {
+                let Some(root) = ws.root.as_mut() else {
+                    return false;
+                };
+                root.balance_ratios();
+                true
+            }
+            LayoutMode::MasterStack { master_ratio } => {
+                if (master_ratio - 0.55).abs() <= f32::EPSILON {
+                    return false;
+                }
+                ws.layout_mode = LayoutMode::MasterStack { master_ratio: 0.55 };
+                true
+            }
+            LayoutMode::Grid | LayoutMode::Monocle => false,
+        }
     }
 }

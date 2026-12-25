@@ -19,6 +19,102 @@ pub struct LayoutPlan {
     pub focus_hwnd: Option<isize>,
 }
 
+fn try_layout_grid<M: Fn(isize) -> (i32, i32)>(
+    usable: Rect,
+    g: i32,
+    leaves: &[isize],
+    min_of: &M,
+) -> Option<Vec<(isize, Rect, bool)>> {
+    let n = leaves.len();
+    if n == 0 {
+        return Some(Vec::new());
+    }
+    let portrait = usable.height() > usable.width();
+    let rows = if portrait {
+        (n as f32).sqrt().ceil() as usize
+    } else {
+        let cols = (n as f32).sqrt().ceil() as usize;
+        n.div_ceil(cols)
+    };
+    let base = n / rows;
+    let extra = n % rows;
+    let mut row_slices: Vec<&[isize]> = Vec::with_capacity(rows);
+    let mut start = 0usize;
+    for r in 0..rows {
+        let rc = base + usize::from(r < extra);
+        row_slices.push(&leaves[start..start + rc]);
+        start += rc;
+    }
+
+    let uw = usable.width();
+    let uh = usable.height();
+    let row_min_hs: Vec<i32> = row_slices
+        .iter()
+        .map(|row| row.iter().map(|&h| min_of(h).1).max().unwrap_or(0))
+        .collect();
+    let total_min_h = row_min_hs
+        .iter()
+        .copied()
+        .fold(0i32, i32::saturating_add)
+        .saturating_add(g.saturating_mul(rows as i32 - 1));
+    if total_min_h > uh {
+        return None;
+    }
+    for row in &row_slices {
+        let total_min_w = row
+            .iter()
+            .map(|&h| min_of(h).0)
+            .fold(0i32, i32::saturating_add)
+            .saturating_add(g.saturating_mul(row.len() as i32 - 1));
+        if total_min_w > uw {
+            return None;
+        }
+    }
+
+    let row_heights = bsp::allocate_1d(
+        (uh - g * (rows as i32 - 1)).max(0),
+        &vec![1.0f32; rows],
+        &row_min_hs,
+    );
+    let mut out = Vec::with_capacity(n);
+    let mut y = usable.top;
+    for (ri, (row, rh)) in row_slices.into_iter().zip(row_heights).enumerate() {
+        let bottom = if ri + 1 == rows {
+            usable.bottom
+        } else {
+            (y + rh).min(usable.bottom)
+        };
+        let rc = row.len();
+        let col_min_ws: Vec<i32> = row.iter().map(|&h| min_of(h).0).collect();
+        let col_widths = bsp::allocate_1d(
+            (uw - g * (rc as i32 - 1)).max(0),
+            &vec![1.0f32; rc],
+            &col_min_ws,
+        );
+        let mut x = usable.left;
+        for (ci, (&h, cw)) in row.iter().zip(col_widths).enumerate() {
+            let right = if ci + 1 == rc {
+                usable.right
+            } else {
+                (x + cw).min(usable.right)
+            };
+            out.push((
+                h,
+                Rect {
+                    left: x,
+                    top: y,
+                    right,
+                    bottom,
+                },
+                false,
+            ));
+            x = right + g;
+        }
+        y = bottom + g;
+    }
+    Some(out)
+}
+
 impl super::WmTree {
     pub fn usable_area(&self, mon: &MonitorRect, cfg: &WmConfig) -> Rect {
         let scale = if cfg.scale_with_dpi {
@@ -63,9 +159,9 @@ impl super::WmTree {
                 Some(WindowMode::Minimized)
             )
         };
+        let min_of = |h: isize| self.windows.get(&h).map(|w| w.min_size).unwrap_or((0, 0));
         match ws.layout_mode {
             LayoutMode::Bsp => {
-                let min_of = |h: isize| self.windows.get(&h).map(|w| w.min_size).unwrap_or((0, 0));
                 root.layout_with_mins(usable, gap, &is_visible, &min_of, &mut out);
             }
             LayoutMode::MasterStack { master_ratio } => {
@@ -75,44 +171,126 @@ impl super::WmTree {
                     0 => {}
                     1 => out.push((leaves[0], usable, false)),
                     n => {
-                        let mw = (((usable.width() - gap).max(0) as f32)
-                            * master_ratio.clamp(0.25, 0.80))
-                        .round() as i32;
-                        let master_left = usable.left;
-                        let master_right = (master_left + mw).min(usable.right);
-                        out.push((
-                            leaves[0],
-                            Rect {
-                                left: master_left,
-                                top: usable.top,
-                                right: master_right,
-                                bottom: usable.bottom,
-                            },
-                            false,
-                        ));
-                        let stack_left = master_right + gap;
-                        let stack_w = (usable.right - stack_left).max(0);
-                        let count = n - 1;
-                        let total_h = usable.height() - gap * (count as i32 - 1);
-                        let base = total_h.max(0) / count as i32;
-                        let mut y = usable.top;
-                        for (i, &h) in leaves[1..].iter().enumerate() {
-                            let bottom = if i + 1 == count {
-                                usable.bottom
-                            } else {
-                                y + base
-                            };
+                        let clamped = master_ratio.clamp(0.25, 0.80);
+                        let g = gap.max(0);
+                        let master = leaves[0];
+                        let m_min = min_of(master);
+                        let uw = usable.width();
+                        let uh = usable.height();
+                        let mut fit_k = None;
+                        for k in (1..n).rev() {
+                            let stack = &leaves[1..=k];
+                            let s_max_min_w = stack.iter().map(|&h| min_of(h).0).max().unwrap_or(0);
+                            let s_sum_min_h = stack
+                                .iter()
+                                .map(|&h| min_of(h).1)
+                                .fold(0i32, i32::saturating_add)
+                                .saturating_add(g.saturating_mul(k as i32 - 1));
+                            if m_min.0.saturating_add(g).saturating_add(s_max_min_w) <= uw
+                                && m_min.1 <= uh
+                                && s_sum_min_h <= uh
+                            {
+                                fit_k = Some((k, s_max_min_w));
+                                break;
+                            }
+                        }
+                        if let Some((k, s_max_min_w)) = fit_k {
+                            let widths = bsp::allocate_1d(
+                                (uw - g).max(0),
+                                &[clamped, 1.0 - clamped],
+                                &[m_min.0, s_max_min_w],
+                            );
+                            let master_right = (usable.left + widths[0]).min(usable.right);
                             out.push((
-                                h,
+                                master,
                                 Rect {
-                                    left: stack_left,
-                                    top: y,
-                                    right: stack_left + stack_w,
-                                    bottom: bottom.min(usable.bottom),
+                                    left: usable.left,
+                                    top: usable.top,
+                                    right: master_right,
+                                    bottom: usable.bottom,
                                 },
                                 false,
                             ));
-                            y = bottom + gap;
+                            let stack_left = master_right + g;
+                            let stack = &leaves[1..=k];
+                            let stack_min_hs: Vec<i32> =
+                                stack.iter().map(|&h| min_of(h).1).collect();
+                            let heights = bsp::allocate_1d(
+                                (uh - g * (k as i32 - 1)).max(0),
+                                &vec![1.0f32; k],
+                                &stack_min_hs,
+                            );
+                            let mut y = usable.top;
+                            for (i, (&h, sh)) in stack.iter().zip(heights).enumerate() {
+                                let bottom = if i + 1 == k {
+                                    usable.bottom
+                                } else {
+                                    (y + sh).min(usable.bottom)
+                                };
+                                out.push((
+                                    h,
+                                    Rect {
+                                        left: stack_left,
+                                        top: y,
+                                        right: usable.right,
+                                        bottom,
+                                    },
+                                    false,
+                                ));
+                                y = bottom + g;
+                            }
+                            if 1 + k < n {
+                                bsp::push_overflow_cascade(
+                                    usable,
+                                    leaves[1 + k..].to_vec(),
+                                    &min_of,
+                                    &mut out,
+                                );
+                            }
+                        } else {
+                            out.push((master, usable, false));
+                            bsp::push_overflow_cascade(
+                                usable,
+                                leaves[1..].to_vec(),
+                                &min_of,
+                                &mut out,
+                            );
+                        }
+                    }
+                }
+            }
+            LayoutMode::Grid => {
+                let mut leaves = Vec::new();
+                root.collect_visible_leaves(&is_visible, &mut leaves);
+                match leaves.len() {
+                    0 => {}
+                    1 => out.push((leaves[0], usable, false)),
+                    n => {
+                        let g = gap.max(0);
+                        let mut placed = false;
+                        for k in (2..=n).rev() {
+                            if let Some(rects) = try_layout_grid(usable, g, &leaves[..k], &min_of) {
+                                out.extend(rects);
+                                if k < n {
+                                    bsp::push_overflow_cascade(
+                                        usable,
+                                        leaves[k..].to_vec(),
+                                        &min_of,
+                                        &mut out,
+                                    );
+                                }
+                                placed = true;
+                                break;
+                            }
+                        }
+                        if !placed {
+                            out.push((leaves[0], usable, false));
+                            bsp::push_overflow_cascade(
+                                usable,
+                                leaves[1..].to_vec(),
+                                &min_of,
+                                &mut out,
+                            );
                         }
                     }
                 }
