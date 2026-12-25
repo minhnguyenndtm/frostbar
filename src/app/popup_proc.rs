@@ -8,9 +8,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    DefWindowProcW, GetForegroundWindow, GetWindowThreadProcessId, KillTimer, SetTimer,
+    WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_TIMER,
 };
+
+const POPUP_FOCUS_RECHECK_TIMER: usize = 0xF0C5;
+
+fn is_own_process_window(hwnd: HWND) -> bool {
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe {
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    pid == std::process::id()
+}
 
 use super::input::{
     append_sanitized_query, decode_utf16_unit, read_clipboard_text, MAX_WP_QUERY_CHARS,
@@ -26,13 +40,45 @@ pub unsafe extern "system" fn popup_wnd_proc(
     match msg {
         WM_ACTIVATE => {
             if (wp.0 as u16) == WA_INACTIVE as u16 {
-                with_shell(|sh| {
-                    if sh.popup.kind.is_some() && sh.popup.opened_at.elapsed().as_millis() >= 220 {
-                        sh.close_popup();
-                    }
-                });
+                let target = HWND(lp.0 as _);
+                if !is_own_process_window(target) {
+                    with_shell(|sh| {
+                        if sh.popup.kind.is_some() {
+                            let elapsed = sh.popup.opened_at.elapsed().as_millis();
+                            if elapsed >= 220 {
+                                sh.close_popup();
+                            } else {
+                                unsafe {
+                                    let _ = SetTimer(
+                                        hwnd,
+                                        POPUP_FOCUS_RECHECK_TIMER,
+                                        (250 - elapsed) as u32,
+                                        None,
+                                    );
+                                }
+                            }
+                        }
+                    });
+                }
             }
             LRESULT(0)
+        }
+        WM_TIMER => {
+            if wp.0 == POPUP_FOCUS_RECHECK_TIMER {
+                unsafe {
+                    let _ = KillTimer(hwnd, POPUP_FOCUS_RECHECK_TIMER);
+                }
+                with_shell(|sh| {
+                    if sh.popup.kind.is_some() {
+                        let fg = unsafe { GetForegroundWindow() };
+                        if fg != hwnd && !is_own_process_window(fg) {
+                            sh.close_popup();
+                        }
+                    }
+                });
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_MOUSEMOVE => {
             track_leave(hwnd);
