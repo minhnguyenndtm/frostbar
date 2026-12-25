@@ -1,13 +1,7 @@
 mod actions;
 pub mod bar;
-pub mod popup_calendar;
-pub mod popup_control;
-mod popup_lifecycle;
-pub mod popup_media;
-pub mod popup_palette;
-pub mod popup_switcher;
-pub mod popup_system;
-pub mod popup_wallpapers;
+pub mod borders;
+pub mod popups;
 pub mod types;
 pub use types::*;
 
@@ -21,10 +15,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::actions::SysAction;
-use crate::borders::BorderManager;
-use crate::i18n::strings;
+use crate::core::i18n::strings;
+use crate::services::actions::SysAction;
 use crate::surface::{scale_px, D2DContext, LayeredSurface, TooltipWindow};
+use crate::ui::borders::BorderManager;
 
 pub struct UiShell {
     pub hinstance: HINSTANCE,
@@ -98,7 +92,7 @@ impl UiShell {
     }
 
     pub fn apply_config_reload(&mut self) {
-        let fresh = match crate::config::Config::try_load() {
+        let fresh = match crate::core::config::Config::try_load() {
             Ok(c) => c,
             Err(_) => {
                 let msg = strings(self.svc.state.lang()).toast_cfg_err;
@@ -131,10 +125,10 @@ impl UiShell {
         }
         if hide_changed {
             if fresh.hide_taskbar {
-                crate::taskbar::set_explorer_taskbar_autohide(true);
-                crate::taskbar::set_explorer_taskbar_visible(false);
+                crate::services::taskbar::set_explorer_taskbar_autohide(true);
+                crate::services::taskbar::set_explorer_taskbar_visible(false);
             } else {
-                crate::taskbar::restore_on_exit();
+                crate::services::taskbar::restore_on_exit();
             }
         }
         if self.svc.wallpapers.set_root(fresh.resolved_wallpaper_dir()) {
@@ -309,9 +303,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::config::Config;
-    use crate::i18n::Lang;
-    use crate::state::{
+    use crate::core::config::Config;
+    use crate::core::i18n::Lang;
+    use crate::core::state::{
         AppState, AudioDevice, AudioState, MediaState, SysInfoState, WmMonitor, WmState, WmWindow,
         WmWorkspace,
     };
@@ -454,7 +448,7 @@ mod tests {
                 has_battery: true,
                 battery_pct: 81,
                 is_charging: false,
-                net_kind: crate::state::NetworkKind::Wifi,
+                net_kind: crate::core::state::NetworkKind::Wifi,
                 net_ssid: "FrostNet".into(),
                 wifi_signal: 4,
             };

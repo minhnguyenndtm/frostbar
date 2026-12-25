@@ -1,0 +1,201 @@
+mod models;
+pub use models::*;
+
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::RwLock;
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+
+use crate::core::config::{BorderConfig, Config};
+use crate::core::i18n::Lang;
+
+pub const WM_APP_DIRTY: u32 = WM_APP + 1;
+pub const WM_OPEN_WALLPAPERS: u32 = WM_APP + 2;
+pub const WM_TOGGLE_DESKTOP: u32 = WM_APP + 3;
+pub const WM_RELOAD_CONFIG: u32 = WM_APP + 4;
+pub const WM_OPEN_PALETTE: u32 = WM_APP + 5;
+pub const WM_SWITCHER_STEP: u32 = WM_APP + 6;
+pub const WM_SWITCHER_COMMIT: u32 = WM_APP + 7;
+pub const WM_SWITCHER_CANCEL: u32 = WM_APP + 8;
+
+pub const DIRTY_WM: usize = 1 << 0;
+pub const DIRTY_SYSINFO: usize = 1 << 1;
+pub const DIRTY_AUDIO: usize = 1 << 2;
+pub const DIRTY_MEDIA: usize = 1 << 3;
+pub const DIRTY_SYSTRAY: usize = 1 << 4;
+pub const DIRTY_SYSSTATE: usize = 1 << 5;
+pub const DIRTY_WALLPAPERS: usize = 1 << 6;
+pub const DIRTY_VIZ: usize = 1 << 7;
+pub const DIRTY_TOAST: usize = 1 << 8;
+pub const DIRTY_BORDERS: usize = 1 << 9;
+
+pub struct AppState {
+    pub config: RwLock<Config>,
+    lang: AtomicU8, // 0 = En, 1 = Vi
+    pub ipc_hwnd: AtomicU64,
+    pub pending_dirty: AtomicUsize,
+    pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
+    pub wm: RwLock<WmState>,
+    pub sysinfo: RwLock<SysInfoState>,
+    pub audio: RwLock<AudioState>,
+    pub media: RwLock<MediaState>,
+    pub control: RwLock<ControlState>,
+    pub tray: RwLock<Vec<TrayItem>>,
+    pub toast: RwLock<Option<ToastMessage>>,
+    pub borders: RwLock<Vec<BorderTarget>>,
+    pub live_borders_cfg: RwLock<BorderConfig>,
+}
+
+impl AppState {
+    pub fn new(config: Config) -> Self {
+        let lang_code = if config.lang() == Lang::Vi { 1 } else { 0 };
+        let borders_cfg = config.borders.clone();
+        Self {
+            config: RwLock::new(config),
+            lang: AtomicU8::new(lang_code),
+            ipc_hwnd: AtomicU64::new(0),
+            pending_dirty: AtomicUsize::new(0),
+            viz_bars: AtomicU64::new(0),
+            wm: RwLock::new(WmState {
+                tiling_direction: "horizontal".into(),
+                ..Default::default()
+            }),
+            sysinfo: RwLock::new(SysInfoState::default()),
+            audio: RwLock::new(AudioState::default()),
+            media: RwLock::new(MediaState::default()),
+            control: RwLock::new(ControlState {
+                dark_mode: true,
+                ..Default::default()
+            }),
+            tray: RwLock::new(Vec::new()),
+            toast: RwLock::new(None),
+            borders: RwLock::new(Vec::new()),
+            live_borders_cfg: RwLock::new(borders_cfg),
+        }
+    }
+
+    pub fn lang(&self) -> Lang {
+        if self.lang.load(Ordering::Relaxed) == 1 {
+            Lang::Vi
+        } else {
+            Lang::En
+        }
+    }
+
+    pub fn set_lang(&self, lang: Lang) {
+        self.lang
+            .store(if lang == Lang::Vi { 1 } else { 0 }, Ordering::Relaxed);
+    }
+
+    pub fn config_snapshot(&self) -> Config {
+        self.config.read().map(|c| c.clone()).unwrap_or_default()
+    }
+
+    pub fn bar_metrics(&self) -> (i32, i32) {
+        self.config
+            .read()
+            .map(|c| (c.bar_height, c.bar_offset_y))
+            .unwrap_or((32, 6))
+    }
+
+    pub fn hide_taskbar(&self) -> bool {
+        self.config.read().map(|c| c.hide_taskbar).unwrap_or(true)
+    }
+
+    pub fn update_config(&self, cfg: Config) {
+        let lang = cfg.lang();
+        let borders = cfg.borders.clone();
+        if let Ok(mut g) = self.config.write() {
+            *g = cfg;
+        }
+        if let Ok(mut b) = self.live_borders_cfg.write() {
+            *b = borders;
+        }
+        self.set_lang(lang);
+    }
+
+    pub fn set_ipc_hwnd(&self, hwnd: HWND) {
+        self.ipc_hwnd
+            .store(hwnd.0 as usize as u64, Ordering::Release);
+        if self.pending_dirty.load(Ordering::Acquire) != 0 && !hwnd.0.is_null() {
+            unsafe {
+                let _ = PostMessageW(hwnd, WM_APP_DIRTY, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    pub fn notify(&self, flag: usize) {
+        let prev = self.pending_dirty.fetch_or(flag, Ordering::AcqRel);
+        if prev == 0 {
+            let raw = self.ipc_hwnd.load(Ordering::Acquire) as usize;
+            if raw != 0 {
+                unsafe {
+                    let _ = PostMessageW(HWND(raw as _), WM_APP_DIRTY, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
+    }
+
+    pub fn take_dirty(&self) -> usize {
+        self.pending_dirty.swap(0, Ordering::AcqRel)
+    }
+
+    pub fn set_viz_bars(&self, bars: [u8; 8]) {
+        let packed = u64::from_le_bytes(bars);
+        self.viz_bars.store(packed, Ordering::Relaxed);
+    }
+
+    pub fn get_viz_bars(&self) -> [u8; 8] {
+        self.viz_bars.load(Ordering::Relaxed).to_le_bytes()
+    }
+
+    pub fn set_toast(&self, text: impl Into<String>, is_error: bool, ms: u64) {
+        if let Ok(mut guard) = self.toast.write() {
+            *guard = Some(ToastMessage {
+                text: text.into(),
+                is_error,
+                expires_at: std::time::Instant::now() + std::time::Duration::from_millis(ms),
+            });
+        }
+        self.notify(DIRTY_TOAST);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MediaState;
+
+    #[test]
+    fn display_label_uses_artist_and_title_when_both_present() {
+        let media = MediaState {
+            artist: "M83".into(),
+            title: "Midnight City".into(),
+            ..Default::default()
+        };
+        assert_eq!(media.display_label(), "M83 – Midnight City");
+    }
+
+    #[test]
+    fn display_label_falls_back_to_title() {
+        let media = MediaState {
+            title: "Midnight City".into(),
+            ..Default::default()
+        };
+        assert_eq!(media.display_label(), "Midnight City");
+
+        let media = MediaState {
+            artist: "M83".into(),
+            ..Default::default()
+        };
+        assert_eq!(media.display_label(), "");
+    }
+
+    #[test]
+    fn format_time_ms_formats_minutes_and_hours() {
+        assert_eq!(MediaState::format_time_ms(0), "00:00");
+        assert_eq!(MediaState::format_time_ms(59_000), "00:59");
+        assert_eq!(MediaState::format_time_ms(65_000), "01:05");
+        assert_eq!(MediaState::format_time_ms(3_723_000), "1:02:03");
+    }
+}

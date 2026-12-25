@@ -47,12 +47,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 
-use crate::config::WmConfig;
-use crate::state::{
+use crate::core::config::WmConfig;
+use crate::core::state::{
     AppState, BorderTarget, DIRTY_BORDERS, DIRTY_WM, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS,
     WM_RELOAD_CONFIG,
 };
-use crate::taskbar;
+use crate::services::taskbar;
 use crate::ui::enum_monitors;
 use crate::wm::rules::{evaluate_rules_detail, RuleAction, RuleMatch, WindowMatchInfo};
 use crate::wm::tree::{MonitorRect, Rect, WindowMode, WmTree};
@@ -328,7 +328,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
             let (initial_km, bad_keys) = crate::wm::hotkeys::compile_keybindings(&cfg.keybindings);
             if !bad_keys.is_empty() {
                 state.set_toast(
-                    crate::i18n::strings(state.lang()).toast_cfg_bad_keys,
+                    crate::core::i18n::strings(state.lang()).toast_cfg_bad_keys,
                     true,
                     3500,
                 );

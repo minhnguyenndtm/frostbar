@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use frostbar::config::Config;
-use frostbar::state::AppState;
-use frostbar::wallpapers::{
+use frostbar::core::config::Config;
+use frostbar::core::state::AppState;
+use frostbar::services::wallpapers::{
     decode_supported_image, LruCache, ThumbData, WallpaperManager, MAX_RAM_THUMBS,
 };
 use image::codecs::png::PngEncoder;

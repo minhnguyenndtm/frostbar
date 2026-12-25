@@ -1,4 +1,4 @@
-use frostbar::i18n::{
+use frostbar::core::i18n::{
     dow_long, dow_short, format_date_long, format_load_more, format_month_year,
     format_open_windows, format_tray_tip, format_wp_applied, format_wp_title, strings, Lang,
 };

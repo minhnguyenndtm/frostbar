@@ -1,10 +1,10 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::i18n::{strings, Lang};
-use crate::state::AppState;
+use crate::core::i18n::{strings, Lang};
+use crate::core::state::AppState;
+use crate::core::theme;
 use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
-use crate::theme;
 use crate::ui::{HitAction, HitRect, PopupState};
 
 const ROW_H: f32 = 38.0;

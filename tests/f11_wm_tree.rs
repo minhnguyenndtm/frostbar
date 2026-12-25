@@ -1,4 +1,4 @@
-use frostbar::config::{Config, WmConfig};
+use frostbar::core::config::{Config, WmConfig};
 use frostbar::wm::rules::{evaluate_rules, matches_pattern, RuleAction, WindowMatchInfo};
 use frostbar::wm::tree::{
     desk_name, is_desk_name, resolve_monitor_target, Direction, MonitorRect, Rect, WindowMode,

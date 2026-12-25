@@ -1,0 +1,184 @@
+use frostbar::surface::rect_contains;
+use frostbar::ui::{HitAction, UiShell};
+use frostbar::wm::WmCommand;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+};
+
+use super::{hi_i16, lo_i16, track_leave, wheel_delta, with_shell, WM_DPICHANGED, WM_MOUSELEAVE};
+
+pub unsafe extern "system" fn bar_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_DPICHANGED => {
+            with_shell(|sh| {
+                sh.close_popup();
+                sh.rebuild_bars();
+                sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
+            });
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            track_leave(hwnd);
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
+            with_shell(|sh| {
+                let Some(idx) = sh.find_bar_idx(hwnd) else {
+                    return;
+                };
+                let (changed, tip_info) = {
+                    let bw = &mut sh.bars[idx];
+                    let scale = bw.monitor.scale();
+                    let x = raw_x / scale;
+                    let y = raw_y / scale;
+                    let prev = bw.hover_pt;
+                    bw.hover_pt = Some((x, y));
+                    let changed = prev.is_none_or(|(px, py)| {
+                        let a = UiShell::hit_test(&bw.hits, px, py).map(|h| h.rect);
+                        let b = UiShell::hit_test(&bw.hits, x, y).map(|h| h.rect);
+                        a.map(|r| (r.left, r.top, r.right, r.bottom))
+                            != b.map(|r| (r.left, r.top, r.right, r.bottom))
+                    });
+                    let tip = UiShell::hit_test(&bw.hits, x, y).and_then(|h| {
+                        h.tooltip.clone().map(|t| {
+                            let sx = bw.monitor.left + (h.rect.left * scale).round() as i32;
+                            let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
+                            let sy = bw.monitor.top
+                                + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32;
+                            (
+                                t,
+                                sx,
+                                sy,
+                                bw.monitor.dpi,
+                                (
+                                    bw.monitor.left,
+                                    bw.monitor.top,
+                                    bw.monitor.right,
+                                    bw.monitor.bottom,
+                                ),
+                            )
+                        })
+                    });
+                    (changed, tip)
+                };
+                if changed {
+                    sh.render_bar_for_hwnd(hwnd);
+                }
+                if sh.popup.kind.is_none() {
+                    if let Some((text, sx, sy, dpi, bounds)) = tip_info {
+                        sh.tooltip
+                            .show_in_bounds(&sh.ctx, &text, sx, sy, dpi, Some(bounds));
+                    } else {
+                        sh.tooltip.hide();
+                    }
+                } else {
+                    sh.tooltip.hide();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            with_shell(|sh| {
+                if let Some(bw) = sh.bars.iter_mut().find(|b| b.hwnd == hwnd) {
+                    bw.hover_pt = None;
+                }
+                sh.tooltip.hide();
+                sh.render_bar_for_hwnd(hwnd);
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN => {
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
+            let is_right = msg == WM_RBUTTONDOWN;
+            let is_middle = msg == WM_MBUTTONDOWN;
+            with_shell(|sh| {
+                let Some(idx) = sh.find_bar_idx(hwnd) else {
+                    return;
+                };
+                let (action_opt, mon) = {
+                    let bw = &sh.bars[idx];
+                    let scale = bw.monitor.scale();
+                    let x = raw_x / scale;
+                    let y = raw_y / scale;
+                    let act = UiShell::hit_test(&bw.hits, x, y).map(|h| h.action.clone());
+                    (act, bw.monitor.clone())
+                };
+                let Some(action) = action_opt else { return };
+                sh.tooltip.hide();
+                if matches!(action, HitAction::ToggleTray) {
+                    if !is_right && !is_middle {
+                        let bw = &mut sh.bars[idx];
+                        bw.tray_expanded = !bw.tray_expanded;
+                        if !bw.tray_expanded {
+                            bw.tray_scroll_x = 0.0;
+                        }
+                        sh.render_bar_for_hwnd(hwnd);
+                    }
+                    return;
+                }
+                if is_right || is_middle {
+                    if matches!(action, HitAction::TrayClick(_)) {
+                        sh.handle_action(action, Some(mon), is_right, is_middle);
+                    }
+                    return;
+                }
+                sh.handle_action(action, Some(mon), false, false);
+            });
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = wheel_delta(wp) as f32;
+            let pt = POINT {
+                x: lo_i16(lp) as i32,
+                y: hi_i16(lp) as i32,
+            };
+            with_shell(|sh| {
+                let Some(idx) = sh.find_bar_idx(hwnd) else {
+                    return;
+                };
+                let (lx, ly, tray_r, ws_r, vol_r) = {
+                    let bw = &sh.bars[idx];
+                    let scale = bw.monitor.scale();
+                    let (_, bar_off_y) = sh.svc.state.bar_metrics();
+                    let bar_y = bw.monitor.top + ((bar_off_y as f32) * scale).round() as i32;
+                    (
+                        (pt.x - bw.monitor.left) as f32 / scale,
+                        (pt.y - bar_y) as f32 / scale,
+                        bw.tray_scroll_rect,
+                        bw.ws_scroll_rect,
+                        bw.vol_scroll_rect,
+                    )
+                };
+                if tray_r.is_some_and(|r| rect_contains(r, lx, ly)) {
+                    let bw = &mut sh.bars[idx];
+                    bw.tray_scroll_x =
+                        (bw.tray_scroll_x - delta * 0.45).clamp(0.0, bw.tray_max_scroll_x);
+                    sh.render_bar_for_hwnd(hwnd);
+                } else if ws_r.is_some_and(|r| rect_contains(r, lx, ly)) {
+                    if delta > 0.0 {
+                        sh.svc.wm.send("focus --prev-active-workspace");
+                    } else {
+                        sh.svc.wm.send("focus --next-active-workspace");
+                    }
+                } else if vol_r.is_some_and(|r| rect_contains(r, lx, ly)) {
+                    let step: i32 = if delta > 0.0 { 5 } else { -5 };
+                    let target = sh.svc.state.audio.read().ok().and_then(|a| {
+                        a.default_playback()
+                            .map(|d| (d.id.clone(), (d.volume as i32 + step).clamp(0, 100) as u8))
+                    });
+                    if let Some((id, next_vol)) = target {
+                        sh.svc.audio.set_volume(id, next_vol);
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}

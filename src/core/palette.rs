@@ -1,5 +1,5 @@
-use crate::i18n::Lang;
-use crate::state::WmState;
+use crate::core::i18n::Lang;
+use crate::core::state::WmState;
 use crate::ui::PopupKind;
 use crate::wm::WmCommand;
 
@@ -179,7 +179,7 @@ pub fn build_entries(query: &str, wm: &WmState, lang: Lang) -> Vec<PaletteEntry>
                 }
             }
             if matches!(mode, PaletteMode::All | PaletteMode::Commands) {
-                let s = crate::i18n::strings(lang);
+                let s = crate::core::i18n::strings(lang);
                 let mut prefix_chars = term.chars();
                 let prefix: String = prefix_chars.by_ref().take(7).collect();
                 if prefix.eq_ignore_ascii_case("rename ") {

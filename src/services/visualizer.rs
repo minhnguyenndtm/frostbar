@@ -15,7 +15,7 @@ use windows::Win32::System::Com::{
     COINIT_MULTITHREADED,
 };
 
-use crate::state::{AppState, DIRTY_VIZ};
+use crate::core::state::{AppState, DIRTY_VIZ};
 
 pub const FFT_N: usize = 256;
 const WAVE_FORMAT_PCM: u16 = 1;

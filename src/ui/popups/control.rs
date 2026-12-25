@@ -3,10 +3,10 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::i18n::strings;
-use crate::state::AppState;
+use crate::core::i18n::strings;
+use crate::core::state::AppState;
+use crate::core::theme::{self, icons};
 use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
-use crate::theme::{self, icons};
 use crate::ui::{HitAction, HitRect, PopupState, PowerOp, SliderKind};
 
 fn popup_hits_push(hits: &mut Vec<HitRect>, rect: D2D_RECT_F, action: HitAction) {

@@ -1,0 +1,280 @@
+use frostbar::surface::rect_contains;
+use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
+use frostbar::ui::{HitAction, PopupKind, UiShell};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN,
+    VK_UP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL,
+};
+
+use super::input::{
+    append_sanitized_query, decode_utf16_unit, read_clipboard_text, MAX_WP_QUERY_CHARS,
+};
+use super::{hi_i16, lo_i16, popup_scale, track_leave, wheel_delta, with_shell, WM_MOUSELEAVE};
+
+pub unsafe extern "system" fn popup_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ACTIVATE => {
+            if (wp.0 as u16) == WA_INACTIVE as u16 {
+                with_shell(|sh| {
+                    if sh.popup.kind.is_some() && sh.popup.opened_at.elapsed().as_millis() >= 220 {
+                        sh.close_popup();
+                    }
+                });
+            }
+            LRESULT(0)
+        }
+        WM_MOUSEMOVE => {
+            track_leave(hwnd);
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
+            with_shell(|sh| {
+                let scale = popup_scale(sh);
+                let x = raw_x / scale;
+                let y = raw_y / scale;
+                if sh.popup.dragging_slider.is_some() {
+                    sh.update_slider_at(x);
+                    return;
+                }
+                let prev = sh.popup.hover_pt;
+                sh.popup.hover_pt = Some((x, y));
+                let changed = prev.is_none_or(|(px, py)| {
+                    let a = UiShell::hit_test(&sh.popup.hits, px, py).map(|h| h.rect);
+                    let b = UiShell::hit_test(&sh.popup.hits, x, y).map(|h| h.rect);
+                    a.map(|r| (r.left, r.top, r.right, r.bottom))
+                        != b.map(|r| (r.left, r.top, r.right, r.bottom))
+                });
+                if changed {
+                    sh.render_popup();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSELEAVE => {
+            with_shell(|sh| {
+                sh.popup.hover_pt = None;
+                sh.render_popup();
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
+            with_shell(|sh| {
+                let scale = popup_scale(sh);
+                let x = raw_x / scale;
+                let y = raw_y / scale;
+                let hit = UiShell::hit_test(&sh.popup.hits, x, y).map(|h| h.action.clone());
+                let Some(action) = hit else {
+                    if sh.popup.wp_search_focused {
+                        sh.popup.wp_search_focused = false;
+                        sh.render_popup();
+                    }
+                    return;
+                };
+                if let HitAction::Slider(_, _) = action {
+                    SetCapture(hwnd);
+                    sh.handle_action(action, None, false, false);
+                    sh.update_slider_at(x);
+                    return;
+                }
+                if !matches!(action, HitAction::WpFocusSearch) && sh.popup.wp_search_focused {
+                    sh.popup.wp_search_focused = false;
+                }
+                sh.handle_action(action, None, false, false);
+            });
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            with_shell(|sh| {
+                if sh.popup.dragging_slider.take().is_some() {
+                    let _ = ReleaseCapture();
+                    sh.flush_pending_brightness(true);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = wheel_delta(wp) as f32;
+            let pt = POINT {
+                x: lo_i16(lp) as i32,
+                y: hi_i16(lp) as i32,
+            };
+            with_shell(|sh| {
+                let kind = sh.popup.kind;
+                let scale = popup_scale(sh);
+                match kind {
+                    Some(PopupKind::System) => {
+                        sh.popup.sys_scroll_y = (sh.popup.sys_scroll_y - delta * 0.45)
+                            .clamp(0.0, sh.popup.sys_max_scroll_y);
+                        sh.render_popup();
+                    }
+                    Some(PopupKind::Wallpapers) => {
+                        let lx = (pt.x - sh.last_pos.0) as f32 / scale;
+                        let ly = (pt.y - sh.last_pos.1) as f32 / scale;
+                        if sh
+                            .popup
+                            .wp_folder_strip_rect
+                            .is_some_and(|r: D2D_RECT_F| rect_contains(r, lx, ly))
+                        {
+                            sh.popup.wp_folder_scroll_x = (sh.popup.wp_folder_scroll_x
+                                - delta * 0.5)
+                                .clamp(0.0, sh.popup.wp_folder_max_scroll_x);
+                        } else {
+                            sh.popup.wp_scroll_y = (sh.popup.wp_scroll_y - delta * 0.6)
+                                .clamp(0.0, sh.popup.wp_max_scroll_y);
+                        }
+                        sh.render_popup();
+                    }
+                    Some(PopupKind::Palette) => {
+                        let max_scroll =
+                            sh.popup.palette_entries.len().saturating_sub(VISIBLE_ROWS);
+                        let step: isize = if delta > 0.0 { -1 } else { 1 };
+                        sh.popup.palette_scroll = (sh.popup.palette_scroll as isize + step)
+                            .clamp(0, max_scroll as isize)
+                            as usize;
+                        sh.render_popup();
+                    }
+                    _ => {}
+                }
+            });
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            let vk = wp.0 as u16;
+            let ctrl_down = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            with_shell(|sh| {
+                if vk == VK_ESCAPE.0 {
+                    sh.close_popup();
+                } else if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused
+                {
+                    if vk == b'V' as u16 && ctrl_down {
+                        if let Some(text) = read_clipboard_text(hwnd) {
+                            append_sanitized_query(&mut sh.popup.wp_query, &text);
+                            sh.popup.wp_limit = 24;
+                            sh.popup.wp_scroll_y = 0.0;
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 && ctrl_down {
+                        sh.popup.wp_query.clear();
+                        sh.popup.wp_limit = 24;
+                        sh.popup.wp_scroll_y = 0.0;
+                        sh.render_popup();
+                    } else if vk == VK_BACK.0 {
+                        sh.popup.wp_query.pop();
+                        sh.popup.wp_limit = 24;
+                        sh.popup.wp_scroll_y = 0.0;
+                        sh.render_popup();
+                    } else if vk == VK_RETURN.0 {
+                        sh.popup.wp_search_focused = false;
+                        sh.render_popup();
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Palette) {
+                    if vk == VK_UP.0 || (vk == b'P' as u16 && ctrl_down) {
+                        let len = sh.popup.palette_entries.len();
+                        if len > 0 {
+                            sh.popup.palette_selected = if sh.popup.palette_selected == 0 {
+                                len - 1
+                            } else {
+                                sh.popup.palette_selected - 1
+                            };
+                            sh.popup.palette_scroll = clamp_palette_scroll(
+                                sh.popup.palette_selected,
+                                sh.popup.palette_scroll,
+                                len,
+                                VISIBLE_ROWS,
+                            );
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_DOWN.0 || (vk == b'N' as u16 && ctrl_down) {
+                        let len = sh.popup.palette_entries.len();
+                        if len > 0 {
+                            sh.popup.palette_selected = (sh.popup.palette_selected + 1) % len;
+                            sh.popup.palette_scroll = clamp_palette_scroll(
+                                sh.popup.palette_selected,
+                                sh.popup.palette_scroll,
+                                len,
+                                VISIBLE_ROWS,
+                            );
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_RETURN.0 {
+                        sh.run_palette_entry(sh.popup.palette_selected);
+                    } else if vk == b'V' as u16 && ctrl_down {
+                        if let Some(text) = read_clipboard_text(hwnd) {
+                            sh.popup.palette_high_surrogate = None;
+                            append_sanitized_query(&mut sh.popup.palette_query, &text);
+                            sh.popup.palette_selected = 0;
+                            sh.popup.palette_scroll = 0;
+                            sh.refresh_palette_entries();
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 {
+                        sh.popup.palette_high_surrogate = None;
+                        let changed = if ctrl_down {
+                            if sh.popup.palette_query.is_empty() {
+                                false
+                            } else {
+                                sh.popup.palette_query.clear();
+                                true
+                            }
+                        } else {
+                            sh.popup.palette_query.pop().is_some()
+                        };
+                        if changed {
+                            sh.popup.palette_selected = 0;
+                            sh.popup.palette_scroll = 0;
+                            sh.refresh_palette_entries();
+                            sh.render_popup();
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        WM_CHAR => {
+            with_shell(|sh| {
+                if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused {
+                    if let Some(ch) =
+                        decode_utf16_unit(&mut sh.popup.wp_high_surrogate, wp.0 as u32)
+                    {
+                        if !ch.is_control()
+                            && sh.popup.wp_query.chars().count() < MAX_WP_QUERY_CHARS
+                        {
+                            sh.popup.wp_query.push(ch);
+                            sh.popup.wp_limit = 24;
+                            sh.popup.wp_scroll_y = 0.0;
+                            sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Palette) {
+                    if let Some(ch) =
+                        decode_utf16_unit(&mut sh.popup.palette_high_surrogate, wp.0 as u32)
+                    {
+                        if !ch.is_control()
+                            && sh.popup.palette_query.chars().count() < MAX_WP_QUERY_CHARS
+                        {
+                            sh.popup.palette_query.push(ch);
+                            sh.popup.palette_selected = 0;
+                            sh.popup.palette_scroll = 0;
+                            sh.refresh_palette_entries();
+                            sh.render_popup();
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}

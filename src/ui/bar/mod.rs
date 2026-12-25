@@ -4,10 +4,10 @@ mod right;
 
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::i18n::{self, strings};
-use crate::state::AppState;
+use crate::core::i18n::{self, strings};
+use crate::core::state::AppState;
+use crate::core::theme::{self};
 use crate::surface::{D2DContext, FontKind};
-use crate::theme::{self};
 use crate::ui::{local_systemtime, BarWindow};
 
 /// Centered vertical (top, bottom) coordinates within a bar of logical height `bar_h`.

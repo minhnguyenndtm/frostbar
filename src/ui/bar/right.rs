@@ -1,10 +1,10 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
-use crate::i18n::{format_tray_tip, Lang, Strings};
-use crate::state::{AudioDevice, NetworkKind, SysInfoState, TrayItem};
+use crate::core::i18n::{format_tray_tip, Lang, Strings};
+use crate::core::state::{AudioDevice, NetworkKind, SysInfoState, TrayItem};
+use crate::core::theme::{self, icons};
 use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
-use crate::theme::{self, icons};
 use crate::ui::{BarWindow, HitAction, HitRect, PopupKind};
 
 pub(super) struct RightParams<'a> {

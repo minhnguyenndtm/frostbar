@@ -1,0 +1,190 @@
+use std::time::Instant;
+
+use frostbar::core::config::Config;
+use frostbar::core::state::{
+    WM_APP_DIRTY, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL,
+    WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+};
+use frostbar::services::taskbar;
+use frostbar::ui::{self, PopupKind};
+use frostbar::wm::WmCommand;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DefWindowProcW, KillTimer, PostQuitMessage, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_ENDSESSION, WM_TIMER,
+};
+
+use super::dirty::handle_dirty;
+use super::{
+    with_shell, CFG_POLL_TICK, LAST_CFG_MTIME, LAST_MINUTE, PBT_APMRESUMEAUTOMATIC, TIMER_BRIGHT,
+    TIMER_CLOCK, TIMER_GUARD, WM_DPICHANGED, WM_POWERBROADCAST,
+};
+
+pub unsafe extern "system" fn ipc_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wp: WPARAM,
+    lp: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_APP_DIRTY => {
+            let flags = with_shell(|sh| sh.svc.state.take_dirty()).unwrap_or(0) | wp.0;
+            if flags != 0 {
+                handle_dirty(flags);
+            }
+            LRESULT(0)
+        }
+        WM_OPEN_WALLPAPERS => {
+            with_shell(|sh| sh.open_wallpapers_on_focused_monitor());
+            LRESULT(0)
+        }
+        WM_OPEN_PALETTE => {
+            with_shell(|sh| sh.open_palette_on_focused_monitor());
+            LRESULT(0)
+        }
+        WM_TOGGLE_DESKTOP => {
+            with_shell(|sh| sh.svc.wm.send_cmd(WmCommand::ToggleDesktop));
+            LRESULT(0)
+        }
+        WM_SWITCHER_STEP => {
+            let reverse = wp.0 != 0;
+            with_shell(|sh| {
+                if let Some(mon) = sh.focused_or_primary_monitor() {
+                    sh.switcher_step(reverse, mon);
+                }
+            });
+            LRESULT(0)
+        }
+        WM_SWITCHER_COMMIT => {
+            with_shell(|sh| sh.switcher_commit());
+            LRESULT(0)
+        }
+        WM_SWITCHER_CANCEL => {
+            with_shell(|sh| sh.switcher_cancel());
+            LRESULT(0)
+        }
+        WM_RELOAD_CONFIG => {
+            let mtime = Config::config_mtime(&Config::config_path());
+            LAST_CFG_MTIME.with(|m| *m.borrow_mut() = mtime);
+            with_shell(|sh| sh.apply_config_reload());
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            with_shell(|sh| {
+                sh.close_popup();
+                sh.rebuild_bars();
+                sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
+            });
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST if wp.0 == PBT_APMRESUMEAUTOMATIC => {
+            with_shell(|sh| {
+                sh.close_popup();
+                sh.rebuild_bars();
+                sh.svc.wm.send_cmd(WmCommand::SystemResumed);
+            });
+            LRESULT(1)
+        }
+        WM_TIMER => match wp.0 {
+            TIMER_GUARD => {
+                let hide_tb = with_shell(|sh| sh.svc.state.hide_taskbar()).unwrap_or(false);
+                if hide_tb {
+                    taskbar::set_explorer_taskbar_visible(false);
+                }
+                LRESULT(0)
+            }
+            TIMER_CLOCK => {
+                let should_poll_cfg = CFG_POLL_TICK.with(|c| {
+                    let mut b = c.borrow_mut();
+                    *b = b.wrapping_add(1);
+                    (*b).is_multiple_of(2)
+                });
+                let cfg_changed = if should_poll_cfg {
+                    let mtime = Config::config_mtime(&Config::config_path());
+                    LAST_CFG_MTIME.with(|m| {
+                        let mut prev = m.borrow_mut();
+                        if mtime.is_some() && *prev != mtime {
+                            *prev = mtime;
+                            true
+                        } else {
+                            false
+                        }
+                    })
+                } else {
+                    false
+                };
+                let st = ui::local_systemtime();
+                let minute_changed = LAST_MINUTE.with(|m| {
+                    let mut b = m.borrow_mut();
+                    if *b != st.wMinute {
+                        *b = st.wMinute;
+                        true
+                    } else {
+                        false
+                    }
+                });
+                with_shell(|sh| {
+                    if cfg_changed {
+                        sh.apply_config_reload();
+                    }
+                    if minute_changed {
+                        sh.render_all_bars();
+                    }
+                    if sh.popup.kind == Some(PopupKind::Calendar) {
+                        sh.render_popup();
+                    }
+                    if sh.popup.kind == Some(PopupKind::Control) {
+                        let expired_conf = sh
+                            .popup
+                            .confirm_power
+                            .is_some_and(|(_, at)| at.elapsed().as_secs() >= 4);
+                        let expired_toast = sh.svc.state.toast.read().ok().is_some_and(|t| {
+                            t.as_ref().is_some_and(|m| Instant::now() >= m.expires_at)
+                        });
+                        if expired_toast {
+                            if let Ok(mut t) = sh.svc.state.toast.write() {
+                                *t = None;
+                            }
+                        }
+                        if expired_conf || expired_toast {
+                            sh.render_popup();
+                        }
+                    } else if sh.popup.kind == Some(PopupKind::Wallpapers) {
+                        let expired_toast = sh.svc.state.toast.read().ok().is_some_and(|t| {
+                            t.as_ref().is_some_and(|m| Instant::now() >= m.expires_at)
+                        });
+                        if expired_toast {
+                            if let Ok(mut t) = sh.svc.state.toast.write() {
+                                *t = None;
+                            }
+                            sh.render_popup();
+                        }
+                    }
+                });
+                LRESULT(0)
+            }
+            TIMER_BRIGHT => {
+                with_shell(|sh| {
+                    sh.flush_pending_brightness(false);
+                    sh.tick_media_marquee();
+                });
+                LRESULT(0)
+            }
+            _ => DefWindowProcW(hwnd, msg, wp, lp),
+        },
+        WM_CLOSE | WM_ENDSESSION => {
+            taskbar::restore_on_exit();
+            let _ = KillTimer(hwnd, TIMER_GUARD);
+            let _ = KillTimer(hwnd, TIMER_CLOCK);
+            let _ = KillTimer(hwnd, TIMER_BRIGHT);
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            taskbar::restore_on_exit();
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}

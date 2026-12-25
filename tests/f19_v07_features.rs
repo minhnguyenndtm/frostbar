@@ -1,9 +1,9 @@
 use std::collections::{HashMap, HashSet};
 
-use frostbar::config::WmConfig;
-use frostbar::i18n::Lang;
-use frostbar::palette::{build_entries, PaletteAction};
-use frostbar::state::WmState;
+use frostbar::core::config::WmConfig;
+use frostbar::core::i18n::Lang;
+use frostbar::core::palette::{build_entries, PaletteAction};
+use frostbar::core::state::WmState;
 use frostbar::surface::clamp_tooltip_pos;
 use frostbar::ui::{MonitorInfo, PopupKind, UiShell};
 use frostbar::wm::hotkeys::{match_hotkey, Modifiers};

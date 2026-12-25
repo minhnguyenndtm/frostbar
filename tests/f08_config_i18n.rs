@@ -1,9 +1,9 @@
-use frostbar::config::{expand_path, BorderConfig, Config, WmConfig};
-use frostbar::i18n::{
+use frostbar::core::config::{expand_path, BorderConfig, Config, WmConfig};
+use frostbar::core::i18n::{
     dow_long, dow_short, format_date_long, format_load_more, format_month_year,
     format_open_windows, format_tray_tip, format_wp_applied, format_wp_title, strings, Lang,
 };
-use frostbar::state::{AppState, DIRTY_BORDERS, DIRTY_VIZ, DIRTY_WM};
+use frostbar::core::state::{AppState, DIRTY_BORDERS, DIRTY_VIZ, DIRTY_WM};
 
 #[test]
 fn config_ignores_legacy_glazewm_fields_and_clamps_bounds() {

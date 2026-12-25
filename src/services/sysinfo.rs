@@ -17,7 +17,7 @@ use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
 
-use crate::state::{AppState, NetworkKind, DIRTY_SYSINFO};
+use crate::core::state::{AppState, NetworkKind, DIRTY_SYSINFO};
 
 pub fn spawn(state: Arc<AppState>) {
     thread::Builder::new()

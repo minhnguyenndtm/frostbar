@@ -1,8 +1,8 @@
 use std::time::Instant;
 
-use frostbar::config::Config;
-use frostbar::i18n::Lang;
-use frostbar::state::{
+use frostbar::core::config::Config;
+use frostbar::core::i18n::Lang;
+use frostbar::core::state::{
     build_switcher_entries, AppState, AudioDevice, AudioState, WmMonitor, WmState, WmWindow,
     WmWorkspace, DIRTY_AUDIO, DIRTY_TOAST, DIRTY_WM,
 };

@@ -1,10 +1,10 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::i18n::strings;
-use crate::state::{AppState, MediaRepeatMode, MediaState};
+use crate::core::i18n::strings;
+use crate::core::state::{AppState, MediaRepeatMode, MediaState};
+use crate::core::theme::{self, icons};
 use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
-use crate::theme::{self, icons};
 use crate::ui::{HitAction, HitRect, PopupState, SliderKind};
 
 fn source_badge(media: &MediaState) -> String {
@@ -621,9 +621,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::config::Config;
-    use crate::i18n::Lang;
-    use crate::state::MediaSessionSummary;
+    use crate::core::config::Config;
+    use crate::core::i18n::Lang;
+    use crate::core::state::MediaSessionSummary;
     use crate::surface::LayeredSurface;
 
     fn test_state(lang: Lang) -> Arc<AppState> {

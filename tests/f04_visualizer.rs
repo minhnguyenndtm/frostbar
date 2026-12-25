@@ -1,4 +1,6 @@
-use frostbar::visualizer::{compute_8_bands, decode_interleaved_mono, SampleFormat, FFT_N};
+use frostbar::services::visualizer::{
+    compute_8_bands, decode_interleaved_mono, SampleFormat, FFT_N,
+};
 
 #[test]
 fn decodes_float_pcm16_pcm24_pcm32_and_sanitizes_nan() {

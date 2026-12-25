@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use frostbar::config::Config;
-use frostbar::state::AppState;
-use frostbar::wallpapers::{decode_supported_image, LruCache, ThumbData, WallpaperManager};
+use frostbar::core::config::Config;
+use frostbar::core::state::AppState;
+use frostbar::services::wallpapers::{
+    decode_supported_image, LruCache, ThumbData, WallpaperManager,
+};
 use image::GenericImageView;
 
 /// Temporary directory under cargo's target tmp dir, removed on drop.

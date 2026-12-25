@@ -1,9 +1,9 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::i18n::Strings;
-use crate::state::MediaState;
+use crate::core::i18n::Strings;
+use crate::core::state::MediaState;
+use crate::core::theme::{self, icons};
 use crate::surface::{rect_contains, D2DContext, FontKind, LayeredSurface, TextAlign};
-use crate::theme::{self, icons};
 use crate::ui::{HitAction, HitRect, PopupKind};
 
 pub(super) struct CenterParams<'a> {

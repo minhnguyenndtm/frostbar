@@ -17,7 +17,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
 
-use crate::state::{AppState, MediaRepeatMode, MediaSessionSummary, MediaState, DIRTY_MEDIA};
+use crate::core::state::{AppState, MediaRepeatMode, MediaSessionSummary, MediaState, DIRTY_MEDIA};
 
 const POLL_TICK_MS: u64 = 200;
 const PLAYING_POLL_TICKS: u32 = 2;

@@ -11,13 +11,13 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 
-use crate::actions::{ActionSender, SysAction};
-use crate::audio::AudioSender;
-use crate::media::MediaSender;
-use crate::state::AppState;
+use crate::core::state::AppState;
+use crate::services::actions::{ActionSender, SysAction};
+use crate::services::audio::AudioSender;
+use crate::services::media::MediaSender;
+use crate::services::systray::TraySender;
+use crate::services::wallpapers::{WallpaperItem, WallpaperManager};
 use crate::surface::{rect_contains, LayeredSurface};
-use crate::systray::TraySender;
-use crate::wallpapers::{WallpaperItem, WallpaperManager};
 use crate::wm::WmSender;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,12 +283,12 @@ pub struct PopupState {
     pub wp_high_surrogate: Option<u16>,
     // Palette
     pub palette_query: String,
-    pub palette_entries: Vec<crate::palette::PaletteEntry>,
+    pub palette_entries: Vec<crate::core::palette::PaletteEntry>,
     pub palette_selected: usize,
     pub palette_scroll: usize,
     pub palette_high_surrogate: Option<u16>,
     // Switcher
-    pub switcher_entries: Vec<crate::state::SwitcherEntry>,
+    pub switcher_entries: Vec<crate::core::state::SwitcherEntry>,
     pub switcher_selected: usize,
 }
 

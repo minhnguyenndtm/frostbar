@@ -1,13 +1,14 @@
 use std::sync::Arc;
 
-use frostbar::config::{Config, WmConfig};
-use frostbar::i18n::Lang;
-use frostbar::state::{
+use frostbar::core::config::{Config, WmConfig};
+use frostbar::core::i18n::Lang;
+use frostbar::core::state::{
     build_switcher_entries, AppState, SwitcherEntry, WmMonitor, WmState, WmWindow, WmWorkspace,
 };
+use frostbar::core::theme;
 use frostbar::surface::{D2DContext, LayeredSurface};
-use frostbar::theme;
-use frostbar::ui::{popup_switcher, HitAction, MonitorInfo, PopupKind, PopupState, UiShell};
+use frostbar::ui::popups::switcher as popup_switcher;
+use frostbar::ui::{HitAction, MonitorInfo, PopupKind, PopupState, UiShell};
 use frostbar::wm::hotkeys::{match_hotkey_with_map, HotkeyHandle, Modifiers};
 use frostbar::wm::tree::{MonitorRect, Rect, WmTree};
 use frostbar::wm::win32::is_unread_title_change;

@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
 };
 
-use crate::taskbar;
+use crate::services::taskbar;
 
 fn hidden_state_path() -> PathBuf {
     std::env::temp_dir().join("frostbar-hidden-windows.json")

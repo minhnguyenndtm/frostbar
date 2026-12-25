@@ -1,5 +1,5 @@
-use frostbar::config::Config;
-use frostbar::state::{
+use frostbar::core::config::Config;
+use frostbar::core::state::{
     AppState, AudioDevice, AudioState, WmMonitor, WmState, WmWindow, WmWorkspace,
 };
 use frostbar::surface::{

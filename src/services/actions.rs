@@ -37,8 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETTINGCHANGE,
 };
 
-use crate::i18n::{format_wp_applied, strings, Lang};
-use crate::state::{AppState, ControlState, PowerPlan, DIRTY_SYSSTATE};
+use crate::core::i18n::{format_wp_applied, strings, Lang};
+use crate::core::state::{AppState, ControlState, PowerPlan, DIRTY_SYSSTATE};
 
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 

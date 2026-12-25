@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::IsWindow;
 
-use crate::state::{AppState, TrayItem, DIRTY_SYSTRAY};
+use crate::core::state::{AppState, TrayItem, DIRTY_SYSTRAY};
 use crate::surface::rgba_to_premul_bgra;
 
 #[derive(Clone)]

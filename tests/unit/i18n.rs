@@ -1,4 +1,4 @@
-use frostbar::i18n::{format_date_long, format_month_year, format_wp_applied, strings, Lang};
+use frostbar::core::i18n::{format_date_long, format_month_year, format_wp_applied, strings, Lang};
 
 /// Every `&'static str` field and `dow_headers` of `Strings` (src/i18n.rs:7-73),
 /// enumerated explicitly so a newly added field cannot silently stay empty.

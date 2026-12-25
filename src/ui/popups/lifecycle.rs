@@ -6,7 +6,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_SHOW,
 };
 
-use super::*;
+use crate::ui::popups::{calendar, control, media, palette, switcher, system, wallpapers};
+use crate::ui::*;
 
 impl UiShell {
     /// Returns `(screen_x, screen_y, logical_w, logical_h, phys_w, phys_h)`.
@@ -161,7 +162,7 @@ impl UiShell {
                     .state
                     .wm
                     .read()
-                    .map(|g| crate::state::build_switcher_entries(&g))
+                    .map(|g| crate::core::state::build_switcher_entries(&g))
                     .unwrap_or_default();
                 self.popup.switcher_selected = 0;
             }
@@ -229,7 +230,7 @@ impl UiShell {
             .state
             .wm
             .read()
-            .map(|g| crate::palette::build_entries(&self.popup.palette_query, &g, lang))
+            .map(|g| crate::core::palette::build_entries(&self.popup.palette_query, &g, lang))
             .unwrap_or_default();
         self.popup.palette_entries = entries;
         if self.popup.palette_entries.is_empty() {
@@ -240,11 +241,11 @@ impl UiShell {
                 .popup
                 .palette_selected
                 .min(self.popup.palette_entries.len() - 1);
-            self.popup.palette_scroll = popup_palette::clamp_palette_scroll(
+            self.popup.palette_scroll = palette::clamp_palette_scroll(
                 self.popup.palette_selected,
                 self.popup.palette_scroll,
                 self.popup.palette_entries.len(),
-                popup_palette::VISIBLE_ROWS,
+                palette::VISIBLE_ROWS,
             );
         }
     }
@@ -261,28 +262,28 @@ impl UiShell {
         let mon = self.popup.monitor.clone();
         self.close_popup();
         match action {
-            crate::palette::PaletteAction::FocusWindow(h) => {
+            crate::core::palette::PaletteAction::FocusWindow(h) => {
                 self.svc
                     .wm
                     .send_cmd(crate::wm::WmCommand::FocusContainerId(h));
             }
-            crate::palette::PaletteAction::FocusWorkspace(name) => {
+            crate::core::palette::PaletteAction::FocusWorkspace(name) => {
                 self.svc
                     .wm
                     .send_cmd(crate::wm::WmCommand::FocusWorkspace(name));
             }
-            crate::palette::PaletteAction::WmCmd(cmd) => {
+            crate::core::palette::PaletteAction::WmCmd(cmd) => {
                 self.svc.wm.send_cmd(cmd);
             }
-            crate::palette::PaletteAction::OpenPopup(kind) => {
+            crate::core::palette::PaletteAction::OpenPopup(kind) => {
                 if let Some(m) = mon.or_else(|| self.focused_or_primary_monitor()) {
                     self.open_popup(kind, m);
                 }
             }
-            crate::palette::PaletteAction::ShellExec(cmd) => {
+            crate::core::palette::PaletteAction::ShellExec(cmd) => {
                 self.svc.wm.send_cmd(crate::wm::WmCommand::ShellExec(cmd));
             }
-            crate::palette::PaletteAction::RenameWorkspace(label) => {
+            crate::core::palette::PaletteAction::RenameWorkspace(label) => {
                 self.svc
                     .wm
                     .send_cmd(crate::wm::WmCommand::RenameWorkspace(label));
@@ -354,7 +355,7 @@ impl UiShell {
         self.popup.hits.clear();
         match kind {
             PopupKind::Calendar => {
-                popup_calendar::render(
+                calendar::render(
                     &self.ctx,
                     self.popup_hwnd,
                     self.svc.state.lang(),
@@ -364,7 +365,7 @@ impl UiShell {
                 );
             }
             PopupKind::Control => {
-                popup_control::render(
+                control::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,
@@ -374,7 +375,7 @@ impl UiShell {
                 );
             }
             PopupKind::System => {
-                popup_system::render(
+                system::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,
@@ -384,7 +385,7 @@ impl UiShell {
                 );
             }
             PopupKind::Wallpapers => {
-                popup_wallpapers::render(
+                wallpapers::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,
@@ -395,7 +396,7 @@ impl UiShell {
                 );
             }
             PopupKind::Palette => {
-                popup_palette::render(
+                palette::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,
@@ -405,7 +406,7 @@ impl UiShell {
                 );
             }
             PopupKind::Switcher => {
-                popup_switcher::render(
+                switcher::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,
@@ -415,7 +416,7 @@ impl UiShell {
                 );
             }
             PopupKind::Media => {
-                popup_media::render(
+                media::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,

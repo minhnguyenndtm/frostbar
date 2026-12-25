@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
-use frostbar::config::WmConfig;
+use frostbar::core::config::WmConfig;
 use frostbar::wm::hotkeys::{match_hotkey, Modifiers};
 use frostbar::wm::session::{
     apply_session, capture_session, load_session, save_session, session_path, WindowSnapshot,
@@ -723,8 +723,9 @@ fn grid_session_roundtrip_and_palette_commands() {
     assert_eq!(LayoutMode::from_name(" GRID "), Some(LayoutMode::Grid));
 
     let gs = tree.to_wm_state();
-    let entries = frostbar::palette::build_entries(">grid", &gs, frostbar::i18n::Lang::En);
+    let entries =
+        frostbar::core::palette::build_entries(">grid", &gs, frostbar::core::i18n::Lang::En);
     assert!(entries.iter().any(|e| e.title == "Layout: Grid"
         && e.action
-            == frostbar::palette::PaletteAction::WmCmd(WmCommand::SetLayout("grid".into()))));
+            == frostbar::core::palette::PaletteAction::WmCmd(WmCommand::SetLayout("grid".into()))));
 }

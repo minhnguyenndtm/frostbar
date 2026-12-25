@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use frostbar::config::{expand_path, BorderConfig, Config, WindowRule, WmConfig};
-use frostbar::i18n::Lang;
-use frostbar::theme;
+use frostbar::core::config::{expand_path, BorderConfig, Config, WindowRule, WmConfig};
+use frostbar::core::i18n::Lang;
+use frostbar::core::theme;
 
 /// Serializes tests that mutate process-wide environment variables.
 static ENV_LOCK: Mutex<()> = Mutex::new(());

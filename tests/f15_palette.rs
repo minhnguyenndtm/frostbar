@@ -1,8 +1,8 @@
-use frostbar::i18n::Lang;
-use frostbar::palette::{
+use frostbar::core::i18n::Lang;
+use frostbar::core::palette::{
     build_entries, fuzzy_score, parse_query, PaletteAction, PaletteMode, MAX_PALETTE_ITEMS,
 };
-use frostbar::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+use frostbar::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
 
 fn sample_state() -> WmState {
     WmState {
@@ -151,7 +151,7 @@ fn shell_mode_returns_single_exec_entry() {
 
 #[test]
 fn clamp_palette_scroll_keeps_selection_in_window() {
-    use frostbar::ui::popup_palette::clamp_palette_scroll;
+    use frostbar::ui::popups::palette::clamp_palette_scroll;
     assert_eq!(clamp_palette_scroll(0, 0, 0, 8), 0);
     assert_eq!(clamp_palette_scroll(2, 3, 5, 8), 0);
     assert_eq!(clamp_palette_scroll(0, 2, 12, 0), 0);

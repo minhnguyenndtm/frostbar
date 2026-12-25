@@ -1,5 +1,5 @@
-use frostbar::actions::SysAction;
-use frostbar::ui::popup_palette::clamp_palette_scroll;
+use frostbar::services::actions::SysAction;
+use frostbar::ui::popups::palette::clamp_palette_scroll;
 use frostbar::ui::{HitAction, HitRect, MonitorInfo, PopupKind, PowerOp, UiShell};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 

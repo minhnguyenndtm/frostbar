@@ -1,6 +1,6 @@
 use std::f32::consts::PI;
 
-use frostbar::visualizer::{compute_8_bands, FFT_N};
+use frostbar::services::visualizer::{compute_8_bands, FFT_N};
 
 #[test]
 fn fft_detects_tone_band() {

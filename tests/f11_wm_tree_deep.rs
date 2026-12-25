@@ -1,4 +1,4 @@
-use frostbar::config::WmConfig;
+use frostbar::core::config::WmConfig;
 use frostbar::wm::tree::{
     is_desk_name, Direction, MonitorRect, Rect, SplitDir, WindowMode, WmTree,
 };

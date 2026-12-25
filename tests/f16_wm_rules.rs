@@ -1,4 +1,4 @@
-use frostbar::config::{WindowRule, WmConfig};
+use frostbar::core::config::{WindowRule, WmConfig};
 use frostbar::wm::rules::{
     evaluate_rules, evaluate_rules_detail, RuleAction, RuleMatch, WindowMatchInfo,
 };

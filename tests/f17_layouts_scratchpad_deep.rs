@@ -1,4 +1,4 @@
-use frostbar::config::WmConfig;
+use frostbar::core::config::WmConfig;
 use frostbar::wm::tree::{BspNode, LayoutMode, MonitorRect, Rect, WindowMode, WmTree};
 
 fn monitors() -> Vec<MonitorRect> {

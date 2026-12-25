@@ -1,4 +1,4 @@
-use frostbar::borders::{compute_border_overlay_rect, parse_hex_color, resolve_border_radius};
+use frostbar::ui::borders::{compute_border_overlay_rect, parse_hex_color, resolve_border_radius};
 
 #[test]
 fn parses_rgb_and_rgba_hex_colors() {

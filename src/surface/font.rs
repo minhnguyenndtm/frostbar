@@ -14,7 +14,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 
-use crate::theme;
+use crate::core::theme;
 
 #[derive(Clone, Copy, Debug)]
 pub enum TextAlign {

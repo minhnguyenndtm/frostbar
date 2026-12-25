@@ -1,4 +1,4 @@
-use frostbar::theme::{icons, FONT_FAMILY};
+use frostbar::core::theme::{icons, FONT_FAMILY};
 use windows::core::PCWSTR;
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,

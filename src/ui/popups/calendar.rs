@@ -1,8 +1,8 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::i18n::{format_date_long, format_month_year, strings, Lang};
+use crate::core::i18n::{format_date_long, format_month_year, strings, Lang};
+use crate::core::theme::{self, icons};
 use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
-use crate::theme::{self, icons};
 use crate::ui::{local_systemtime, HitAction, HitRect, PopupState};
 
 fn is_leap(y: i32) -> bool {

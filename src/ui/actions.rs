@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use systray_util::SystrayIconAction;
 
-use crate::actions::SysAction;
+use crate::services::actions::SysAction;
 
 impl UiShell {
     pub fn handle_action(

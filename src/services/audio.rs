@@ -15,7 +15,7 @@ use windows::Win32::System::Com::{
     COINIT_MULTITHREADED, STGM_READ,
 };
 
-use crate::state::{AppState, AudioDevice, AudioState, DIRTY_AUDIO};
+use crate::core::state::{AppState, AudioDevice, AudioState, DIRTY_AUDIO};
 
 const CLSID_POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 

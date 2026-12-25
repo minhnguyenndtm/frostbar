@@ -1,9 +1,9 @@
-use frostbar::borders::{compute_border_overlay_rect, parse_hex_color, resolve_border_radius};
-use frostbar::i18n::Lang;
-use frostbar::palette::{
+use frostbar::core::i18n::Lang;
+use frostbar::core::palette::{
     build_entries, fuzzy_score, parse_query, PaletteAction, PaletteMode, MAX_PALETTE_ITEMS,
 };
-use frostbar::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+use frostbar::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+use frostbar::ui::borders::{compute_border_overlay_rect, parse_hex_color, resolve_border_radius};
 
 fn assert_color(input: &str, expected: [u8; 4]) {
     let c = parse_hex_color(input).unwrap_or_else(|| panic!("failed to parse {input:?}"));

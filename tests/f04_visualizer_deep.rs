@@ -1,6 +1,8 @@
 use std::f32::consts::PI;
 
-use frostbar::visualizer::{compute_8_bands, decode_interleaved_mono, SampleFormat, FFT_N};
+use frostbar::services::visualizer::{
+    compute_8_bands, decode_interleaved_mono, SampleFormat, FFT_N,
+};
 
 fn decode(bytes: &[u8], channels: usize, fmt: SampleFormat) -> Vec<f32> {
     let mut out = Vec::new();

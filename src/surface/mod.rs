@@ -28,7 +28,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
-use crate::theme;
+use crate::core::theme;
 
 pub mod font;
 pub mod tooltip;

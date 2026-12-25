@@ -1,5 +1,5 @@
-use frostbar::config::{expand_path, Config};
-use frostbar::i18n::Lang;
+use frostbar::core::config::{expand_path, Config};
+use frostbar::core::i18n::Lang;
 
 #[test]
 fn parses_partial_json_and_expands_paths() {

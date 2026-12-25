@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::theme;
+use crate::core::theme;
 
 use super::{scale_px, D2DContext, FontKind, LayeredSurface, TextAlign};
 

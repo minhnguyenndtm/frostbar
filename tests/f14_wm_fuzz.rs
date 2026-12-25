@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::env;
 
-use frostbar::config::WmConfig;
+use frostbar::core::config::WmConfig;
 use frostbar::wm::rules::matches_pattern;
 use frostbar::wm::session::{apply_session, capture_session};
 use frostbar::wm::tree::{BspNode, Direction, MonitorRect, Rect, WindowMode, WmTree};

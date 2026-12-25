@@ -3,8 +3,8 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::Lang;
-use crate::theme;
+use crate::core::i18n::Lang;
+use crate::core::theme;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]

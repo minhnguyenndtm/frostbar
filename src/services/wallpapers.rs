@@ -12,7 +12,7 @@ use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ExtendedColorType};
 
-use crate::state::{AppState, DIRTY_WALLPAPERS};
+use crate::core::state::{AppState, DIRTY_WALLPAPERS};
 use crate::surface::rgba_to_premul_bgra;
 
 pub const THUMB_W: u32 = 256;

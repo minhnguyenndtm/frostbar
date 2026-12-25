@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::WmConfig;
-use crate::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+use crate::core::config::WmConfig;
+use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {

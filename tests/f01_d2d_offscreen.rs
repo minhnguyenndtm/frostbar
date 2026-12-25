@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
-use frostbar::config::Config;
-use frostbar::i18n::Lang;
-use frostbar::state::AppState;
+use frostbar::core::config::Config;
+use frostbar::core::i18n::Lang;
+use frostbar::core::state::AppState;
+use frostbar::services::wallpapers::WallpaperManager;
 use frostbar::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
-use frostbar::ui::{
-    popup_calendar, popup_control, popup_palette, popup_switcher, popup_system, popup_wallpapers,
+use frostbar::ui::popups::{
+    calendar as popup_calendar, control as popup_control, palette as popup_palette,
+    switcher as popup_switcher, system as popup_system, wallpapers as popup_wallpapers,
 };
 use frostbar::ui::{PopupKind, PopupState};
-use frostbar::wallpapers::WallpaperManager;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
@@ -287,7 +288,7 @@ fn popup_palette_renders_hits_in_en_and_vi() {
         let mut popup = popup_surface(&ctx, PopupKind::Palette);
         // The shell normally populates entries via refresh_palette_entries.
         popup.palette_entries =
-            frostbar::palette::build_entries("", &Default::default(), state.lang());
+            frostbar::core::palette::build_entries("", &Default::default(), state.lang());
         popup_palette::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
         assert!(!popup.hits.is_empty(), "palette should register hit rects");
     }
@@ -300,14 +301,14 @@ fn popup_switcher_renders_hits_in_en_and_vi() {
         let state = make_state(lang, "");
         let mut popup = popup_surface(&ctx, PopupKind::Switcher);
         popup.switcher_entries = vec![
-            frostbar::state::SwitcherEntry {
+            frostbar::core::state::SwitcherEntry {
                 hwnd: 1,
                 win_id: "win-1".into(),
                 process_name: "firefox.exe".into(),
                 title: "Example page title".into(),
                 workspace_label: "1".into(),
             },
-            frostbar::state::SwitcherEntry {
+            frostbar::core::state::SwitcherEntry {
                 hwnd: 2,
                 win_id: "win-2".into(),
                 process_name: String::new(),

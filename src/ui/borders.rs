@@ -16,8 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use crate::config::BorderConfig;
-use crate::state::BorderTarget;
+use crate::core::config::BorderConfig;
+use crate::core::state::BorderTarget;
 use crate::surface::{D2DContext, LayeredSurface};
 
 const MAX_BORDER_OVERLAYS: usize = 12;

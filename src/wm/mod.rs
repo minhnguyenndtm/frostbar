@@ -6,7 +6,7 @@ pub mod win32;
 
 use std::sync::Arc;
 
-use crate::state::AppState;
+use crate::core::state::AppState;
 use crate::wm::tree::Direction;
 
 #[derive(Clone, Debug, PartialEq)]

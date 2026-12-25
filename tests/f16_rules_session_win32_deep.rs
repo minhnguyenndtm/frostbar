@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use frostbar::config::{WindowRule, WmConfig};
+use frostbar::core::config::{WindowRule, WmConfig};
 use frostbar::wm::rules::{
     evaluate_rules_detail, matches_pattern, RuleAction, RuleMatch, WindowMatchInfo,
 };

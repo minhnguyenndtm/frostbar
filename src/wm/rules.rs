@@ -1,4 +1,4 @@
-use crate::config::{WindowRule, WmConfig};
+use crate::core::config::{WindowRule, WmConfig};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuleAction {
