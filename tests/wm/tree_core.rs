@@ -1,8 +1,8 @@
 use frostbar::core::config::{Config, WmConfig};
 use frostbar::wm::rules::{evaluate_rules, matches_pattern, RuleAction, WindowMatchInfo};
 use frostbar::wm::tree::{
-    desk_name, is_desk_name, resolve_monitor_target, Direction, MonitorRect, Rect, WindowMode,
-    WmTree,
+    desk_name, is_desk_name, resolve_monitor_target, BspNode, Direction, MonitorRect, Rect,
+    WindowMode, WmTree,
 };
 use frostbar::wm::WmCommand;
 
@@ -1663,4 +1663,105 @@ fn layout_with_zero_min_sibling_stays_inside_usable_area() {
         assert!(p.rect.left >= usable.left && p.rect.right <= usable.right);
         assert!(p.rect.top >= usable.top && p.rect.bottom <= usable.bottom);
     }
+}
+
+fn split(
+    dir: frostbar::wm::tree::SplitDir,
+    ratio: f32,
+    first: BspNode,
+    second: BspNode,
+) -> BspNode {
+    BspNode::Split {
+        dir,
+        ratio,
+        first: Box::new(first),
+        second: Box::new(second),
+    }
+}
+
+#[test]
+fn insert_before_places_new_leaf_before_target_in_both_dirs() {
+    use frostbar::wm::tree::SplitDir;
+    let mut root = BspNode::Leaf(1);
+    assert!(root.insert_before(1, 2, SplitDir::Horizontal));
+    let mut leaves = Vec::new();
+    root.collect_leaves(&mut leaves);
+    assert_eq!(leaves, vec![2, 1]);
+    match &root {
+        BspNode::Split { ratio, .. } => assert!((ratio - 0.5).abs() < 1e-6),
+        _ => panic!("expected split"),
+    }
+
+    let mut vroot = BspNode::Leaf(10);
+    assert!(vroot.insert_before(10, 20, SplitDir::Vertical));
+    let mut vleaves = Vec::new();
+    vroot.collect_leaves(&mut vleaves);
+    assert_eq!(vleaves, vec![20, 10]);
+}
+
+#[test]
+fn resize_ancestor_edge_shifts_identically_and_clamps() {
+    use frostbar::wm::tree::SplitDir;
+    let mut first_tree = split(
+        SplitDir::Horizontal,
+        0.5,
+        BspNode::Leaf(1),
+        BspNode::Leaf(2),
+    );
+    let mut second_tree = split(
+        SplitDir::Horizontal,
+        0.5,
+        BspNode::Leaf(1),
+        BspNode::Leaf(2),
+    );
+    assert!(first_tree.resize_ancestor_edge(1, SplitDir::Horizontal, 0.1));
+    assert!(second_tree.resize_ancestor_edge(2, SplitDir::Horizontal, 0.1));
+    let ratio_of = |n: &BspNode| match n {
+        BspNode::Split { ratio, .. } => *ratio,
+        _ => panic!("expected split"),
+    };
+    assert!((ratio_of(&first_tree) - 0.6).abs() < 1e-6);
+    assert!((ratio_of(&second_tree) - 0.6).abs() < 1e-6);
+
+    let mut tree = split(
+        SplitDir::Horizontal,
+        0.5,
+        BspNode::Leaf(1),
+        BspNode::Leaf(2),
+    );
+    assert!(tree.resize_ancestor_edge(1, SplitDir::Horizontal, 1.0));
+    assert!((ratio_of(&tree) - 0.85).abs() < 1e-6);
+    assert!(!tree.resize_ancestor_edge(1, SplitDir::Horizontal, 1.0));
+    assert!(tree.resize_ancestor_edge(2, SplitDir::Horizontal, -5.0));
+    assert!((ratio_of(&tree) - 0.15).abs() < 1e-6);
+    assert!(!tree.resize_ancestor_edge(2, SplitDir::Horizontal, -5.0));
+
+    let mut vtree = split(SplitDir::Vertical, 0.5, BspNode::Leaf(1), BspNode::Leaf(2));
+    assert!(vtree.resize_ancestor_edge(2, SplitDir::Vertical, 0.2));
+    assert!((ratio_of(&vtree) - 0.7).abs() < 1e-6);
+}
+
+#[test]
+fn promote_to_edge_moves_corner_leaf_and_rejects_outermost_or_single() {
+    use frostbar::wm::tree::SplitDir;
+    let mut root = Some(split(
+        SplitDir::Horizontal,
+        0.5,
+        split(SplitDir::Vertical, 0.5, BspNode::Leaf(1), BspNode::Leaf(2)),
+        split(SplitDir::Vertical, 0.5, BspNode::Leaf(3), BspNode::Leaf(4)),
+    ));
+    assert!(BspNode::promote_to_edge(&mut root, 2, Direction::Right));
+    let tree = root.as_ref().unwrap();
+    assert!(tree.is_outermost_edge(2, Direction::Right));
+    let mut leaves = Vec::new();
+    tree.collect_leaves(&mut leaves);
+    assert_eq!(leaves, vec![1, 3, 4, 2]);
+
+    // Already outermost: reject.
+    assert!(!BspNode::promote_to_edge(&mut root, 2, Direction::Right));
+
+    // Single-leaf tree: reject.
+    let mut single = Some(BspNode::Leaf(9));
+    assert!(!BspNode::promote_to_edge(&mut single, 9, Direction::Left));
+    assert!(single.is_some());
 }

@@ -99,6 +99,58 @@ impl BspNode {
         inserted
     }
 
+    fn insert_before_inner(
+        &mut self,
+        target: isize,
+        new_hwnd: isize,
+        dir: SplitDir,
+    ) -> (bool, bool) {
+        match self {
+            BspNode::Leaf(h) if *h == target => {
+                let first = Box::new(BspNode::Leaf(new_hwnd));
+                let second = Box::new(BspNode::Leaf(*h));
+                *self = BspNode::Split {
+                    dir,
+                    ratio: 0.5,
+                    first,
+                    second,
+                };
+                (true, true)
+            }
+            BspNode::Leaf(_) => (false, false),
+            BspNode::Split {
+                dir: d,
+                first,
+                second,
+                ..
+            } => {
+                let (ins_f, reb_f) = first.insert_before_inner(target, new_hwnd, dir);
+                let (inserted, reb) = if ins_f {
+                    (true, reb_f)
+                } else {
+                    second.insert_before_inner(target, new_hwnd, dir)
+                };
+                if inserted && reb && *d != dir {
+                    if ins_f {
+                        first.rebalance_dir_run(dir);
+                    } else {
+                        second.rebalance_dir_run(dir);
+                    }
+                    return (true, false);
+                }
+                (inserted, reb)
+            }
+        }
+    }
+
+    pub fn insert_before(&mut self, target: isize, new_hwnd: isize, dir: SplitDir) -> bool {
+        let (inserted, reb) = self.insert_before_inner(target, new_hwnd, dir);
+        if inserted && reb {
+            self.rebalance_dir_run(dir);
+        }
+        inserted
+    }
+
     fn insert_rightmost_inner(&mut self, new_hwnd: isize, dir: SplitDir) -> bool {
         match self {
             BspNode::Leaf(h) => {
@@ -282,6 +334,127 @@ impl BspNode {
     }
 
     /// Adjusts the closest ancestor split matching `dir` that contains `target`.
+    pub fn is_outermost_edge(&self, target: isize, dir: super::Direction) -> bool {
+        match (self, dir) {
+            (
+                BspNode::Split {
+                    dir: SplitDir::Horizontal,
+                    first,
+                    ..
+                },
+                super::Direction::Left,
+            ) => matches!(first.as_ref(), BspNode::Leaf(h) if *h == target),
+            (
+                BspNode::Split {
+                    dir: SplitDir::Horizontal,
+                    second,
+                    ..
+                },
+                super::Direction::Right,
+            ) => matches!(second.as_ref(), BspNode::Leaf(h) if *h == target),
+            (
+                BspNode::Split {
+                    dir: SplitDir::Vertical,
+                    first,
+                    ..
+                },
+                super::Direction::Up,
+            ) => matches!(first.as_ref(), BspNode::Leaf(h) if *h == target),
+            (
+                BspNode::Split {
+                    dir: SplitDir::Vertical,
+                    second,
+                    ..
+                },
+                super::Direction::Down,
+            ) => matches!(second.as_ref(), BspNode::Leaf(h) if *h == target),
+            _ => false,
+        }
+    }
+
+    pub fn promote_to_edge(
+        root_opt: &mut Option<BspNode>,
+        target: isize,
+        dir: super::Direction,
+    ) -> bool {
+        let Some(root) = root_opt.as_ref() else {
+            return false;
+        };
+        let mut leaves = Vec::new();
+        root.collect_leaves(&mut leaves);
+        if !root.contains(target) || leaves.len() < 2 || root.is_outermost_edge(target, dir) {
+            return false;
+        }
+        Self::remove(root_opt, target);
+        let Some(rest) = root_opt.take() else {
+            return false;
+        };
+        let split_dir = match dir {
+            super::Direction::Left | super::Direction::Right => SplitDir::Horizontal,
+            _ => SplitDir::Vertical,
+        };
+        let leaf = Box::new(BspNode::Leaf(target));
+        let rest = Box::new(rest);
+        let (first, second) = match dir {
+            super::Direction::Left | super::Direction::Up => (leaf, rest),
+            _ => (rest, leaf),
+        };
+        let mut rebuilt = BspNode::Split {
+            dir: split_dir,
+            ratio: 0.5,
+            first,
+            second,
+        };
+        rebuilt.rebalance_dir_run(split_dir);
+        *root_opt = Some(rebuilt);
+        true
+    }
+
+    fn resize_ancestor_edge_inner(
+        &mut self,
+        target: isize,
+        dir: SplitDir,
+        delta: f32,
+    ) -> Option<bool> {
+        match self {
+            BspNode::Leaf(_) => None,
+            BspNode::Split {
+                dir: split_dir,
+                ratio,
+                first,
+                second,
+            } => {
+                let in_first = first.contains(target);
+                let in_second = !in_first && second.contains(target);
+                if !in_first && !in_second {
+                    return None;
+                }
+                let handled = if in_first {
+                    first.resize_ancestor_edge_inner(target, dir, delta)
+                } else {
+                    second.resize_ancestor_edge_inner(target, dir, delta)
+                };
+                if handled.is_some() {
+                    return handled;
+                }
+                if *split_dir != dir {
+                    return None;
+                }
+                let prev = *ratio;
+                let next = (prev + delta).clamp(0.15, 0.85);
+                *ratio = next;
+                Some((next - prev).abs() > f32::EPSILON)
+            }
+        }
+    }
+
+    /// Adjusts the closest ancestor split matching `dir` containing `target` without flipping
+    /// sign by which side `target` sits on. Returns `true` only when the ratio changed.
+    pub fn resize_ancestor_edge(&mut self, target: isize, dir: SplitDir, delta: f32) -> bool {
+        self.resize_ancestor_edge_inner(target, dir, delta)
+            .unwrap_or(false)
+    }
+
     pub fn resize_ancestor(&mut self, target: isize, dir: SplitDir, delta: f32) -> bool {
         match self {
             BspNode::Leaf(_) => false,
