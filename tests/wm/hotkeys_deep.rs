@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use frostbar::wm::hotkeys::{
-    compile_keybindings, is_injected_key_event, match_hotkey_with_map, parse_key_combo,
-    CustomKeymap, Modifiers, FROSTBAR_INJECTED_TAG,
+    compile_keybindings, is_injected_key_event, match_hotkey_ext, match_hotkey_with_map,
+    parse_key_combo, CustomKeymap, Modifiers, FROSTBAR_INJECTED_TAG,
 };
 use frostbar::wm::tree::Direction;
 use frostbar::wm::WmCommand;
@@ -533,6 +533,13 @@ fn wm_command_parse_focus_and_move_variants() {
 #[test]
 fn wm_command_parse_resize_variants() {
     assert_eq!(
+        WmCommand::parse("resize-edge --x -5% --y 10%"),
+        Some(WmCommand::ResizeEdge {
+            dx_pct: -5.0,
+            dy_pct: 10.0
+        })
+    );
+    assert_eq!(
         WmCommand::parse("resize --width 5 --height -3%"),
         Some(WmCommand::Resize {
             dw_pct: 5.0,
@@ -674,6 +681,168 @@ fn wm_command_parse_layout_scratchpad_and_launch_variants() {
     assert_eq!(
         WmCommand::parse("close extra"),
         Some(WmCommand::CloseFocused)
+    );
+}
+
+#[test]
+fn scheme_a_resize_and_merge_hotkeys_cover_modes() {
+    let mods = |alt, shift, ctrl| Modifiers {
+        alt,
+        shift,
+        ctrl,
+        ..Default::default()
+    };
+    for (vk, dx, dy) in [
+        (0x25, -5.0, 0.0),
+        (0x27, 5.0, 0.0),
+        (0x26, 0.0, -5.0),
+        (0x28, 0.0, 5.0),
+    ] {
+        assert_eq!(
+            match_hotkey_ext(
+                vk,
+                mods(true, false, true),
+                false,
+                false,
+                false,
+                5.0,
+                "wt",
+                None
+            ),
+            Some(WmCommand::ResizeEdge {
+                dx_pct: dx,
+                dy_pct: dy
+            })
+        );
+        assert_eq!(
+            match_hotkey_ext(
+                vk,
+                mods(true, true, true),
+                false,
+                false,
+                false,
+                5.0,
+                "wt",
+                None
+            ),
+            Some(WmCommand::ResizeEdge {
+                dx_pct: dx * 2.0,
+                dy_pct: dy * 2.0
+            })
+        );
+        assert_eq!(
+            match_hotkey_ext(
+                vk,
+                mods(false, false, false),
+                true,
+                false,
+                false,
+                5.0,
+                "wt",
+                None
+            ),
+            Some(WmCommand::ResizeEdge {
+                dx_pct: dx,
+                dy_pct: dy
+            })
+        );
+        assert_eq!(
+            match_hotkey_ext(
+                vk,
+                mods(false, true, false),
+                true,
+                false,
+                false,
+                4.0,
+                "wt",
+                None
+            ),
+            Some(WmCommand::ResizeEdge {
+                dx_pct: dx * 1.6,
+                dy_pct: dy * 1.6
+            })
+        );
+        assert_eq!(
+            match_hotkey_ext(
+                vk,
+                mods(false, false, true),
+                true,
+                false,
+                false,
+                4.0,
+                "wt",
+                None
+            ),
+            Some(WmCommand::ResizeEdge {
+                dx_pct: dx * 0.2,
+                dy_pct: dy * 0.2
+            })
+        );
+    }
+    assert_eq!(
+        match_hotkey_ext(
+            b'R' as u32,
+            mods(true, false, false),
+            false,
+            false,
+            false,
+            5.0,
+            "wt",
+            None
+        ),
+        Some(WmCommand::EnableBindingMode("resize".into()))
+    );
+    assert_eq!(
+        match_hotkey_ext(
+            b'R' as u32,
+            mods(true, false, false),
+            true,
+            false,
+            false,
+            5.0,
+            "wt",
+            None
+        ),
+        Some(WmCommand::DisableBindingMode("resize".into()))
+    );
+    assert_eq!(
+        match_hotkey_ext(
+            b'G' as u32,
+            mods(true, false, false),
+            false,
+            false,
+            false,
+            5.0,
+            "wt",
+            None
+        ),
+        Some(WmCommand::EnableBindingMode("merge".into()))
+    );
+    assert_eq!(
+        match_hotkey_ext(
+            b'G' as u32,
+            mods(true, false, false),
+            false,
+            true,
+            false,
+            5.0,
+            "wt",
+            None
+        ),
+        Some(WmCommand::DisableBindingMode("merge".into()))
+    );
+    assert_eq!(
+        match_hotkey_ext(
+            0x25,
+            mods(false, false, false),
+            false,
+            true,
+            false,
+            5.0,
+            "wt",
+            None
+        ),
+        Some(WmCommand::MergeDirection(Direction::Left))
     );
 }
 
