@@ -18,6 +18,7 @@ pub(super) fn draw_quick_tiles(
     cw: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> f32 {
+    let th = theme::active();
     let card1_h = 158.0;
     let card1 = D2D_RECT_F {
         left: 12.0,
@@ -25,8 +26,8 @@ pub(super) fn draw_quick_tiles(
         right: 12.0 + cw,
         bottom: y + card1_h,
     };
-    surf.fill_rounded_rect(card1, 9.0, theme::CARD_BG);
-    surf.stroke_rounded_rect(card1, 9.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.fill_rounded_rect(card1, 9.0, th.card_bg);
+    surf.stroke_rounded_rect(card1, 9.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         s.quick_controls,
@@ -37,7 +38,7 @@ pub(super) fn draw_quick_tiles(
             bottom: y + 21.0,
         },
         FontKind::Small10Semi,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Left,
     );
 
@@ -88,22 +89,16 @@ pub(super) fn draw_quick_tiles(
             bottom: ty + tile_h,
         };
         if active {
-            surf.fill_gradient_rounded_rect(
-                tr,
-                8.0,
-                theme::rgba(56, 189, 248, 0.30),
-                theme::rgba(129, 140, 248, 0.30),
-                false,
-            );
-            surf.stroke_rounded_rect(tr, 8.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+            surf.fill_gradient_rounded_rect(tr, 8.0, th.ws_focused_a, th.ws_focused_b, false);
+            surf.stroke_rounded_rect(tr, 8.0, th.ws_focused_border, 1.0, None);
         } else {
             surf.fill_rounded_rect(
                 tr,
                 8.0,
                 if is_hover(tr) {
-                    theme::CARD_HOVER
+                    th.card_hover
                 } else {
-                    theme::rgba(15, 23, 42, 0.65)
+                    th.card_bg
                 },
             );
             surf.stroke_rounded_rect(
@@ -112,7 +107,7 @@ pub(super) fn draw_quick_tiles(
                 if is_hover(tr) {
                     theme::rgba(125, 207, 255, 0.40)
                 } else {
-                    theme::BORDER_SUBTLE
+                    th.border_subtle
                 },
                 1.0,
                 None,
@@ -129,9 +124,9 @@ pub(super) fn draw_quick_tiles(
             },
             FontKind::Icon15,
             if active {
-                theme::TEXT_BRIGHT
+                th.text_bright
             } else {
-                theme::ACCENT_CYAN
+                th.accent_cyan
             },
             TextAlign::Center,
         );
@@ -145,11 +140,7 @@ pub(super) fn draw_quick_tiles(
                 bottom: tr.bottom - 4.0,
             },
             FontKind::Small10,
-            if active {
-                theme::TEXT_BRIGHT
-            } else {
-                theme::TEXT
-            },
+            if active { th.text_bright } else { th.text },
             TextAlign::Center,
         );
         push_hit(hits, tr, action);
@@ -173,25 +164,19 @@ pub(super) fn draw_quick_tiles(
     };
     let bt_active = ctrl.bluetooth == Some(true);
     if bt_active {
-        surf.fill_gradient_rounded_rect(
-            bt_r,
-            8.0,
-            theme::rgba(56, 189, 248, 0.30),
-            theme::rgba(129, 140, 248, 0.30),
-            false,
-        );
-        surf.stroke_rounded_rect(bt_r, 8.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+        surf.fill_gradient_rounded_rect(bt_r, 8.0, th.ws_focused_a, th.ws_focused_b, false);
+        surf.stroke_rounded_rect(bt_r, 8.0, th.ws_focused_border, 1.0, None);
     } else {
         surf.fill_rounded_rect(
             bt_r,
             8.0,
             if is_hover(bt_r) {
-                theme::CARD_HOVER
+                th.card_hover
             } else {
-                theme::rgba(15, 23, 42, 0.65)
+                th.card_bg
             },
         );
-        surf.stroke_rounded_rect(bt_r, 8.0, theme::BORDER_SUBTLE, 1.0, None);
+        surf.stroke_rounded_rect(bt_r, 8.0, th.border_subtle, 1.0, None);
     }
     let bt_label = match ctrl.bluetooth {
         Some(true) => s.bt_status_on,
@@ -208,47 +193,33 @@ pub(super) fn draw_quick_tiles(
         &format!("{bt_icon}  {bt_label}"),
         bt_r,
         FontKind::Small11,
-        if bt_active {
-            theme::TEXT_BRIGHT
-        } else {
-            theme::TEXT
-        },
+        if bt_active { th.text_bright } else { th.text },
         TextAlign::Center,
     );
     push_hit(hits, bt_r, HitAction::ToggleBluetooth);
 
     let cf_active = ctrl.caffeine;
     if cf_active {
-        surf.fill_gradient_rounded_rect(
-            cf_r,
-            8.0,
-            theme::rgba(56, 189, 248, 0.30),
-            theme::rgba(129, 140, 248, 0.30),
-            false,
-        );
-        surf.stroke_rounded_rect(cf_r, 8.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+        surf.fill_gradient_rounded_rect(cf_r, 8.0, th.ws_focused_a, th.ws_focused_b, false);
+        surf.stroke_rounded_rect(cf_r, 8.0, th.ws_focused_border, 1.0, None);
     } else {
         surf.fill_rounded_rect(
             cf_r,
             8.0,
             if is_hover(cf_r) {
-                theme::CARD_HOVER
+                th.card_hover
             } else {
-                theme::rgba(15, 23, 42, 0.65)
+                th.card_bg
             },
         );
-        surf.stroke_rounded_rect(cf_r, 8.0, theme::BORDER_SUBTLE, 1.0, None);
+        surf.stroke_rounded_rect(cf_r, 8.0, th.border_subtle, 1.0, None);
     }
     surf.draw_text(
         ctx,
         &format!("{}  {}", icons::COFFEE, s.caffeine),
         cf_r,
         FontKind::Small11,
-        if cf_active {
-            theme::TEXT_BRIGHT
-        } else {
-            theme::TEXT
-        },
+        if cf_active { th.text_bright } else { th.text },
         TextAlign::Center,
     );
     push_hit(hits, cf_r, HitAction::ToggleCaffeine);

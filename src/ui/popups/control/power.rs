@@ -18,6 +18,7 @@ pub(super) fn draw_power_plans(
     cw: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> f32 {
+    let th = theme::active();
     if ctrl.power_plans.is_empty() {
         return 0.0;
     }
@@ -29,8 +30,8 @@ pub(super) fn draw_power_plans(
         right: 12.0 + cw,
         bottom: y + card3_h,
     };
-    surf.fill_rounded_rect(card3, 9.0, theme::CARD_BG);
-    surf.stroke_rounded_rect(card3, 9.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.fill_rounded_rect(card3, 9.0, th.card_bg);
+    surf.stroke_rounded_rect(card3, 9.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         s.power_plan_label,
@@ -41,7 +42,7 @@ pub(super) fn draw_power_plans(
             bottom: y + 21.0,
         },
         FontKind::Small10Semi,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Left,
     );
     for (i, plan) in shown_plans.iter().enumerate() {
@@ -52,25 +53,19 @@ pub(super) fn draw_power_plans(
             bottom: y + 24.0 + (i as f32) * 30.0 + 26.0,
         };
         if plan.active {
-            surf.fill_gradient_rounded_rect(
-                pr,
-                7.0,
-                theme::rgba(56, 189, 248, 0.28),
-                theme::rgba(129, 140, 248, 0.28),
-                false,
-            );
-            surf.stroke_rounded_rect(pr, 7.0, theme::rgba(125, 207, 255, 0.55), 1.0, None);
+            surf.fill_gradient_rounded_rect(pr, 7.0, th.ws_focused_a, th.ws_focused_b, false);
+            surf.stroke_rounded_rect(pr, 7.0, th.ws_focused_border, 1.0, None);
         } else {
             surf.fill_rounded_rect(
                 pr,
                 7.0,
                 if is_hover(pr) {
-                    theme::CARD_HOVER
+                    th.card_hover
                 } else {
-                    theme::rgba(15, 23, 42, 0.55)
+                    th.card_bg
                 },
             );
-            surf.stroke_rounded_rect(pr, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+            surf.stroke_rounded_rect(pr, 7.0, th.border_subtle, 1.0, None);
         }
         let icon = if plan.active {
             icons::CHECK_CIRCLE
@@ -87,11 +82,7 @@ pub(super) fn draw_power_plans(
                 bottom: pr.bottom,
             },
             FontKind::Small11,
-            if plan.active {
-                theme::TEXT_BRIGHT
-            } else {
-                theme::TEXT
-            },
+            if plan.active { th.text_bright } else { th.text },
             TextAlign::Left,
         );
         push_hit(hits, pr, HitAction::SetPowerPlan(plan.guid.clone()));
@@ -110,6 +101,7 @@ pub(super) fn draw_power_buttons(
     cw: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
+    let th = theme::active();
     let card4_h = 60.0;
     let card4 = D2D_RECT_F {
         left: 12.0,
@@ -117,8 +109,8 @@ pub(super) fn draw_power_buttons(
         right: 12.0 + cw,
         bottom: y + card4_h,
     };
-    surf.fill_rounded_rect(card4, 9.0, theme::CARD_BG);
-    surf.stroke_rounded_rect(card4, 9.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.fill_rounded_rect(card4, 9.0, th.card_bg);
+    surf.stroke_rounded_rect(card4, 9.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         s.power_section,
@@ -129,7 +121,7 @@ pub(super) fn draw_power_buttons(
             bottom: y + 21.0,
         },
         FontKind::Small10Semi,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Left,
     );
 
@@ -151,25 +143,25 @@ pub(super) fn draw_power_buttons(
         };
         let is_conf = confirm_op == Some(op);
         let bg = if is_conf {
-            theme::DANGER_CONFIRM_BG
+            th.danger_confirm_bg
         } else if base_danger {
-            theme::DANGER_BG
+            th.danger_bg
         } else if is_hover(pr) {
-            theme::CARD_HOVER
+            th.card_hover
         } else {
-            theme::rgba(15, 23, 42, 0.65)
+            th.card_bg
         };
         let bdr = if is_conf || base_danger {
-            theme::DANGER_BORDER
+            th.danger_border
         } else {
-            theme::BORDER_SUBTLE
+            th.border_subtle
         };
         let col = if is_conf {
-            theme::WHITE
+            th.white
         } else if base_danger {
-            theme::ACCENT_DANGER
+            th.accent_danger
         } else {
-            theme::TEXT
+            th.text
         };
         surf.fill_rounded_rect(pr, 7.0, bg);
         surf.stroke_rounded_rect(pr, 7.0, bdr, 1.0, None);
@@ -196,6 +188,7 @@ fn draw_device_dropdown(
     is_hover: &impl Fn(D2D_RECT_F) -> bool,
     make_action: impl Fn(String) -> HitAction,
 ) {
+    let th = theme::active();
     let list_h = (devices.len() as f32) * 24.0 + 4.0;
     let mr = D2D_RECT_F {
         left: anchor.left,
@@ -203,8 +196,8 @@ fn draw_device_dropdown(
         right: anchor.right,
         bottom: (anchor.bottom + 2.0 + list_h).min(h - 12.0),
     };
-    surf.fill_rounded_rect(mr, 7.0, theme::rgba(9, 13, 22, 0.98));
-    surf.stroke_rounded_rect(mr, 7.0, theme::POPUP_BORDER, 1.0, None);
+    surf.fill_rounded_rect(mr, 7.0, th.popup_bg);
+    surf.stroke_rounded_rect(mr, 7.0, th.popup_border, 1.0, None);
     for (i, d) in devices.iter().enumerate() {
         let ir = D2D_RECT_F {
             left: mr.left + 2.0,
@@ -216,7 +209,7 @@ fn draw_device_dropdown(
             break;
         }
         if is_hover(ir) {
-            surf.fill_rounded_rect(ir, 5.0, theme::CARD_HOVER);
+            surf.fill_rounded_rect(ir, 5.0, th.card_hover);
         }
         surf.draw_text(
             ctx,
@@ -228,7 +221,7 @@ fn draw_device_dropdown(
                 bottom: ir.bottom,
             },
             FontKind::Small10,
-            theme::TEXT_BRIGHT,
+            th.text_bright,
             TextAlign::Left,
         );
         push_hit(hits, ir, make_action(d.id.clone()));

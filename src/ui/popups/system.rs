@@ -16,6 +16,7 @@ pub fn render(
     win_y: i32,
 ) {
     let s = strings(state.lang());
+    let th = theme::active();
     let Some(surf) = popup.surface.as_ref() else {
         return;
     };
@@ -41,8 +42,8 @@ pub fn render(
         right: w,
         bottom: h,
     };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BG);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BORDER, 1.0, None);
+    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
+    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
 
     // Header
     surf.draw_text(
@@ -55,7 +56,7 @@ pub fn render(
             bottom: 36.0,
         },
         FontKind::Icon15,
-        theme::ACCENT_CYAN,
+        th.accent_cyan,
         TextAlign::Left,
     );
     surf.draw_text(
@@ -68,7 +69,7 @@ pub fn render(
             bottom: 36.0,
         },
         FontKind::Title13,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Left,
     );
     let close_r = D2D_RECT_F {
@@ -81,18 +82,18 @@ pub fn render(
         close_r,
         7.0,
         if is_hover(close_r) {
-            theme::CARD_HOVER
+            th.card_hover
         } else {
-            theme::CARD_BG
+            th.card_bg
         },
     );
-    surf.stroke_rounded_rect(close_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.stroke_rounded_rect(close_r, 7.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         icons::CLOSE,
         close_r,
         FontKind::Icon13,
-        theme::TEXT,
+        th.text,
         TextAlign::Center,
     );
     popup.hits.push(HitRect {
@@ -107,7 +108,7 @@ pub fn render(
             right: w - 12.0,
             bottom: 44.0,
         },
-        theme::BORDER_SUBTLE,
+        th.border_subtle,
     );
 
     // Sparkline cards
@@ -130,8 +131,8 @@ pub fn render(
     };
 
     for card in [cpu_card, mem_card] {
-        surf.fill_rounded_rect(card, 9.0, theme::CARD_BG);
-        surf.stroke_rounded_rect(card, 9.0, theme::BORDER_SUBTLE, 1.0, None);
+        surf.fill_rounded_rect(card, 9.0, th.card_bg);
+        surf.stroke_rounded_rect(card, 9.0, th.border_subtle, 1.0, None);
     }
 
     // CPU card
@@ -145,7 +146,7 @@ pub fn render(
             bottom: cpu_card.top + 26.0,
         },
         FontKind::Small10Semi,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Left,
     );
     surf.draw_text(
@@ -158,7 +159,7 @@ pub fn render(
             bottom: cpu_card.top + 28.0,
         },
         FontKind::Val16,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Right,
     );
     surf.draw_sparkline(
@@ -170,7 +171,7 @@ pub fn render(
             bottom: cpu_card.bottom - 18.0,
         },
         &cpu_hist,
-        theme::ACCENT_CYAN,
+        th.accent_cyan,
         theme::rgba(56, 189, 248, 0.42),
         theme::rgba(56, 189, 248, 0.02),
     );
@@ -186,7 +187,7 @@ pub fn render(
             bottom: mem_card.top + 26.0,
         },
         FontKind::Small10Semi,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Left,
     );
     surf.draw_text(
@@ -199,7 +200,7 @@ pub fn render(
             bottom: mem_card.top + 28.0,
         },
         FontKind::Val16,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Right,
     );
     surf.draw_sparkline(
@@ -211,7 +212,7 @@ pub fn render(
             bottom: mem_card.bottom - 18.0,
         },
         &mem_hist,
-        theme::ACCENT_INDIGO,
+        th.accent_indigo,
         theme::rgba(129, 140, 248, 0.42),
         theme::rgba(129, 140, 248, 0.02),
     );
@@ -225,7 +226,7 @@ pub fn render(
             bottom: mem_card.bottom - 3.0,
         },
         FontKind::Small10,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Right,
     );
 
@@ -242,7 +243,7 @@ pub fn render(
             bottom: list_label_y + 16.0,
         },
         FontKind::Small10Semi,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Left,
     );
 
@@ -275,13 +276,13 @@ pub fn render(
             right: list_rect.right,
             bottom: list_rect.top + 38.0,
         };
-        surf.fill_rounded_rect(empty_r, 8.0, theme::CARD_BG);
+        surf.fill_rounded_rect(empty_r, 8.0, th.card_bg);
         surf.draw_text(
             ctx,
             s.no_windows,
             empty_r,
             FontKind::Small11,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Center,
         );
     } else {
@@ -298,7 +299,7 @@ pub fn render(
                     bottom: cy + 18.0,
                 },
                 FontKind::Small10Semi,
-                theme::ACCENT_CYAN,
+                th.accent_cyan,
                 TextAlign::Left,
             );
             cy += 22.0;
@@ -313,15 +314,9 @@ pub fn render(
                 if row_r.bottom >= list_rect.top && row_r.top <= list_rect.bottom {
                     if win.has_focus {
                         surf.fill_rounded_rect(row_r, 7.0, theme::rgba(56, 189, 248, 0.14));
-                        surf.stroke_rounded_rect(
-                            row_r,
-                            7.0,
-                            theme::rgba(125, 207, 255, 0.60),
-                            1.0,
-                            None,
-                        );
+                        surf.stroke_rounded_rect(row_r, 7.0, th.ws_focused_border, 1.0, None);
                     } else if is_hover(row_r) {
-                        surf.fill_rounded_rect(row_r, 7.0, theme::CARD_HOVER);
+                        surf.fill_rounded_rect(row_r, 7.0, th.card_hover);
                         surf.stroke_rounded_rect(
                             row_r,
                             7.0,
@@ -330,8 +325,8 @@ pub fn render(
                             None,
                         );
                     } else {
-                        surf.fill_rounded_rect(row_r, 7.0, theme::rgba(15, 23, 42, 0.55));
-                        surf.stroke_rounded_rect(row_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+                        surf.fill_rounded_rect(row_r, 7.0, th.card_bg);
+                        surf.stroke_rounded_rect(row_r, 7.0, th.border_subtle, 1.0, None);
                     }
 
                     let title = if !win.title.is_empty() {
@@ -349,7 +344,7 @@ pub fn render(
                             bottom: row_r.top + 22.0,
                         },
                         FontKind::Small11,
-                        theme::TEXT_BRIGHT,
+                        th.text_bright,
                         TextAlign::Left,
                     );
                     surf.draw_text(
@@ -362,7 +357,7 @@ pub fn render(
                             bottom: row_r.bottom - 3.0,
                         },
                         FontKind::Small10,
-                        theme::TEXT_MUTED,
+                        th.text_muted,
                         TextAlign::Left,
                     );
 
@@ -391,18 +386,18 @@ pub fn render(
                         xr,
                         6.0,
                         if is_hover(xr) {
-                            theme::DANGER_CONFIRM_BG
+                            th.danger_confirm_bg
                         } else {
-                            theme::DANGER_BG
+                            th.danger_bg
                         },
                     );
-                    surf.stroke_rounded_rect(xr, 6.0, theme::DANGER_BORDER, 1.0, None);
+                    surf.stroke_rounded_rect(xr, 6.0, th.danger_border, 1.0, None);
                     surf.draw_text(
                         ctx,
                         icons::CLOSE,
                         xr,
                         FontKind::Small10,
-                        theme::ACCENT_DANGER,
+                        th.accent_danger,
                         TextAlign::Center,
                     );
                     let clipped_x = D2D_RECT_F {

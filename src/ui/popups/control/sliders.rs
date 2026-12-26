@@ -16,14 +16,15 @@ fn draw_device_selector(
     cw: f32,
     action: HitAction,
 ) -> D2D_RECT_F {
+    let th = theme::active();
     let sr = D2D_RECT_F {
         left: 22.0,
         top: sy,
         right: 22.0 + cw - 20.0,
         bottom: sy + 22.0,
     };
-    surf.fill_rounded_rect(sr, 6.0, theme::INPUT_BG);
-    surf.stroke_rounded_rect(sr, 6.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.fill_rounded_rect(sr, 6.0, th.input_bg);
+    surf.stroke_rounded_rect(sr, 6.0, th.border_subtle, 1.0, None);
     let label = format!("{}{}", if dev.is_default { "★ " } else { "" }, dev.name);
     surf.draw_text(
         ctx,
@@ -35,7 +36,7 @@ fn draw_device_selector(
             bottom: sr.bottom,
         },
         FontKind::Small10,
-        theme::TEXT,
+        th.text,
         TextAlign::Left,
     );
     surf.draw_text(
@@ -48,7 +49,7 @@ fn draw_device_selector(
             bottom: sr.bottom,
         },
         FontKind::Icon13,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Center,
     );
     push_hit(hits, sr, action);
@@ -72,6 +73,7 @@ pub(super) fn draw_sliders(
     cw: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> (f32, Option<D2D_RECT_F>, Option<D2D_RECT_F>) {
+    let th = theme::active();
     let out_dev = audio
         .playback
         .iter()
@@ -99,8 +101,8 @@ pub(super) fn draw_sliders(
         right: 12.0 + cw,
         bottom: y + card2_h,
     };
-    surf.fill_rounded_rect(card2, 9.0, theme::CARD_BG);
-    surf.stroke_rounded_rect(card2, 9.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.fill_rounded_rect(card2, 9.0, th.card_bg);
+    surf.stroke_rounded_rect(card2, 9.0, th.border_subtle, 1.0, None);
 
     let mut sy = y + 8.0;
     let draw_slider = |hits: &mut Vec<HitRect>,
@@ -121,7 +123,7 @@ pub(super) fn draw_sliders(
                 bottom: y_top + 14.0,
             },
             FontKind::Small10Semi,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Left,
         );
         let row_y = y_top + 16.0;
@@ -136,12 +138,12 @@ pub(super) fn draw_sliders(
                 icon_r,
                 6.0,
                 if is_hover(icon_r) {
-                    theme::CARD_HOVER
+                    th.card_hover
                 } else {
-                    theme::rgba(15, 23, 42, 0.7)
+                    th.card_bg
                 },
             );
-            surf.stroke_rounded_rect(icon_r, 6.0, theme::BORDER_SUBTLE, 1.0, None);
+            surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
             push_hit(hits, icon_r, mact);
         }
         surf.draw_text(
@@ -149,7 +151,7 @@ pub(super) fn draw_sliders(
             icon,
             icon_r,
             FontKind::Icon13,
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             TextAlign::Center,
         );
 
@@ -165,7 +167,7 @@ pub(super) fn draw_sliders(
             right: track_r.right + 4.0,
             bottom: row_y + 24.0,
         };
-        surf.fill_rounded_rect(track_r, 2.5, theme::SLIDER_TRACK);
+        surf.fill_rounded_rect(track_r, 2.5, th.slider_track);
         let frac = (val as f32 / 100.0).clamp(0.0, 1.0);
         let thumb_x = track_r.left + frac * (track_r.right - track_r.left);
         if thumb_x > track_r.left {
@@ -177,13 +179,13 @@ pub(super) fn draw_sliders(
                     bottom: track_r.bottom,
                 },
                 2.5,
-                theme::ACCENT_SKY,
+                th.accent_sky,
             );
         }
         let cy = (track_r.top + track_r.bottom) * 0.5;
         surf.fill_circle(thumb_x, cy, 8.5, theme::rgba(125, 207, 255, 0.25));
-        surf.fill_circle(thumb_x, cy, 6.0, theme::ACCENT_CYAN);
-        surf.stroke_circle(thumb_x, cy, 6.0, theme::SLIDER_THUMB_BORDER, 1.8);
+        surf.fill_circle(thumb_x, cy, 6.0, th.accent_cyan);
+        surf.stroke_circle(thumb_x, cy, 6.0, th.slider_thumb_border, 1.8);
 
         surf.draw_text(
             ctx,
@@ -195,7 +197,7 @@ pub(super) fn draw_sliders(
                 bottom: row_y + 24.0,
             },
             FontKind::Small11,
-            theme::TEXT_BRIGHT,
+            th.text_bright,
             TextAlign::Right,
         );
         push_hit(hits, hit_track, HitAction::Slider(kind, track_r));

@@ -44,6 +44,7 @@ pub fn render(
     win_y: i32,
 ) {
     let s = strings(lang);
+    let th = theme::active();
     let Some(surf) = popup.surface.as_ref() else {
         return;
     };
@@ -64,8 +65,8 @@ pub fn render(
         right: w,
         bottom: h,
     };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BG);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BORDER, 1.0, None);
+    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
+    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
 
     // Header
     surf.draw_text(
@@ -78,7 +79,7 @@ pub fn render(
             bottom: 36.0,
         },
         FontKind::Clock22,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Left,
     );
     surf.draw_text(
@@ -91,7 +92,7 @@ pub fn render(
             bottom: 53.0,
         },
         FontKind::Small11,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Left,
     );
 
@@ -105,18 +106,18 @@ pub fn render(
         close_r,
         7.0,
         if is_hover(close_r) {
-            theme::CARD_HOVER
+            th.card_hover
         } else {
-            theme::CARD_BG
+            th.card_bg
         },
     );
-    surf.stroke_rounded_rect(close_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.stroke_rounded_rect(close_r, 7.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         icons::CLOSE,
         close_r,
         FontKind::Icon13,
-        theme::TEXT,
+        th.text,
         TextAlign::Center,
     );
     popup.hits.push(HitRect {
@@ -132,7 +133,7 @@ pub fn render(
             right: w - 12.0,
             bottom: 61.0,
         },
-        theme::BORDER_SUBTLE,
+        th.border_subtle,
     );
 
     // Month nav
@@ -146,18 +147,18 @@ pub fn render(
         prev_r,
         7.0,
         if is_hover(prev_r) {
-            theme::CARD_HOVER
+            th.card_hover
         } else {
-            theme::CARD_BG
+            th.card_bg
         },
     );
-    surf.stroke_rounded_rect(prev_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.stroke_rounded_rect(prev_r, 7.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         icons::CHEV_L,
         prev_r,
         FontKind::Icon13,
-        theme::TEXT,
+        th.text,
         TextAlign::Center,
     );
     popup.hits.push(HitRect {
@@ -176,18 +177,18 @@ pub fn render(
         next_r,
         7.0,
         if is_hover(next_r) {
-            theme::CARD_HOVER
+            th.card_hover
         } else {
-            theme::CARD_BG
+            th.card_bg
         },
     );
-    surf.stroke_rounded_rect(next_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.stroke_rounded_rect(next_r, 7.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         icons::CHEV_R,
         next_r,
         FontKind::Icon13,
-        theme::TEXT,
+        th.text,
         TextAlign::Center,
     );
     popup.hits.push(HitRect {
@@ -206,18 +207,18 @@ pub fn render(
         today_r,
         7.0,
         if is_hover(today_r) {
-            theme::CARD_HOVER
+            th.card_hover
         } else {
-            theme::CARD_BG
+            th.card_bg
         },
     );
-    surf.stroke_rounded_rect(today_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.stroke_rounded_rect(today_r, 7.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         s.today,
         today_r,
         FontKind::Small10,
-        theme::TEXT,
+        th.text,
         TextAlign::Center,
     );
     popup.hits.push(HitRect {
@@ -236,7 +237,7 @@ pub fn render(
             bottom: 96.0,
         },
         FontKind::Semi12,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Left,
     );
 
@@ -259,7 +260,7 @@ pub fn render(
                 bottom: grid_top + 20.0,
             },
             FontKind::Small10Semi,
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             TextAlign::Center,
         );
     }
@@ -298,22 +299,16 @@ pub fn render(
         };
 
         if is_today {
-            surf.fill_gradient_rounded_rect(
-                r,
-                6.0,
-                theme::rgba(56, 189, 248, 0.35),
-                theme::rgba(129, 140, 248, 0.35),
-                false,
-            );
-            surf.stroke_rounded_rect(r, 6.0, theme::rgba(125, 207, 255, 0.7), 1.0, None);
+            surf.fill_gradient_rounded_rect(r, 6.0, th.ws_focused_a, th.ws_focused_b, false);
+            surf.stroke_rounded_rect(r, 6.0, th.ws_focused_border, 1.0, None);
         }
 
         let txt_col = if is_today {
-            theme::TEXT_BRIGHT
+            th.text_bright
         } else if other {
-            theme::TEXT_DIM
+            th.text_dim
         } else {
-            theme::TEXT
+            th.text
         };
         surf.draw_text(
             ctx,

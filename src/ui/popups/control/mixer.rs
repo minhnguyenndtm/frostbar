@@ -22,14 +22,15 @@ pub(super) fn draw_mixer(
     cw: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
+    let th = theme::active();
     let card = D2D_RECT_F {
         left: 12.0,
         top: y,
         right: 12.0 + cw,
         bottom: h - 14.0,
     };
-    surf.fill_rounded_rect(card, 9.0, theme::CARD_BG);
-    surf.stroke_rounded_rect(card, 9.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.fill_rounded_rect(card, 9.0, th.card_bg);
+    surf.stroke_rounded_rect(card, 9.0, th.border_subtle, 1.0, None);
 
     if audio.sessions.is_empty() {
         *scroll_y = 0.0;
@@ -44,7 +45,7 @@ pub(super) fn draw_mixer(
                 bottom: card.bottom,
             },
             FontKind::Small11,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Center,
         );
         return;
@@ -77,7 +78,7 @@ pub(super) fn draw_mixer(
                 bottom: row_top + 18.0,
             },
             FontKind::Small10Semi,
-            theme::TEXT,
+            th.text,
             TextAlign::Left,
         );
 
@@ -91,12 +92,12 @@ pub(super) fn draw_mixer(
             icon_r,
             6.0,
             if is_hover(icon_r) {
-                theme::CARD_HOVER
+                th.card_hover
             } else {
-                theme::rgba(15, 23, 42, 0.7)
+                th.card_bg
             },
         );
-        surf.stroke_rounded_rect(icon_r, 6.0, theme::BORDER_SUBTLE, 1.0, None);
+        surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
         push_hit(
             hits,
             icon_r,
@@ -111,7 +112,7 @@ pub(super) fn draw_mixer(
             },
             icon_r,
             FontKind::Icon13,
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             TextAlign::Center,
         );
 
@@ -127,7 +128,7 @@ pub(super) fn draw_mixer(
             right: track_r.right + 4.0,
             bottom: row_top + 44.0,
         };
-        surf.fill_rounded_rect(track_r, 2.5, theme::SLIDER_TRACK);
+        surf.fill_rounded_rect(track_r, 2.5, th.slider_track);
         let frac = (sess.volume as f32 / 100.0).clamp(0.0, 1.0);
         let thumb_x = track_r.left + frac * (track_r.right - track_r.left);
         if thumb_x > track_r.left {
@@ -139,13 +140,13 @@ pub(super) fn draw_mixer(
                     bottom: track_r.bottom,
                 },
                 2.5,
-                theme::ACCENT_SKY,
+                th.accent_sky,
             );
         }
         let cy = (track_r.top + track_r.bottom) * 0.5;
         surf.fill_circle(thumb_x, cy, 8.5, theme::rgba(125, 207, 255, 0.25));
-        surf.fill_circle(thumb_x, cy, 6.0, theme::ACCENT_CYAN);
-        surf.stroke_circle(thumb_x, cy, 6.0, theme::SLIDER_THUMB_BORDER, 1.8);
+        surf.fill_circle(thumb_x, cy, 6.0, th.accent_cyan);
+        surf.stroke_circle(thumb_x, cy, 6.0, th.slider_thumb_border, 1.8);
 
         surf.draw_text(
             ctx,
@@ -157,7 +158,7 @@ pub(super) fn draw_mixer(
                 bottom: row_top + 44.0,
             },
             FontKind::Small11,
-            theme::TEXT_BRIGHT,
+            th.text_bright,
             TextAlign::Right,
         );
         push_hit(

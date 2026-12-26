@@ -24,6 +24,7 @@ pub fn render(
     win_y: i32,
 ) {
     let s = strings(state.lang());
+    let th = theme::active();
     let Some(surf) = popup.surface.as_ref() else {
         return;
     };
@@ -71,7 +72,7 @@ pub fn render(
             bottom: 36.0,
         },
         FontKind::Icon15,
-        theme::ACCENT_CYAN,
+        th.accent_cyan,
         TextAlign::Left,
     );
     surf.draw_text(
@@ -84,7 +85,7 @@ pub fn render(
             bottom: 36.0,
         },
         FontKind::Title13,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Left,
     );
     let close_r = D2D_RECT_F {
@@ -107,7 +108,7 @@ pub fn render(
         bottom: 36.0,
     };
     surf.fill_rounded_rect(tabs_rect, 8.0, theme::rgba(9, 13, 22, 0.72));
-    surf.stroke_rounded_rect(tabs_rect, 8.0, theme::BORDER_SUBTLE, 1.0, None);
+    surf.stroke_rounded_rect(tabs_rect, 8.0, th.border_subtle, 1.0, None);
     for (i, (tab, label)) in [
         (ControlTab::Controls, s.tab_controls),
         (ControlTab::Mixer, s.tab_mixer),
@@ -124,16 +125,10 @@ pub fn render(
         };
         let active = popup.control_tab == tab;
         if active {
-            surf.fill_gradient_rounded_rect(
-                r,
-                6.0,
-                theme::rgba(56, 189, 248, 0.32),
-                theme::rgba(129, 140, 248, 0.32),
-                false,
-            );
-            surf.stroke_rounded_rect(r, 6.0, theme::rgba(125, 207, 255, 0.55), 1.0, None);
+            surf.fill_gradient_rounded_rect(r, 6.0, th.ws_focused_a, th.ws_focused_b, false);
+            surf.stroke_rounded_rect(r, 6.0, th.ws_focused_border, 1.0, None);
         } else if is_hover(r) {
-            surf.fill_rounded_rect(r, 6.0, theme::CARD_HOVER);
+            surf.fill_rounded_rect(r, 6.0, th.card_hover);
         }
         surf.draw_text(
             ctx,
@@ -141,9 +136,9 @@ pub fn render(
             r,
             FontKind::Small10Semi,
             if active {
-                theme::TEXT_BRIGHT
+                th.text_bright
             } else {
-                theme::TEXT_MUTED
+                th.text_muted
             },
             TextAlign::Center,
         );
@@ -156,7 +151,7 @@ pub fn render(
             right: w - 12.0,
             bottom: 44.0,
         },
-        theme::BORDER_SUBTLE,
+        th.border_subtle,
     );
 
     let mut y = 52.0f32;
