@@ -334,8 +334,8 @@ impl WmTree {
             self.touch_mru(hwnd);
             return true;
         }
-        let Some(ws_name) = self.windows.get(&hwnd).and_then(|w| {
-            (!matches!(w.mode, WindowMode::Minimized)).then(|| w.workspace_id.clone())
+        let Some((ws_name, is_sticky)) = self.windows.get(&hwnd).and_then(|w| {
+            (!matches!(w.mode, WindowMode::Minimized)).then(|| (w.workspace_id.clone(), w.sticky))
         }) else {
             return false;
         };
@@ -349,14 +349,23 @@ impl WmTree {
         else {
             return false;
         };
-        if let Some(ws) = self.workspaces.get_mut(&ws_name) {
-            ws.last_focused = Some(hwnd);
-            ws.has_notification = false;
+        let stay_on_displayed = is_sticky
+            && self
+                .displayed_ws
+                .get(&mon_id)
+                .is_some_and(|d| !is_desk_name(d));
+        if !stay_on_displayed {
+            if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                ws.last_focused = Some(hwnd);
+                ws.has_notification = false;
+            }
         }
         if let Some(midx) = self.monitors.iter().position(|m| m.id == mon_id) {
             self.focused_monitor_idx = midx;
         }
-        if self.displayed_ws.get(&mon_id).map(String::as_str) != Some(ws_name.as_str()) {
+        if !stay_on_displayed
+            && self.displayed_ws.get(&mon_id).map(String::as_str) != Some(ws_name.as_str())
+        {
             self.focus_workspace(&ws_name);
         }
         self.focused_hwnd = Some(hwnd);

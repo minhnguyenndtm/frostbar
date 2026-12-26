@@ -288,3 +288,17 @@ fn v05_wm_commands_are_discoverable_in_en_and_vi() {
         );
     }
 }
+
+#[test]
+fn vi_palette_matches_english_command_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    let sticky = build_entries("> sticky", &st, Lang::Vi);
+    assert!(sticky
+        .iter()
+        .any(|e| e.action == PaletteAction::WmCmd(WmCommand::ToggleSticky)));
+    let theme = build_entries("> theme nord", &st, Lang::Vi);
+    assert!(theme
+        .iter()
+        .any(|e| e.action == PaletteAction::SetTheme("nord".into())));
+}

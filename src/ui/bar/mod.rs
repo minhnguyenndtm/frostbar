@@ -209,7 +209,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     } else {
         0.0
     };
-    let actions_w = gap + 1.0 + gap + 4.0 * 22.0 + 3.0 * 3.0;
+    let action_count = if caffeine_on { 5.0 } else { 4.0 };
+    let actions_w = gap + 1.0 + gap + action_count * 22.0 + (action_count - 1.0) * 3.0;
 
     let mut right_w =
         pad_x * 2.0 + vol_w + net_w + cpu_w + ram_w + bat_w + tray_block_w + actions_w + 20.0;

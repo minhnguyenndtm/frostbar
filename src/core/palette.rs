@@ -99,7 +99,15 @@ fn push_command(
     action: PaletteAction,
 ) {
     let title = if lang == Lang::Vi { title_vi } else { title_en };
-    if let Some((score, match_indices)) = fuzzy_score(term, title) {
+    let matched = fuzzy_score(term, title).or_else(|| {
+        if lang == Lang::Vi {
+            // Allow typing English command keywords (e.g. `> theme nord`, `> sticky`) in VI UI.
+            fuzzy_score(term, title_en).map(|(score, _)| (score, Vec::new()))
+        } else {
+            None
+        }
+    });
+    if let Some((score, match_indices)) = matched {
         out.push(PaletteEntry {
             mode: PaletteMode::Commands,
             title: title.to_string(),

@@ -2032,3 +2032,20 @@ fn set_tiling_clears_sticky() {
     assert!(!tree.windows[&10].sticky);
     assert_eq!(tree.windows[&10].mode, WindowMode::Tiling);
 }
+
+#[test]
+fn focusing_sticky_window_on_another_workspace_stays_on_current_workspace() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    assert!(tree.toggle_sticky(&cfg));
+    assert!(tree.focus_workspace("2"));
+    assert_eq!(tree.focused_workspace_name().as_deref(), Some("2"));
+
+    assert!(tree.set_focus(10));
+    assert_eq!(tree.focused_workspace_name().as_deref(), Some("2"));
+    assert_eq!(tree.focused_hwnd, Some(10));
+
+    assert!(tree.toggle_sticky(&cfg));
+    assert_eq!(tree.windows[&10].workspace_id, "2");
+}

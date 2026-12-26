@@ -307,7 +307,7 @@ unsafe fn enum_app_sessions(en: &IMMDeviceEnumerator) -> Vec<AppAudioSession> {
         if id.is_empty() {
             continue;
         }
-        if !is_sys && pid == 0 {
+        if !is_sys && (pid == 0 || pid == std::process::id()) {
             continue;
         }
         let name = if is_sys {
