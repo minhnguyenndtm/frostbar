@@ -1,6 +1,8 @@
+use frostbar::core::apps::AppShortcut;
 use frostbar::core::i18n::Lang;
 use frostbar::core::palette::{
-    build_entries, fuzzy_score, parse_query, PaletteAction, PaletteMode, MAX_PALETTE_ITEMS,
+    build_entries, build_entries_with_extras, fuzzy_score, parse_query, PaletteAction, PaletteMode,
+    MAX_PALETTE_ITEMS,
 };
 use frostbar::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
 
@@ -161,6 +163,83 @@ fn clamp_palette_scroll_keeps_selection_in_window() {
     assert_eq!(clamp_palette_scroll(20, 0, 12, 8), 4);
     assert_eq!(clamp_palette_scroll(1, 4, 12, 8), 1);
     assert_eq!(clamp_palette_scroll(5, 99, 12, 8), 4);
+}
+
+#[test]
+fn calc_mode_evaluates_expression_into_copy_action() {
+    let st = sample_state();
+    assert_eq!(parse_query("=2+3*4"), (PaletteMode::Calc, "2+3*4"));
+    let entries = build_entries("=2+3*4", &st, Lang::En);
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].title, "= 14");
+    assert_eq!(entries[0].subtitle, "Enter to copy");
+    assert_eq!(entries[0].badge, "CALC");
+    assert_eq!(entries[0].action, PaletteAction::CopyText("14".into()));
+
+    let vi = build_entries("=2+3*4", &st, Lang::Vi);
+    assert_eq!(vi.len(), 1);
+    assert_eq!(vi[0].subtitle, "Enter để sao chép");
+}
+
+#[test]
+fn clipboard_mode_filters_and_preserves_recency_order() {
+    let st = sample_state();
+    let clips = vec![
+        "foo recent".to_string(),
+        "bar foo older".to_string(),
+        "unrelated note".to_string(),
+    ];
+    assert_eq!(parse_query("@foo"), (PaletteMode::Clipboard, "foo"));
+    let filtered = build_entries_with_extras("@foo", &st, Lang::En, &[], &clips);
+    assert_eq!(filtered.len(), 2);
+    assert!(filtered.iter().all(|e| e.badge == "CLIP"));
+    assert_eq!(
+        filtered[0].action,
+        PaletteAction::CopyText("foo recent".into())
+    );
+    assert_eq!(
+        filtered[0].subtitle,
+        format!("{} chars", "foo recent".chars().count())
+    );
+
+    let all = build_entries_with_extras("@", &st, Lang::En, &[], &clips);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0].action, PaletteAction::CopyText("foo recent".into()));
+    assert_eq!(
+        all[1].action,
+        PaletteAction::CopyText("bar foo older".into())
+    );
+    assert_eq!(
+        all[2].action,
+        PaletteAction::CopyText("unrelated note".into())
+    );
+}
+
+#[test]
+fn all_mode_ranks_start_menu_app_below_identical_open_window() {
+    let mut st = sample_state();
+    st.monitors[0].workspaces[0].windows.push(WmWindow {
+        handle: 33,
+        title: "Notepad".into(),
+        process_name: "notepad.exe".into(),
+        ..Default::default()
+    });
+    let apps = vec![AppShortcut {
+        name: "Notepad".into(),
+        path: std::path::PathBuf::from(r"C:\Start Menu\Notepad.lnk"),
+    }];
+    let entries = build_entries_with_extras("notepad", &st, Lang::En, &apps, &[]);
+    let win_idx = entries
+        .iter()
+        .position(|e| e.action == PaletteAction::FocusWindow(33))
+        .expect("window entry present");
+    let app_idx = entries
+        .iter()
+        .position(|e| e.action == PaletteAction::LaunchApp(apps[0].path.clone()))
+        .expect("app entry present");
+    assert!(win_idx < app_idx);
+    assert_eq!(entries[app_idx].badge, "APP");
+    assert_eq!(entries[app_idx].subtitle, "Start Menu");
 }
 
 #[test]

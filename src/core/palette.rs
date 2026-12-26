@@ -12,6 +12,8 @@ pub enum PaletteMode {
     Commands,
     Workspaces,
     Shell,
+    Calc,
+    Clipboard,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +24,8 @@ pub enum PaletteAction {
     OpenPopup(PopupKind),
     ShellExec(String),
     RenameWorkspace(Option<String>),
+    CopyText(String),
+    LaunchApp(std::path::PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,13 +39,15 @@ pub struct PaletteEntry {
     pub match_indices: Vec<usize>,
 }
 
-/// `>` = commands, `#` = workspaces, `!` = shell, otherwise everything.
+/// `>` = commands, `#` = workspaces, `!` = shell, `=` = calc, `@` = clipboard, otherwise everything.
 pub fn parse_query(raw: &str) -> (PaletteMode, &str) {
     let t = raw.trim_start();
     match t.as_bytes().first() {
         Some(b'>') => (PaletteMode::Commands, t[1..].trim()),
         Some(b'#') => (PaletteMode::Workspaces, t[1..].trim()),
         Some(b'!') => (PaletteMode::Shell, t[1..].trim()),
+        Some(b'=') => (PaletteMode::Calc, t[1..].trim()),
+        Some(b'@') => (PaletteMode::Clipboard, t[1..].trim()),
         _ => (PaletteMode::All, raw.trim()),
     }
 }
@@ -106,9 +112,65 @@ fn push_command(
 }
 
 pub fn build_entries(query: &str, wm: &WmState, lang: Lang) -> Vec<PaletteEntry> {
+    build_entries_with_extras(query, wm, lang, &[], &[])
+}
+
+fn clipboard_preview(entry: &str) -> String {
+    let collapsed = entry.split_whitespace().collect::<Vec<_>>().join(" ");
+    const MAX_CHARS: usize = 80;
+    if collapsed.chars().count() <= MAX_CHARS {
+        collapsed
+    } else {
+        let mut preview: String = collapsed.chars().take(MAX_CHARS - 1).collect();
+        preview.push('…');
+        preview
+    }
+}
+
+pub fn build_entries_with_extras(
+    query: &str,
+    wm: &WmState,
+    lang: Lang,
+    apps: &[crate::core::apps::AppShortcut],
+    clipboard: &[String],
+) -> Vec<PaletteEntry> {
     let (mode, term) = parse_query(query);
     let mut out: Vec<PaletteEntry> = Vec::new();
     match mode {
+        PaletteMode::Calc => {
+            if let Some(result) = crate::core::calc::eval_expr(term) {
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Calc,
+                    title: format!("= {result}"),
+                    subtitle: if lang == Lang::Vi {
+                        "Enter để sao chép"
+                    } else {
+                        "Enter to copy"
+                    }
+                    .into(),
+                    badge: "CALC".into(),
+                    action: PaletteAction::CopyText(result),
+                    score: 0,
+                    match_indices: Vec::new(),
+                });
+            }
+        }
+        PaletteMode::Clipboard => {
+            for (idx, entry) in clipboard.iter().enumerate() {
+                let preview = clipboard_preview(entry);
+                if let Some((score, match_indices)) = fuzzy_score(term, &preview) {
+                    out.push(PaletteEntry {
+                        mode: PaletteMode::Clipboard,
+                        title: preview,
+                        subtitle: format!("{} chars", entry.chars().count()),
+                        badge: "CLIP".into(),
+                        action: PaletteAction::CopyText(entry.clone()),
+                        score: score - idx as i32,
+                        match_indices,
+                    });
+                }
+            }
+        }
         PaletteMode::Shell => {
             let trimmed = term.trim();
             if !trimmed.is_empty() {
@@ -467,6 +529,21 @@ pub fn build_entries(query: &str, wm: &WmState, lang: Lang) -> Vec<PaletteEntry>
                     "rename-workspace --clear",
                     PaletteAction::RenameWorkspace(None),
                 );
+            }
+            if matches!(mode, PaletteMode::All) && !term.is_empty() {
+                for app in apps {
+                    if let Some((score, match_indices)) = fuzzy_score(term, &app.name) {
+                        out.push(PaletteEntry {
+                            mode: PaletteMode::All,
+                            title: app.name.clone(),
+                            subtitle: "Start Menu".into(),
+                            badge: "APP".into(),
+                            action: PaletteAction::LaunchApp(app.path.clone()),
+                            score: score - 4,
+                            match_indices,
+                        });
+                    }
+                }
             }
         }
     }

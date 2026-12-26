@@ -69,6 +69,8 @@ pub fn render(
         PaletteMode::Commands => s.palette_mode_cmd,
         PaletteMode::Workspaces => s.palette_mode_ws,
         PaletteMode::Shell => s.palette_mode_shell,
+        PaletteMode::Calc => s.palette_mode_calc,
+        PaletteMode::Clipboard => s.palette_mode_clip,
     };
     let mode_w = (ctx.measure_text(mode_label, FontKind::Small10Semi) + 14.0).max(36.0);
     let mode_r = D2D_RECT_F {
@@ -197,6 +199,12 @@ pub fn render(
                 bottom: rr.bottom - 8.0,
             };
             let is_min = entry.badge == "MIN";
+            let badge_accent = match entry.badge.as_str() {
+                "CALC" => Some(theme::ACCENT_TEAL),
+                "CLIP" => Some(theme::ACCENT_INDIGO),
+                "APP" => Some(theme::ACCENT_SKY),
+                _ => None,
+            };
             surf.fill_rounded_rect(
                 badge_r,
                 4.0,
@@ -209,11 +217,11 @@ pub fn render(
             surf.stroke_rounded_rect(
                 badge_r,
                 4.0,
-                if is_min {
+                badge_accent.unwrap_or(if is_min {
                     theme::PAUSED_BORDER
                 } else {
                     theme::BORDER_SUBTLE
-                },
+                }),
                 1.0,
                 None,
             );
@@ -222,13 +230,13 @@ pub fn render(
                 &entry.badge,
                 badge_r,
                 FontKind::Small10Semi,
-                if is_min {
+                badge_accent.unwrap_or(if is_min {
                     theme::ACCENT_WARN
                 } else if selected {
                     theme::ACCENT_CYAN
                 } else {
                     theme::TEXT_MUTED
-                },
+                }),
                 TextAlign::Center,
             );
 

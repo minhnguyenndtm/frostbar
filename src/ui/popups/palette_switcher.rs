@@ -1,4 +1,5 @@
 use crate::core::palette::{self as core_palette, PaletteAction};
+use crate::services::actions::SysAction;
 use crate::ui::popups::palette;
 use crate::ui::{MonitorInfo, PopupKind, UiShell};
 use crate::wm::WmCommand;
@@ -18,12 +19,28 @@ impl UiShell {
 
     pub fn refresh_palette_entries(&mut self) {
         let lang = self.svc.state.lang();
+        let apps = self
+            .svc
+            .state
+            .start_apps
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let clips = self.svc.state.clipboard_snapshot();
         let entries = self
             .svc
             .state
             .wm
             .read()
-            .map(|g| core_palette::build_entries(&self.popup.palette_query, &g, lang))
+            .map(|g| {
+                core_palette::build_entries_with_extras(
+                    &self.popup.palette_query,
+                    &g,
+                    lang,
+                    &apps,
+                    &clips,
+                )
+            })
             .unwrap_or_default();
         self.popup.palette_entries = entries;
         if self.popup.palette_entries.is_empty() {
@@ -74,6 +91,12 @@ impl UiShell {
             }
             PaletteAction::RenameWorkspace(label) => {
                 self.svc.wm.send_cmd(WmCommand::RenameWorkspace(label));
+            }
+            PaletteAction::CopyText(text) => {
+                self.svc.actions.send(SysAction::CopyText(text));
+            }
+            PaletteAction::LaunchApp(path) => {
+                self.svc.actions.send(SysAction::LaunchPath(path));
             }
         }
     }

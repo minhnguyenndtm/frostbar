@@ -147,6 +147,18 @@ impl UiShell {
                 let _ = self.svc.wallpapers.scan(false);
             }
             PopupKind::Palette => {
+                let apps_empty = self
+                    .svc
+                    .state
+                    .start_apps
+                    .read()
+                    .map(|g| g.is_empty())
+                    .unwrap_or(true);
+                if apps_empty {
+                    if let Ok(mut g) = self.svc.state.start_apps.write() {
+                        *g = crate::core::apps::scan_start_menu_apps();
+                    }
+                }
                 self.popup.palette_query.clear();
                 self.popup.palette_selected = 0;
                 self.popup.palette_scroll = 0;
