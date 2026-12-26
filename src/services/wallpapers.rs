@@ -449,7 +449,7 @@ pub fn extract_colors_from_rgb(pixels: &[[u8; 3]]) -> ([u8; 3], [u8; 3], [u8; 3]
 
 /// Decode a wallpaper thumbnail and extract its accent palette.
 pub fn extract_wallpaper_colors(path: &Path) -> Option<([u8; 3], [u8; 3], [u8; 3])> {
-    let img = image::open(path).ok()?.thumbnail(64, 64).to_rgb8();
+    let img = decode_supported_image(path)?.thumbnail(64, 64).to_rgb8();
     let pixels: Vec<[u8; 3]> = img.pixels().map(|p| p.0).collect();
     Some(extract_colors_from_rgb(&pixels))
 }
