@@ -94,6 +94,9 @@ pub struct Strings {
     pub toast_caffeine_off: &'static str,
     pub toast_caffeine_err: &'static str,
     pub toast_copied: &'static str,
+    pub tab_controls: &'static str,
+    pub tab_mixer: &'static str,
+    pub mixer_empty: &'static str,
 }
 
 static EN: Strings = Strings {
@@ -186,6 +189,9 @@ static EN: Strings = Strings {
     toast_caffeine_off: "Caffeine off",
     toast_caffeine_err: "Caffeine failed",
     toast_copied: "Copied to clipboard",
+    tab_controls: "Controls",
+    tab_mixer: "Mixer",
+    mixer_empty: "No active audio apps",
 };
 
 static VI: Strings = Strings {
@@ -278,6 +284,9 @@ static VI: Strings = Strings {
     toast_caffeine_off: "Đã tắt chống ngủ",
     toast_caffeine_err: "Không bật được chống ngủ",
     toast_copied: "Đã sao chép",
+    tab_controls: "Điều khiển",
+    tab_mixer: "Âm lượng",
+    mixer_empty: "Không có ứng dụng phát âm thanh",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {

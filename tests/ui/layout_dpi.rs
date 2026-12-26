@@ -294,6 +294,7 @@ fn glaze_state_monitor_lookup_and_audio_default_fallbacks() {
         }],
         default_playback_id: "missing".into(),
         default_recording_id: "missing".into(),
+        ..Default::default()
     };
     assert_eq!(audio.default_playback().map(|d| d.id.as_str()), Some("sp1"));
     assert_eq!(

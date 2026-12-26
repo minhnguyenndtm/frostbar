@@ -81,6 +81,9 @@ const STRINGS_TEXT_FIELDS: &[&str] = &[
     "toast_caffeine_off",
     "toast_caffeine_err",
     "toast_copied",
+    "tab_controls",
+    "tab_mixer",
+    "mixer_empty",
 ];
 
 #[test]
@@ -166,6 +169,9 @@ fn every_strings_text_field_is_non_empty_for_en_and_vi() {
             s.toast_caffeine_off,
             s.toast_caffeine_err,
             s.toast_copied,
+            s.tab_controls,
+            s.tab_mixer,
+            s.mixer_empty,
         ];
         assert_eq!(
             non_empty.len(),

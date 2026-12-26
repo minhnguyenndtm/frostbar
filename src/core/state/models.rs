@@ -160,12 +160,22 @@ pub struct AudioDevice {
     pub is_default: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppAudioSession {
+    pub id: String,
+    pub pid: u32,
+    pub name: String,
+    pub volume: u8,
+    pub is_muted: bool,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct AudioState {
     pub playback: Vec<AudioDevice>,
     pub recording: Vec<AudioDevice>,
     pub default_playback_id: String,
     pub default_recording_id: String,
+    pub sessions: Vec<AppAudioSession>,
 }
 
 impl AudioState {

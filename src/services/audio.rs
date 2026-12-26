@@ -3,19 +3,24 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{interface, IUnknown, IUnknown_Vtbl, GUID, HRESULT, PCWSTR, PWSTR};
+use windows::core::{interface, IUnknown, IUnknown_Vtbl, Interface, GUID, HRESULT, PCWSTR, PWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::{CloseHandle, S_OK};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eCapture, eCommunications, eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDevice,
-    IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+    eCapture, eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateExpired, EDataFlow,
+    ERole, IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2, IMMDevice,
+    IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
     COINIT_MULTITHREADED, STGM_READ,
 };
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
-use crate::core::state::{AppState, AudioDevice, AudioState, DIRTY_AUDIO};
+use crate::core::state::{AppAudioSession, AppState, AudioDevice, AudioState, DIRTY_AUDIO};
 
 const CLSID_POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
 
@@ -69,6 +74,8 @@ pub enum AudioCmd {
     SetVolume(String, u8),
     SetMute(String, bool),
     SetDefault(String),
+    SetSessionVolume(String, u8),
+    SetSessionMute(String, bool),
 }
 
 #[derive(Clone)]
@@ -85,6 +92,14 @@ impl AudioSender {
     }
     pub fn set_default(&self, device_id: String) {
         let _ = self.tx.send(AudioCmd::SetDefault(device_id));
+    }
+    pub fn set_session_volume(&self, session_id: String, vol: u8) {
+        let _ = self
+            .tx
+            .send(AudioCmd::SetSessionVolume(session_id, vol.min(100)));
+    }
+    pub fn set_session_mute(&self, session_id: String, mute: bool) {
+        let _ = self.tx.send(AudioCmd::SetSessionMute(session_id, mute));
     }
 }
 
@@ -106,6 +121,10 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                             AudioCmd::SetVolume(id, vol) => set_device_volume(&en, &id, vol),
                             AudioCmd::SetMute(id, mute) => set_device_mute(&en, &id, mute),
                             AudioCmd::SetDefault(id) => set_default_endpoint_all_roles(&id),
+                            AudioCmd::SetSessionVolume(id, vol) => {
+                                set_session_volume(&en, &id, vol)
+                            }
+                            AudioCmd::SetSessionMute(id, mute) => set_session_mute(&en, &id, mute),
                         }
                     }
                     if had_cmd || tick.is_multiple_of(5) {
@@ -114,7 +133,8 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                             let same = guard.default_playback_id == next.default_playback_id
                                 && guard.default_recording_id == next.default_recording_id
                                 && devices_eq(&guard.playback, &next.playback)
-                                && devices_eq(&guard.recording, &next.recording);
+                                && devices_eq(&guard.recording, &next.recording)
+                                && guard.sessions == next.sessions;
                             if !same {
                                 *guard = next;
                                 true
@@ -217,6 +237,176 @@ unsafe fn enum_flow(en: &IMMDeviceEnumerator, flow: EDataFlow) -> (String, Vec<A
     (default_id, out)
 }
 
+fn friendly_process_name(path: &str) -> String {
+    let trimmed = path.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let base = trimmed.rsplit(['\\', '/']).next().unwrap_or("");
+    let stem = if base.len() >= 4 && base.as_bytes()[base.len() - 4..].eq_ignore_ascii_case(b".exe")
+    {
+        &base[..base.len() - 4]
+    } else {
+        base
+    };
+    stem.trim().to_string()
+}
+
+unsafe fn process_friendly_name(pid: u32) -> String {
+    if pid == 0 {
+        return String::new();
+    }
+    let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+        return String::new();
+    };
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = QueryFullProcessImageNameW(
+        handle,
+        PROCESS_NAME_WIN32,
+        PWSTR(buf.as_mut_ptr()),
+        &mut len,
+    )
+    .is_ok();
+    let _ = CloseHandle(handle);
+    if !ok {
+        return String::new();
+    }
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    friendly_process_name(&path)
+}
+
+unsafe fn default_render_sessions(en: &IMMDeviceEnumerator) -> Option<IAudioSessionEnumerator> {
+    let dev = en.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+    let mgr: IAudioSessionManager2 = dev.Activate(CLSCTX_ALL, None).ok()?;
+    mgr.GetSessionEnumerator().ok()
+}
+
+unsafe fn enum_app_sessions(en: &IMMDeviceEnumerator) -> Vec<AppAudioSession> {
+    let Some(sessions) = default_render_sessions(en) else {
+        return Vec::new();
+    };
+    let count = sessions.GetCount().unwrap_or(0);
+    let mut out = Vec::new();
+    for i in 0..count {
+        let Ok(ctrl) = sessions.GetSession(i) else {
+            continue;
+        };
+        if ctrl.GetState().ok() == Some(AudioSessionStateExpired) {
+            continue;
+        }
+        let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+            continue;
+        };
+        let pid = ctrl2.GetProcessId().unwrap_or(0);
+        let is_sys = ctrl2.IsSystemSoundsSession() == S_OK;
+        let id = match ctrl2.GetSessionInstanceIdentifier() {
+            Ok(p) => pwstr_to_string(p),
+            Err(_) => String::new(),
+        };
+        if id.is_empty() {
+            continue;
+        }
+        if !is_sys && pid == 0 {
+            continue;
+        }
+        let name = if is_sys {
+            "System Sounds".to_string()
+        } else {
+            let from_process = process_friendly_name(pid);
+            if !from_process.is_empty() {
+                from_process
+            } else {
+                let display = match ctrl.GetDisplayName() {
+                    Ok(p) => pwstr_to_string(p),
+                    Err(_) => String::new(),
+                };
+                if display.is_empty() {
+                    format!("App #{pid}")
+                } else {
+                    display
+                }
+            }
+        };
+        let Ok(sav) = ctrl.cast::<ISimpleAudioVolume>() else {
+            continue;
+        };
+        let vol = (sav.GetMasterVolume().unwrap_or(1.0) * 100.0)
+            .round()
+            .clamp(0.0, 100.0) as u8;
+        let is_muted = sav.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+        out.push(AppAudioSession {
+            id,
+            pid,
+            name,
+            volume: vol,
+            is_muted,
+        });
+    }
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+unsafe fn set_session_volume(en: &IMMDeviceEnumerator, id: &str, vol: u8) {
+    let Some(sessions) = default_render_sessions(en) else {
+        return;
+    };
+    let count = sessions.GetCount().unwrap_or(0);
+    for i in 0..count {
+        let Ok(ctrl) = sessions.GetSession(i) else {
+            continue;
+        };
+        let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+            continue;
+        };
+        let sid = match ctrl2.GetSessionInstanceIdentifier() {
+            Ok(p) => pwstr_to_string(p),
+            Err(_) => String::new(),
+        };
+        if sid != id {
+            continue;
+        }
+        let Ok(sav) = ctrl.cast::<ISimpleAudioVolume>() else {
+            return;
+        };
+        let scalar = vol.min(100) as f32 / 100.0;
+        let _ = sav.SetMasterVolume(scalar, std::ptr::null());
+        return;
+    }
+}
+
+unsafe fn set_session_mute(en: &IMMDeviceEnumerator, id: &str, mute: bool) {
+    let Some(sessions) = default_render_sessions(en) else {
+        return;
+    };
+    let count = sessions.GetCount().unwrap_or(0);
+    for i in 0..count {
+        let Ok(ctrl) = sessions.GetSession(i) else {
+            continue;
+        };
+        let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+            continue;
+        };
+        let sid = match ctrl2.GetSessionInstanceIdentifier() {
+            Ok(p) => pwstr_to_string(p),
+            Err(_) => String::new(),
+        };
+        if sid != id {
+            continue;
+        }
+        let Ok(sav) = ctrl.cast::<ISimpleAudioVolume>() else {
+            return;
+        };
+        let _ = sav.SetMute(mute, std::ptr::null());
+        return;
+    }
+}
+
 unsafe fn snapshot(en: &IMMDeviceEnumerator) -> AudioState {
     let (default_playback_id, playback) = enum_flow(en, eRender);
     let (default_recording_id, recording) = enum_flow(en, eCapture);
@@ -225,6 +415,7 @@ unsafe fn snapshot(en: &IMMDeviceEnumerator) -> AudioState {
         recording,
         default_playback_id,
         default_recording_id,
+        sessions: enum_app_sessions(en),
     }
 }
 
@@ -342,5 +533,51 @@ mod tests {
         let a = vec![base(), device("{id-2}", "Headset", 10, true, false)];
         let b = vec![base(), device("{id-2}", "Headset", 11, true, false)];
         assert!(!devices_eq(&a, &b));
+    }
+
+    #[test]
+    fn friendly_process_name_strips_directory_and_exe() {
+        assert_eq!(
+            friendly_process_name(r"C:\Program Files\Spotify\Spotify.exe"),
+            "Spotify"
+        );
+        assert_eq!(friendly_process_name("firefox.exe"), "firefox");
+        assert_eq!(friendly_process_name(r"\\server\share\Tool.EXE"), "Tool");
+        assert_eq!(friendly_process_name("/usr/bin/app"), "app");
+    }
+
+    #[test]
+    fn friendly_process_name_handles_empty_and_fallback() {
+        assert_eq!(friendly_process_name(""), "");
+        assert_eq!(friendly_process_name("   "), "");
+        assert_eq!(friendly_process_name(r"C:\Windows\"), "");
+        assert_eq!(friendly_process_name(r"C:\Tools\my.app"), "my.app");
+    }
+
+    #[test]
+    fn app_audio_session_equality() {
+        let a = AppAudioSession {
+            id: "sid-1".into(),
+            pid: 42,
+            name: "Spotify".into(),
+            volume: 75,
+            is_muted: false,
+        };
+        assert_eq!(a, a.clone());
+        let mut b = a.clone();
+        b.volume = 76;
+        assert_ne!(a, b);
+        let mut c = a.clone();
+        c.is_muted = true;
+        assert_ne!(a, c);
+        let mut d = a.clone();
+        d.name = "Other".into();
+        assert_ne!(a, d);
+        let mut e = a.clone();
+        e.id = "sid-2".into();
+        assert_ne!(a, e);
+        let mut f = a.clone();
+        f.pid = 43;
+        assert_ne!(a, f);
     }
 }

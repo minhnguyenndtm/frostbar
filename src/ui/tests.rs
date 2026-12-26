@@ -119,6 +119,7 @@ fn populated_state(lang: Lang) -> Arc<AppState> {
             }],
             default_playback_id: "sp1".into(),
             default_recording_id: "mic1".into(),
+            ..Default::default()
         };
     }
 
