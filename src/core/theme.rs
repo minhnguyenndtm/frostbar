@@ -126,6 +126,16 @@ pub mod icons {
     pub const RESTART: &str = "\u{F0709}";
     pub const POWER: &str = "\u{F0425}";
     pub const CHEV_DOWN: &str = "\u{F0140}";
+    pub const APP_WEB: &str = "\u{F059F}";
+    pub const APP_TERM: &str = "\u{F018D}";
+    pub const APP_CODE: &str = "\u{F0174}";
+    pub const APP_CHAT: &str = "\u{F0361}";
+    pub const APP_MUSIC: &str = "\u{F075A}";
+    pub const APP_FOLDER: &str = "\u{F024B}";
+    pub const APP_VIDEO: &str = "\u{F0567}";
+    pub const APP_MAIL: &str = "\u{F01EE}";
+    pub const APP_DOC: &str = "\u{F0219}";
+    pub const APP_DEFAULT: &str = "\u{F05AF}";
 
     pub const ALL: &[(&str, &str)] = &[
         ("SWAP_H", SWAP_H),
@@ -163,6 +173,7 @@ pub mod icons {
         ("TUNE", TUNE),
         ("BELL", BELL),
         ("BELL_OFF", BELL_OFF),
+        ("COFFEE", COFFEE),
         ("CLOSE", CLOSE),
         ("REFRESH", REFRESH),
         ("MOON", MOON),
@@ -180,5 +191,39 @@ pub mod icons {
         ("RESTART", RESTART),
         ("POWER", POWER),
         ("CHEV_DOWN", CHEV_DOWN),
+        ("APP_WEB", APP_WEB),
+        ("APP_TERM", APP_TERM),
+        ("APP_CODE", APP_CODE),
+        ("APP_CHAT", APP_CHAT),
+        ("APP_MUSIC", APP_MUSIC),
+        ("APP_FOLDER", APP_FOLDER),
+        ("APP_VIDEO", APP_VIDEO),
+        ("APP_MAIL", APP_MAIL),
+        ("APP_DOC", APP_DOC),
+        ("APP_DEFAULT", APP_DEFAULT),
     ];
+}
+
+/// Map a process name (with optional case-insensitive `.exe` suffix) to a workspace app icon.
+pub fn process_app_icon(process_name: &str) -> &'static str {
+    let lower = process_name.to_ascii_lowercase();
+    let stem = lower.strip_suffix(".exe").unwrap_or(&lower);
+    match stem {
+        "msedge" | "chrome" | "firefox" | "brave" | "vivaldi" | "opera" | "zen" | "arc" => {
+            icons::APP_WEB
+        }
+        "windowsterminal" | "wt" | "cmd" | "powershell" | "pwsh" | "alacritty" | "wezterm"
+        | "kitty" | "mintty" => icons::APP_TERM,
+        "code" | "cursor" | "antigravity" | "windsurf" | "devenv" | "idea64" | "rider64"
+        | "rustrover64" | "zed" | "sublime_text" | "notepad++" => icons::APP_CODE,
+        "telegram" | "discord" | "slack" | "teams" | "ms-teams" | "whatsapp" | "zalo"
+        | "signal" => icons::APP_CHAT,
+        "spotify" | "foobar2000" | "musicbee" | "aimp" => icons::APP_MUSIC,
+        "explorer" | "files" | "totalcmd" => icons::APP_FOLDER,
+        "vlc" | "mpv" | "obs64" | "potplayermini64" => icons::APP_VIDEO,
+        "outlook" | "olk" | "thunderbird" => icons::APP_MAIL,
+        "obsidian" | "notion" | "winword" | "excel" | "powerpnt" | "notepad" | "acrobat"
+        | "sumatrapdf" => icons::APP_DOC,
+        _ => icons::APP_DEFAULT,
+    }
 }

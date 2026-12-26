@@ -230,7 +230,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let mut left_content_w = 0.0f32;
     let mut ws_widths: Vec<f32> = Vec::new();
     let mut displayed_wins = Vec::new();
-    let show_ws_count = state.config_snapshot().show_workspace_window_count;
+    let cfg = state.config_snapshot();
+    let show_ws_count = cfg.show_workspace_window_count;
+    let show_app_icons = cfg.workspace_app_icons;
     if let Some(m) = gl_mon {
         for ws in &m.workspaces {
             let label = ws.display_name.as_deref().unwrap_or(&ws.name);
@@ -242,8 +244,10 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                     + 14.0)
                     .max(24.0)
             } else {
-                (ctx.measure_text(&left::workspace_label(ws, show_ws_count), FontKind::Semi12)
-                    + 14.0)
+                (ctx.measure_text(
+                    &left::workspace_label(ws, show_ws_count, show_app_icons),
+                    FontKind::Semi12,
+                ) + 14.0)
                     .max(24.0)
             };
             ws_widths.push(ww);
@@ -316,6 +320,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         wm: &wm,
         gl_mon,
         show_ws_count,
+        show_app_icons,
         left_rect,
         ws_widths: &ws_widths,
         displayed_wins: &displayed_wins,

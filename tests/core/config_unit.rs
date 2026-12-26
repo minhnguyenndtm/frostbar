@@ -17,6 +17,7 @@ fn parses_partial_json_and_expands_paths() {
         .expect("parse config without smart gaps/borders");
     assert!(!missing_flags.wm.smart_gaps);
     assert!(!missing_flags.wm.smart_borders);
+    assert!(!missing_flags.workspace_app_icons);
 
     let def = Config::default();
     assert_eq!(def.lang(), Lang::En);

@@ -13,6 +13,7 @@ pub(super) struct LeftParams<'a> {
     pub wm: &'a WmState,
     pub gl_mon: Option<&'a WmMonitor>,
     pub show_ws_count: bool,
+    pub show_app_icons: bool,
     pub left_rect: D2D_RECT_F,
     pub ws_widths: &'a [f32],
     pub displayed_wins: &'a [WmWindow],
@@ -27,10 +28,26 @@ pub(super) struct LeftParams<'a> {
     pub ws_scroll_rect: &'a mut Option<D2D_RECT_F>,
 }
 
-pub(super) fn workspace_label(ws: &WmWorkspace, show_ws_count: bool) -> String {
+pub(super) fn workspace_label(
+    ws: &WmWorkspace,
+    show_ws_count: bool,
+    show_app_icons: bool,
+) -> String {
     let label = ws.display_name.as_deref().unwrap_or(&ws.name);
     if let Some(ind) = ws.monocle_indicator.as_deref() {
         format!("{label} {ind}")
+    } else if show_app_icons && !ws.windows.is_empty() && !crate::wm::tree::is_desk_name(&ws.name) {
+        let mut icons: Vec<&'static str> = Vec::new();
+        for win in &ws.windows {
+            let icon = theme::process_app_icon(&win.process_name);
+            if !icons.contains(&icon) {
+                icons.push(icon);
+                if icons.len() == 3 {
+                    break;
+                }
+            }
+        }
+        format!("{label} {}", icons.join(" "))
     } else if show_ws_count && !ws.windows.is_empty() && !crate::wm::tree::is_desk_name(&ws.name) {
         format!("{label}·{}", ws.windows.len())
     } else {
@@ -46,6 +63,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         wm,
         gl_mon,
         show_ws_count,
+        show_app_icons,
         left_rect,
         ws_widths,
         displayed_wins,
@@ -113,7 +131,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, theme::WS_PREV_DOT);
             }
 
-            let rendered_label = workspace_label(ws, show_ws_count);
+            let rendered_label = workspace_label(ws, show_ws_count, show_app_icons);
             let rendered_label = rendered_label.as_str();
             let col = if ws.has_focus {
                 theme::TEXT_BRIGHT
@@ -356,4 +374,54 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         );
     }
     surf.pop_clip();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ws_with(name: &str, processes: &[&str]) -> WmWorkspace {
+        WmWorkspace {
+            name: name.into(),
+            windows: processes
+                .iter()
+                .map(|p| WmWindow {
+                    process_name: (*p).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn workspace_label_app_icons_dedupe_and_cap() {
+        let ws = ws_with(
+            "1",
+            &[
+                "msedge.exe",
+                "CHROME.EXE",
+                "code.exe",
+                "discord.exe",
+                "spotify.exe",
+                "code.exe",
+            ],
+        );
+        assert_eq!(
+            workspace_label(&ws, false, true),
+            format!(
+                "1 {} {} {}",
+                icons::APP_WEB,
+                icons::APP_CODE,
+                icons::APP_CHAT
+            )
+        );
+        assert_eq!(workspace_label(&ws, true, false), "1·6");
+    }
+
+    #[test]
+    fn workspace_label_app_icons_skip_desk() {
+        let desk = ws_with("0", &["msedge.exe"]);
+        assert_eq!(workspace_label(&desk, false, true), "0");
+    }
 }

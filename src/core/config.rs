@@ -258,6 +258,8 @@ pub struct Config {
     pub visualizer_enabled: bool,
     #[serde(default)]
     pub show_workspace_window_count: bool,
+    #[serde(default)]
+    pub workspace_app_icons: bool,
     pub wm: WmConfig,
     pub borders: BorderConfig,
 }
@@ -273,6 +275,7 @@ impl Default for Config {
             bar_offset_y: 6,
             visualizer_enabled: true,
             show_workspace_window_count: false,
+            workspace_app_icons: false,
             wm: WmConfig::default(),
             borders: BorderConfig::default(),
         }

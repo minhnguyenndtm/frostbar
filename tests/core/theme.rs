@@ -1,4 +1,4 @@
-use frostbar::core::theme::{icons, FONT_FAMILY};
+use frostbar::core::theme::{icons, process_app_icon, FONT_FAMILY};
 use windows::core::PCWSTR;
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
@@ -57,4 +57,19 @@ fn all_icons_exist_in_jetbrains_mono_nf() {
             missing.join(", ")
         );
     }
+}
+
+#[test]
+fn process_app_icon_maps_known_and_unknown() {
+    assert_eq!(process_app_icon("MSEDGE.EXE"), icons::APP_WEB);
+    assert_eq!(process_app_icon("wt.exe"), icons::APP_TERM);
+    assert_eq!(process_app_icon("code"), icons::APP_CODE);
+    assert_eq!(process_app_icon("Telegram.EXE"), icons::APP_CHAT);
+    assert_eq!(process_app_icon("spotify.exe"), icons::APP_MUSIC);
+    assert_eq!(process_app_icon("explorer.exe"), icons::APP_FOLDER);
+    assert_eq!(process_app_icon("vlc.exe"), icons::APP_VIDEO);
+    assert_eq!(process_app_icon("outlook.exe"), icons::APP_MAIL);
+    assert_eq!(process_app_icon("Obsidian.exe"), icons::APP_DOC);
+    assert_eq!(process_app_icon("unknown.exe"), icons::APP_DEFAULT);
+    assert_eq!(process_app_icon(""), icons::APP_DEFAULT);
 }
