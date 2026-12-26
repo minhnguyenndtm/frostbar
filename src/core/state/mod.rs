@@ -1,14 +1,19 @@
 mod models;
 pub use models::*;
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
+use crate::core::apps::AppShortcut;
 use crate::core::config::{BorderConfig, Config};
 use crate::core::i18n::Lang;
+
+pub const MAX_CLIPBOARD_HISTORY: usize = 25;
+pub const MAX_CLIPBOARD_CHARS: usize = 4096;
 
 pub const WM_APP_DIRTY: u32 = WM_APP + 1;
 pub const WM_OPEN_WALLPAPERS: u32 = WM_APP + 2;
@@ -45,6 +50,8 @@ pub struct AppState {
     pub toast: RwLock<Option<ToastMessage>>,
     pub borders: RwLock<Vec<BorderTarget>>,
     pub live_borders_cfg: RwLock<BorderConfig>,
+    pub clipboard_history: RwLock<VecDeque<String>>,
+    pub start_apps: RwLock<Vec<AppShortcut>>,
 }
 
 impl AppState {
@@ -72,6 +79,8 @@ impl AppState {
             toast: RwLock::new(None),
             borders: RwLock::new(Vec::new()),
             live_borders_cfg: RwLock::new(borders_cfg),
+            clipboard_history: RwLock::new(VecDeque::new()),
+            start_apps: RwLock::new(Vec::new()),
         }
     }
 
@@ -160,11 +169,29 @@ impl AppState {
         }
         self.notify(DIRTY_TOAST);
     }
+
+    pub fn push_clipboard_entry(&self, text: String) {
+        if text.trim().is_empty() || text.chars().count() > MAX_CLIPBOARD_CHARS {
+            return;
+        }
+        if let Ok(mut hist) = self.clipboard_history.write() {
+            hist.retain(|e| e != &text);
+            hist.push_front(text);
+            hist.truncate(MAX_CLIPBOARD_HISTORY);
+        }
+    }
+
+    pub fn clipboard_snapshot(&self) -> Vec<String> {
+        self.clipboard_history
+            .read()
+            .map(|h| h.iter().cloned().collect())
+            .unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::MediaState;
+    use super::*;
 
     #[test]
     fn display_label_uses_artist_and_title_when_both_present() {
@@ -197,5 +224,37 @@ mod tests {
         assert_eq!(MediaState::format_time_ms(59_000), "00:59");
         assert_eq!(MediaState::format_time_ms(65_000), "01:05");
         assert_eq!(MediaState::format_time_ms(3_723_000), "1:02:03");
+    }
+
+    #[test]
+    fn clipboard_push_deduplicates_and_moves_to_front() {
+        let state = AppState::new(Config::default());
+        state.push_clipboard_entry("alpha".into());
+        state.push_clipboard_entry("beta".into());
+        state.push_clipboard_entry("alpha".into());
+        assert_eq!(state.clipboard_snapshot(), vec!["alpha", "beta"]);
+    }
+
+    #[test]
+    fn clipboard_push_caps_history_and_evicts_oldest() {
+        let state = AppState::new(Config::default());
+        for i in 0..30 {
+            state.push_clipboard_entry(format!("entry-{i}"));
+        }
+        let snap = state.clipboard_snapshot();
+        assert_eq!(snap.len(), MAX_CLIPBOARD_HISTORY);
+        assert_eq!(snap.first().map(String::as_str), Some("entry-29"));
+        assert_eq!(snap.last().map(String::as_str), Some("entry-5"));
+    }
+
+    #[test]
+    fn clipboard_push_ignores_blank_and_oversized_text() {
+        let state = AppState::new(Config::default());
+        state.push_clipboard_entry("   \n\t ".into());
+        state.push_clipboard_entry("x".repeat(MAX_CLIPBOARD_CHARS + 1));
+        assert!(state.clipboard_snapshot().is_empty());
+
+        state.push_clipboard_entry("y".repeat(MAX_CLIPBOARD_CHARS));
+        assert_eq!(state.clipboard_snapshot().len(), 1);
     }
 }

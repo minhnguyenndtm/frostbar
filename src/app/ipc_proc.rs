@@ -10,9 +10,10 @@ use frostbar::services::taskbar;
 use frostbar::ui::{self, PopupKind};
 use frostbar::wm::WmCommand;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::DataExchange::RemoveClipboardFormatListener;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, KillTimer, PostQuitMessage, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_ENDSESSION, WM_TIMER,
+    DefWindowProcW, KillTimer, PostQuitMessage, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_ENDSESSION, WM_TIMER,
 };
 
 use super::dirty::handle_dirty;
@@ -85,6 +86,15 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });
+            LRESULT(0)
+        }
+        WM_CLIPBOARDUPDATE => {
+            if let Some(text) = super::input::read_clipboard_text_capped(
+                hwnd,
+                frostbar::core::state::MAX_CLIPBOARD_CHARS,
+            ) {
+                with_shell(|sh| sh.svc.state.push_clipboard_entry(text));
+            }
             LRESULT(0)
         }
         WM_POWERBROADCAST if wp.0 == PBT_APMRESUMEAUTOMATIC => {
@@ -200,6 +210,9 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            unsafe {
+                let _ = RemoveClipboardFormatListener(hwnd);
+            }
             PostQuitMessage(0);
             LRESULT(0)
         }

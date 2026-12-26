@@ -12,6 +12,7 @@ use std::time::SystemTime;
 use frostbar::ui::UiShell;
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::DataExchange::AddClipboardFormatListener;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
     LoadCursorW, RegisterClassW, RegisterWindowMessageW, IDC_ARROW, WNDCLASSW,
@@ -36,6 +37,12 @@ thread_local! {
 }
 
 pub fn init_shell(shell: UiShell, init_mtime: Option<SystemTime>) {
+    let ipc_hwnd = HWND(shell.svc.state.ipc_hwnd.load(Ordering::Acquire) as usize as _);
+    if !ipc_hwnd.0.is_null() {
+        unsafe {
+            let _ = AddClipboardFormatListener(ipc_hwnd);
+        }
+    }
     SHELL.with(|cell| *cell.borrow_mut() = Some(shell));
     LAST_CFG_MTIME.with(|m| *m.borrow_mut() = init_mtime);
 }

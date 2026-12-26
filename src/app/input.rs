@@ -55,6 +55,10 @@ impl Drop for GlobalLockGuard {
 }
 
 pub fn read_clipboard_text(hwnd: HWND) -> Option<String> {
+    read_clipboard_text_capped(hwnd, 512)
+}
+
+pub fn read_clipboard_text_capped(hwnd: HWND, max_units: usize) -> Option<String> {
     unsafe {
         if OpenClipboard(hwnd).is_err() {
             return None;
@@ -68,7 +72,7 @@ pub fn read_clipboard_text(hwnd: HWND) -> Option<String> {
         }
         let _lock = GlobalLockGuard(hglobal);
         let mut len = 0usize;
-        while len < 512 && *ptr.add(len) != 0 {
+        while len < max_units && *ptr.add(len) != 0 {
             len += 1;
         }
         let slice = std::slice::from_raw_parts(ptr, len);
