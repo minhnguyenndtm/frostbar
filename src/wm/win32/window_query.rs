@@ -63,7 +63,7 @@ pub(super) fn find_owned_companions(
     ctx.found
 }
 
-pub(super) fn focus_window_reliable(hwnd: HWND) {
+pub(crate) fn focus_window_reliable(hwnd: HWND) {
     unsafe {
         if !IsWindow(hwnd).as_bool() {
             return;

@@ -1,4 +1,8 @@
 use frostbar::surface::rect_contains;
+use frostbar::ui::ime::{
+    self, GCS_COMPSTR, GCS_RESULTSTR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION,
+};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
 use frostbar::ui::{ControlTab, HitAction, PopupKind, UiShell};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -31,6 +35,11 @@ use super::input::{
 };
 use super::{hi_i16, lo_i16, popup_scale, track_leave, wheel_delta, with_shell, WM_MOUSELEAVE};
 
+fn is_text_input_active(sh: &UiShell) -> bool {
+    sh.popup.kind == Some(PopupKind::Palette)
+        || (sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused)
+}
+
 pub unsafe extern "system" fn popup_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -60,8 +69,10 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         }
                     });
                 }
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
             }
-            LRESULT(0)
         }
         WM_TIMER => {
             if wp.0 == POPUP_FOCUS_RECHECK_TIMER {
@@ -124,6 +135,8 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 let Some(action) = hit else {
                     if sh.popup.wp_search_focused {
                         sh.popup.wp_search_focused = false;
+                        sh.popup.wp_ime_comp.clear();
+                        ime::cancel_composition(hwnd);
                         sh.render_popup();
                     }
                     return;
@@ -136,6 +149,8 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 }
                 if !matches!(action, HitAction::WpFocusSearch) && sh.popup.wp_search_focused {
                     sh.popup.wp_search_focused = false;
+                    sh.popup.wp_ime_comp.clear();
+                    ime::cancel_composition(hwnd);
                 }
                 sh.handle_action(action, None, false, false);
             });
@@ -211,12 +226,16 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 {
                     if vk == b'V' as u16 && ctrl_down {
                         if let Some(text) = read_clipboard_text(hwnd) {
+                            sh.popup.wp_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
                             append_sanitized_query(&mut sh.popup.wp_query, &text);
                             sh.popup.wp_limit = 24;
                             sh.popup.wp_scroll_y = 0.0;
                             sh.render_popup();
                         }
                     } else if vk == VK_BACK.0 && ctrl_down {
+                        sh.popup.wp_ime_comp.clear();
+                        ime::cancel_composition(hwnd);
                         sh.popup.wp_query.clear();
                         sh.popup.wp_limit = 24;
                         sh.popup.wp_scroll_y = 0.0;
@@ -228,6 +247,8 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     } else if vk == VK_RETURN.0 {
                         sh.popup.wp_search_focused = false;
+                        sh.popup.wp_ime_comp.clear();
+                        ime::cancel_composition(hwnd);
                         sh.render_popup();
                     }
                 } else if sh.popup.kind == Some(PopupKind::Palette) {
@@ -264,6 +285,8 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     } else if vk == b'V' as u16 && ctrl_down {
                         if let Some(text) = read_clipboard_text(hwnd) {
                             sh.popup.palette_high_surrogate = None;
+                            sh.popup.palette_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
                             append_sanitized_query(&mut sh.popup.palette_query, &text);
                             sh.popup.palette_selected = 0;
                             sh.popup.palette_scroll = 0;
@@ -273,8 +296,11 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     } else if vk == VK_BACK.0 {
                         sh.popup.palette_high_surrogate = None;
                         let changed = if ctrl_down {
+                            let had_comp = !sh.popup.palette_ime_comp.is_empty();
+                            sh.popup.palette_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
                             if sh.popup.palette_query.is_empty() {
-                                false
+                                had_comp
                             } else {
                                 sh.popup.palette_query.clear();
                                 true
@@ -293,6 +319,104 @@ pub unsafe extern "system" fn popup_wnd_proc(
             });
             LRESULT(0)
         }
+        WM_IME_STARTCOMPOSITION => {
+            if with_shell(|sh| is_text_input_active(sh)).unwrap_or(false) {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
+        WM_IME_COMPOSITION => {
+            let handled = with_shell(|sh| {
+                if !is_text_input_active(sh) {
+                    return false;
+                }
+                let flags = lp.0 as u32;
+                let res_str = if (flags & GCS_RESULTSTR) != 0 {
+                    ime::read_composition_string(hwnd, GCS_RESULTSTR)
+                } else {
+                    None
+                };
+                let comp_str = if flags == 0 {
+                    Some(String::new())
+                } else if (flags & GCS_COMPSTR) != 0 {
+                    ime::read_composition_string(hwnd, GCS_COMPSTR)
+                } else {
+                    None
+                };
+                if sh.popup.kind == Some(PopupKind::Palette) {
+                    let (vis, eff) = ime::apply_ime_update(
+                        &mut sh.popup.palette_query,
+                        &mut sh.popup.palette_ime_comp,
+                        res_str.as_deref(),
+                        comp_str.as_deref(),
+                        MAX_WP_QUERY_CHARS,
+                    );
+                    if eff {
+                        sh.popup.palette_selected = 0;
+                        sh.popup.palette_scroll = 0;
+                        sh.refresh_palette_entries();
+                    }
+                    if vis {
+                        sh.render_popup();
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused
+                {
+                    let (vis, eff) = ime::apply_ime_update(
+                        &mut sh.popup.wp_query,
+                        &mut sh.popup.wp_ime_comp,
+                        res_str.as_deref(),
+                        comp_str.as_deref(),
+                        MAX_WP_QUERY_CHARS,
+                    );
+                    if eff {
+                        sh.popup.wp_limit = 24;
+                        sh.popup.wp_scroll_y = 0.0;
+                    }
+                    if vis {
+                        sh.render_popup();
+                    }
+                }
+                true
+            })
+            .unwrap_or(false);
+            if handled {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
+        WM_IME_ENDCOMPOSITION => {
+            let handled = with_shell(|sh| {
+                if !is_text_input_active(sh) {
+                    return false;
+                }
+                if sh.popup.kind == Some(PopupKind::Palette)
+                    && !sh.popup.palette_ime_comp.is_empty()
+                {
+                    sh.popup.palette_ime_comp.clear();
+                    sh.popup.palette_selected = 0;
+                    sh.popup.palette_scroll = 0;
+                    sh.refresh_palette_entries();
+                    sh.render_popup();
+                } else if sh.popup.kind == Some(PopupKind::Wallpapers)
+                    && sh.popup.wp_search_focused
+                    && !sh.popup.wp_ime_comp.is_empty()
+                {
+                    sh.popup.wp_ime_comp.clear();
+                    sh.popup.wp_limit = 24;
+                    sh.popup.wp_scroll_y = 0.0;
+                    sh.render_popup();
+                }
+                true
+            })
+            .unwrap_or(false);
+            if handled {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
         WM_CHAR => {
             with_shell(|sh| {
                 if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused {
@@ -302,6 +426,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         if !ch.is_control()
                             && sh.popup.wp_query.chars().count() < MAX_WP_QUERY_CHARS
                         {
+                            sh.popup.wp_ime_comp.clear();
                             sh.popup.wp_query.push(ch);
                             sh.popup.wp_limit = 24;
                             sh.popup.wp_scroll_y = 0.0;
@@ -315,6 +440,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         if !ch.is_control()
                             && sh.popup.palette_query.chars().count() < MAX_WP_QUERY_CHARS
                         {
+                            sh.popup.palette_ime_comp.clear();
                             sh.popup.palette_query.push(ch);
                             sh.popup.palette_selected = 0;
                             sh.popup.palette_scroll = 0;

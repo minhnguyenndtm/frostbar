@@ -219,6 +219,8 @@ impl UiShell {
                 self.popup.wp_limit = 24;
                 self.popup.wp_scroll_y = 0.0;
                 self.popup.wp_search_focused = false;
+                self.popup.wp_ime_comp.clear();
+                crate::ui::ime::cancel_composition(self.popup_hwnd);
                 self.render_popup();
             }
             HitAction::WpApply(item) => {

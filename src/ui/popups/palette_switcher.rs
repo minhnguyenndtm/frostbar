@@ -28,20 +28,16 @@ impl UiShell {
             .map(|g| g.clone())
             .unwrap_or_default();
         let clips = self.svc.state.clipboard_snapshot();
+        let full_query = crate::ui::ime::effective_query(
+            &self.popup.palette_query,
+            &self.popup.palette_ime_comp,
+        );
         let entries = self
             .svc
             .state
             .wm
             .read()
-            .map(|g| {
-                core_palette::build_entries_with_extras(
-                    &self.popup.palette_query,
-                    &g,
-                    lang,
-                    &apps,
-                    &clips,
-                )
-            })
+            .map(|g| core_palette::build_entries_with_extras(&full_query, &g, lang, &apps, &clips))
             .unwrap_or_default();
         self.popup.palette_entries = entries;
         if self.popup.palette_entries.is_empty() {

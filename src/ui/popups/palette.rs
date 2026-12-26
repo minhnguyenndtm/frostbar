@@ -63,7 +63,8 @@ pub fn render(
     surf.fill_rounded_rect(search_r, 8.0, th.input_bg);
     surf.stroke_rounded_rect(search_r, 8.0, th.pill_focused_border, 1.0, None);
 
-    let (mode, _) = parse_query(&popup.palette_query);
+    let full_query = crate::ui::ime::effective_query(&popup.palette_query, &popup.palette_ime_comp);
+    let (mode, _) = parse_query(&full_query);
     let mode_label = match mode {
         PaletteMode::All => s.palette_mode_all,
         PaletteMode::Windows => s.palette_mode_win,
@@ -97,11 +98,11 @@ pub fn render(
         right: search_r.right - 10.0,
         bottom: search_r.bottom,
     };
-    let is_empty_q = popup.palette_query.is_empty();
+    let is_empty_q = full_query.is_empty();
     let shown_text = if is_empty_q {
         s.palette_placeholder
     } else {
-        &popup.palette_query
+        full_query.as_str()
     };
     surf.push_clip(text_r);
     surf.draw_text(
@@ -116,13 +117,27 @@ pub fn render(
         },
         TextAlign::Left,
     );
+    if !popup.palette_ime_comp.is_empty() {
+        let base_w = ctx.measure_text(&popup.palette_query, FontKind::Regular12);
+        let full_w = ctx.measure_text(&full_query, FontKind::Regular12);
+        let u0 = (text_r.left + base_w).min(text_r.right - 2.0);
+        let u1 = (text_r.left + full_w).min(text_r.right - 2.0);
+        if u1 > u0 {
+            surf.draw_line(
+                (u0, search_r.bottom - 9.0),
+                (u1, search_r.bottom - 9.0),
+                th.accent_cyan,
+                1.2,
+                None,
+            );
+        }
+    }
     surf.pop_clip();
 
     let caret_x = if is_empty_q {
         text_r.left
     } else {
-        (text_r.left + ctx.measure_text(&popup.palette_query, FontKind::Regular12))
-            .min(text_r.right - 2.0)
+        (text_r.left + ctx.measure_text(&full_query, FontKind::Regular12)).min(text_r.right - 2.0)
     };
     surf.draw_line(
         (caret_x, search_r.top + 10.0),

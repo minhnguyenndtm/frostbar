@@ -1,6 +1,7 @@
 mod actions;
 pub mod bar;
 pub mod borders;
+pub mod ime;
 pub mod popups;
 pub mod types;
 pub use types::*;

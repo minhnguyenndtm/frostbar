@@ -34,7 +34,8 @@ pub fn render(
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
     let catalog = wp_mgr.scan(false);
-    let q = popup.wp_query.trim().to_lowercase();
+    let full_wp_query = crate::ui::ime::effective_query(&popup.wp_query, &popup.wp_ime_comp);
+    let q = full_wp_query.trim().to_lowercase();
     let filtered: Vec<_> = catalog
         .items
         .iter()
@@ -122,31 +123,49 @@ pub fn render(
         1.0,
         None,
     );
-    let search_text = if popup.wp_query.is_empty() && !popup.wp_search_focused {
+    let search_text = if full_wp_query.is_empty() && !popup.wp_search_focused {
         s.wp_search_placeholder
     } else {
-        &popup.wp_query
+        full_wp_query.as_str()
     };
-    let search_col = if popup.wp_query.is_empty() && !popup.wp_search_focused {
+    let search_col = if full_wp_query.is_empty() && !popup.wp_search_focused {
         th.text_muted
     } else {
         th.text_bright
     };
+    let wp_text_r = D2D_RECT_F {
+        left: search_r.left + 9.0,
+        top: search_r.top,
+        right: search_r.right - 9.0,
+        bottom: search_r.bottom,
+    };
+    surf.push_clip(wp_text_r);
     surf.draw_text(
         ctx,
         search_text,
-        D2D_RECT_F {
-            left: search_r.left + 9.0,
-            top: search_r.top,
-            right: search_r.right - 9.0,
-            bottom: search_r.bottom,
-        },
+        wp_text_r,
         FontKind::Small11,
         search_col,
         TextAlign::Left,
     );
+    if popup.wp_search_focused && !popup.wp_ime_comp.is_empty() {
+        let base_w = ctx.measure_text(&popup.wp_query, FontKind::Small11);
+        let full_w = ctx.measure_text(&full_wp_query, FontKind::Small11);
+        let u0 = (wp_text_r.left + base_w).min(wp_text_r.right - 2.0);
+        let u1 = (wp_text_r.left + full_w).min(wp_text_r.right - 2.0);
+        if u1 > u0 {
+            surf.draw_line(
+                (u0, search_r.bottom - 5.0),
+                (u1, search_r.bottom - 5.0),
+                th.accent_cyan,
+                1.2,
+                None,
+            );
+        }
+    }
+    surf.pop_clip();
     if popup.wp_search_focused {
-        let tw = ctx.measure_text(&popup.wp_query, FontKind::Small11);
+        let tw = ctx.measure_text(&full_wp_query, FontKind::Small11);
         let cx = (search_r.left + 10.0 + tw).min(search_r.right - 8.0);
         surf.draw_line(
             (cx, search_r.top + 6.0),

@@ -1,10 +1,9 @@
 use std::time::{Duration, Instant};
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, BringWindowToTop, SetForegroundWindow, SetWindowPos, ShowWindow,
-    ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-    SW_SHOW,
+    AllowSetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW,
 };
 
 use crate::ui::popups::{calendar, control, media, palette, switcher, system, wallpapers};
@@ -145,6 +144,7 @@ impl UiShell {
                 self.popup.wp_limit = 24;
                 self.popup.wp_scroll_y = 0.0;
                 self.popup.wp_search_focused = false;
+                self.popup.wp_ime_comp.clear();
                 self.popup.wp_high_surrogate = None;
                 let _ = self.svc.wallpapers.scan(false);
             }
@@ -162,6 +162,7 @@ impl UiShell {
                     }
                 }
                 self.popup.palette_query.clear();
+                self.popup.palette_ime_comp.clear();
                 self.popup.palette_selected = 0;
                 self.popup.palette_scroll = 0;
                 self.popup.palette_high_surrogate = None;
@@ -187,13 +188,18 @@ impl UiShell {
         self.popup.hover_pt = None;
         self.popup.hits.clear();
 
+        crate::ui::ime::cancel_composition(self.popup_hwnd);
         self.render_popup();
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
             let _ = SetWindowPos(self.popup_hwnd, HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE);
             let _ = ShowWindow(self.popup_hwnd, SW_SHOW);
-            let _ = BringWindowToTop(self.popup_hwnd);
-            let _ = SetForegroundWindow(self.popup_hwnd);
+        }
+        crate::wm::win32::focus_window_reliable(self.popup_hwnd);
+        if matches!(kind, PopupKind::Palette | PopupKind::Wallpapers) {
+            unsafe {
+                let _ = SetFocus(self.popup_hwnd);
+            }
         }
     }
 
@@ -236,14 +242,17 @@ impl UiShell {
         }
         self.popup.dragging_slider = None;
         self.popup.wp_search_focused = false;
+        self.popup.wp_ime_comp.clear();
         self.popup.wp_high_surrogate = None;
         self.popup.wp_bmps.clear();
         self.popup.media_art_bmp = None;
         self.popup.palette_query.clear();
+        self.popup.palette_ime_comp.clear();
         self.popup.palette_entries.clear();
         self.popup.palette_selected = 0;
         self.popup.palette_scroll = 0;
         self.popup.palette_high_surrogate = None;
+        crate::ui::ime::cancel_composition(self.popup_hwnd);
         self.popup.switcher_entries.clear();
         self.popup.switcher_selected = 0;
         // Release popup DIB & wallpaper RAM immediately when hidden

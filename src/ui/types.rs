@@ -287,6 +287,7 @@ pub struct PopupState {
     // Wallpapers
     pub wp_folder: String,
     pub wp_query: String,
+    pub wp_ime_comp: String,
     pub wp_search_focused: bool,
     pub wp_limit: usize,
     pub wp_scroll_y: f32,
@@ -297,6 +298,7 @@ pub struct PopupState {
     pub wp_high_surrogate: Option<u16>,
     // Palette
     pub palette_query: String,
+    pub palette_ime_comp: String,
     pub palette_entries: Vec<crate::core::palette::PaletteEntry>,
     pub palette_selected: usize,
     pub palette_scroll: usize,
@@ -333,6 +335,7 @@ impl Default for PopupState {
             sys_max_scroll_y: 0.0,
             wp_folder: "__ALL__".into(),
             wp_query: String::new(),
+            wp_ime_comp: String::new(),
             wp_search_focused: false,
             wp_limit: 24,
             wp_scroll_y: 0.0,
@@ -344,6 +347,7 @@ impl Default for PopupState {
             media_art_bmp: None,
             wp_high_surrogate: None,
             palette_query: String::new(),
+            palette_ime_comp: String::new(),
             palette_entries: Vec::new(),
             palette_selected: 0,
             palette_scroll: 0,
