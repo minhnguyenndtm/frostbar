@@ -250,6 +250,7 @@ impl BorderConfig {
 #[serde(default)]
 pub struct Config {
     pub language: String,
+    pub theme: String,
     pub font_family: String,
     pub wallpaper_dir: String,
     pub hide_taskbar: bool,
@@ -268,6 +269,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             language: "en".into(),
+            theme: "frost".into(),
             font_family: theme::FONT_FAMILY.into(),
             wallpaper_dir: String::new(),
             hide_taskbar: true,
@@ -314,6 +316,7 @@ impl Config {
     }
 
     pub fn normalize(&mut self) {
+        self.theme = theme::ThemePreset::parse(&self.theme).as_str().to_string();
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
         if self.font_family.trim().is_empty() {

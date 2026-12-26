@@ -21,6 +21,21 @@ fn parses_partial_json_and_expands_paths() {
 
     let def = Config::default();
     assert_eq!(def.lang(), Lang::En);
+    assert_eq!(def.theme, "frost");
+
+    let mut unknown_theme = Config {
+        theme: "does-not-exist".into(),
+        ..Config::default()
+    };
+    unknown_theme.normalize();
+    assert_eq!(unknown_theme.theme, "frost");
+
+    let mut nord_theme = Config {
+        theme: "Nord".into(),
+        ..Config::default()
+    };
+    nord_theme.normalize();
+    assert_eq!(nord_theme.theme, "nord");
 
     let expanded = expand_path("~/Pictures/Wallpapers");
     if let Ok(profile) = std::env::var("USERPROFILE") {

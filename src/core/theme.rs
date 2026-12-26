@@ -1,3 +1,5 @@
+use std::sync::{OnceLock, RwLock};
+
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
 pub const FONT_FAMILY: &str = "JetBrainsMono NF";
@@ -66,6 +68,495 @@ pub const WP_WEBP_BG: D2D1_COLOR_F = rgba(251, 191, 36, 0.90);
 pub const DARK_TEXT: D2D1_COLOR_F = rgba(17, 17, 17, 1.0);
 pub const WHITE: D2D1_COLOR_F = rgba(255, 255, 255, 1.0);
 pub const TOOLTIP_BG: D2D1_COLOR_F = rgba(12, 18, 31, 0.96);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemePreset {
+    Frost,
+    Catppuccin,
+    Nord,
+    Gruvbox,
+    Wallpaper,
+}
+
+pub const PRESET_NAMES: &[&str] = &["frost", "catppuccin", "nord", "gruvbox", "wallpaper"];
+
+impl ThemePreset {
+    pub fn parse(name: &str) -> Self {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "catppuccin" => Self::Catppuccin,
+            "nord" => Self::Nord,
+            "gruvbox" => Self::Gruvbox,
+            "wallpaper" => Self::Wallpaper,
+            _ => Self::Frost,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Frost => "frost",
+            Self::Catppuccin => "catppuccin",
+            Self::Nord => "nord",
+            Self::Gruvbox => "gruvbox",
+            Self::Wallpaper => "wallpaper",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ThemePalette {
+    pub bar_bg: D2D1_COLOR_F,
+    pub bar_border: D2D1_COLOR_F,
+    pub popup_bg: D2D1_COLOR_F,
+    pub popup_border: D2D1_COLOR_F,
+    pub card_bg: D2D1_COLOR_F,
+    pub card_hover: D2D1_COLOR_F,
+    pub border_subtle: D2D1_COLOR_F,
+    pub divider: D2D1_COLOR_F,
+    pub text: D2D1_COLOR_F,
+    pub text_bright: D2D1_COLOR_F,
+    pub text_muted: D2D1_COLOR_F,
+    pub text_dim: D2D1_COLOR_F,
+    pub accent_cyan: D2D1_COLOR_F,
+    pub accent_sky: D2D1_COLOR_F,
+    pub accent_indigo: D2D1_COLOR_F,
+    pub accent_teal: D2D1_COLOR_F,
+    pub accent_warn: D2D1_COLOR_F,
+    pub accent_danger: D2D1_COLOR_F,
+    pub ws_focused_a: D2D1_COLOR_F,
+    pub ws_focused_b: D2D1_COLOR_F,
+    pub ws_focused_border: D2D1_COLOR_F,
+    pub ws_displayed_bg: D2D1_COLOR_F,
+    pub ws_prev_border: D2D1_COLOR_F,
+    pub ws_prev_dot: D2D1_COLOR_F,
+    pub ws_hover_bg: D2D1_COLOR_F,
+    pub ws_hover_border: D2D1_COLOR_F,
+    pub pill_bg: D2D1_COLOR_F,
+    pub pill_border: D2D1_COLOR_F,
+    pub pill_focused_bg: D2D1_COLOR_F,
+    pub pill_focused_border: D2D1_COLOR_F,
+    pub btn_icon_bg: D2D1_COLOR_F,
+    pub btn_icon_border: D2D1_COLOR_F,
+    pub binding_bg: D2D1_COLOR_F,
+    pub binding_border: D2D1_COLOR_F,
+    pub paused_bg: D2D1_COLOR_F,
+    pub paused_border: D2D1_COLOR_F,
+    pub danger_bg: D2D1_COLOR_F,
+    pub danger_border: D2D1_COLOR_F,
+    pub danger_confirm_bg: D2D1_COLOR_F,
+    pub toast_ok_bg: D2D1_COLOR_F,
+    pub toast_ok_border: D2D1_COLOR_F,
+    pub toast_err_bg: D2D1_COLOR_F,
+    pub input_bg: D2D1_COLOR_F,
+    pub slider_track: D2D1_COLOR_F,
+    pub slider_thumb_border: D2D1_COLOR_F,
+    pub wp_overlay_bg: D2D1_COLOR_F,
+    pub wp_webp_bg: D2D1_COLOR_F,
+    pub dark_text: D2D1_COLOR_F,
+    pub white: D2D1_COLOR_F,
+    pub tooltip_bg: D2D1_COLOR_F,
+}
+
+fn rgb_of(rgb: [u8; 3], a: f32) -> D2D1_COLOR_F {
+    rgba(rgb[0], rgb[1], rgb[2], a)
+}
+
+fn mix_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let mix = |x: u8, y: u8| -> u8 {
+        (x as f32 + (y as f32 - x as f32) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
+    [mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])]
+}
+
+fn vivid_rgb(rgb: [u8; 3]) -> [u8; 3] {
+    let r = rgb[0] as f32 / 255.0;
+    let g = rgb[1] as f32 / 255.0;
+    let b = rgb[2] as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    if max <= 0.0 {
+        return [125, 207, 255];
+    }
+    let d = max - min;
+    let s = if d == 0.0 { 0.0 } else { d / max };
+    let mut h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / d) % 6.0
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    if h < 0.0 {
+        h += 6.0;
+    }
+    let s = s.max(0.62);
+    let v = max.max(0.90);
+    let c = v * s;
+    let x = c * (1.0 - ((h % 2.0) - 1.0).abs());
+    let m = v - c;
+    let sector = h as i32;
+    let (r1, g1, b1) = match sector {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    [
+        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+impl ThemePalette {
+    pub fn frost() -> Self {
+        Self {
+            bar_bg: BAR_BG,
+            bar_border: BAR_BORDER,
+            popup_bg: POPUP_BG,
+            popup_border: POPUP_BORDER,
+            card_bg: CARD_BG,
+            card_hover: CARD_HOVER,
+            border_subtle: BORDER_SUBTLE,
+            divider: DIVIDER,
+            text: TEXT,
+            text_bright: TEXT_BRIGHT,
+            text_muted: TEXT_MUTED,
+            text_dim: TEXT_DIM,
+            accent_cyan: ACCENT_CYAN,
+            accent_sky: ACCENT_SKY,
+            accent_indigo: ACCENT_INDIGO,
+            accent_teal: ACCENT_TEAL,
+            accent_warn: ACCENT_WARN,
+            accent_danger: ACCENT_DANGER,
+            ws_focused_a: WS_FOCUSED_A,
+            ws_focused_b: WS_FOCUSED_B,
+            ws_focused_border: WS_FOCUSED_BORDER,
+            ws_displayed_bg: WS_DISPLAYED_BG,
+            ws_prev_border: WS_PREV_BORDER,
+            ws_prev_dot: WS_PREV_DOT,
+            ws_hover_bg: WS_HOVER_BG,
+            ws_hover_border: WS_HOVER_BORDER,
+            pill_bg: PILL_BG,
+            pill_border: PILL_BORDER,
+            pill_focused_bg: PILL_FOCUSED_BG,
+            pill_focused_border: PILL_FOCUSED_BORDER,
+            btn_icon_bg: BTN_ICON_BG,
+            btn_icon_border: BTN_ICON_BORDER,
+            binding_bg: BINDING_BG,
+            binding_border: BINDING_BORDER,
+            paused_bg: PAUSED_BG,
+            paused_border: PAUSED_BORDER,
+            danger_bg: DANGER_BG,
+            danger_border: DANGER_BORDER,
+            danger_confirm_bg: DANGER_CONFIRM_BG,
+            toast_ok_bg: TOAST_OK_BG,
+            toast_ok_border: TOAST_OK_BORDER,
+            toast_err_bg: TOAST_ERR_BG,
+            input_bg: INPUT_BG,
+            slider_track: SLIDER_TRACK,
+            slider_thumb_border: SLIDER_THUMB_BORDER,
+            wp_overlay_bg: WP_OVERLAY_BG,
+            wp_webp_bg: WP_WEBP_BG,
+            dark_text: DARK_TEXT,
+            white: WHITE,
+            tooltip_bg: TOOLTIP_BG,
+        }
+    }
+
+    pub fn catppuccin() -> Self {
+        Self {
+            bar_bg: rgba(30, 30, 46, 0.88),
+            bar_border: rgba(137, 220, 235, 0.18),
+            popup_bg: rgba(30, 30, 46, 0.95),
+            popup_border: rgba(137, 220, 235, 0.24),
+            card_bg: rgba(49, 50, 68, 0.78),
+            card_hover: rgba(69, 71, 90, 0.90),
+            border_subtle: rgba(147, 153, 178, 0.16),
+            divider: rgba(147, 153, 178, 0.22),
+            text: rgba(205, 214, 244, 1.0),
+            text_bright: rgba(245, 247, 255, 1.0),
+            text_muted: rgba(166, 173, 200, 1.0),
+            text_dim: rgba(166, 173, 200, 0.35),
+            accent_cyan: rgba(137, 220, 235, 1.0),
+            accent_sky: rgba(137, 180, 250, 1.0),
+            accent_indigo: rgba(203, 166, 247, 1.0),
+            accent_teal: rgba(148, 226, 213, 1.0),
+            accent_warn: rgba(249, 226, 175, 1.0),
+            accent_danger: rgba(243, 139, 168, 1.0),
+            ws_focused_a: rgba(137, 180, 250, 0.28),
+            ws_focused_b: rgba(203, 166, 247, 0.28),
+            ws_focused_border: rgba(137, 220, 235, 0.55),
+            ws_displayed_bg: rgba(48, 60, 110, 0.28),
+            ws_prev_border: rgba(203, 166, 247, 0.85),
+            ws_prev_dot: rgba(203, 166, 247, 1.0),
+            ws_hover_bg: rgba(137, 220, 235, 0.14),
+            ws_hover_border: rgba(137, 220, 235, 0.35),
+            pill_bg: rgba(147, 153, 178, 0.08),
+            pill_border: rgba(147, 153, 178, 0.14),
+            pill_focused_bg: rgba(137, 180, 250, 0.18),
+            pill_focused_border: rgba(137, 220, 235, 0.45),
+            btn_icon_bg: rgba(147, 153, 178, 0.12),
+            btn_icon_border: rgba(137, 220, 235, 0.18),
+            binding_bg: rgba(203, 166, 247, 0.25),
+            binding_border: rgba(203, 166, 247, 0.50),
+            paused_bg: rgba(249, 226, 175, 0.20),
+            paused_border: rgba(249, 226, 175, 0.45),
+            danger_bg: rgba(243, 139, 168, 0.16),
+            danger_border: rgba(243, 139, 168, 0.45),
+            danger_confirm_bg: rgba(243, 139, 168, 0.35),
+            toast_ok_bg: rgba(148, 226, 213, 0.18),
+            toast_ok_border: rgba(148, 226, 213, 0.45),
+            toast_err_bg: rgba(243, 139, 168, 0.18),
+            input_bg: rgba(30, 30, 46, 0.85),
+            slider_track: rgba(147, 153, 178, 0.25),
+            slider_thumb_border: rgba(17, 17, 27, 1.0),
+            wp_overlay_bg: rgba(17, 17, 27, 0.85),
+            wp_webp_bg: rgba(249, 226, 175, 0.90),
+            dark_text: rgba(17, 17, 27, 1.0),
+            white: rgba(255, 255, 255, 1.0),
+            tooltip_bg: rgba(36, 38, 56, 0.96),
+        }
+    }
+
+    pub fn nord() -> Self {
+        Self {
+            bar_bg: rgba(46, 52, 64, 0.88),
+            bar_border: rgba(136, 192, 208, 0.18),
+            popup_bg: rgba(46, 52, 64, 0.95),
+            popup_border: rgba(136, 192, 208, 0.24),
+            card_bg: rgba(59, 66, 82, 0.78),
+            card_hover: rgba(76, 86, 106, 0.90),
+            border_subtle: rgba(216, 222, 233, 0.16),
+            divider: rgba(216, 222, 233, 0.22),
+            text: rgba(236, 239, 244, 1.0),
+            text_bright: rgba(250, 252, 255, 1.0),
+            text_muted: rgba(176, 188, 204, 1.0),
+            text_dim: rgba(176, 188, 204, 0.35),
+            accent_cyan: rgba(136, 192, 208, 1.0),
+            accent_sky: rgba(129, 161, 193, 1.0),
+            accent_indigo: rgba(94, 129, 172, 1.0),
+            accent_teal: rgba(143, 188, 187, 1.0),
+            accent_warn: rgba(235, 203, 139, 1.0),
+            accent_danger: rgba(191, 97, 106, 1.0),
+            ws_focused_a: rgba(129, 161, 193, 0.28),
+            ws_focused_b: rgba(94, 129, 172, 0.28),
+            ws_focused_border: rgba(136, 192, 208, 0.55),
+            ws_displayed_bg: rgba(94, 129, 172, 0.28),
+            ws_prev_border: rgba(216, 222, 233, 0.85),
+            ws_prev_dot: rgba(216, 222, 233, 1.0),
+            ws_hover_bg: rgba(136, 192, 208, 0.14),
+            ws_hover_border: rgba(136, 192, 208, 0.35),
+            pill_bg: rgba(216, 222, 233, 0.08),
+            pill_border: rgba(216, 222, 233, 0.14),
+            pill_focused_bg: rgba(136, 192, 208, 0.18),
+            pill_focused_border: rgba(136, 192, 208, 0.45),
+            btn_icon_bg: rgba(216, 222, 233, 0.12),
+            btn_icon_border: rgba(136, 192, 208, 0.18),
+            binding_bg: rgba(94, 129, 172, 0.25),
+            binding_border: rgba(94, 129, 172, 0.50),
+            paused_bg: rgba(235, 203, 139, 0.20),
+            paused_border: rgba(235, 203, 139, 0.45),
+            danger_bg: rgba(191, 97, 106, 0.16),
+            danger_border: rgba(191, 97, 106, 0.45),
+            danger_confirm_bg: rgba(191, 97, 106, 0.35),
+            toast_ok_bg: rgba(143, 188, 187, 0.18),
+            toast_ok_border: rgba(143, 188, 187, 0.45),
+            toast_err_bg: rgba(191, 97, 106, 0.18),
+            input_bg: rgba(46, 52, 64, 0.85),
+            slider_track: rgba(216, 222, 233, 0.25),
+            slider_thumb_border: rgba(34, 39, 49, 1.0),
+            wp_overlay_bg: rgba(34, 39, 49, 0.85),
+            wp_webp_bg: rgba(235, 203, 139, 0.90),
+            dark_text: rgba(34, 39, 49, 1.0),
+            white: rgba(255, 255, 255, 1.0),
+            tooltip_bg: rgba(59, 66, 82, 0.96),
+        }
+    }
+
+    pub fn gruvbox() -> Self {
+        Self {
+            bar_bg: rgba(40, 40, 40, 0.88),
+            bar_border: rgba(131, 165, 152, 0.18),
+            popup_bg: rgba(40, 40, 40, 0.95),
+            popup_border: rgba(131, 165, 152, 0.24),
+            card_bg: rgba(60, 56, 54, 0.78),
+            card_hover: rgba(80, 73, 69, 0.90),
+            border_subtle: rgba(168, 153, 132, 0.16),
+            divider: rgba(168, 153, 132, 0.22),
+            text: rgba(235, 219, 178, 1.0),
+            text_bright: rgba(251, 241, 199, 1.0),
+            text_muted: rgba(168, 153, 132, 1.0),
+            text_dim: rgba(168, 153, 132, 0.35),
+            accent_cyan: rgba(131, 165, 152, 1.0),
+            accent_sky: rgba(69, 133, 136, 1.0),
+            accent_indigo: rgba(211, 134, 155, 1.0),
+            accent_teal: rgba(142, 192, 124, 1.0),
+            accent_warn: rgba(250, 189, 47, 1.0),
+            accent_danger: rgba(251, 73, 52, 1.0),
+            ws_focused_a: rgba(69, 133, 136, 0.28),
+            ws_focused_b: rgba(211, 134, 155, 0.28),
+            ws_focused_border: rgba(131, 165, 152, 0.55),
+            ws_displayed_bg: rgba(69, 133, 136, 0.28),
+            ws_prev_border: rgba(250, 189, 47, 0.85),
+            ws_prev_dot: rgba(250, 189, 47, 1.0),
+            ws_hover_bg: rgba(131, 165, 152, 0.14),
+            ws_hover_border: rgba(131, 165, 152, 0.35),
+            pill_bg: rgba(168, 153, 132, 0.08),
+            pill_border: rgba(168, 153, 132, 0.14),
+            pill_focused_bg: rgba(131, 165, 152, 0.18),
+            pill_focused_border: rgba(131, 165, 152, 0.45),
+            btn_icon_bg: rgba(168, 153, 132, 0.12),
+            btn_icon_border: rgba(131, 165, 152, 0.18),
+            binding_bg: rgba(211, 134, 155, 0.25),
+            binding_border: rgba(211, 134, 155, 0.50),
+            paused_bg: rgba(250, 189, 47, 0.20),
+            paused_border: rgba(250, 189, 47, 0.45),
+            danger_bg: rgba(251, 73, 52, 0.16),
+            danger_border: rgba(251, 73, 52, 0.45),
+            danger_confirm_bg: rgba(251, 73, 52, 0.35),
+            toast_ok_bg: rgba(142, 192, 124, 0.18),
+            toast_ok_border: rgba(142, 192, 124, 0.45),
+            toast_err_bg: rgba(251, 73, 52, 0.18),
+            input_bg: rgba(40, 40, 40, 0.85),
+            slider_track: rgba(168, 153, 132, 0.25),
+            slider_thumb_border: rgba(28, 28, 28, 1.0),
+            wp_overlay_bg: rgba(24, 24, 24, 0.85),
+            wp_webp_bg: rgba(250, 189, 47, 0.90),
+            dark_text: rgba(28, 28, 28, 1.0),
+            white: rgba(255, 255, 255, 1.0),
+            tooltip_bg: rgba(60, 56, 54, 0.96),
+        }
+    }
+
+    pub fn from_wallpaper_rgb(primary: [u8; 3], secondary: [u8; 3], bg_tint: [u8; 3]) -> Self {
+        let p = vivid_rgb(primary);
+        let s = vivid_rgb(secondary);
+        let indigo = vivid_rgb(mix_rgb(p, s, 0.5));
+        let teal = vivid_rgb(mix_rgb(p, [45, 212, 191], 0.5));
+        let tint = [
+            bg_tint[0].clamp(10, 28),
+            bg_tint[1].clamp(10, 28),
+            bg_tint[2].clamp(10, 28),
+        ];
+        let card = [
+            (tint[0] + 14).min(56),
+            (tint[1] + 14).min(56),
+            (tint[2] + 14).min(56),
+        ];
+        let card_hover = [
+            (tint[0] + 28).min(72),
+            (tint[1] + 28).min(72),
+            (tint[2] + 28).min(72),
+        ];
+        let tooltip = [
+            (tint[0] + 4).min(40),
+            (tint[1] + 4).min(40),
+            (tint[2] + 4).min(40),
+        ];
+        let darker = [
+            tint[0].saturating_sub(6).max(8),
+            tint[1].saturating_sub(6).max(8),
+            tint[2].saturating_sub(6).max(8),
+        ];
+        let muted = mix_rgb(p, [150, 158, 174], 0.72);
+        let text = [233, 239, 249];
+        let text_bright = [248, 251, 255];
+        let warn = [251, 191, 36];
+        let danger = [251, 113, 133];
+        Self {
+            bar_bg: rgb_of(tint, 0.88),
+            bar_border: rgb_of(p, 0.18),
+            popup_bg: rgb_of(tint, 0.95),
+            popup_border: rgb_of(p, 0.24),
+            card_bg: rgb_of(card, 0.78),
+            card_hover: rgb_of(card_hover, 0.90),
+            border_subtle: rgb_of(muted, 0.16),
+            divider: rgb_of(muted, 0.22),
+            text: rgb_of(text, 1.0),
+            text_bright: rgb_of(text_bright, 1.0),
+            text_muted: rgb_of(muted, 1.0),
+            text_dim: rgb_of(muted, 0.35),
+            accent_cyan: rgb_of(p, 1.0),
+            accent_sky: rgb_of(s, 1.0),
+            accent_indigo: rgb_of(indigo, 1.0),
+            accent_teal: rgb_of(teal, 1.0),
+            accent_warn: rgb_of(warn, 1.0),
+            accent_danger: rgb_of(danger, 1.0),
+            ws_focused_a: rgb_of(s, 0.28),
+            ws_focused_b: rgb_of(p, 0.28),
+            ws_focused_border: rgb_of(p, 0.55),
+            ws_displayed_bg: rgb_of(s, 0.28),
+            ws_prev_border: rgb_of(p, 0.90),
+            ws_prev_dot: rgb_of(p, 1.0),
+            ws_hover_bg: rgb_of(p, 0.14),
+            ws_hover_border: rgb_of(p, 0.35),
+            pill_bg: rgb_of(p, 0.08),
+            pill_border: rgb_of(p, 0.14),
+            pill_focused_bg: rgb_of(s, 0.18),
+            pill_focused_border: rgb_of(p, 0.45),
+            btn_icon_bg: rgb_of(p, 0.12),
+            btn_icon_border: rgb_of(p, 0.18),
+            binding_bg: rgb_of(s, 0.25),
+            binding_border: rgb_of(s, 0.50),
+            paused_bg: rgb_of(warn, 0.20),
+            paused_border: rgb_of(warn, 0.45),
+            danger_bg: rgb_of(danger, 0.16),
+            danger_border: rgb_of(danger, 0.45),
+            danger_confirm_bg: rgb_of(danger, 0.35),
+            toast_ok_bg: rgb_of(teal, 0.18),
+            toast_ok_border: rgb_of(teal, 0.45),
+            toast_err_bg: rgb_of(danger, 0.18),
+            input_bg: rgb_of(tint, 0.85),
+            slider_track: rgb_of(muted, 0.25),
+            slider_thumb_border: rgb_of(darker, 1.0),
+            wp_overlay_bg: rgb_of(darker, 0.85),
+            wp_webp_bg: rgb_of(warn, 0.90),
+            dark_text: rgba(14, 14, 18, 1.0),
+            white: rgba(255, 255, 255, 1.0),
+            tooltip_bg: rgb_of(tooltip, 0.96),
+        }
+    }
+}
+
+static ACTIVE_PALETTE: OnceLock<RwLock<ThemePalette>> = OnceLock::new();
+
+fn active_slot() -> &'static RwLock<ThemePalette> {
+    ACTIVE_PALETTE.get_or_init(|| RwLock::new(ThemePalette::frost()))
+}
+
+pub fn active() -> ThemePalette {
+    active_slot()
+        .read()
+        .map(|guard| *guard)
+        .unwrap_or_else(|_| ThemePalette::frost())
+}
+
+pub fn set_active(palette: ThemePalette) {
+    if let Ok(mut guard) = active_slot().write() {
+        *guard = palette;
+    }
+}
+
+pub fn apply_preset(name: &str) -> ThemePreset {
+    let preset = ThemePreset::parse(name);
+    let palette = match preset {
+        ThemePreset::Frost => Some(ThemePalette::frost()),
+        ThemePreset::Catppuccin => Some(ThemePalette::catppuccin()),
+        ThemePreset::Nord => Some(ThemePalette::nord()),
+        ThemePreset::Gruvbox => Some(ThemePalette::gruvbox()),
+        ThemePreset::Wallpaper => None,
+    };
+    if let Some(palette) = palette {
+        set_active(palette);
+    }
+    preset
+}
 
 pub const BAR_PAD_X: f32 = 8.0;
 pub const BAR_RADIUS: f32 = 10.0;

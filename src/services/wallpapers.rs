@@ -313,6 +313,147 @@ pub fn decode_supported_image(path: &Path) -> Option<DynamicImage> {
     }
 }
 
+const FROST_FALLBACK: ([u8; 3], [u8; 3], [u8; 3]) =
+    ([125, 207, 255], [129, 140, 248], [10, 13, 22]);
+
+fn rgb_to_hsv(rgb: [u8; 3]) -> (f32, f32, f32) {
+    let r = rgb[0] as f32 / 255.0;
+    let g = rgb[1] as f32 / 255.0;
+    let b = rgb[2] as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    let h = if d == 0.0 {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0) * 60.0
+    } else if max == g {
+        ((b - r) / d + 2.0) * 60.0
+    } else {
+        ((r - g) / d + 4.0) * 60.0
+    };
+    let s = if max == 0.0 { 0.0 } else { d / max };
+    (h, s, max)
+}
+
+fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [u8; 3] {
+    let h = h.rem_euclid(360.0) / 60.0;
+    let c = v * s;
+    let x = c * (1.0 - ((h % 2.0) - 1.0).abs());
+    let m = v - c;
+    let (r1, g1, b1) = match h as i32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    [
+        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
+}
+
+fn vivid_accent(rgb: [u8; 3]) -> [u8; 3] {
+    let (h, s, v) = rgb_to_hsv(rgb);
+    hsv_to_rgb(h, s.max(0.62), v.max(0.90))
+}
+
+fn hue_distance(a: usize, b: usize) -> usize {
+    let diff = a.abs_diff(b);
+    diff.min(12 - diff)
+}
+
+/// Extract `(primary, secondary, bg_tint)` accent colors from RGB pixels.
+pub fn extract_colors_from_rgb(pixels: &[[u8; 3]]) -> ([u8; 3], [u8; 3], [u8; 3]) {
+    let mut weights = [0.0f32; 12];
+    let mut sums = [[0.0f32; 3]; 12];
+    let mut total = [0.0f64; 3];
+    let mut count = 0u64;
+
+    for px in pixels {
+        let rgb = [px[0] as f32, px[1] as f32, px[2] as f32];
+        total[0] += rgb[0] as f64;
+        total[1] += rgb[1] as f64;
+        total[2] += rgb[2] as f64;
+        count += 1;
+
+        let (h, s, v) = rgb_to_hsv(*px);
+        if !(0.18..=0.94).contains(&v) || s < 0.15 {
+            continue;
+        }
+        let bucket = ((h / 30.0).floor() as usize).min(11);
+        weights[bucket] += s;
+        sums[bucket][0] += rgb[0] * s;
+        sums[bucket][1] += rgb[1] * s;
+        sums[bucket][2] += rgb[2] * s;
+    }
+
+    if count == 0 {
+        return FROST_FALLBACK;
+    }
+
+    let mut best = 0usize;
+    for i in 1..12 {
+        if weights[i] > weights[best] {
+            best = i;
+        }
+    }
+    if weights[best] <= 0.0 {
+        return FROST_FALLBACK;
+    }
+
+    let avg = |bucket: usize| -> [u8; 3] {
+        let w = weights[bucket].max(1e-6);
+        [
+            (sums[bucket][0] / w).round().clamp(0.0, 255.0) as u8,
+            (sums[bucket][1] / w).round().clamp(0.0, 255.0) as u8,
+            (sums[bucket][2] / w).round().clamp(0.0, 255.0) as u8,
+        ]
+    };
+
+    let primary = vivid_accent(avg(best));
+
+    let mut second = None;
+    let mut second_weight = 0.0f32;
+    for (i, &weight) in weights.iter().enumerate() {
+        if hue_distance(i, best) >= 2 && weight > second_weight {
+            second_weight = weight;
+            second = Some(i);
+        }
+    }
+    let secondary = match second {
+        Some(i) => vivid_accent(avg(i)),
+        None => {
+            let (h, s, v) = rgb_to_hsv(primary);
+            hsv_to_rgb(h + 150.0, s.max(0.62), v.max(0.90))
+        }
+    };
+
+    let avg_rgb = [
+        (total[0] / count as f64) as f32,
+        (total[1] / count as f64) as f32,
+        (total[2] / count as f64) as f32,
+    ];
+    let lum = 0.299 * avg_rgb[0] + 0.587 * avg_rgb[1] + 0.114 * avg_rgb[2];
+    let mut bg_tint = [0u8; 3];
+    for i in 0..3 {
+        let desat = avg_rgb[i] * 0.4 + lum * 0.6;
+        bg_tint[i] = (desat * 0.2).round().clamp(10.0, 28.0) as u8;
+    }
+
+    (primary, secondary, bg_tint)
+}
+
+/// Decode a wallpaper thumbnail and extract its accent palette.
+pub fn extract_wallpaper_colors(path: &Path) -> Option<([u8; 3], [u8; 3], [u8; 3])> {
+    let img = image::open(path).ok()?.thumbnail(64, 64).to_rgb8();
+    let pixels: Vec<[u8; 3]> = img.pixels().map(|p| p.0).collect();
+    Some(extract_colors_from_rgb(&pixels))
+}
+
 fn load_or_build_thumb(thumb_dir: &Path, item: &WallpaperItem) -> Option<ThumbData> {
     let cache_path = thumb_dir.join(format!("{:016x}.jpg", item.cache_key));
     let cached = if cache_path.exists() {
@@ -359,4 +500,38 @@ fn load_or_build_thumb(thumb_dir: &Path, item: &WallpaperItem) -> Option<ThumbDa
         height: h,
         bgra,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_colors_picks_vivid_blue_and_orange() {
+        let mut pixels = Vec::new();
+        pixels.extend(std::iter::repeat_n([30, 110, 235], 200));
+        pixels.extend(std::iter::repeat_n([240, 120, 25], 100));
+        let (primary, secondary, bg_tint) = extract_colors_from_rgb(&pixels);
+        assert!(
+            primary[2] > primary[0],
+            "primary should be blue: {primary:?}"
+        );
+        assert!(
+            secondary[0] > secondary[2],
+            "secondary should be orange: {secondary:?}"
+        );
+        for channel in bg_tint {
+            assert!(
+                (10..=28).contains(&channel),
+                "bg tint out of range: {bg_tint:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_colors_falls_back_on_empty_and_gray() {
+        assert_eq!(extract_colors_from_rgb(&[]), FROST_FALLBACK);
+        let gray: Vec<[u8; 3]> = std::iter::repeat_n([128, 128, 128], 50).collect();
+        assert_eq!(extract_colors_from_rgb(&gray), FROST_FALLBACK);
+    }
 }
