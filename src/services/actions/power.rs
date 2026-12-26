@@ -4,7 +4,11 @@ use std::process::Command;
 use std::thread;
 
 use windows::core::{w, GUID, PCWSTR};
-use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL, HWND};
+use windows::Win32::Foundation::{GlobalFree, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL, HWND};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Power::{
     PowerEnumerate, PowerGetActiveScheme, PowerReadFriendlyName, PowerSetActiveScheme,
     ACCESS_SCHEME,
@@ -150,6 +154,40 @@ pub(super) fn shell_open(target: &str) {
                 windows::Win32::System::Com::CoUninitialize();
             }
         });
+}
+
+pub(super) fn copy_text_to_clipboard(text: &str) -> bool {
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return false;
+        }
+        let ok = copy_text_locked(text);
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+unsafe fn copy_text_locked(text: &str) -> bool {
+    if EmptyClipboard().is_err() {
+        return false;
+    }
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * std::mem::size_of::<u16>();
+    let Ok(hglobal) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+        return false;
+    };
+    let ptr = GlobalLock(hglobal);
+    if ptr.is_null() {
+        let _ = GlobalFree(hglobal);
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr as *mut u16, wide.len());
+    let _ = GlobalUnlock(hglobal);
+    if SetClipboardData(13, HANDLE(hglobal.0)).is_err() {
+        let _ = GlobalFree(hglobal);
+        return false;
+    }
+    true
 }
 
 pub(super) fn send_win_a() {

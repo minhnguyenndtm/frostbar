@@ -47,6 +47,8 @@ pub enum SysAction {
     Shutdown,
     CloseWindow(isize),
     SetWallpaper(PathBuf),
+    CopyText(String),
+    LaunchPath(PathBuf),
 }
 
 #[derive(Clone)]
@@ -202,6 +204,15 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                             }
                             Err(e) => state.set_toast(e, true, 2800),
                         }
+                    }
+                    SysAction::CopyText(text) => {
+                        if power::copy_text_to_clipboard(&text) {
+                            let s = strings(state.lang());
+                            state.set_toast(s.toast_copied, false, 1800);
+                        }
+                    }
+                    SysAction::LaunchPath(path) => {
+                        power::shell_open(&path.to_string_lossy());
                     }
                 }
             }

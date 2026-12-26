@@ -91,6 +91,7 @@ pub struct Strings {
     pub toast_caffeine_on: &'static str,
     pub toast_caffeine_off: &'static str,
     pub toast_caffeine_err: &'static str,
+    pub toast_copied: &'static str,
 }
 
 static EN: Strings = Strings {
@@ -180,6 +181,7 @@ static EN: Strings = Strings {
     toast_caffeine_on: "Caffeine on: display stays awake",
     toast_caffeine_off: "Caffeine off",
     toast_caffeine_err: "Caffeine failed",
+    toast_copied: "Copied to clipboard",
 };
 
 static VI: Strings = Strings {
@@ -269,6 +271,7 @@ static VI: Strings = Strings {
     toast_caffeine_on: "Đã bật chống ngủ màn hình",
     toast_caffeine_off: "Đã tắt chống ngủ",
     toast_caffeine_err: "Không bật được chống ngủ",
+    toast_copied: "Đã sao chép",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {
