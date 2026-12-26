@@ -195,6 +195,11 @@ impl super::WmRuntime {
                     self.apply_layout(true, false);
                 }
             }
+            WmCommand::ToggleSticky => {
+                if self.tree.toggle_sticky(&self.cfg) {
+                    self.apply_layout(false, true);
+                }
+            }
             WmCommand::CloseFocused => {
                 if let Some(fh) = self.tree.focused_hwnd {
                     unsafe {

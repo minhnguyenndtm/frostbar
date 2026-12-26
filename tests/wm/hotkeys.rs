@@ -497,6 +497,22 @@ fn injected_key_filter_blocks_llkhf_injected_own_tag_and_vk_packet() {
 }
 
 #[test]
+fn toggle_sticky_command_parse_and_hotkey() {
+    assert_eq!(
+        WmCommand::parse("toggle-sticky"),
+        Some(WmCommand::ToggleSticky)
+    );
+    assert_eq!(
+        match_hotkey(b'Y' as u32, alt_shift(), false, false, "wt"),
+        Some(WmCommand::ToggleSticky)
+    );
+    assert_eq!(
+        match_hotkey(b'P' as u32, alt_shift(), false, false, "wt"),
+        Some(WmCommand::TogglePause)
+    );
+}
+
+#[test]
 fn alt_space_opens_palette_and_respects_override_unbind() {
     // Default: Alt+Space -> OpenPalette; Alt+P resize stays untouched.
     assert_eq!(

@@ -246,6 +246,15 @@ pub fn build_entries(query: &str, wm: &WmState, lang: Lang) -> Vec<PaletteEntry>
                     &mut out,
                     term,
                     lang,
+                    "Toggle Sticky / Pin Window",
+                    "Ghim cửa sổ xuyên Workspace",
+                    "Alt+Shift+Y",
+                    PaletteAction::WmCmd(WmCommand::ToggleSticky),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
                     "Close window",
                     "Đóng cửa sổ",
                     "close",

@@ -24,6 +24,7 @@ pub struct RuleMatch {
     pub size: Option<(i32, i32)>,
     pub fullscreen: bool,
     pub border: Option<bool>,
+    pub sticky: bool,
 }
 
 /// Case-insensitive wildcard matcher supporting `*` (zero or more chars) in linear time
@@ -109,6 +110,12 @@ fn user_rule_outcome(rule: &WindowRule) -> RuleMatch {
         "fullscreen" => (RuleAction::Tiling, true),
         _ => (RuleAction::Tiling, false),
     };
+    let sticky = action != RuleAction::Ignore && rule.sticky == Some(true);
+    let action = if sticky && action == RuleAction::Tiling {
+        RuleAction::Floating
+    } else {
+        action
+    };
     RuleMatch {
         action,
         workspace: trimmed_field(&rule.workspace).map(str::to_string),
@@ -116,6 +123,7 @@ fn user_rule_outcome(rule: &WindowRule) -> RuleMatch {
         size: rule.width.zip(rule.height),
         fullscreen,
         border: rule.border,
+        sticky,
     }
 }
 

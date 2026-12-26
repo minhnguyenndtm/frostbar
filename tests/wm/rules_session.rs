@@ -89,6 +89,7 @@ fn detail_carries_workspace_geometry_and_fullscreen() {
             size: Some((1280, 720)),
             fullscreen: true,
             border: None,
+            sticky: false,
         }
     );
 }

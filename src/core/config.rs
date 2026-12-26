@@ -182,6 +182,7 @@ pub struct WindowRule {
     pub width: Option<i32>,
     pub height: Option<i32>,
     pub border: Option<bool>,
+    pub sticky: Option<bool>,
 }
 
 fn default_resize_step() -> f32 {

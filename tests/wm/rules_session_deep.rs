@@ -129,6 +129,7 @@ fn evaluate_rules_detail_covers_and_exe_stripping_border_geometry() {
             width: Some(800),
             height: Some(600),
             border: Some(false),
+            sticky: None,
         }],
         ..WmConfig::default()
     };
@@ -145,6 +146,7 @@ fn evaluate_rules_detail_covers_and_exe_stripping_border_geometry() {
             size: Some((800, 600)),
             fullscreen: false,
             border: Some(false),
+            sticky: false,
         }
     );
 

@@ -14,6 +14,9 @@ impl super::WmRuntime {
             self.tree
                 .apply_rule_geometry(raw, rule.size, rule.centered, &self.cfg);
         }
+        if rule.sticky {
+            self.tree.set_window_sticky(raw, true, &self.cfg);
+        }
     }
 
     pub(super) fn handle_shell_flash(&mut self, raw: isize) {
