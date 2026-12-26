@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.8.0 — 2026-12-26
+
+Major desktop shell upgrade adding Linux-inspired WM & UI features (0 new Cargo crates), flexible edge-push resize & merge controls, full IMM32 IME composition support, comprehensive Win32 WM/UI stability hardening, and a clean 6-domain source layout.
+
+### Added
+- **Theme Presets & Wallpaper Auto-Color (`src/core/theme.rs`, `src/services/wallpapers.rs`, `src/ui/`)**: added hot-reloadable `theme` (`"frost"`, `"catppuccin"`, `"nord"`, `"gruvbox"`, `"wallpaper"`) with pywal-style wallpaper accent extraction using the existing `image 0.25` crate and Command Palette `> theme ...` commands (preserving user `borders.active_colors`).
+- **Command Palette Power-Ups (`src/core/{palette,calc,apps}.rs`, `src/app/ipc_proc.rs`)**: added Start Menu `.lnk` app launching (`ShellExecuteW`), inline math evaluator (`=2+2`, Enter to copy), RAM-only clipboard history (`@`, 25 entries ≤ 4 KB via `AddClipboardFormatListener` / `WM_CLIPBOARDUPDATE`), and English alias matching in Vietnamese mode.
+- **Per-App Volume Mixer (`src/services/audio.rs`, `src/ui/popups/control/mixer.rs`)**: enumerated per-application audio sessions via `IAudioSessionManager2` + `ISimpleAudioVolume` with volume sliders and mute toggles under a `[Controls | Mixer]` tabbed Control Center (excluding `frostbar` itself).
+- **Caffeine / Idle Inhibitor (`src/services/actions/`, `src/ui/popups/control/tiles.rs`, `src/ui/bar/right.rs`)**: added display/system sleep inhibition via `SetThreadExecutionState`, split `[Bluetooth | Caffeine]` Control Center row, and dynamic right-island status icon.
+- **Sticky / Pinned Windows (`src/wm/tree/`, `src/wm/rules.rs`, `src/wm/hotkeys/`)**: added `toggle-sticky` (`Alt+Shift+Y`), declarative rule `sticky: true`, and Command Palette entry so floating windows follow across workspaces while hiding cleanly on `0 Desk`.
+- **Smart Gaps & Smart Borders (`src/wm/tree/layout.rs`, `src/wm/win32/layout_apply.rs`)**: added opt-in `wm.smart_gaps` and `wm.smart_borders` for solo / Monocle workspaces (preserving `outer_top` bar clearance and floating window borders).
+- **Dynamic Workspace App Icons (`src/ui/bar/left.rs`, `src/core/config.rs`)**: added opt-in `workspace_app_icons` showing Nerd Font process icons inside workspace pills.
+- **Flexible Layout Resize & Merge (`src/wm/tree/`, `src/wm/hotkeys/`, `docs/LAYOUT_GUIDE.md`)**: added 4-mode `resize_edge` (`BSP` / `Grid` / `MasterStack` / `Floating`) with `wm.resize_step`, Scheme A hotkeys (`Ctrl+Alt+Arrows`, multi-speed `Alt+R`, one-shot `Alt+G` Merge mode), `MergeDirection` / `promote_to_edge`, and target-workspace insertion at `last_focused`.
+- **Full IMM32 IME Composition Support (`src/ui/ime.rs`, `src/app/popup_proc.rs`, `src/ui/popups/{palette,wallpapers}`)**: dynamically loads `imm32.dll` (`OnceLock`, keeping GNU builds self-contained) to display and filter live IME composition strings (such as Windows Vietnamese Telex) with a cyan underline in Command Palette and Wallpaper search without dropping characters or resetting selection on verbatim commit.
+
+### Fixed
+- **Win32 WM & UI stability audit (`docs/WIN32_BUG_AUDIT.md`, `src/wm/win32/`, `src/ui/`, `src/app/`)**:
+  - Synchronized hide/show of owned companion and shadow windows (`WindowShadow`, `WM-01`) and hardened owned dialog activation (`WM-03`).
+  - Tagged hidden-window ledger entries with `{hwnd, pid}` (`WM-08`, backward-compatible with `Vec<isize>`), recovered leftover ledgers at startup before initial scan, forwarded `WM_CLOSE` from `FrostBar`/`FrostBarBorder` to `FrostBarIpc`, and waited cleanly for WM shutdown while avoiding duplicate `SHAppBarMessage` calls.
+  - Scaled `invisible_frame_insets()` clamp by window DPI (`WM-12`) and automatically moved windows dragged across monitors to the drop monitor's active workspace (`WM-13`).
+  - Kept `FrostBarBorder` strictly in the non-topmost band and below disabled/modal owners (`UI-02`), filtered invisible/cloaked targets (`UI-01`), hid stale tooltips (`UI-03`), released slider capture on close (`UI-04`), guarded popup `WA_INACTIVE` dismissal with own-process PID check + `250ms` focus recheck timer (`UI-05`), handled `TaskbarCreated` (`UI-07`), and hardened popup activation via `focus_window_reliable` + `SetFocus`.
+  - Fixed right-island width clipping when Caffeine icon is active and preserved current workspace when focusing sticky windows.
+
+### Changed
+- **Codebase & test reorganization**: organized `src/` into 6 domain folders (`app`, `core`, `services`, `surface`, `ui`, `wm`), renamed legacy `Glaze*` symbols to `Wm*`, consolidated integration tests into 4 domain test crates (`tests/{core,services,ui,wm}.rs`, **442 passing tests**), and added `[profile.dev] debug = "line-tables-only"`.
+- Updated `presets/config.example.json`, `README.md`, and `README.vi.md` for `v0.8.0`.
+
 ## v0.7.0 — 2026-12-25
 
 Architecture modularization, Per-Monitor DPI hardening, and new workspace navigation/customization features.

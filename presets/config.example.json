@@ -1,5 +1,6 @@
 {
   "language": "en",
+  "theme": "frost",
   "font_family": "JetBrainsMono NF",
   "wallpaper_dir": "",
   "hide_taskbar": true,
@@ -7,8 +8,11 @@
   "bar_offset_y": 6,
   "visualizer_enabled": true,
   "show_workspace_window_count": false,
+  "workspace_app_icons": false,
   "wm": {
     "inner_gap": 8,
+    "smart_gaps": false,
+    "smart_borders": false,
     "resize_step": 5.0,
     "outer_top": 46,
     "outer_right": 8,
@@ -29,6 +33,7 @@
       "alt+space": "open-palette",
       "alt+minus": "toggle-scratchpad",
       "alt+shift+minus": "move-to-scratchpad",
+      "alt+shift+y": "toggle-sticky",
       "alt+shift+g": "cycle-layout",
       "alt+shift+m": "swap-master",
       "alt+shift+b": "balance-tree",

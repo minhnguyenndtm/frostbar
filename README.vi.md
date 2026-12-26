@@ -1,12 +1,12 @@
 # frostbar
 
-Desktop shell **all-in-one viết bằng Rust thuần** (thanh trạng thái + 5 popup + tiling WM BSP nội bộ + viền cửa sổ Direct2D) cho **Windows 10/11**.
+Desktop shell **all-in-one viết bằng Rust thuần** (thanh trạng thái + 7 popup + tiling WM BSP/MasterStack/Grid/Monocle nội bộ + viền cửa sổ Direct2D) cho **Windows 10/11**.
 
 Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ, và **không cần cài riêng GlazeWM hay `tacky-borders`**.
 
 [English](./README.md) | **Tiếng Việt**
 
-## Vì sao chọn frostbar v0.7.0?
+## Vì sao chọn frostbar v0.8.0?
 
 Đo thực tế trên Windows 10 Pro 22H2 (2 màn hình, 8 GB RAM; số liệu nền đo ở v0.3.0):
 
@@ -44,14 +44,14 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 
 ## Tính năng chính
 
-- **Tiling WM BSP tích hợp sẵn**: cây chia ngang/dọc với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, **layout theo từng workspace (`Bsp` / `MasterStack` / `Monocle`)**, `SwapMaster` / `BalanceTree`, workspace `1..6` + `0 Desk`, **chấm báo thông báo workspace** (`HSHELL_FLASH` và badge chưa đọc `(N)`/`[N]`) + viền nét đứt workspace trước đậm hơn, **nhảy nhanh tới workspace có thông báo (`Alt+Shift+U`)**, **đổi tên workspace trong config & Command Palette (`wm.workspace_names`, `> rename`)**, tùy chọn **`wm.follow_on_move` / `show_workspace_window_count`**, **bộ chuyển cửa sổ `Alt+Tab` xuyên workspace khi ở `0 Desk`** (giữ nguyên Alt+Tab gốc của Windows trên workspace thường), **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, **rule cửa sổ khai báo (`wm.rules`)**, floating/fullscreen/minimize, **scratchpad ẩn (`Alt+Minus`)**, tự phục hồi sau Sleep/Wake, ẩn/hiện workspace an toàn kèm file cứu hộ + panic hook + `--restore-windows`, và **lưu/khôi phục phiên làm việc nguyên tử (`%LOCALAPPDATA%\frostbar\session.json`)**.
-- **Viền cửa sổ Direct2D tích hợp sẵn**: overlay `FrostBarBorder` non-topmost click-through với viền chuyển màu Frost Midnight cho cửa sổ đang chọn, viền mờ cho cửa sổ nền, tự nhận bo góc Win10 (`0px`) / Win11 (`8px`), tự ẩn khi fullscreen, tối đa 12 overlay và xả DIB ngay khi ẩn.
-- **Thanh bar 3 đảo nổi trên nhiều màn hình**: **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên.
+- **Tiling WM tích hợp sẵn**: cây chia BSP với gap theo DPI, cân bằng water-filling tôn trọng `WM_GETMINMAXINFO`, **4 layout theo từng workspace (`Bsp` / `MasterStack` / `Grid` / `Monocle`)**, **chỉnh cỡ cạnh 4 chế độ (`Ctrl+Alt+Mũi tên`, `Alt+R` đa tốc độ) & chế độ nhập nhánh (`Alt+G`)**, `SwapMaster` / `BalanceTree`, **Smart Gaps & Smart Borders (`wm.smart_gaps`, `wm.smart_borders`)**, **cửa sổ ghim xuyên workspace (`Alt+Shift+Y`, rule `sticky: true`)**, **kéo cửa sổ sang màn hình khác tự chuyển workspace đích**, workspace `1..6` + `0 Desk`, **chấm báo thông báo workspace** (`HSHELL_FLASH` và badge chưa đọc `(N)`/`[N]`) + viền nét đứt workspace trước đậm hơn, **nhảy nhanh tới workspace có thông báo (`Alt+Shift+U`)**, **đổi tên workspace trong config & Command Palette (`wm.workspace_names`, `> rename`)**, tùy chọn **`wm.follow_on_move` / `show_workspace_window_count` / `workspace_app_icons` (icon Nerd Font)**, **bộ chuyển cửa sổ `Alt+Tab` xuyên workspace khi ở `0 Desk`** (giữ nguyên Alt+Tab gốc của Windows trên workspace thường), **ghim workspace vào từng màn hình (`wm.workspace_monitors`)**, **tùy biến phím tắt (`wm.keybindings`)**, **rule cửa sổ khai báo (`wm.rules`)**, floating/fullscreen/minimize, **scratchpad ẩn (`Alt+Minus`)**, tự phục hồi sau Sleep/Wake, ẩn/hiện đồng bộ bóng đổ & cửa sổ phụ (`WindowShadow`), ẩn/hiện workspace an toàn kèm file cứu hộ gắn PID + tự hồi phục khi khởi động + panic hook + `--restore-windows`, và **lưu/khôi phục phiên làm việc nguyên tử (`%LOCALAPPDATA%\frostbar\session.json`)**.
+- **Viền cửa sổ Direct2D tích hợp sẵn**: overlay `FrostBarBorder` non-topmost click-through với viền chuyển màu Frost Midnight cho cửa sổ đang chọn, viền mờ cho cửa sổ nền, tự nhận bo góc Win10 (`0px`) / Win11 (`8px`), giữ đúng Z-order dưới hộp thoại modal, tự ẩn khi fullscreen & Smart Borders, tối đa 12 overlay và xả DIB ngay khi ẩn.
+- **Thanh bar 3 đảo nổi trên nhiều màn hình**: **Per-Monitor DPI v2**, tọa độ âm, căn giữa dọc động (`bar_height` `24–48`), z-order thường để app fullscreen tự đè lên, hỗ trợ **Theme Presets (`frost` / `catppuccin` / `nord` / `gruvbox`) + Tự lấy màu theo hình nền (`wallpaper`)** đổi nóng qua `config.json` hoặc `> theme ...`.
 - **System Tray gốc của Windows** (`systray-util`): bung ngang, cuộn chuột ngang, tooltip, click trái/giữa/phải và tự dọn icon chết.
 - **Sóng nhạc WASAPI loopback**: FFT radix-2 256 điểm thuần Rust, 8 cột (Float32 / PCM 16/24/32-bit + chặn `NaN`), tự ngủ khi im lặng, tự phục hồi khi đổi thiết bị phát.
 - **Thông số hệ thống & SMTC Media đầy đủ**: CPU, RAM (lịch sử 60s), Pin (báo sạc), Wi-Fi SSID/tín hiệu hoặc Ethernet/VPN, chữ chạy `Artist – Title` trên thanh bar (chỉ cuộn khi đang phát và tràn chữ) kèm thanh tiến trình `2px`, ảnh bìa album, tua/shuffle/repeat và chọn phiên phát (có fallback `VK_MEDIA_*`).
-- **5 popup Direct2D** (dùng chung 1 cửa sổ, xả RAM ngay khi đóng): Lịch, Control Center (DND, Dark/Light, Chụp MH, Thông báo, Bluetooth WinRT, độ sáng WMI, **đổi thật Loa/Mic mặc định qua `IPolicyConfig`**, Power Plan, 4 nút nguồn xác nhận 2 lần bấm), Hệ thống & Cửa sổ mở, Hình nền (tìm kiếm Unicode/IME & dán `Ctrl+V`, cache JPEG `256×144`, tối đa 36 ảnh trong RAM, tự chuyển `.webp → .png`), và **Media** (ảnh bìa, thanh seek, điều khiển phát/shuffle/repeat, chuyển nguồn SMTC).
-- **Song ngữ, Hot-Reload trực tiếp & Ẩn Taskbar thông minh**: tiếng Anh (mặc định) và tiếng Việt, tự tải lại `config.json` mỗi 2 giây (cùng `Alt+Shift+R`) bảo vệ khi JSON lỗi, tự dò Nerd Font, file release CI **`~2.73 MiB`** (MSVC; `~2.98 MiB` GNU).
+- **7 popup Direct2D** (dùng chung 1 cửa sổ, xả RAM ngay khi đóng): **Lịch**, **Control Center** (2 tab `[Điều khiển | Mixer]` có **âm lượng từng ứng dụng qua `IAudioSessionManager2`**, **Caffeine chống ngủ màn hình**, DND, Dark/Light, Chụp MH, Thông báo, Bluetooth WinRT, độ sáng WMI, **đổi thật Loa/Mic mặc định qua `IPolicyConfig`**, Power Plan, 4 nút nguồn xác nhận 2 lần bấm), **Hệ thống & Cửa sổ mở**, **Hình nền** (tìm kiếm hỗ trợ **IMM32 IME / tiếng Việt Telex** live & dán `Ctrl+V`, cache JPEG `256×144`, tối đa 36 ảnh trong RAM, tự chuyển `.webp → .png`), **Media** (ảnh bìa, thanh seek, điều khiển phát/shuffle/repeat, chuyển nguồn SMTC), **Command Palette (`Alt+Space`)** (tìm nhanh cửa sổ/lệnh/workspace, **mở ứng dụng Start Menu `.lnk`**, **máy tính nhanh `=`**, **lịch sử clipboard RAM `@`**, `> theme ...`, hỗ trợ gõ **tiếng Việt Telex IME** trực tiếp), và **Bộ chuyển cửa sổ `0 Desk` (`Alt+Tab`)**.
+- **Song ngữ, Hot-Reload trực tiếp & Ẩn Taskbar thông minh**: tiếng Anh (mặc định) và tiếng Việt, tự tải lại `config.json` mỗi 2 giây (cùng `Alt+Shift+R`) bảo vệ khi JSON lỗi, tự phục hồi sau `TaskbarCreated`, tự dò Nerd Font, 1 file thực thi **`< 3.5 MiB`** (`~3.39 MiB` GNU, không phụ thuộc runtime ngoài).
 
 ## Phím tắt mặc định
 
@@ -63,19 +63,22 @@ Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron
 | `Alt + Shift + 1..6` | Đẩy cửa sổ sang workspace khác (tự bay chéo màn hình) |
 | `Alt + H / J / K / L` *(hoặc mũi tên)* | Đổi focus trái / dưới / trên / phải |
 | `Alt + Shift + H / J / K / L` *(hoặc mũi tên)* | Hoán đổi vị trí cửa sổ |
+| `Ctrl + Alt + H / J / K / L` *(hoặc mũi tên)* | Đẩy cạnh chỉnh cỡ (`±wm.resize_step`, hỗ trợ BSP/Grid/MasterStack/Floating) |
 | `Alt + U / I / O / P` | Chỉnh nhanh rộng / cao (`±2%`) |
-| `Alt + R` | Vào chế độ `resize` (`H/J/K/L`, `Esc`/`Enter` để thoát) |
+| `Alt + R` | Vào chế độ `resize` đa tốc độ (`H/J/K/L`, `Shift` 2×, `Ctrl` 1%, `Esc`/`Enter` thoát) |
+| `Alt + G` | Vào chế độ `merge` 1 lần (`H/J/K/L` gộp/đưa lên cạnh, `Esc`/`Enter` hủy) |
 | `Alt + V` | Đổi hướng chia cửa sổ (ngang / dọc) |
 | `Alt + Shift + Space` / `Alt + T` | Chuyển cửa sổ nổi giữa màn / về chia ô |
+| `Alt + Shift + Y` | Ghim / bỏ ghim cửa sổ xuyên workspace (Sticky) |
 | `Alt + F` / `Alt + M` | Toàn màn hình / thu nhỏ |
 | `Alt + C` / `Alt + Shift + Q` | Đổi focus vòng tròn / đóng cửa sổ đang chọn |
 | `Alt + Enter` | Mở terminal (`wm.terminal`, mặc định `wt`) |
 | `Alt + Shift + U` | Nhảy tới workspace đang có chấm thông báo |
-| `Alt + Space` | Mở Command Palette (tìm nhanh, lệnh, `> rename <tên>`) |
+| `Alt + Space` | Mở Command Palette (cửa sổ, app `.lnk`, `>` lệnh/`> theme`, `#` ws, `!` shell, `=` tính, `@` clipboard) |
 | `Alt + W` | Mở popup kho hình nền trên màn đang đứng |
 | `Alt + Minus` / `Alt + Shift + Minus` | Bật/tắt scratchpad / đưa cửa sổ đang chọn vào scratchpad |
-| `Alt + Shift + G` | Chuyển layout workspace (`Bsp` → `MasterStack` → `Monocle`) |
-| `Alt + Shift + M` / `Alt + Shift + B` | Hoán đổi với cửa sổ master / cân bằng cây BSP |
+| `Alt + Shift + G` | Chuyển layout workspace (`Bsp` → `MasterStack` → `Grid` → `Monocle`) |
+| `Alt + Shift + M` / `Alt + Shift + B` | Hoán đổi với cửa sổ master / cân bằng cây |
 | `Win + D` | Bật/tắt workspace trống `0 Desk` trên mọi màn hình |
 | `Alt + Tab` *(khi ở `0 Desk`)* | Mở bộ chuyển cửa sổ MRU xuyên workspace |
 | `Alt + Shift + P` | Tạm dừng / tiếp tục WM & phím tắt |
@@ -116,6 +119,7 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | Khóa | Kiểu | Mặc định | Ý nghĩa |
 |---|---|---:|---|
 | `language` | `"en"` \| `"vi"` | `"en"` | Ngôn ngữ giao diện |
+| `theme` | string | `"frost"` | Bảng màu UI: `"frost"`, `"catppuccin"`, `"nord"`, `"gruvbox"`, hoặc `"wallpaper"` (tự lấy màu từ hình nền) |
 | `font_family` | string | `"JetBrainsMono NF"` | Tên font Nerd Font đã cài |
 | `wallpaper_dir` | string | `""` | Thư mục hình nền (để trống = `%USERPROFILE%\Pictures\Wallpapers`; hỗ trợ `~/` và `%USERPROFILE%`) |
 | `hide_taskbar` | bool | `true` | Tự ẩn taskbar Explorer khi `frostbar` chạy |
@@ -123,7 +127,8 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | `bar_offset_y` | number | `6` | Khoảng cách mép trên màn hình (px, `0–32`) |
 | `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI *(cần khởi động lại khi đổi)* |
 | `show_workspace_window_count` | bool | `false` | Hiện số cửa sổ cạnh tên workspace trên thanh bar |
-| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `scale_with_dpi`, `cursor_jump`, `follow_on_move`, `workspaces`, `workspace_monitors`, `workspace_names`, `terminal`, `keybindings`, `rules`, thêm rule ignore/floating |
+| `workspace_app_icons` | bool | `false` | Hiện icon Nerd Font của ứng dụng bên trong pill workspace |
+| `wm` | object | mặc định preset | Gaps (`inner_gap`, `outer_*`), `smart_gaps`, `smart_borders`, `resize_step`, `scale_with_dpi`, `cursor_jump`, `follow_on_move`, `workspaces`, `workspace_monitors`, `workspace_names`, `layout_cycle`, `terminal`, `keybindings`, `rules` (có `sticky`), thêm rule ignore/floating |
 | `borders` | object | Frost Midnight | Viền cửa sổ: `enabled`, `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ### Ghim workspace & Tùy biến phím tắt
@@ -155,6 +160,7 @@ Có thể khai báo rule cửa sổ trong `wm.rules` (khớp đầu tiên thắn
 
 ## Cờ dòng lệnh (CLI)
 
+- `frostbar.exe --open-palette` — mở Command Palette trên màn hình đang focus (phím `Alt+Space`)
 - `frostbar.exe --toggle-desktop` — bật/tắt workspace trống `0 Desk` trên mọi màn hình (phím `Win+D`)
 - `frostbar.exe --open-wallpapers` — mở popup hình nền trên màn hình đang focus (phím `Alt+W`)
 - `frostbar.exe --restore-windows` — cứu hộ khẩn cấp: hiện lại mọi cửa sổ đang bị WM ẩn và khôi phục taskbar Explorer
