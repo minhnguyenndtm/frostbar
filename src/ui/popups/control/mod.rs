@@ -1,3 +1,4 @@
+mod mixer;
 mod power;
 mod sliders;
 mod tiles;
@@ -11,8 +12,8 @@ use crate::core::i18n::strings;
 use crate::core::state::AppState;
 use crate::core::theme::{self, icons};
 use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
-use crate::ui::popups::common::{draw_close_btn, draw_panel, draw_toast};
-use crate::ui::PopupState;
+use crate::ui::popups::common::{draw_close_btn, draw_panel, draw_toast, push_hit};
+use crate::ui::{ControlTab, HitAction, PopupState};
 
 pub fn render(
     ctx: &D2DContext,
@@ -79,7 +80,7 @@ pub fn render(
         D2D_RECT_F {
             left: 32.0,
             top: 12.0,
-            right: w - 46.0,
+            right: 158.0,
             bottom: 36.0,
         },
         FontKind::Title13,
@@ -93,6 +94,61 @@ pub fn render(
         bottom: 37.0,
     };
     draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
+
+    let tab_w = 66.0;
+    let tab_gap = 2.0;
+    let tab_pad = 2.0;
+    let tabs_right = w - 44.0;
+    let tabs_left = tabs_right - (tab_w * 2.0 + tab_gap + tab_pad * 2.0);
+    let tabs_rect = D2D_RECT_F {
+        left: tabs_left,
+        top: 10.0,
+        right: tabs_right,
+        bottom: 36.0,
+    };
+    surf.fill_rounded_rect(tabs_rect, 8.0, theme::rgba(9, 13, 22, 0.72));
+    surf.stroke_rounded_rect(tabs_rect, 8.0, theme::BORDER_SUBTLE, 1.0, None);
+    for (i, (tab, label)) in [
+        (ControlTab::Controls, s.tab_controls),
+        (ControlTab::Mixer, s.tab_mixer),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let left = tabs_left + tab_pad + i as f32 * (tab_w + tab_gap);
+        let r = D2D_RECT_F {
+            left,
+            top: tabs_rect.top + tab_pad,
+            right: left + tab_w,
+            bottom: tabs_rect.bottom - tab_pad,
+        };
+        let active = popup.control_tab == tab;
+        if active {
+            surf.fill_gradient_rounded_rect(
+                r,
+                6.0,
+                theme::rgba(56, 189, 248, 0.32),
+                theme::rgba(129, 140, 248, 0.32),
+                false,
+            );
+            surf.stroke_rounded_rect(r, 6.0, theme::rgba(125, 207, 255, 0.55), 1.0, None);
+        } else if is_hover(r) {
+            surf.fill_rounded_rect(r, 6.0, theme::CARD_HOVER);
+        }
+        surf.draw_text(
+            ctx,
+            label,
+            r,
+            FontKind::Small10Semi,
+            if active {
+                theme::TEXT_BRIGHT
+            } else {
+                theme::TEXT_MUTED
+            },
+            TextAlign::Center,
+        );
+        push_hit(&mut popup.hits, r, HitAction::SetControlTab(tab));
+    }
     surf.fill_rect(
         D2D_RECT_F {
             left: 12.0,
@@ -106,38 +162,55 @@ pub fn render(
     let mut y = 52.0f32;
     let cw = w - 24.0;
 
-    y += tiles::draw_quick_tiles(ctx, surf, &mut popup.hits, s, &ctrl, y, cw, is_hover) + 8.0;
+    if popup.control_tab == ControlTab::Mixer {
+        mixer::draw_mixer(
+            ctx,
+            surf,
+            &mut popup.hits,
+            s,
+            &audio,
+            &mut popup.mixer_scroll_y,
+            &mut popup.mixer_max_scroll_y,
+            w,
+            h,
+            y,
+            cw,
+            is_hover,
+        );
+    } else {
+        y += tiles::draw_quick_tiles(ctx, surf, &mut popup.hits, s, &ctrl, y, cw, is_hover) + 8.0;
 
-    let (card2_h, out_menu_rect, in_menu_rect) = sliders::draw_sliders(
-        ctx,
-        surf,
-        &mut popup.hits,
-        &popup.selected_out_id,
-        &popup.selected_in_id,
-        popup.show_out_menu,
-        popup.show_in_menu,
-        s,
-        &ctrl,
-        &audio,
-        w,
-        y,
-        cw,
-        is_hover,
-    );
-    y += card2_h + 8.0;
+        let (card2_h, out_menu_rect, in_menu_rect) = sliders::draw_sliders(
+            ctx,
+            surf,
+            &mut popup.hits,
+            &popup.selected_out_id,
+            &popup.selected_in_id,
+            popup.show_out_menu,
+            popup.show_in_menu,
+            s,
+            &ctrl,
+            &audio,
+            w,
+            y,
+            cw,
+            is_hover,
+        );
+        y += card2_h + 8.0;
 
-    y += power::draw_power_plans(ctx, surf, &mut popup.hits, s, &ctrl, y, cw, is_hover);
-    power::draw_power_buttons(ctx, surf, &mut popup.hits, s, confirm_op, y, cw, is_hover);
-    power::draw_device_menus(
-        ctx,
-        surf,
-        &mut popup.hits,
-        &audio,
-        out_menu_rect,
-        in_menu_rect,
-        h,
-        is_hover,
-    );
+        y += power::draw_power_plans(ctx, surf, &mut popup.hits, s, &ctrl, y, cw, is_hover);
+        power::draw_power_buttons(ctx, surf, &mut popup.hits, s, confirm_op, y, cw, is_hover);
+        power::draw_device_menus(
+            ctx,
+            surf,
+            &mut popup.hits,
+            &audio,
+            out_menu_rect,
+            in_menu_rect,
+            h,
+            is_hover,
+        );
+    }
 
     if let Some(t) = toast.as_ref() {
         draw_toast(ctx, surf, w, h, t);

@@ -31,12 +31,20 @@ pub enum PopupKind {
     Media,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlTab {
+    #[default]
+    Controls,
+    Mixer,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SliderKind {
     Brightness,
     PlaybackVol,
     RecordingVol,
     MediaSeek,
+    AppSession(String),
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +59,7 @@ pub enum HitAction {
     // Popups
     OpenPopup(PopupKind),
     ClosePopup,
+    SetControlTab(ControlTab),
     // Media
     MediaPrev,
     MediaToggle,
@@ -65,6 +74,7 @@ pub enum HitAction {
     SelectRecordingDevice(String),
     ToggleOutDeviceMenu,
     ToggleInDeviceMenu,
+    ToggleAppSessionMute(String),
     // Systray
     ToggleTray,
     TrayClick(StableId),
@@ -261,6 +271,9 @@ pub struct PopupState {
     pub cal_year: i32,
     pub cal_month: u32, // 1..=12
     // Control
+    pub control_tab: ControlTab,
+    pub mixer_scroll_y: f32,
+    pub mixer_max_scroll_y: f32,
     pub selected_out_id: String,
     pub selected_in_id: String,
     pub show_out_menu: bool,
@@ -306,6 +319,9 @@ impl Default for PopupState {
             hover_pt: None,
             cal_year: y,
             cal_month: m,
+            control_tab: ControlTab::Controls,
+            mixer_scroll_y: 0.0,
+            mixer_max_scroll_y: 0.0,
             selected_out_id: String::new(),
             selected_in_id: String::new(),
             show_out_menu: false,

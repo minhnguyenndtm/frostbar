@@ -5,8 +5,8 @@ use super::*;
 use crate::core::config::Config;
 use crate::core::i18n::Lang;
 use crate::core::state::{
-    AppState, AudioDevice, AudioState, MediaState, SysInfoState, WmMonitor, WmState, WmWindow,
-    WmWorkspace,
+    AppAudioSession, AppState, AudioDevice, AudioState, MediaState, SysInfoState, WmMonitor,
+    WmState, WmWindow, WmWorkspace,
 };
 
 /// Builds an offscreen bar window with a fake HWND and a 1920x32 surface at 96 DPI.
@@ -369,4 +369,53 @@ fn bar_render_offscreen_at_125_percent_dpi_with_window_counts_and_custom_names()
         !bw.hits.is_empty(),
         "125% DPI bar should register hit rects"
     );
+}
+
+#[test]
+fn control_popup_mixer_renders_sessions_offscreen() {
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    let state = populated_state(Lang::En);
+    if let Ok(mut audio) = state.audio.write() {
+        audio.sessions = vec![
+            AppAudioSession {
+                id: "app-spotify".into(),
+                pid: 1001,
+                name: "Spotify".into(),
+                volume: 70,
+                is_muted: false,
+            },
+            AppAudioSession {
+                id: "app-chrome".into(),
+                pid: 1002,
+                name: "Chrome".into(),
+                volume: 25,
+                is_muted: true,
+            },
+        ];
+    }
+    let mut popup = PopupState {
+        surface: LayeredSurface::new(&ctx, 344, 540, 96.0).ok(),
+        control_tab: ControlTab::Mixer,
+        ..Default::default()
+    };
+    crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+
+    for id in ["app-spotify", "app-chrome"] {
+        assert!(popup.hits.iter().any(|h| matches!(
+            &h.action,
+            HitAction::Slider(SliderKind::AppSession(sid), _) if sid == id
+        )));
+        assert!(popup.hits.iter().any(|h| matches!(
+            &h.action,
+            HitAction::ToggleAppSessionMute(sid) if sid == id
+        )));
+    }
+    assert!(popup
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::SetControlTab(ControlTab::Controls))));
+    assert!(popup
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::SetControlTab(ControlTab::Mixer))));
 }

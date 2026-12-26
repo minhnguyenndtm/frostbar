@@ -52,6 +52,13 @@ impl UiShell {
                 }
             }
             HitAction::ClosePopup => self.close_popup(),
+            HitAction::SetControlTab(tab) => {
+                self.popup.control_tab = tab;
+                self.popup.show_out_menu = false;
+                self.popup.show_in_menu = false;
+                self.popup.mixer_scroll_y = 0.0;
+                self.render_popup();
+            }
             HitAction::MediaPrev => self.svc.media.prev(),
             HitAction::MediaToggle => self.svc.media.toggle(),
             HitAction::MediaNext => self.svc.media.next(),
@@ -109,6 +116,20 @@ impl UiShell {
             HitAction::ToggleInDeviceMenu => {
                 self.popup.show_in_menu = !self.popup.show_in_menu;
                 self.popup.show_out_menu = false;
+                self.render_popup();
+            }
+            HitAction::ToggleAppSessionMute(id) => {
+                let next = if let Ok(mut a) = self.svc.state.audio.write() {
+                    a.sessions.iter_mut().find(|s| s.id == id).map(|sess| {
+                        sess.is_muted = !sess.is_muted;
+                        sess.is_muted
+                    })
+                } else {
+                    None
+                };
+                if let Some(next_mute) = next {
+                    self.svc.audio.set_session_mute(id, next_mute);
+                }
                 self.render_popup();
             }
             HitAction::ToggleTray => {} // handled in main with specific bar index
@@ -222,7 +243,7 @@ impl UiShell {
     }
 
     pub fn update_slider_at(&mut self, x: f32) {
-        let Some((kind, rect)) = self.popup.dragging_slider else {
+        let Some((kind, rect)) = self.popup.dragging_slider.clone() else {
             return;
         };
         let w = (rect.right - rect.left).max(1.0);
@@ -289,6 +310,15 @@ impl UiShell {
                     self.svc.media.seek_ms(target_ms);
                     self.render_popup();
                 }
+            }
+            SliderKind::AppSession(id) => {
+                if let Ok(mut a) = self.svc.state.audio.write() {
+                    if let Some(sess) = a.sessions.iter_mut().find(|s| s.id == id) {
+                        sess.volume = pct;
+                    }
+                }
+                self.svc.audio.set_session_volume(id, pct);
+                self.render_popup();
             }
         }
     }

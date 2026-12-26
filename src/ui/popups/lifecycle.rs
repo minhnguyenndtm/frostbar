@@ -131,6 +131,8 @@ impl UiShell {
                 self.popup.cal_month = cm;
             }
             PopupKind::Control => {
+                self.popup.control_tab = ControlTab::Controls;
+                self.popup.mixer_scroll_y = 0.0;
                 self.popup.show_out_menu = false;
                 self.popup.show_in_menu = false;
                 self.popup.confirm_power = None;

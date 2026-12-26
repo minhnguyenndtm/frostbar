@@ -1,6 +1,6 @@
 use frostbar::surface::rect_contains;
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
-use frostbar::ui::{HitAction, PopupKind, UiShell};
+use frostbar::ui::{ControlTab, HitAction, PopupKind, UiShell};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -163,6 +163,11 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     Some(PopupKind::System) => {
                         sh.popup.sys_scroll_y = (sh.popup.sys_scroll_y - delta * 0.45)
                             .clamp(0.0, sh.popup.sys_max_scroll_y);
+                        sh.render_popup();
+                    }
+                    Some(PopupKind::Control) if sh.popup.control_tab == ControlTab::Mixer => {
+                        sh.popup.mixer_scroll_y = (sh.popup.mixer_scroll_y - delta * 0.45)
+                            .clamp(0.0, sh.popup.mixer_max_scroll_y);
                         sh.render_popup();
                     }
                     Some(PopupKind::Wallpapers) => {
