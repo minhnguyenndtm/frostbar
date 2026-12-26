@@ -43,6 +43,7 @@ impl WmTree {
             if !matches!(w.mode, WindowMode::Floating(_)) {
                 w.mode = WindowMode::Floating(scratchpad_rect(mon_rect));
             }
+            w.sticky = false;
         }
         if !self.scratchpad.contains(&hwnd) {
             self.scratchpad.push(hwnd);
@@ -223,8 +224,86 @@ impl WmTree {
             w.mode = WindowMode::Tiling;
             w.prev_non_fs_mode = None;
             w.prev_non_min_mode = None;
+            w.sticky = false;
         }
         true
+    }
+
+    pub fn set_window_sticky(&mut self, hwnd: isize, sticky: bool, cfg: &WmConfig) -> bool {
+        if self.scratchpad.contains(&hwnd) {
+            return false;
+        }
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        if sticky {
+            if matches!(win.mode, WindowMode::Minimized | WindowMode::Fullscreen) {
+                return false;
+            }
+            if matches!(win.mode, WindowMode::Tiling) {
+                let rect = self
+                    .current_tiled_rects(&win.workspace_id, cfg)
+                    .into_iter()
+                    .find(|&(h, _)| h == hwnd)
+                    .map(|(_, r)| r)
+                    .or_else(|| {
+                        self.workspaces
+                            .get(&win.workspace_id)
+                            .and_then(|ws| self.monitors.iter().find(|m| m.id == ws.monitor_id))
+                            .map(|m| scratchpad_rect(m.rect))
+                    });
+                let Some(rect) = rect else {
+                    return false;
+                };
+                if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+                    BspNode::remove(&mut ws.root, hwnd);
+                    if !ws.floating_order.contains(&hwnd) {
+                        ws.floating_order.push(hwnd);
+                    }
+                }
+                if let Some(w) = self.windows.get_mut(&hwnd) {
+                    w.mode = WindowMode::Floating(rect);
+                }
+            }
+            if let Some(w) = self.windows.get_mut(&hwnd) {
+                w.sticky = true;
+            }
+            return true;
+        }
+        if !win.sticky {
+            return false;
+        }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            w.sticky = false;
+        }
+        let displayed = self
+            .workspaces
+            .get(&win.workspace_id)
+            .map(|ws| ws.monitor_id.clone())
+            .and_then(|mid| self.displayed_ws.get(&mid).cloned());
+        if let Some(disp_ws) = displayed {
+            if !is_desk_name(&disp_ws) && disp_ws != win.workspace_id {
+                let floating_rect = match self.windows.get(&hwnd).map(|w| w.mode) {
+                    Some(WindowMode::Floating(r)) => Some(r),
+                    _ => None,
+                };
+                self.move_window_to_workspace(hwnd, &disp_ws, false);
+                if let Some(rect) = floating_rect {
+                    self.update_floating_rect(hwnd, rect);
+                }
+            }
+        }
+        true
+    }
+
+    pub fn toggle_sticky(&mut self, cfg: &WmConfig) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let Some(sticky) = self.windows.get(&hwnd).map(|w| w.sticky) else {
+            return false;
+        };
+        self.set_window_sticky(hwnd, !sticky, cfg)
     }
 
     pub fn toggle_fullscreen(&mut self) -> bool {

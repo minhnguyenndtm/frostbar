@@ -219,6 +219,7 @@ impl WmTree {
                 prev_non_fs_mode: None,
                 prev_non_min_mode: None,
                 min_size: (0, 0),
+                sticky: false,
             },
         );
         if ws_displayed {

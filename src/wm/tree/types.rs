@@ -92,4 +92,5 @@ pub struct ManagedWindow {
     pub prev_non_min_mode: Option<WindowMode>,
     /// Minimum visible frame size `(width, height)` derived from `WM_GETMINMAXINFO`.
     pub min_size: (i32, i32),
+    pub sticky: bool,
 }

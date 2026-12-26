@@ -1954,3 +1954,81 @@ fn smart_gaps_enabled_expands_monocle_with_two_windows() {
     assert_eq!(rect.right, 1920);
     assert_eq!(rect.bottom, 1080);
 }
+
+#[test]
+fn sticky_tiled_window_converts_to_floating_and_follows_workspaces() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    let tiled_rect = tree
+        .compute_layout(&cfg)
+        .placements
+        .iter()
+        .find(|p| p.hwnd == 10)
+        .unwrap()
+        .rect;
+
+    assert!(tree.toggle_sticky(&cfg));
+    assert!(tree.windows[&10].sticky);
+    match tree.windows[&10].mode {
+        WindowMode::Floating(r) => assert_eq!(r, tiled_rect),
+        other => panic!("expected Floating, got {other:?}"),
+    }
+
+    assert!(tree.focus_workspace("2"));
+    let plan = tree.compute_layout(&cfg);
+    assert!(plan.show_hwnds.contains(&10));
+    assert!(!plan.hide_hwnds.contains(&10));
+    let placement = plan.placements.iter().find(|p| p.hwnd == 10).unwrap();
+    assert!(placement.is_floating);
+    assert_eq!(placement.rect, tiled_rect);
+}
+
+#[test]
+fn sticky_window_hidden_on_desk() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    assert!(tree.toggle_sticky(&cfg));
+
+    assert!(tree.toggle_desktop());
+    assert!(tree.displayed_ws.values().all(|w| is_desk_name(w)));
+    let plan = tree.compute_layout(&cfg);
+    assert!(!plan.show_hwnds.contains(&10));
+    assert!(plan.hide_hwnds.contains(&10));
+}
+
+#[test]
+fn unpinning_sticky_window_reattaches_to_displayed_workspace() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    assert!(tree.toggle_sticky(&cfg));
+    assert!(tree.focus_workspace("2"));
+    assert!(tree.compute_layout(&cfg).show_hwnds.contains(&10));
+
+    tree.focused_hwnd = Some(10);
+    assert!(tree.toggle_sticky(&cfg));
+    assert!(!tree.windows[&10].sticky);
+    assert_eq!(tree.windows[&10].workspace_id, "2");
+    assert!(tree.compute_layout(&cfg).show_hwnds.contains(&10));
+
+    assert!(tree.focus_workspace("3"));
+    let plan = tree.compute_layout(&cfg);
+    assert!(plan.hide_hwnds.contains(&10));
+    assert!(!plan.show_hwnds.contains(&10));
+}
+
+#[test]
+fn set_tiling_clears_sticky() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_1080()], &cfg);
+    tree.add_window(10, "A".into(), "app".into(), Rect::default(), false, None);
+    assert!(tree.toggle_sticky(&cfg));
+    assert!(tree.windows[&10].sticky);
+    assert!(matches!(tree.windows[&10].mode, WindowMode::Floating(_)));
+
+    assert!(tree.set_tiling());
+    assert!(!tree.windows[&10].sticky);
+    assert_eq!(tree.windows[&10].mode, WindowMode::Tiling);
+}

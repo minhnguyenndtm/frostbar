@@ -62,10 +62,27 @@ impl super::WmRuntime {
                     continue;
                 };
                 let solo = smart_borders && self.tree.is_solo_workspace(ws);
+                let mut candidates: Vec<isize> = Vec::new();
                 for hwnd_raw in ws.all_hwnds() {
                     if solo && !ws.floating_order.contains(&hwnd_raw) {
                         continue;
                     }
+                    candidates.push(hwnd_raw);
+                }
+                if !crate::wm::tree::is_desk_name(ws_name) {
+                    for other in self.tree.workspaces.values() {
+                        if other.monitor_id != mon.id || other.name == *ws_name {
+                            continue;
+                        }
+                        for &hwnd_raw in &other.floating_order {
+                            let sticky = self.tree.windows.get(&hwnd_raw).is_some_and(|w| w.sticky);
+                            if sticky && !candidates.contains(&hwnd_raw) {
+                                candidates.push(hwnd_raw);
+                            }
+                        }
+                    }
+                }
+                for hwnd_raw in candidates {
                     let Some(w) = self.tree.windows.get(&hwnd_raw) else {
                         continue;
                     };

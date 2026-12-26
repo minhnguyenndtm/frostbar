@@ -394,6 +394,48 @@ impl super::WmTree {
                         WindowMode::Tiling => {}
                     }
                 }
+                if !is_desk_name(displayed) {
+                    for other in self.workspaces.values() {
+                        if other.monitor_id != mon.id || other.name == *displayed {
+                            continue;
+                        }
+                        for &hwnd in &other.floating_order {
+                            let Some(w) = self.windows.get(&hwnd) else {
+                                continue;
+                            };
+                            if !w.sticky || plan.show_hwnds.contains(&hwnd) {
+                                continue;
+                            }
+                            match w.mode {
+                                WindowMode::Fullscreen => {
+                                    plan.show_hwnds.push(hwnd);
+                                    plan.placements.push(WindowPlacement {
+                                        hwnd,
+                                        rect: mon.rect,
+                                        visible: true,
+                                        is_floating: true,
+                                        is_fullscreen: true,
+                                        is_minimized: false,
+                                        monitor_dpi: mon.dpi,
+                                    });
+                                }
+                                WindowMode::Floating(r) => {
+                                    plan.show_hwnds.push(hwnd);
+                                    plan.placements.push(WindowPlacement {
+                                        hwnd,
+                                        rect: r,
+                                        visible: true,
+                                        is_floating: true,
+                                        is_fullscreen: false,
+                                        is_minimized: false,
+                                        monitor_dpi: mon.dpi,
+                                    });
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -436,13 +478,22 @@ impl super::WmTree {
                 .get(&ws.monitor_id)
                 .is_some_and(|d| d == name);
             if !is_displayed {
+                let mon_non_desk = self
+                    .displayed_ws
+                    .get(&ws.monitor_id)
+                    .is_some_and(|d| !is_desk_name(d));
                 for hwnd in ws.all_hwnds() {
-                    if !matches!(
+                    if matches!(
                         self.windows.get(&hwnd).map(|w| w.mode),
                         Some(WindowMode::Minimized)
                     ) {
-                        plan.hide_hwnds.push(hwnd);
+                        continue;
                     }
+                    let sticky = self.windows.get(&hwnd).is_some_and(|w| w.sticky);
+                    if sticky && mon_non_desk {
+                        continue;
+                    }
+                    plan.hide_hwnds.push(hwnd);
                 }
             }
         }
