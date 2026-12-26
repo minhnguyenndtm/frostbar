@@ -33,6 +33,7 @@ pub fn render(
     win_x: i32,
     win_y: i32,
 ) {
+    let th = theme::active();
     let s = strings(state.lang());
     let Some(surf) = popup.surface.as_ref() else {
         return;
@@ -49,8 +50,8 @@ pub fn render(
         right: w,
         bottom: h,
     };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BG);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BORDER, 1.0, None);
+    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
+    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
 
     // Search bar with active mode pill on the left
     let search_r = D2D_RECT_F {
@@ -59,8 +60,8 @@ pub fn render(
         right: w - 12.0,
         bottom: 50.0,
     };
-    surf.fill_rounded_rect(search_r, 8.0, theme::INPUT_BG);
-    surf.stroke_rounded_rect(search_r, 8.0, theme::PILL_FOCUSED_BORDER, 1.0, None);
+    surf.fill_rounded_rect(search_r, 8.0, th.input_bg);
+    surf.stroke_rounded_rect(search_r, 8.0, th.pill_focused_border, 1.0, None);
 
     let (mode, _) = parse_query(&popup.palette_query);
     let mode_label = match mode {
@@ -79,14 +80,14 @@ pub fn render(
         right: search_r.left + 8.0 + mode_w,
         bottom: search_r.bottom - 8.0,
     };
-    surf.fill_rounded_rect(mode_r, 5.0, theme::PILL_FOCUSED_BG);
-    surf.stroke_rounded_rect(mode_r, 5.0, theme::PILL_FOCUSED_BORDER, 1.0, None);
+    surf.fill_rounded_rect(mode_r, 5.0, th.pill_focused_bg);
+    surf.stroke_rounded_rect(mode_r, 5.0, th.pill_focused_border, 1.0, None);
     surf.draw_text(
         ctx,
         mode_label,
         mode_r,
         FontKind::Small10Semi,
-        theme::ACCENT_CYAN,
+        th.accent_cyan,
         TextAlign::Center,
     );
 
@@ -109,9 +110,9 @@ pub fn render(
         text_r,
         FontKind::Regular12,
         if is_empty_q {
-            theme::TEXT_MUTED
+            th.text_muted
         } else {
-            theme::TEXT_BRIGHT
+            th.text_bright
         },
         TextAlign::Left,
     );
@@ -126,7 +127,7 @@ pub fn render(
     surf.draw_line(
         (caret_x, search_r.top + 10.0),
         (caret_x, search_r.bottom - 10.0),
-        theme::ACCENT_CYAN,
+        th.accent_cyan,
         1.5,
         None,
     );
@@ -138,7 +139,7 @@ pub fn render(
             right: w - 12.0,
             bottom: 59.0,
         },
-        theme::DIVIDER,
+        th.divider,
     );
 
     // Results list (up to 8 visible rows)
@@ -164,7 +165,7 @@ pub fn render(
             s.palette_empty,
             list_rect,
             FontKind::Regular12,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Center,
         );
     } else {
@@ -184,11 +185,11 @@ pub fn render(
             let selected = abs_idx == popup.palette_selected;
             let hovered = is_hover(rr);
             if selected {
-                surf.fill_rounded_rect(rr, 7.0, theme::PILL_FOCUSED_BG);
-                surf.stroke_rounded_rect(rr, 7.0, theme::PILL_FOCUSED_BORDER, 1.0, None);
+                surf.fill_rounded_rect(rr, 7.0, th.pill_focused_bg);
+                surf.stroke_rounded_rect(rr, 7.0, th.pill_focused_border, 1.0, None);
             } else if hovered {
-                surf.fill_rounded_rect(rr, 7.0, theme::CARD_HOVER);
-                surf.stroke_rounded_rect(rr, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+                surf.fill_rounded_rect(rr, 7.0, th.card_hover);
+                surf.stroke_rounded_rect(rr, 7.0, th.border_subtle, 1.0, None);
             }
 
             let badge_w = (ctx.measure_text(&entry.badge, FontKind::Small10Semi) + 12.0).max(34.0);
@@ -200,27 +201,19 @@ pub fn render(
             };
             let is_min = entry.badge == "MIN";
             let badge_accent = match entry.badge.as_str() {
-                "CALC" => Some(theme::ACCENT_TEAL),
-                "CLIP" => Some(theme::ACCENT_INDIGO),
-                "APP" => Some(theme::ACCENT_SKY),
+                "CALC" => Some(th.accent_teal),
+                "CLIP" => Some(th.accent_indigo),
+                "APP" => Some(th.accent_sky),
                 _ => None,
             };
-            surf.fill_rounded_rect(
-                badge_r,
-                4.0,
-                if is_min {
-                    theme::PAUSED_BG
-                } else {
-                    theme::PILL_BG
-                },
-            );
+            surf.fill_rounded_rect(badge_r, 4.0, if is_min { th.paused_bg } else { th.pill_bg });
             surf.stroke_rounded_rect(
                 badge_r,
                 4.0,
                 badge_accent.unwrap_or(if is_min {
-                    theme::PAUSED_BORDER
+                    th.paused_border
                 } else {
-                    theme::BORDER_SUBTLE
+                    th.border_subtle
                 }),
                 1.0,
                 None,
@@ -231,22 +224,18 @@ pub fn render(
                 badge_r,
                 FontKind::Small10Semi,
                 badge_accent.unwrap_or(if is_min {
-                    theme::ACCENT_WARN
+                    th.accent_warn
                 } else if selected {
-                    theme::ACCENT_CYAN
+                    th.accent_cyan
                 } else {
-                    theme::TEXT_MUTED
+                    th.text_muted
                 }),
                 TextAlign::Center,
             );
 
             let t_left = rr.left + 10.0;
             let t_right = (badge_r.left - 8.0).max(t_left);
-            let title_col = if selected {
-                theme::TEXT_BRIGHT
-            } else {
-                theme::TEXT
-            };
+            let title_col = if selected { th.text_bright } else { th.text };
             if entry.subtitle.is_empty() {
                 surf.draw_text(
                     ctx,
@@ -285,7 +274,7 @@ pub fn render(
                         bottom: rr.bottom - 2.0,
                     },
                     FontKind::Small10,
-                    theme::TEXT_MUTED,
+                    th.text_muted,
                     TextAlign::Left,
                 );
             }
@@ -311,7 +300,7 @@ pub fn render(
                 bottom: ty + thumb_h,
             },
             2.0,
-            theme::BORDER_SUBTLE,
+            th.border_subtle,
         );
     }
 
@@ -323,7 +312,7 @@ pub fn render(
             right: w - 12.0,
             bottom: footer_top,
         },
-        theme::DIVIDER,
+        th.divider,
     );
     surf.draw_text(
         ctx,
@@ -335,7 +324,7 @@ pub fn render(
             bottom: h,
         },
         FontKind::Small10,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Center,
     );
 

@@ -22,6 +22,7 @@ pub fn render(
     win_x: i32,
     win_y: i32,
 ) {
+    let th = theme::active();
     let lang = state.lang();
     let s = strings(lang);
     let Some(surf) = popup.surface.as_ref() else {
@@ -72,7 +73,7 @@ pub fn render(
             bottom: 38.0,
         },
         FontKind::Icon15,
-        theme::ACCENT_CYAN,
+        th.accent_cyan,
         TextAlign::Left,
     );
     surf.draw_text(
@@ -85,7 +86,7 @@ pub fn render(
             bottom: 38.0,
         },
         FontKind::Title13,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Left,
     );
 
@@ -109,14 +110,14 @@ pub fn render(
     };
 
     // Search box (pure D2D, no child HWND)
-    surf.fill_rounded_rect(search_r, 7.0, theme::INPUT_BG);
+    surf.fill_rounded_rect(search_r, 7.0, th.input_bg);
     surf.stroke_rounded_rect(
         search_r,
         7.0,
         if popup.wp_search_focused {
             theme::rgba(125, 207, 255, 0.65)
         } else {
-            theme::BORDER_SUBTLE
+            th.border_subtle
         },
         1.0,
         None,
@@ -127,9 +128,9 @@ pub fn render(
         &popup.wp_query
     };
     let search_col = if popup.wp_query.is_empty() && !popup.wp_search_focused {
-        theme::TEXT_MUTED
+        th.text_muted
     } else {
-        theme::TEXT_BRIGHT
+        th.text_bright
     };
     surf.draw_text(
         ctx,
@@ -150,7 +151,7 @@ pub fn render(
         surf.draw_line(
             (cx, search_r.top + 6.0),
             (cx, search_r.bottom - 6.0),
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             1.4,
             None,
         );
@@ -175,7 +176,7 @@ pub fn render(
             right: w - 12.0,
             bottom: 45.0,
         },
-        theme::BORDER_SUBTLE,
+        th.border_subtle,
     );
 
     // Folder pills strip (horizontal scroll)
@@ -226,23 +227,19 @@ pub fn render(
                     fr,
                     7.0,
                     if is_hover(fr) {
-                        theme::CARD_HOVER
+                        th.card_hover
                     } else {
-                        theme::CARD_BG
+                        th.card_bg
                     },
                 );
-                surf.stroke_rounded_rect(fr, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+                surf.stroke_rounded_rect(fr, 7.0, th.border_subtle, 1.0, None);
             }
             surf.draw_text(
                 ctx,
                 label,
                 fr,
                 FontKind::Small11,
-                if active {
-                    theme::TEXT_BRIGHT
-                } else {
-                    theme::TEXT
-                },
+                if active { th.text_bright } else { th.text },
                 TextAlign::Center,
             );
             let clipped = D2D_RECT_F {

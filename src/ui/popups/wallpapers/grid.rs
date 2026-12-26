@@ -20,6 +20,7 @@ pub(super) fn draw_grid(
     has_toast: bool,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
+    let th = theme::active();
     let Some(surf) = popup.surface.as_ref() else {
         return;
     };
@@ -50,8 +51,8 @@ pub(super) fn draw_grid(
             right: grid_rect.right - 20.0,
             bottom: grid_rect.top + 148.0,
         };
-        surf.fill_rounded_rect(er, 9.0, theme::CARD_BG);
-        surf.stroke_rounded_rect(er, 9.0, theme::BORDER_SUBTLE, 1.0, None);
+        surf.fill_rounded_rect(er, 9.0, th.card_bg);
+        surf.stroke_rounded_rect(er, 9.0, th.border_subtle, 1.0, None);
         surf.draw_text(
             ctx,
             s.wp_empty_hint,
@@ -62,7 +63,7 @@ pub(super) fn draw_grid(
                 bottom: er.top + 34.0,
             },
             FontKind::Small11,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Center,
         );
         surf.draw_text(
@@ -75,7 +76,7 @@ pub(super) fn draw_grid(
                 bottom: er.bottom - 12.0,
             },
             FontKind::Small11,
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             TextAlign::Center,
         );
     }
@@ -116,7 +117,7 @@ pub(super) fn draw_grid(
                 "...",
                 cr,
                 FontKind::Small11,
-                theme::TEXT_MUTED,
+                th.text_muted,
                 TextAlign::Center,
             );
         }
@@ -129,7 +130,7 @@ pub(super) fn draw_grid(
                 right: cr.right,
                 bottom: cr.bottom,
             },
-            theme::WP_OVERLAY_BG,
+            th.wp_overlay_bg,
         );
         surf.draw_text(
             ctx,
@@ -141,7 +142,7 @@ pub(super) fn draw_grid(
                 bottom: cr.bottom,
             },
             FontKind::Small10,
-            theme::TEXT_BRIGHT,
+            th.text_bright,
             TextAlign::Left,
         );
 
@@ -153,13 +154,13 @@ pub(super) fn draw_grid(
                 right: cr.right - 5.0,
                 bottom: cr.top + 19.0,
             };
-            surf.fill_rounded_rect(br, 4.0, theme::WP_WEBP_BG);
+            surf.fill_rounded_rect(br, 4.0, th.wp_webp_bg);
             surf.draw_text(
                 ctx,
                 "WEBP",
                 br,
                 FontKind::Small10Semi,
-                theme::DARK_TEXT,
+                th.dark_text,
                 TextAlign::Center,
             );
         }
@@ -167,7 +168,7 @@ pub(super) fn draw_grid(
         let bdr = if is_hover(cr) {
             theme::rgba(125, 207, 255, 0.75)
         } else {
-            theme::BORDER_SUBTLE
+            th.border_subtle
         };
         surf.stroke_rounded_rect(cr, 8.0, bdr, if is_hover(cr) { 1.5 } else { 1.0 }, None);
 
@@ -199,18 +200,18 @@ pub(super) fn draw_grid(
                 more_r,
                 7.0,
                 if is_hover(more_r) {
-                    theme::CARD_HOVER
+                    th.card_hover
                 } else {
-                    theme::CARD_BG
+                    th.card_bg
                 },
             );
-            surf.stroke_rounded_rect(more_r, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+            surf.stroke_rounded_rect(more_r, 7.0, th.border_subtle, 1.0, None);
             surf.draw_text(
                 ctx,
                 &format_load_more(lang, filtered.len() - shown_count),
                 more_r,
                 FontKind::Small11,
-                theme::TEXT_BRIGHT,
+                th.text_bright,
                 TextAlign::Center,
             );
             push_hit(&mut popup.hits, more_r, HitAction::WpLoadMore);

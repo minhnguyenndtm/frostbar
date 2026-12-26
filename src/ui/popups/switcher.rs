@@ -17,6 +17,7 @@ pub fn render(
     win_x: i32,
     win_y: i32,
 ) {
+    let th = theme::active();
     let s = strings(state.lang());
     let Some(surf) = popup.surface.as_ref() else {
         return;
@@ -33,8 +34,8 @@ pub fn render(
         right: w,
         bottom: h,
     };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BG);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BORDER, 1.0, None);
+    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
+    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
 
     let title = if state.lang() == Lang::Vi {
         "Chuyển cửa sổ"
@@ -52,7 +53,7 @@ pub fn render(
         title,
         header_r,
         FontKind::Semi12,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Left,
     );
     surf.fill_rect(
@@ -62,7 +63,7 @@ pub fn render(
             right: w - 12.0,
             bottom: 41.0,
         },
-        theme::DIVIDER,
+        th.divider,
     );
 
     let list_top = 47.0;
@@ -82,7 +83,7 @@ pub fn render(
                 bottom: list_bottom,
             },
             FontKind::Regular12,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Center,
         );
         let _ = surf.end_and_present(hwnd, win_x, win_y);
@@ -114,11 +115,11 @@ pub fn render(
         };
         let is_selected = idx == selected;
         if is_selected {
-            surf.fill_rounded_rect(rr, 7.0, theme::WS_FOCUSED_A);
-            surf.stroke_rounded_rect(rr, 7.0, theme::WS_FOCUSED_BORDER, 1.0, None);
+            surf.fill_rounded_rect(rr, 7.0, th.ws_focused_a);
+            surf.stroke_rounded_rect(rr, 7.0, th.ws_focused_border, 1.0, None);
         } else if is_hover(rr) {
-            surf.fill_rounded_rect(rr, 7.0, theme::CARD_HOVER);
-            surf.stroke_rounded_rect(rr, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+            surf.fill_rounded_rect(rr, 7.0, th.card_hover);
+            surf.stroke_rounded_rect(rr, 7.0, th.border_subtle, 1.0, None);
         }
 
         let badge_w =
@@ -133,18 +134,18 @@ pub fn render(
             badge_r,
             4.0,
             if is_selected {
-                theme::PILL_FOCUSED_BG
+                th.pill_focused_bg
             } else {
-                theme::PILL_BG
+                th.pill_bg
             },
         );
         surf.stroke_rounded_rect(
             badge_r,
             4.0,
             if is_selected {
-                theme::PILL_FOCUSED_BORDER
+                th.pill_focused_border
             } else {
-                theme::BORDER_SUBTLE
+                th.border_subtle
             },
             1.0,
             None,
@@ -155,9 +156,9 @@ pub fn render(
             badge_r,
             FontKind::Small10Semi,
             if is_selected {
-                theme::ACCENT_CYAN
+                th.accent_cyan
             } else {
-                theme::TEXT_MUTED
+                th.text_muted
             },
             TextAlign::Center,
         );
@@ -180,9 +181,9 @@ pub fn render(
             },
             FontKind::Small10Semi,
             if is_selected {
-                theme::ACCENT_CYAN
+                th.accent_cyan
             } else {
-                theme::TEXT_MUTED
+                th.text_muted
             },
             TextAlign::Left,
         );
@@ -196,11 +197,7 @@ pub fn render(
                 bottom: rr.bottom - 2.0,
             },
             FontKind::Regular12,
-            if is_selected {
-                theme::TEXT_BRIGHT
-            } else {
-                theme::TEXT
-            },
+            if is_selected { th.text_bright } else { th.text },
             TextAlign::Left,
         );
 

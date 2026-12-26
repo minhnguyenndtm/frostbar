@@ -15,6 +15,7 @@ pub(super) fn draw_seek_bar(
     media: &MediaState,
     w: f32,
 ) {
+    let th = theme::active();
     let seek_top = 114.0;
     let track_r = D2D_RECT_F {
         left: 14.0,
@@ -33,7 +34,7 @@ pub(super) fn draw_seek_bar(
     } else {
         0.0
     };
-    surf.fill_rounded_rect(track_r, 2.5, theme::SLIDER_TRACK);
+    surf.fill_rounded_rect(track_r, 2.5, th.slider_track);
     let thumb_x = track_r.left + frac * (track_r.right - track_r.left);
     if thumb_x > track_r.left {
         surf.fill_rounded_rect(
@@ -45,17 +46,17 @@ pub(super) fn draw_seek_bar(
             },
             2.5,
             if media.can_seek {
-                theme::ACCENT_SKY
+                th.accent_sky
             } else {
-                theme::TEXT_DIM
+                th.text_dim
             },
         );
     }
     if media.duration_ms > 0 && media.can_seek {
         let cy = (track_r.top + track_r.bottom) * 0.5;
         surf.fill_circle(thumb_x, cy, 7.5, theme::rgba(125, 207, 255, 0.25));
-        surf.fill_circle(thumb_x, cy, 5.0, theme::ACCENT_CYAN);
-        surf.stroke_circle(thumb_x, cy, 5.0, theme::SLIDER_THUMB_BORDER, 1.6);
+        surf.fill_circle(thumb_x, cy, 5.0, th.accent_cyan);
+        surf.stroke_circle(thumb_x, cy, 5.0, th.slider_thumb_border, 1.6);
     }
     if media.can_seek && media.duration_ms > 0 {
         hits.push(HitRect {
@@ -74,7 +75,7 @@ pub(super) fn draw_seek_bar(
             bottom: seek_top + 32.0,
         },
         FontKind::Small10,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Left,
     );
     surf.draw_text(
@@ -87,7 +88,7 @@ pub(super) fn draw_seek_bar(
             bottom: seek_top + 32.0,
         },
         FontKind::Small10,
-        theme::TEXT_MUTED,
+        th.text_muted,
         TextAlign::Right,
     );
 }
@@ -100,6 +101,7 @@ pub(super) fn draw_transport(
     media: &MediaState,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
+    let th = theme::active();
     let shuffle_active = media.shuffle == Some(true);
     let repeat_mode = media.repeat.unwrap_or(MediaRepeatMode::Off);
     let repeat_active = repeat_mode != MediaRepeatMode::Off;
@@ -174,9 +176,9 @@ pub(super) fn draw_transport(
                 r,
                 8.0,
                 if enabled && is_hover(r) {
-                    theme::CARD_HOVER
+                    th.card_hover
                 } else {
-                    theme::CARD_BG
+                    th.card_bg
                 },
             );
             surf.stroke_rounded_rect(
@@ -185,18 +187,18 @@ pub(super) fn draw_transport(
                 if enabled && is_hover(r) {
                     theme::rgba(125, 207, 255, 0.40)
                 } else {
-                    theme::BORDER_SUBTLE
+                    th.border_subtle
                 },
                 1.0,
                 None,
             );
         }
         let icon_color = if !enabled {
-            theme::TEXT_DIM
+            th.text_dim
         } else if active {
-            theme::TEXT_BRIGHT
+            th.text_bright
         } else {
-            theme::TEXT
+            th.text
         };
         surf.draw_text(
             ctx,
@@ -209,7 +211,7 @@ pub(super) fn draw_transport(
         if matches!(action, HitAction::MediaCycleRepeat) && repeat_mode == MediaRepeatMode::Track {
             let badge_cx = r.right - 6.0;
             let badge_cy = r.top + 7.0;
-            surf.fill_circle(badge_cx, badge_cy, 7.0, theme::ACCENT_SKY);
+            surf.fill_circle(badge_cx, badge_cy, 7.0, th.accent_sky);
             surf.draw_text(
                 ctx,
                 "1",
@@ -220,7 +222,7 @@ pub(super) fn draw_transport(
                     bottom: badge_cy + 7.0,
                 },
                 FontKind::Small10Semi,
-                theme::DARK_TEXT,
+                th.dark_text,
                 TextAlign::Center,
             );
         }
@@ -253,12 +255,12 @@ pub(super) fn draw_transport(
         pcy,
         18.0,
         if play_hover {
-            theme::ACCENT_CYAN
+            th.accent_cyan
         } else {
-            theme::ACCENT_SKY
+            th.accent_sky
         },
     );
-    surf.stroke_circle(pcx, pcy, 18.0, theme::SLIDER_THUMB_BORDER, 1.5);
+    surf.stroke_circle(pcx, pcy, 18.0, th.slider_thumb_border, 1.5);
     surf.draw_text(
         ctx,
         if media.is_playing {
@@ -268,7 +270,7 @@ pub(super) fn draw_transport(
         },
         play_r,
         FontKind::Icon15,
-        theme::DARK_TEXT,
+        th.dark_text,
         TextAlign::Center,
     );
     hits.push(HitRect {
@@ -293,6 +295,7 @@ pub(super) fn draw_sessions(
     w: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
+    let th = theme::active();
     if media.sessions.len() <= 1 {
         return;
     }
@@ -303,7 +306,7 @@ pub(super) fn draw_sessions(
             right: w - 12.0,
             bottom: 207.0,
         },
-        theme::BORDER_SUBTLE,
+        th.border_subtle,
     );
     let max_x = w - 14.0;
     let mut sx = 14.0;
@@ -342,9 +345,9 @@ pub(super) fn draw_sessions(
                 chip_r,
                 7.0,
                 if is_hover(chip_r) {
-                    theme::CARD_HOVER
+                    th.card_hover
                 } else {
-                    theme::CARD_BG
+                    th.card_bg
                 },
             );
             surf.stroke_rounded_rect(
@@ -353,7 +356,7 @@ pub(super) fn draw_sessions(
                 if is_hover(chip_r) {
                     theme::rgba(125, 207, 255, 0.40)
                 } else {
-                    theme::BORDER_SUBTLE
+                    th.border_subtle
                 },
                 1.0,
                 None,
@@ -369,11 +372,7 @@ pub(super) fn draw_sessions(
                 bottom: chip_r.bottom,
             },
             FontKind::Small10,
-            if active {
-                theme::TEXT_BRIGHT
-            } else {
-                theme::TEXT
-            },
+            if active { th.text_bright } else { th.text },
             TextAlign::Center,
         );
         push_hit(hits, chip_r, HitAction::MediaSelectSession(sess.id.clone()));

@@ -372,6 +372,35 @@ fn bar_render_offscreen_at_125_percent_dpi_with_window_counts_and_custom_names()
 }
 
 #[test]
+fn render_bar_across_all_theme_presets() {
+    use crate::core::theme::{self, ThemePalette};
+
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    let state = populated_state(Lang::En);
+    for preset in ["frost", "catppuccin", "nord", "gruvbox"] {
+        theme::apply_preset(preset);
+        let mut bw = offscreen_bar(&ctx);
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        assert!(
+            !bw.hits.is_empty(),
+            "{preset} bar should register hit rects"
+        );
+    }
+    theme::set_active(ThemePalette::from_wallpaper_rgb(
+        [220, 90, 40],
+        [60, 180, 210],
+        [18, 12, 10],
+    ));
+    let mut bw = offscreen_bar(&ctx);
+    crate::ui::bar::render(&ctx, &state, &mut bw);
+    assert!(
+        !bw.hits.is_empty(),
+        "wallpaper bar should register hit rects"
+    );
+    theme::apply_preset("frost");
+}
+
+#[test]
 fn control_popup_mixer_renders_sessions_offscreen() {
     let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
     let state = populated_state(Lang::En);

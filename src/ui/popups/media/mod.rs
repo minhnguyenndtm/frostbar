@@ -43,6 +43,7 @@ pub fn render(
     win_x: i32,
     win_y: i32,
 ) {
+    let th = theme::active();
     let s = strings(state.lang());
     let Some(surf) = popup.surface.as_ref() else {
         return;
@@ -81,7 +82,7 @@ pub fn render(
                 bottom: h * 0.5 - 10.0,
             },
             FontKind::Icon15,
-            theme::TEXT_DIM,
+            th.text_dim,
             TextAlign::Center,
         );
         surf.draw_text(
@@ -94,7 +95,7 @@ pub fn render(
                 bottom: h * 0.5 + 24.0,
             },
             FontKind::Small11,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Center,
         );
         let _ = surf.end_and_present(hwnd, win_x, win_y);
@@ -124,7 +125,7 @@ pub fn render(
         bottom: 98.0,
     };
     if let Some((_, bmp)) = popup.media_art_bmp.as_ref() {
-        surf.fill_rounded_rect(art_r, 10.0, theme::CARD_BG);
+        surf.fill_rounded_rect(art_r, 10.0, th.card_bg);
         surf.draw_bitmap(bmp, art_r);
         surf.stroke_rounded_rect(art_r, 10.0, theme::rgba(125, 207, 255, 0.45), 1.0, None);
     } else {
@@ -135,13 +136,13 @@ pub fn render(
             theme::rgba(17, 24, 39, 0.95),
             false,
         );
-        surf.stroke_rounded_rect(art_r, 10.0, theme::BORDER_SUBTLE, 1.0, None);
+        surf.stroke_rounded_rect(art_r, 10.0, th.border_subtle, 1.0, None);
         surf.draw_text(
             ctx,
             icons::PLAY,
             art_r,
             FontKind::Icon15,
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             TextAlign::Center,
         );
     }
@@ -159,7 +160,7 @@ pub fn render(
             bottom: ty + 22.0,
         },
         FontKind::Semi12,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Left,
     );
     ty += 22.0;
@@ -174,7 +175,7 @@ pub fn render(
                 bottom: ty + 16.0,
             },
             FontKind::Small11,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Left,
         );
         ty += 16.0;
@@ -190,7 +191,7 @@ pub fn render(
                 bottom: ty + 14.0,
             },
             FontKind::Small10,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Left,
         );
         ty += 15.0;
@@ -208,7 +209,7 @@ pub fn render(
         };
         if badge_r.bottom <= 98.0 {
             surf.fill_rounded_rect(badge_r, 7.0, theme::rgba(56, 189, 248, 0.18));
-            surf.stroke_rounded_rect(badge_r, 7.0, theme::PILL_FOCUSED_BORDER, 1.0, None);
+            surf.stroke_rounded_rect(badge_r, 7.0, th.pill_focused_border, 1.0, None);
             surf.draw_text(
                 ctx,
                 &badge,
@@ -219,7 +220,7 @@ pub fn render(
                     bottom: badge_r.bottom,
                 },
                 FontKind::Small10Semi,
-                theme::ACCENT_CYAN,
+                th.accent_cyan,
                 TextAlign::Center,
             );
         }
@@ -232,7 +233,7 @@ pub fn render(
             right: w - 12.0,
             bottom: 107.0,
         },
-        theme::BORDER_SUBTLE,
+        th.border_subtle,
     );
 
     controls::draw_seek_bar(ctx, surf, &mut popup.hits, s, &media, w);
