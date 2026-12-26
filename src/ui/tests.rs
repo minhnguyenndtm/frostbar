@@ -168,6 +168,7 @@ fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
         PopupKind::Palette,
         PopupKind::Switcher,
         PopupKind::Media,
+        PopupKind::Cheatsheet,
     ];
     let monitors = [
         MonitorInfo {

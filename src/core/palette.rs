@@ -654,6 +654,15 @@ pub fn build_entries_full(
                     &mut out,
                     term,
                     lang,
+                    "Keybind Cheatsheet",
+                    "Bảng phím tắt",
+                    "Alt+/ · open-cheatsheet",
+                    PaletteAction::OpenPopup(PopupKind::Cheatsheet),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
                     "Theme: Frost",
                     "Giao diện: Frost",
                     "theme",

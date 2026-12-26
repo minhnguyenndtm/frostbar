@@ -5,11 +5,17 @@ use frostbar::core::i18n::Lang;
 use frostbar::core::state::AppState;
 use frostbar::services::wallpapers::WallpaperManager;
 use frostbar::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use frostbar::ui::osd::{compute_osd_rect, draw_osd, OsdPayload};
 use frostbar::ui::popups::{
-    calendar as popup_calendar, control as popup_control, palette as popup_palette,
-    switcher as popup_switcher, system as popup_system, wallpapers as popup_wallpapers,
+    calendar as popup_calendar, cheatsheet as popup_cheatsheet, control as popup_control,
+    palette as popup_palette, switcher as popup_switcher, system as popup_system,
+    wallpapers as popup_wallpapers,
 };
-use frostbar::ui::{PopupKind, PopupState};
+use frostbar::ui::{MonitorInfo, PopupKind, PopupState};
+use frostbar::wm::hotkeys::{
+    compile_keybindings, effective_keybindings, match_hotkey_with_map, Modifiers,
+};
+use frostbar::wm::WmCommand;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
@@ -218,6 +224,7 @@ fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
         PopupKind::Palette => (560, 400),
         PopupKind::Switcher => (520, 420),
         PopupKind::Media => (380, 480),
+        PopupKind::Cheatsheet => (680, 480),
     };
     let mut popup = PopupState {
         kind: Some(kind),
@@ -320,4 +327,144 @@ fn popup_switcher_renders_hits_in_en_and_vi() {
         popup_switcher::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
         assert!(!popup.hits.is_empty(), "switcher should register hit rects");
     }
+}
+
+#[test]
+fn popup_cheatsheet_renders_offscreen_en_vi_at_100_and_125_dpi() {
+    let ctx = new_ctx();
+    let mut cfg = Config::default();
+    cfg.wm.keybindings.insert("alt+w".into(), String::new()); // explicit unbind
+    cfg.wm
+        .keybindings
+        .insert("alt+t".into(), "scratchpad-toggle terminal".into());
+    cfg.wm
+        .keybindings
+        .insert("alt+/".into(), "open-cheatsheet".into());
+    cfg.normalize();
+
+    // Verify effective_keybindings reflects unbind + custom + marks
+    let items_en = effective_keybindings(&cfg.wm, Lang::En);
+    assert!(items_en.iter().any(|i| i.combo == "Alt+W" && i.unbound));
+    assert!(items_en
+        .iter()
+        .any(|i| i.combo == "Alt+T" && i.custom && i.label.contains("scratchpad-toggle")));
+    assert!(items_en.iter().any(|i| i.combo == "Alt+/"));
+
+    // Verify Alt+/ hotkey match and unbind override
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        match_hotkey_with_map(0xBF, alt, false, false, "wt", None),
+        Some(WmCommand::OpenCheatsheet)
+    );
+    let mut unbind_map = std::collections::BTreeMap::new();
+    unbind_map.insert("alt+/".into(), String::new());
+    let (km, bad) = compile_keybindings(&unbind_map);
+    assert!(bad.is_empty());
+    assert_eq!(
+        match_hotkey_with_map(0xBF, alt, false, false, "wt", Some(&km)),
+        None
+    );
+
+    let state = Arc::new(AppState::new(cfg));
+    for lang in [Lang::En, Lang::Vi] {
+        state.set_lang(lang);
+        for dpi in [96.0f32, 120.0f32] {
+            let surf = LayeredSurface::new(&ctx, 680, 480, dpi).expect("cheatsheet surface");
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Cheatsheet),
+                ..PopupState::default()
+            };
+            surf.begin();
+            popup_cheatsheet::draw_content(&ctx, &surf, &state, &mut popup);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("cheatsheet EndDraw should succeed");
+            }
+            assert!(
+                !popup.hits.is_empty(),
+                "cheatsheet should register close hit rect"
+            );
+        }
+    }
+}
+
+#[test]
+fn osd_pill_renders_offscreen_all_variants_and_clamps_signed_monitors() {
+    let ctx = new_ctx();
+    let payloads = [
+        OsdPayload::Volume {
+            pct: 0,
+            muted: false,
+        },
+        OsdPayload::Volume {
+            pct: 50,
+            muted: false,
+        },
+        OsdPayload::Volume {
+            pct: 100,
+            muted: false,
+        },
+        OsdPayload::Volume {
+            pct: 40,
+            muted: true,
+        },
+        OsdPayload::Brightness { pct: 65 },
+        OsdPayload::Media {
+            title: "Midnight City".into(),
+            artist: "M83".into(),
+            is_playing: true,
+        },
+        OsdPayload::Media {
+            title: "Paused Track".into(),
+            artist: String::new(),
+            is_playing: false,
+        },
+    ];
+
+    for lang in [Lang::En, Lang::Vi] {
+        for dpi in [96.0f32, 120.0f32] {
+            for payload in &payloads {
+                let is_media = matches!(payload, OsdPayload::Media { .. });
+                let (lw, lh) = if is_media { (288, 52) } else { (228, 46) };
+                let surf = LayeredSurface::new(&ctx, lw, lh, dpi).expect("osd surface");
+                surf.begin();
+                draw_osd(&ctx, &surf, payload, lang);
+                unsafe {
+                    surf.target
+                        .EndDraw(None, None)
+                        .expect("osd EndDraw should succeed");
+                }
+            }
+        }
+    }
+
+    // Signed negative monitor clamping + OsdConfig normalization
+    let neg_mon = MonitorInfo {
+        device_name: r"\\.\DISPLAY2".into(),
+        left: -1920,
+        top: -200,
+        right: 0,
+        bottom: 880,
+        is_primary: false,
+        dpi: 120.0,
+    };
+    for pos in ["bottom_center", "top_center"] {
+        let (x, y, lw, lh) = compute_osd_rect(&neg_mon, pos, 6, 32, false);
+        assert!(lw > 0 && lh > 0);
+        assert!(x >= neg_mon.left && x < neg_mon.right);
+        assert!(y >= neg_mon.top && y < neg_mon.bottom);
+    }
+
+    let mut cfg: Config = serde_json::from_str(
+        r#"{"osd":{"enabled":true,"position":"top_center","duration_ms":99999}}"#,
+    )
+    .expect("parse osd config");
+    cfg.normalize();
+    assert!(cfg.osd.enabled);
+    assert_eq!(cfg.osd.position, "top_center");
+    assert_eq!(cfg.osd.duration_ms, 5000);
 }

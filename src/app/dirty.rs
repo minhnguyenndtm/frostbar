@@ -39,10 +39,12 @@ pub fn handle_dirty(flags: usize) {
                 }
                 PopupKind::Switcher => false,
                 PopupKind::Media => (flags & DIRTY_MEDIA) != 0,
+                PopupKind::Cheatsheet => false,
             };
             if need_popup {
                 sh.render_popup();
             }
         }
+        sh.maybe_show_osd_for_dirty(flags);
     });
 }

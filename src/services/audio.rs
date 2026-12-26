@@ -133,7 +133,26 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                             AudioCmd::SetSessionMute(id, mute) => set_session_mute(&en, &id, mute),
                         }
                     }
-                    if had_cmd || tick.is_multiple_of(5) {
+                    let mut need_snapshot = had_cmd || tick.is_multiple_of(5);
+                    if !need_snapshot {
+                        if let Some((cur_id, cur_vol, cur_mute)) =
+                            read_default_playback_vol_mute(&en)
+                        {
+                            let changed_fast = state
+                                .audio
+                                .read()
+                                .ok()
+                                .and_then(|g| {
+                                    g.default_playback()
+                                        .map(|d| (d.id.clone(), d.volume, d.is_muted))
+                                })
+                                .is_none_or(|prev| prev != (cur_id, cur_vol, cur_mute));
+                            if changed_fast {
+                                need_snapshot = true;
+                            }
+                        }
+                    }
+                    if need_snapshot {
                         let next = snapshot(&en);
                         let changed = if let Ok(mut guard) = state.audio.write() {
                             let same = guard.default_playback_id == next.default_playback_id
@@ -189,6 +208,17 @@ unsafe fn device_id(dev: &IMMDevice) -> String {
         Ok(id) => pwstr_to_string(id),
         Err(_) => String::new(),
     }
+}
+
+unsafe fn read_default_playback_vol_mute(en: &IMMDeviceEnumerator) -> Option<(String, u8, bool)> {
+    let dev = en.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+    let id = device_id(&dev);
+    let ep: IAudioEndpointVolume = dev.Activate(CLSCTX_ALL, None).ok()?;
+    let vol = (ep.GetMasterVolumeLevelScalar().ok()? * 100.0)
+        .round()
+        .clamp(0.0, 100.0) as u8;
+    let muted = ep.GetMute().ok()?.as_bool();
+    Some((id, vol, muted))
 }
 
 unsafe fn device_friendly_name(dev: &IMMDevice) -> String {

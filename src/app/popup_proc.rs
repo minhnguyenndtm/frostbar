@@ -211,6 +211,12 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             as usize;
                         sh.render_popup();
                     }
+                    Some(PopupKind::Cheatsheet) => {
+                        sh.popup.cheatsheet_scroll_y = (sh.popup.cheatsheet_scroll_y
+                            - delta * 0.45)
+                            .clamp(0.0, sh.popup.cheatsheet_max_scroll_y);
+                        sh.render_popup();
+                    }
                     _ => {}
                 }
             });

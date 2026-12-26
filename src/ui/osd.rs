@@ -1,0 +1,368 @@
+//! Non-activating, click-through Direct2D OSD pill (`FrostBarOsd`) for Volume, Brightness & Media.
+
+use std::time::{Duration, Instant};
+
+use windows::core::w;
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW, RegisterClassW, SetWindowPos,
+    ShowWindow, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+};
+
+use crate::core::config::OsdConfig;
+use crate::core::i18n::{strings, Lang};
+use crate::core::theme::{self, icons};
+use crate::surface::{scale_px, D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::ui::MonitorInfo;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OsdPayload {
+    Volume {
+        pct: u8,
+        muted: bool,
+    },
+    Brightness {
+        pct: u8,
+    },
+    Media {
+        title: String,
+        artist: String,
+        is_playing: bool,
+    },
+}
+
+unsafe extern "system" fn osd_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+/// Computes `(screen_x, screen_y, logical_w, logical_h)` clamped to signed monitor bounds.
+pub fn compute_osd_rect(
+    mon: &MonitorInfo,
+    position: &str,
+    bar_offset_y: i32,
+    bar_height: i32,
+    is_media: bool,
+) -> (i32, i32, i32, i32) {
+    let (lw, lh) = if is_media { (288, 52) } else { (228, 46) };
+    let pw = scale_px(lw, mon.dpi);
+    let ph = scale_px(lh, mon.dpi);
+    let pad = scale_px(8, mon.dpi);
+    let raw_x = mon.left + (mon.width() - pw) / 2;
+    let raw_y = if position.eq_ignore_ascii_case("top_center") {
+        mon.top + scale_px(bar_offset_y + bar_height + 12, mon.dpi)
+    } else {
+        mon.bottom - ph - scale_px(72, mon.dpi)
+    };
+    let x = raw_x.clamp(mon.left + pad, (mon.right - pw - pad).max(mon.left + pad));
+    let y = raw_y.clamp(mon.top + pad, (mon.bottom - ph - pad).max(mon.top + pad));
+    (x, y, lw, lh)
+}
+
+/// Pure Direct2D drawing routine for `OsdWindow` (separated for offscreen tests).
+pub fn draw_osd(ctx: &D2DContext, surf: &LayeredSurface, payload: &OsdPayload, lang: Lang) {
+    let th = theme::active();
+    let s = strings(lang);
+    let w = surf.width as f32;
+    let h = surf.height as f32;
+    let radius = (h * 0.45).min(18.0);
+    let pill = D2D_RECT_F {
+        left: 0.0,
+        top: 0.0,
+        right: w,
+        bottom: h,
+    };
+    surf.fill_rounded_rect(pill, radius, th.popup_bg);
+    surf.stroke_rounded_rect(pill, radius, th.popup_border, 1.0, None);
+
+    match payload {
+        OsdPayload::Volume { pct, muted } => {
+            let pct = (*pct).min(100);
+            let icon = if *muted || pct == 0 {
+                icons::VOL_OFF
+            } else if pct < 34 {
+                icons::VOL_LOW
+            } else if pct < 67 {
+                icons::VOL_MED
+            } else {
+                icons::VOL_HIGH
+            };
+            let accent = if *muted {
+                th.accent_danger
+            } else {
+                th.accent_cyan
+            };
+            let label = if *muted {
+                s.osd_muted.to_string()
+            } else {
+                format!("{pct}%")
+            };
+            draw_meter_osd(
+                ctx,
+                surf,
+                icon,
+                &label,
+                if *muted { 0 } else { pct },
+                accent,
+            );
+        }
+        OsdPayload::Brightness { pct } => {
+            let pct = (*pct).min(100);
+            let label = format!("{pct}%");
+            draw_meter_osd(ctx, surf, icons::BRIGHT, &label, pct, th.accent_warn);
+        }
+        OsdPayload::Media {
+            title,
+            artist,
+            is_playing,
+        } => {
+            let icon = if *is_playing {
+                icons::PLAY
+            } else {
+                icons::PAUSE
+            };
+            let icon_r = D2D_RECT_F {
+                left: 12.0,
+                top: 0.0,
+                right: 38.0,
+                bottom: h,
+            };
+            surf.draw_text(
+                ctx,
+                icon,
+                icon_r,
+                FontKind::Icon15,
+                th.accent_cyan,
+                TextAlign::Center,
+            );
+            let t_left = 42.0;
+            let t_right = (w - 14.0).max(t_left);
+            if artist.is_empty() {
+                surf.draw_text(
+                    ctx,
+                    title,
+                    D2D_RECT_F {
+                        left: t_left,
+                        top: 0.0,
+                        right: t_right,
+                        bottom: h,
+                    },
+                    FontKind::Regular12,
+                    th.text_bright,
+                    TextAlign::Left,
+                );
+            } else {
+                surf.draw_text(
+                    ctx,
+                    title,
+                    D2D_RECT_F {
+                        left: t_left,
+                        top: 6.0,
+                        right: t_right,
+                        bottom: 26.0,
+                    },
+                    FontKind::Regular12,
+                    th.text_bright,
+                    TextAlign::Left,
+                );
+                surf.draw_text(
+                    ctx,
+                    artist,
+                    D2D_RECT_F {
+                        left: t_left,
+                        top: 26.0,
+                        right: t_right,
+                        bottom: h - 6.0,
+                    },
+                    FontKind::Small10,
+                    th.text_muted,
+                    TextAlign::Left,
+                );
+            }
+        }
+    }
+}
+
+fn draw_meter_osd(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    icon: &str,
+    label: &str,
+    pct: u8,
+    accent: windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F,
+) {
+    let th = theme::active();
+    let w = surf.width as f32;
+    let h = surf.height as f32;
+    surf.draw_text(
+        ctx,
+        icon,
+        D2D_RECT_F {
+            left: 10.0,
+            top: 0.0,
+            right: 36.0,
+            bottom: h,
+        },
+        FontKind::Icon15,
+        accent,
+        TextAlign::Center,
+    );
+    let val_w = 50.0;
+    let val_r = D2D_RECT_F {
+        left: w - val_w - 10.0,
+        top: 0.0,
+        right: w - 10.0,
+        bottom: h,
+    };
+    surf.draw_text(
+        ctx,
+        label,
+        val_r,
+        FontKind::Small11,
+        th.text_bright,
+        TextAlign::Right,
+    );
+
+    let bar_left = 40.0;
+    let bar_right = (val_r.left - 8.0).max(bar_left + 16.0);
+    let bar_h = 6.0;
+    let bar_top = (h - bar_h) * 0.5;
+    let track = D2D_RECT_F {
+        left: bar_left,
+        top: bar_top,
+        right: bar_right,
+        bottom: bar_top + bar_h,
+    };
+    surf.fill_rounded_rect(track, 3.0, th.slider_track);
+    let fill_w = (bar_right - bar_left) * (pct.min(100) as f32 / 100.0);
+    if fill_w > 1.0 {
+        surf.fill_rounded_rect(
+            D2D_RECT_F {
+                left: bar_left,
+                top: bar_top,
+                right: bar_left + fill_w,
+                bottom: bar_top + bar_h,
+            },
+            3.0,
+            accent,
+        );
+    }
+}
+
+pub struct OsdWindow {
+    hwnd: HWND,
+    surface: Option<LayeredSurface>,
+    visible: bool,
+    expires_at: Instant,
+}
+
+impl OsdWindow {
+    pub fn new(hinstance: HINSTANCE) -> windows::core::Result<Self> {
+        unsafe {
+            let cls = w!("FrostBarOsd");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(osd_wnd_proc),
+                hInstance: hinstance,
+                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                lpszClassName: cls,
+                ..Default::default()
+            };
+            let _ = RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TOOLWINDOW
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST,
+                cls,
+                w!(""),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                HWND::default(),
+                None,
+                hinstance,
+                None,
+            )?;
+            Ok(Self {
+                hwnd,
+                surface: None,
+                visible: false,
+                expires_at: Instant::now(),
+            })
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ctx: &D2DContext,
+        payload: &OsdPayload,
+        mon: &MonitorInfo,
+        cfg: &OsdConfig,
+        bar_offset_y: i32,
+        bar_height: i32,
+        lang: Lang,
+    ) {
+        if !cfg.enabled {
+            self.hide();
+            return;
+        }
+        let is_media = matches!(payload, OsdPayload::Media { .. });
+        let (x, y, lw, lh) =
+            compute_osd_rect(mon, &cfg.position, bar_offset_y, bar_height, is_media);
+        let safe_dpi = mon.dpi.max(48.0);
+        if self.surface.is_none() {
+            self.surface = LayeredSurface::new(ctx, lw, lh, safe_dpi).ok();
+        }
+        let Some(surf) = self.surface.as_mut() else {
+            return;
+        };
+        if surf.width != lw || surf.height != lh || (surf.dpi - safe_dpi).abs() >= 0.01 {
+            let _ = surf.resize(lw, lh, safe_dpi);
+        }
+        let pw = surf.phys_width;
+        let ph = surf.phys_height;
+
+        surf.begin();
+        draw_osd(ctx, surf, payload, lang);
+        let _ = surf.end_and_present(self.hwnd, x, y);
+
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE);
+            let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+        }
+        self.visible = true;
+        self.expires_at = Instant::now() + Duration::from_millis(cfg.duration_ms.clamp(500, 5000));
+    }
+
+    pub fn hide_if_expired(&mut self) {
+        if self.visible && Instant::now() >= self.expires_at {
+            self.hide();
+        }
+    }
+
+    pub fn hide(&mut self) {
+        if self.visible {
+            unsafe {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+            self.visible = false;
+            // Release DIBSection RAM immediately when hidden.
+            self.surface = None;
+        }
+    }
+
+    pub fn destroy(&mut self) {
+        self.hide();
+        if !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            self.hwnd = HWND::default();
+        }
+    }
+}

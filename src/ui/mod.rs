@@ -2,6 +2,7 @@ mod actions;
 pub mod bar;
 pub mod borders;
 pub mod ime;
+pub mod osd;
 pub mod popups;
 pub mod types;
 pub use types::*;
@@ -27,10 +28,15 @@ pub struct UiShell {
     pub popup_hwnd: HWND,
     pub popup: PopupState,
     pub tooltip: TooltipWindow,
+    pub osd: osd::OsdWindow,
     pub borders: BorderManager,
     pub ctx: D2DContext,
     pub svc: Services,
     pub last_pos: (i32, i32),
+    pub started_at: Instant,
+    last_osd_audio: Option<(String, u8, bool)>,
+    last_osd_brightness: Option<u8>,
+    last_osd_media: Option<(String, String, bool)>,
 }
 
 impl UiShell {
@@ -38,6 +44,7 @@ impl UiShell {
         let cfg = svc.state.config_snapshot();
         let ctx = D2DContext::new(&cfg.font_family)?;
         let tooltip = TooltipWindow::new(hinstance)?;
+        let osd = osd::OsdWindow::new(hinstance)?;
         let popup_hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -65,9 +72,14 @@ impl UiShell {
             popup_hwnd,
             popup: PopupState::default(),
             tooltip,
+            osd,
             borders: BorderManager::new(hinstance),
             svc,
             last_pos: (0, 0),
+            started_at: Instant::now(),
+            last_osd_audio: None,
+            last_osd_brightness: None,
+            last_osd_media: None,
         };
         shell.rebuild_bars();
         Ok(shell)
@@ -268,10 +280,100 @@ impl UiShell {
         self.bars.iter().position(|b| b.hwnd == hwnd)
     }
 
+    /// Triggers the non-activating OSD pill on volume, brightness, or media changes,
+    /// suppressing during startup grace (2s) or while the corresponding popup is open.
+    pub fn maybe_show_osd_for_dirty(&mut self, flags: usize) {
+        use crate::core::state::{DIRTY_AUDIO, DIRTY_MEDIA, DIRTY_SYSSTATE};
+        let cfg = self.svc.state.config_snapshot();
+        let in_grace = self.started_at.elapsed() < std::time::Duration::from_secs(2);
+        let mut payload: Option<osd::OsdPayload> = None;
+
+        if flags & DIRTY_AUDIO != 0 {
+            let cur = self.svc.state.audio.read().ok().and_then(|a| {
+                a.default_playback()
+                    .map(|d| (d.id.clone(), d.volume, d.is_muted))
+            });
+            if let Some(next) = cur {
+                let prev = self.last_osd_audio.replace(next.clone());
+                if !in_grace
+                    && cfg.osd.enabled
+                    && self.popup.kind != Some(PopupKind::Control)
+                    && prev.is_some_and(|p| p.1 != next.1 || p.2 != next.2)
+                {
+                    payload = Some(osd::OsdPayload::Volume {
+                        pct: next.1,
+                        muted: next.2,
+                    });
+                }
+            }
+        }
+        if flags & DIRTY_SYSSTATE != 0 {
+            let cur = self
+                .svc
+                .state
+                .control
+                .read()
+                .ok()
+                .and_then(|c| c.brightness);
+            if let Some(next) = cur {
+                let prev = self.last_osd_brightness.replace(next);
+                if payload.is_none()
+                    && !in_grace
+                    && cfg.osd.enabled
+                    && self.popup.kind != Some(PopupKind::Control)
+                    && prev.is_some_and(|p| p != next)
+                {
+                    payload = Some(osd::OsdPayload::Brightness { pct: next });
+                }
+            }
+        }
+        if flags & DIRTY_MEDIA != 0 {
+            let cur = self
+                .svc
+                .state
+                .media
+                .read()
+                .ok()
+                .map(|m| (m.title.clone(), m.artist.clone(), m.is_playing));
+            if let Some(next) = cur {
+                let prev = self.last_osd_media.replace(next.clone());
+                if payload.is_none()
+                    && !in_grace
+                    && cfg.osd.enabled
+                    && !next.0.is_empty()
+                    && self.popup.kind != Some(PopupKind::Media)
+                    && prev.is_some_and(|p| p != next)
+                {
+                    payload = Some(osd::OsdPayload::Media {
+                        title: next.0,
+                        artist: next.1,
+                        is_playing: next.2,
+                    });
+                }
+            }
+        }
+
+        if let Some(p) = payload {
+            if let Some(mon) = self.focused_or_primary_monitor() {
+                let (bar_h, bar_y) = self.svc.state.bar_metrics();
+                self.osd.show(
+                    &self.ctx,
+                    &p,
+                    &mon,
+                    &cfg.osd,
+                    bar_y,
+                    bar_h,
+                    self.svc.state.lang(),
+                );
+            }
+        }
+    }
+
     pub fn shutdown(&mut self) {
         self.borders.destroy_all();
         self.close_popup();
         self.tooltip.destroy();
+        self.osd.destroy();
         for mut b in self.bars.drain(..) {
             b.tray_bmps.clear();
             let hwnd = b.hwnd;

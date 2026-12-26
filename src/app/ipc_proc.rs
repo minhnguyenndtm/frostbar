@@ -3,8 +3,8 @@ use std::time::Instant;
 
 use frostbar::core::config::Config;
 use frostbar::core::state::{
-    WM_APP_DIRTY, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL,
-    WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+    WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG,
+    WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
 use frostbar::services::taskbar;
 use frostbar::ui::{self, PopupKind};
@@ -52,6 +52,10 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             with_shell(|sh| sh.open_palette_on_focused_monitor());
             LRESULT(0)
         }
+        WM_OPEN_CHEATSHEET => {
+            with_shell(|sh| sh.open_cheatsheet_on_focused_monitor());
+            LRESULT(0)
+        }
         WM_TOGGLE_DESKTOP => {
             with_shell(|sh| sh.svc.wm.send_cmd(WmCommand::ToggleDesktop));
             LRESULT(0)
@@ -83,6 +87,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             with_shell(|sh| {
                 sh.close_popup();
                 sh.tooltip.hide();
+                sh.osd.hide();
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });
@@ -101,6 +106,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             with_shell(|sh| {
                 sh.close_popup();
                 sh.tooltip.hide();
+                sh.osd.hide();
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::SystemResumed);
             });
@@ -188,6 +194,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 with_shell(|sh| {
                     sh.flush_pending_brightness(false);
                     sh.tick_media_marquee();
+                    sh.osd.hide_if_expired();
                 });
                 LRESULT(0)
             }

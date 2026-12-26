@@ -29,6 +29,7 @@ pub enum PopupKind {
     Palette,
     Switcher,
     Media,
+    Cheatsheet,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -309,6 +310,9 @@ pub struct PopupState {
     // Switcher
     pub switcher_entries: Vec<crate::core::state::SwitcherEntry>,
     pub switcher_selected: usize,
+    // Cheatsheet
+    pub cheatsheet_scroll_y: f32,
+    pub cheatsheet_max_scroll_y: f32,
 }
 
 impl Default for PopupState {
@@ -358,6 +362,8 @@ impl Default for PopupState {
             palette_inspect: None,
             switcher_entries: Vec::new(),
             switcher_selected: 0,
+            cheatsheet_scroll_y: 0.0,
+            cheatsheet_max_scroll_y: 0.0,
         }
     }
 }

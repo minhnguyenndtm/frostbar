@@ -100,6 +100,11 @@ pub struct Strings {
     pub tab_controls: &'static str,
     pub tab_mixer: &'static str,
     pub mixer_empty: &'static str,
+    pub cheatsheet_title: &'static str,
+    pub cheatsheet_hint: &'static str,
+    pub cheatsheet_unbound: &'static str,
+    pub osd_muted: &'static str,
+    pub osd_brightness: &'static str,
 }
 
 static EN: Strings = Strings {
@@ -198,6 +203,11 @@ static EN: Strings = Strings {
     tab_controls: "Controls",
     tab_mixer: "Mixer",
     mixer_empty: "No active audio apps",
+    cheatsheet_title: "Keybind Cheatsheet",
+    cheatsheet_hint: "Alt+/ or Esc to close · Scroll to view all",
+    cheatsheet_unbound: "unbound",
+    osd_muted: "Muted",
+    osd_brightness: "Brightness",
 };
 
 static VI: Strings = Strings {
@@ -296,6 +306,11 @@ static VI: Strings = Strings {
     tab_controls: "Điều khiển",
     tab_mixer: "Âm lượng",
     mixer_empty: "Không có ứng dụng phát âm thanh",
+    cheatsheet_title: "Bảng phím tắt",
+    cheatsheet_hint: "Alt+/ hoặc Esc để đóng · Cuộn để xem hết",
+    cheatsheet_unbound: "đã tắt",
+    osd_muted: "Tắt tiếng",
+    osd_brightness: "Độ sáng",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {

@@ -6,7 +6,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW,
 };
 
-use crate::ui::popups::{calendar, control, media, palette, switcher, system, wallpapers};
+use crate::ui::popups::{
+    calendar, cheatsheet, control, media, palette, switcher, system, wallpapers,
+};
 use crate::ui::*;
 
 impl UiShell {
@@ -53,6 +55,10 @@ impl UiShell {
                 (if media_sessions > 1 { 256 } else { 224 })
                     .min((mon.logical_height() - 60).max(200)),
             ),
+            PopupKind::Cheatsheet => (
+                680.min((mon.logical_width() - 24).max(240)),
+                480.min((mon.logical_height() - 60).max(200)),
+            ),
         };
         let pw = scale_px(lw, mon.dpi);
         let ph = scale_px(lh, mon.dpi);
@@ -63,7 +69,7 @@ impl UiShell {
             PopupKind::Control | PopupKind::System => {
                 (mon.right - pw - edge_pad, mon.top + top_gap)
             }
-            PopupKind::Wallpapers | PopupKind::Switcher => (
+            PopupKind::Wallpapers | PopupKind::Switcher | PopupKind::Cheatsheet => (
                 mon.left + (mon.width() - pw) / 2,
                 mon.top + (mon.height() - ph) / 2,
             ),
@@ -187,6 +193,10 @@ impl UiShell {
                 self.popup.switcher_selected = 0;
             }
             PopupKind::Media => {}
+            PopupKind::Cheatsheet => {
+                self.popup.cheatsheet_scroll_y = 0.0;
+                self.popup.cheatsheet_max_scroll_y = 0.0;
+            }
         }
 
         self.popup.surface = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
@@ -264,6 +274,8 @@ impl UiShell {
         crate::ui::ime::cancel_composition(self.popup_hwnd);
         self.popup.switcher_entries.clear();
         self.popup.switcher_selected = 0;
+        self.popup.cheatsheet_scroll_y = 0.0;
+        self.popup.cheatsheet_max_scroll_y = 0.0;
         // Release popup DIB & wallpaper RAM immediately when hidden
         self.popup.surface = None;
         self.svc.wallpapers.clear_memory_cache();
@@ -371,6 +383,16 @@ impl UiShell {
             }
             PopupKind::Media => {
                 media::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
+            }
+            PopupKind::Cheatsheet => {
+                cheatsheet::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,

@@ -306,6 +306,38 @@ impl BorderConfig {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OsdConfig {
+    pub enabled: bool,
+    /// `"bottom_center"` (default) or `"top_center"`.
+    pub position: String,
+    /// Auto-hide duration in milliseconds (clamped `500..=5000`).
+    pub duration_ms: u64,
+}
+
+impl Default for OsdConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            position: "bottom_center".into(),
+            duration_ms: 1500,
+        }
+    }
+}
+
+impl OsdConfig {
+    pub fn normalize(&mut self) {
+        let pos = self.position.trim().to_ascii_lowercase();
+        self.position = if pos == "top_center" {
+            "top_center".into()
+        } else {
+            "bottom_center".into()
+        };
+        self.duration_ms = self.duration_ms.clamp(500, 5000);
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -322,6 +354,7 @@ pub struct Config {
     #[serde(default)]
     pub workspace_app_icons: bool,
     pub palette: PaletteConfig,
+    pub osd: OsdConfig,
     pub wm: WmConfig,
     pub borders: BorderConfig,
 }
@@ -340,6 +373,7 @@ impl Default for Config {
             show_workspace_window_count: false,
             workspace_app_icons: false,
             palette: PaletteConfig::default(),
+            osd: OsdConfig::default(),
             wm: WmConfig::default(),
             borders: BorderConfig::default(),
         }
@@ -385,6 +419,7 @@ impl Config {
             self.font_family = theme::FONT_FAMILY.into();
         }
         self.palette.normalize();
+        self.osd.normalize();
         self.wm.normalize();
         self.borders.normalize();
     }
