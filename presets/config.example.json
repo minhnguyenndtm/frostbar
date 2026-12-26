@@ -9,6 +9,14 @@
   "visualizer_enabled": true,
   "show_workspace_window_count": false,
   "workspace_app_icons": false,
+  "palette": {
+    "snippets": []
+  },
+  "osd": {
+    "enabled": true,
+    "position": "bottom_center",
+    "duration_ms": 1500
+  },
   "wm": {
     "inner_gap": 8,
     "smart_gaps": false,
@@ -29,8 +37,12 @@
     "extra_ignore_processes": [],
     "extra_floating_processes": [],
     "rules": [],
+    "scratchpads": {},
     "keybindings": {
       "alt+space": "open-palette",
+      "alt+/": "open-cheatsheet",
+      "alt+shift+'": "mark-set",
+      "alt+'": "mark-jump",
       "alt+minus": "toggle-scratchpad",
       "alt+shift+minus": "move-to-scratchpad",
       "alt+shift+y": "toggle-sticky",
@@ -42,6 +54,7 @@
   },
   "borders": {
     "enabled": null,
+    "auto_sync_theme": false,
     "width": 2,
     "offset": -1,
     "radius": "auto",

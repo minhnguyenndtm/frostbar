@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.9.0 — 2026-12-27
+
+Power-user workflow & native Direct2D polish release (0 new Cargo crates, GNU release `~3.38 MiB`) adding local Named Pipe CLI/IPC, Window Marks, Named Scratchpads, Keybind Cheatsheet popup, non-focus-stealing Direct2D OSD pill, Command Palette quick actions & Window Inspector, Theme-synced borders, and remaining Win32 WM/UI audit hardening.
+
+### Added
+- **CLI & Local Named Pipe IPC (`src/services/ipc.rs`, `src/app/cli.rs`, `Cargo.toml`)**: added local-only Named Pipe server `\\.\pipe\frostbar-ipc` (`PIPE_REJECT_REMOTE_CLIENTS`, `64 KiB` request cap, `500ms` timeout) supporting `frostbar cmd <command> [--out <path>]` (reusing `WmCommand::parse()` plus `inspect`, `theme`, `volume`) and `frostbar query [--json] [--inspect] [--out <path>]` (read-only JSON snapshot excluding `art_bgra`), using 4 existing `windows 0.58` features with `0` new crates.
+- **Window Inspector (`src/wm/win32/window_query.rs`, `src/core/palette.rs`, `src/ui/popups/lifecycle.rs`)**: added `> inspect` in Command Palette (caching the last managed focused window handle before `FrostBarPopup` opens) showing process, class, title, geometry, and matched rule, with `Enter` copying a ready-to-paste `wm.rules` JSON snippet.
+- **Command Palette Quick Actions & `@clipboard` Pin/Delete/Snippets (`src/core/{config,palette,state/mod}.rs`, `src/ui/popups/palette.rs`, `src/app/popup_proc.rs`)**: added `palette.snippets`, `> audio`, `> power` (Power Plans + Lock/Sleep only), `> config`, `> clipboard clear [all]`, `@` ordering (`PIN → SNIP → CLIP`), pinned clipboard entries (`Ctrl+B`, `Delete`, inline icons, `25` unpinned / `50` hard cap).
+- **Border Auto-Sync with Theme / Wallpaper (`src/core/config.rs`, `src/ui/borders.rs`, `src/services/actions/mod.rs`)**: added opt-in `borders.auto_sync_theme` (default `false`) resolving border gradient colors from the active `ThemePalette` and repainting immediately on theme or wallpaper changes.
+- **Window Marks (`src/wm/tree/`, `src/wm/hotkeys/`, `src/wm/session.rs`)**: added i3/Sway-style `a–z` window marks via 2-step hotkeys (`Alt+Shift+'` to set, `Alt+'` to jump) and direct CLI/WM commands (`mark-set <a-z>`, `mark-jump <a-z>`, `mark-clear <a-z>`), auto-exiting `0 Desk`, auto-pruning dead HWNDs, and persisting in `session.json`.
+- **Named Scratchpads (`src/core/config.rs`, `src/wm/tree/`, `src/wm/win32/`, `src/wm/session.rs`)**: added `wm.scratchpads.<name>` (`command`, `process`, `class`, `title`, `width`, `height`) and `scratchpad-toggle <name>` supporting both config-driven auto-spawn (`8s` claim TTL) and ad-hoc assignment, integrated with `SWP_HIDEWINDOW` + recovery ledger and persisted in `session.json`.
+- **Keybind Cheatsheet Popup (`src/ui/popups/cheatsheet.rs`, `src/wm/hotkeys/keymap.rs`)**: added `PopupKind::Cheatsheet` (`Alt+/`) rendering a 2-column bilingual Direct2D reference sheet reflecting live `wm.keybindings` overrides, custom bindings, and unbound combos inside the shared `FrostBarPopup` window.
+- **Native Direct2D OSD Pill (`src/ui/osd.rs`, `src/core/config.rs`, `src/services/audio.rs`)**: added `FrostBarOsd` (`WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW`) floating pill for Volume, Mute, Brightness, and Media actions with configurable `osd.{enabled, position, duration_ms}`, non-focus-stealing display, `<=100ms` audio polling fast-path, and immediate surface release on hide.
+
+### Fixed
+- **Win32 WM & UI audit hardening (`src/wm/win32/ledger.rs`, `src/wm/rules.rs`, `src/wm/win32/{helpers,events,commands}.rs`, `src/services/{taskbar,systray}.rs`)**:
+  - Verified hidden-window ledger entries with `{hwnd, pid, creation_time}` via `GetProcessTimes` (backward-compatible with `v0.8.0` ledgers).
+  - Hardened Unicode case-insensitive rule matching, expanded IME ignore lists (`WM-15`), multilingual PiP detection (`WM-19`), and VI/EN `ApplicationFrameHost` handling (`WM-20`).
+  - Distinguished owned app dialogs (`#32770`/caption `>= 120×80`, `WM-16`) from shadows/tooltips, cleared `empty_ws_guard_until` on real user click/hover (`WM-04`), added background window insertion without pulling focus out of `0 Desk` (`WM-05`), retried empty monitor enumeration on display/resume (`WM-14`), synced secondary Explorer taskbars when disabling autohide (`UI-08`), and added `owner_pid` validation + `2s` dead-tray pruning (`UI-09`).
+
+### Changed
+- Expanded automated test suite to **458 passing tests** (including live Windows Named Pipe IPC roundtrips and Direct2D offscreen `96/120 DPI` rendering tests for Cheatsheet `en`/`vi` and all 7 OSD variants).
+- Updated `presets/config.example.json`, `README.md`, and `README.vi.md` for `v0.9.0`.
+
 ## v0.8.0 — 2026-12-26
 
 Major desktop shell upgrade adding Linux-inspired WM & UI features (0 new Cargo crates), flexible edge-push resize & merge controls, full IMM32 IME composition support, comprehensive Win32 WM/UI stability hardening, and a clean 6-domain source layout.
