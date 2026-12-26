@@ -7,6 +7,7 @@ use ledger::{hidden_set, is_hidden_by_us, mark_hidden, unmark_hidden};
 pub use ledger::{persist_hidden_windows, restore_all_windows, unhide_all_tracked, unhide_hwnd};
 pub(crate) use window_query::focus_window_reliable;
 use window_query::*;
+pub use window_query::{inspect_window, WindowInspectInfo};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

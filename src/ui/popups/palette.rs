@@ -216,9 +216,11 @@ pub fn render(
             };
             let is_min = entry.badge == "MIN";
             let badge_accent = match entry.badge.as_str() {
-                "CALC" => Some(th.accent_teal),
+                "CALC" | "RULE" | "PROC" | "TITLE" | "GEOM" => Some(th.accent_teal),
                 "CLIP" => Some(th.accent_indigo),
-                "APP" => Some(th.accent_sky),
+                "PIN" => Some(th.accent_warn),
+                "SNIP" => Some(th.accent_cyan),
+                "APP" | "OUT" | "PWR" => Some(th.accent_sky),
                 _ => None,
             };
             surf.fill_rounded_rect(badge_r, 4.0, if is_min { th.paused_bg } else { th.pill_bg });
@@ -248,8 +250,82 @@ pub fn render(
                 TextAlign::Center,
             );
 
+            let is_clip_item = entry.mode == PaletteMode::Clipboard
+                && matches!(entry.badge.as_str(), "CLIP" | "PIN");
+            let show_clip_btns = is_clip_item && (selected || hovered);
+            let mut right_edge = badge_r.left - 8.0;
+            let mut pin_r = None;
+            let mut del_r = None;
+            if show_clip_btns {
+                let btn_sz = 20.0;
+                let btn_top = rr.top + (rr.bottom - rr.top - btn_sz) * 0.5;
+                let dr = D2D_RECT_F {
+                    left: right_edge - btn_sz,
+                    top: btn_top,
+                    right: right_edge,
+                    bottom: btn_top + btn_sz,
+                };
+                let pr = D2D_RECT_F {
+                    left: dr.left - 4.0 - btn_sz,
+                    top: btn_top,
+                    right: dr.left - 4.0,
+                    bottom: btn_top + btn_sz,
+                };
+                right_edge = pr.left - 6.0;
+
+                let is_pinned = entry.badge == "PIN";
+                surf.fill_rounded_rect(
+                    pr,
+                    4.0,
+                    if is_hover(pr) {
+                        th.pill_focused_bg
+                    } else {
+                        th.btn_icon_bg
+                    },
+                );
+                surf.draw_text(
+                    ctx,
+                    if is_pinned {
+                        theme::icons::CHECK_CIRCLE
+                    } else {
+                        theme::icons::CIRCLE_O
+                    },
+                    pr,
+                    FontKind::Icon13,
+                    if is_pinned {
+                        th.accent_warn
+                    } else {
+                        th.text_muted
+                    },
+                    TextAlign::Center,
+                );
+                surf.fill_rounded_rect(
+                    dr,
+                    4.0,
+                    if is_hover(dr) {
+                        th.danger_bg
+                    } else {
+                        th.btn_icon_bg
+                    },
+                );
+                surf.draw_text(
+                    ctx,
+                    theme::icons::CLOSE,
+                    dr,
+                    FontKind::Icon13,
+                    if is_hover(dr) {
+                        th.accent_danger
+                    } else {
+                        th.text_muted
+                    },
+                    TextAlign::Center,
+                );
+                pin_r = Some(pr);
+                del_r = Some(dr);
+            }
+
             let t_left = rr.left + 10.0;
-            let t_right = (badge_r.left - 8.0).max(t_left);
+            let t_right = right_edge.max(t_left);
             let title_col = if selected { th.text_bright } else { th.text };
             if entry.subtitle.is_empty() {
                 surf.draw_text(
@@ -299,6 +375,20 @@ pub fn render(
                 action: HitAction::PaletteRun(abs_idx),
                 tooltip: None,
             });
+            if let Some(pr) = pin_r {
+                popup.hits.push(HitRect {
+                    rect: pr,
+                    action: HitAction::PaletteTogglePin(abs_idx),
+                    tooltip: None,
+                });
+            }
+            if let Some(dr) = del_r {
+                popup.hits.push(HitRect {
+                    rect: dr,
+                    action: HitAction::PaletteDeleteClip(abs_idx),
+                    tooltip: None,
+                });
+            }
         }
     }
     surf.pop_clip();

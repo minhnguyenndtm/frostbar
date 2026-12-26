@@ -13,6 +13,7 @@ use crate::core::config::{BorderConfig, Config};
 use crate::core::i18n::Lang;
 
 pub const MAX_CLIPBOARD_HISTORY: usize = 25;
+pub const MAX_CLIPBOARD_TOTAL: usize = 50;
 pub const MAX_CLIPBOARD_CHARS: usize = 4096;
 
 pub const WM_APP_DIRTY: u32 = WM_APP + 1;
@@ -50,7 +51,7 @@ pub struct AppState {
     pub toast: RwLock<Option<ToastMessage>>,
     pub borders: RwLock<Vec<BorderTarget>>,
     pub live_borders_cfg: RwLock<BorderConfig>,
-    pub clipboard_history: RwLock<VecDeque<String>>,
+    pub clipboard_history: RwLock<VecDeque<ClipboardEntry>>,
     pub start_apps: RwLock<Vec<AppShortcut>>,
 }
 
@@ -175,17 +176,79 @@ impl AppState {
             return;
         }
         if let Ok(mut hist) = self.clipboard_history.write() {
-            hist.retain(|e| e != &text);
-            hist.push_front(text);
-            hist.truncate(MAX_CLIPBOARD_HISTORY);
+            let was_pinned = hist
+                .iter()
+                .find(|e| e.text == text)
+                .is_some_and(|e| e.pinned);
+            hist.retain(|e| e.text != text);
+            hist.push_front(ClipboardEntry {
+                text,
+                pinned: was_pinned,
+            });
+            // Keep pinned entries intact; evict only oldest unpinned beyond cap.
+            let mut unpinned_seen = 0usize;
+            hist.retain(|e| {
+                if e.pinned {
+                    true
+                } else {
+                    unpinned_seen += 1;
+                    unpinned_seen <= MAX_CLIPBOARD_HISTORY
+                }
+            });
+            if hist.len() > MAX_CLIPBOARD_TOTAL {
+                hist.truncate(MAX_CLIPBOARD_TOTAL);
+            }
         }
     }
 
-    pub fn clipboard_snapshot(&self) -> Vec<String> {
+    pub fn toggle_clipboard_pin(&self, text: &str) -> bool {
+        if let Ok(mut hist) = self.clipboard_history.write() {
+            if let Some(entry) = hist.iter_mut().find(|e| e.text == text) {
+                entry.pinned = !entry.pinned;
+                return entry.pinned;
+            }
+        }
+        false
+    }
+
+    pub fn delete_clipboard_entry(&self, text: &str) -> bool {
+        if let Ok(mut hist) = self.clipboard_history.write() {
+            let before = hist.len();
+            hist.retain(|e| e.text != text);
+            return hist.len() != before;
+        }
+        false
+    }
+
+    pub fn clear_clipboard_history(&self, include_pinned: bool) -> usize {
+        if let Ok(mut hist) = self.clipboard_history.write() {
+            let before = hist.len();
+            if include_pinned {
+                hist.clear();
+            } else {
+                hist.retain(|e| e.pinned);
+            }
+            return before - hist.len();
+        }
+        0
+    }
+
+    pub fn clipboard_entries_snapshot(&self) -> Vec<ClipboardEntry> {
         self.clipboard_history
             .read()
-            .map(|h| h.iter().cloned().collect())
+            .map(|h| {
+                let mut out: Vec<ClipboardEntry> = h.iter().filter(|e| e.pinned).cloned().collect();
+                out.extend(h.iter().filter(|e| !e.pinned).cloned());
+                out
+            })
             .unwrap_or_default()
+    }
+
+    pub fn clipboard_snapshot(&self) -> Vec<String> {
+        self.clipboard_entries_snapshot()
+            .into_iter()
+            .map(|e| e.text)
+            .collect()
     }
 }
 

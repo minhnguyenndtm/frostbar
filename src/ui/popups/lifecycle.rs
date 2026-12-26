@@ -166,6 +166,14 @@ impl UiShell {
                 self.popup.palette_selected = 0;
                 self.popup.palette_scroll = 0;
                 self.popup.palette_high_surrogate = None;
+                self.popup.palette_inspect = self
+                    .svc
+                    .state
+                    .wm
+                    .read()
+                    .ok()
+                    .and_then(|g| g.focused_window_handle())
+                    .and_then(crate::wm::win32::inspect_window);
                 self.refresh_palette_entries();
             }
             PopupKind::Switcher => {
@@ -248,6 +256,7 @@ impl UiShell {
         self.popup.media_art_bmp = None;
         self.popup.palette_query.clear();
         self.popup.palette_ime_comp.clear();
+        self.popup.palette_inspect = None;
         self.popup.palette_entries.clear();
         self.popup.palette_selected = 0;
         self.popup.palette_scroll = 0;

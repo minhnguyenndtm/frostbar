@@ -199,10 +199,37 @@ fn trim_non_empty(value: Option<String>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaletteSnippet {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaletteConfig {
+    pub snippets: Vec<PaletteSnippet>,
+}
+
+impl PaletteConfig {
+    pub fn normalize(&mut self) {
+        self.snippets = std::mem::take(&mut self.snippets)
+            .into_iter()
+            .filter_map(|mut s| {
+                s.name = s.name.trim().to_string();
+                s.text = s.text.trim().to_string();
+                (!s.name.is_empty() && !s.text.is_empty()).then_some(s)
+            })
+            .collect();
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BorderConfig {
     pub enabled: Option<bool>,
+    pub auto_sync_theme: bool,
     pub width: i32,
     pub offset: i32,
     pub radius: String,
@@ -216,6 +243,7 @@ impl Default for BorderConfig {
     fn default() -> Self {
         Self {
             enabled: None,
+            auto_sync_theme: false,
             width: 2,
             offset: -1,
             radius: "auto".into(),
@@ -261,6 +289,7 @@ pub struct Config {
     pub show_workspace_window_count: bool,
     #[serde(default)]
     pub workspace_app_icons: bool,
+    pub palette: PaletteConfig,
     pub wm: WmConfig,
     pub borders: BorderConfig,
 }
@@ -278,6 +307,7 @@ impl Default for Config {
             visualizer_enabled: true,
             show_workspace_window_count: false,
             workspace_app_icons: false,
+            palette: PaletteConfig::default(),
             wm: WmConfig::default(),
             borders: BorderConfig::default(),
         }
@@ -322,6 +352,7 @@ impl Config {
         if self.font_family.trim().is_empty() {
             self.font_family = theme::FONT_FAMILY.into();
         }
+        self.palette.normalize();
         self.wm.normalize();
         self.borders.normalize();
     }

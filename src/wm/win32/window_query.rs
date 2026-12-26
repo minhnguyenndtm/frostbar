@@ -322,3 +322,82 @@ pub(super) fn current_monitors() -> Vec<MonitorRect> {
     list.sort_by_key(|m| (m.rect.left, m.rect.top));
     list
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct WindowInspectInfo {
+    pub hwnd: isize,
+    pub pid: u32,
+    pub process: String,
+    pub class: String,
+    pub title: String,
+    pub style: u32,
+    pub ex_style: u32,
+    pub owner_hwnd: isize,
+    pub rect: [i32; 4], // [x, y, width, height]
+    pub min_size: Option<(i32, i32)>,
+    pub rule_json: String,
+}
+
+impl WindowInspectInfo {
+    /// Builds a ready-to-paste `wm.rules` JSON snippet for this window.
+    pub fn build_rule_json(process: &str, class: &str) -> String {
+        let mut map = serde_json::Map::new();
+        let proc_trimmed = process.trim();
+        let cls_trimmed = class.trim();
+        if !proc_trimmed.is_empty() {
+            map.insert(
+                "process".into(),
+                serde_json::Value::String(proc_trimmed.into()),
+            );
+        }
+        if !cls_trimmed.is_empty() {
+            map.insert(
+                "class".into(),
+                serde_json::Value::String(cls_trimmed.into()),
+            );
+        }
+        map.insert(
+            "action".into(),
+            serde_json::Value::String("floating".into()),
+        );
+        serde_json::to_string_pretty(&serde_json::Value::Object(map))
+            .unwrap_or_else(|_| "{}".into())
+    }
+}
+
+pub fn inspect_window(raw: isize) -> Option<WindowInspectInfo> {
+    if raw == 0 {
+        return None;
+    }
+    let hwnd = HWND(raw as _);
+    if !unsafe { IsWindow(hwnd).as_bool() } {
+        return None;
+    }
+    let (pid, process) = get_process_name(hwnd);
+    let class = get_window_class(hwnd);
+    let title = get_window_title(hwnd);
+    let (style, ex_style, owner_hwnd) = unsafe {
+        let s = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let owner = GetWindow(hwnd, GW_OWNER).unwrap_or_default().0 as isize;
+        (s, ex, owner)
+    };
+    let rect = extended_frame_rect(hwnd)
+        .map(|r| [r.left, r.top, r.right - r.left, r.bottom - r.top])
+        .unwrap_or([0, 0, 0, 0]);
+    let min_size = query_min_track_size(hwnd);
+    let rule_json = WindowInspectInfo::build_rule_json(&process, &class);
+    Some(WindowInspectInfo {
+        hwnd: raw,
+        pid,
+        process,
+        class,
+        title,
+        style,
+        ex_style,
+        owner_hwnd,
+        rect,
+        min_size,
+        rule_json,
+    })
+}

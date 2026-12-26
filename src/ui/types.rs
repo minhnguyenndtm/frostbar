@@ -102,6 +102,8 @@ pub enum HitAction {
     // Palette
     PaletteRun(usize),
     PaletteHover(usize),
+    PaletteTogglePin(usize),
+    PaletteDeleteClip(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -303,6 +305,7 @@ pub struct PopupState {
     pub palette_selected: usize,
     pub palette_scroll: usize,
     pub palette_high_surrogate: Option<u16>,
+    pub palette_inspect: Option<crate::wm::win32::WindowInspectInfo>,
     // Switcher
     pub switcher_entries: Vec<crate::core::state::SwitcherEntry>,
     pub switcher_selected: usize,
@@ -352,6 +355,7 @@ impl Default for PopupState {
             palette_selected: 0,
             palette_scroll: 0,
             palette_high_surrogate: None,
+            palette_inspect: None,
             switcher_entries: Vec::new(),
             switcher_selected: 0,
         }

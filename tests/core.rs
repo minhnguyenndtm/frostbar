@@ -9,4 +9,5 @@ mod core {
     mod palette;
     mod state;
     mod theme;
+    mod v09_wave1;
 }

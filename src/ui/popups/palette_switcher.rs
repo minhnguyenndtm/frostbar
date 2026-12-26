@@ -1,5 +1,5 @@
 use crate::core::i18n::strings;
-use crate::core::palette::{self as core_palette, PaletteAction};
+use crate::core::palette::{self as core_palette, PaletteAction, PaletteContext, PaletteMode};
 use crate::services::actions::SysAction;
 use crate::ui::popups::palette;
 use crate::ui::{MonitorInfo, PopupKind, UiShell};
@@ -27,17 +27,40 @@ impl UiShell {
             .read()
             .map(|g| g.clone())
             .unwrap_or_default();
-        let clips = self.svc.state.clipboard_snapshot();
+        let clips = self.svc.state.clipboard_entries_snapshot();
+        let snippets = self.svc.state.config_snapshot().palette.snippets;
+        let audio_outputs = self
+            .svc
+            .state
+            .audio
+            .read()
+            .map(|a| a.playback.clone())
+            .unwrap_or_default();
+        let power_plans = self
+            .svc
+            .state
+            .control
+            .read()
+            .map(|c| c.power_plans.clone())
+            .unwrap_or_default();
         let full_query = crate::ui::ime::effective_query(
             &self.popup.palette_query,
             &self.popup.palette_ime_comp,
         );
+        let ctx = PaletteContext {
+            apps: &apps,
+            clipboard: &clips,
+            snippets: &snippets,
+            audio_outputs: &audio_outputs,
+            power_plans: &power_plans,
+            inspect: self.popup.palette_inspect.as_ref(),
+        };
         let entries = self
             .svc
             .state
             .wm
             .read()
-            .map(|g| core_palette::build_entries_with_extras(&full_query, &g, lang, &apps, &clips))
+            .map(|g| core_palette::build_entries_full(&full_query, &g, lang, &ctx))
             .unwrap_or_default();
         self.popup.palette_entries = entries;
         if self.popup.palette_entries.is_empty() {
@@ -54,6 +77,39 @@ impl UiShell {
                 self.popup.palette_entries.len(),
                 palette::VISIBLE_ROWS,
             );
+        }
+    }
+
+    pub fn palette_toggle_pin(&mut self, idx: usize) {
+        let Some(text) = self.popup.palette_entries.get(idx).and_then(|e| {
+            if e.mode == PaletteMode::Clipboard && matches!(e.badge.as_str(), "CLIP" | "PIN") {
+                if let PaletteAction::CopyText(ref t) = e.action {
+                    return Some(t.clone());
+                }
+            }
+            None
+        }) else {
+            return;
+        };
+        self.svc.state.toggle_clipboard_pin(&text);
+        self.refresh_palette_entries();
+        self.render_popup();
+    }
+
+    pub fn palette_delete_clip(&mut self, idx: usize) {
+        let Some(text) = self.popup.palette_entries.get(idx).and_then(|e| {
+            if e.mode == PaletteMode::Clipboard && matches!(e.badge.as_str(), "CLIP" | "PIN") {
+                if let PaletteAction::CopyText(ref t) = e.action {
+                    return Some(t.clone());
+                }
+            }
+            None
+        }) else {
+            return;
+        };
+        if self.svc.state.delete_clipboard_entry(&text) {
+            self.refresh_palette_entries();
+            self.render_popup();
         }
     }
 
@@ -90,7 +146,9 @@ impl UiShell {
                 self.svc.wm.send_cmd(WmCommand::RenameWorkspace(label));
             }
             PaletteAction::CopyText(text) => {
-                self.svc.actions.send(SysAction::CopyText(text));
+                if !text.is_empty() {
+                    self.svc.actions.send(SysAction::CopyText(text));
+                }
             }
             PaletteAction::LaunchApp(path) => {
                 self.svc.actions.send(SysAction::LaunchPath(path));
@@ -105,7 +163,28 @@ impl UiShell {
                 }
                 let msg = strings(self.svc.state.lang()).toast_theme_applied;
                 self.svc.state.set_toast(msg, false, 2000);
+                self.sync_borders();
                 self.render_all_bars();
+            }
+            PaletteAction::SetAudioOutput(id) => {
+                self.svc.audio.set_default(id);
+                let msg = strings(self.svc.state.lang()).toast_audio_switched;
+                self.svc.state.set_toast(msg, false, 1800);
+            }
+            PaletteAction::SetPowerPlan(guid) => {
+                self.svc.actions.send(SysAction::SetPowerPlan(guid));
+            }
+            PaletteAction::SysPower(op) => {
+                self.svc.actions.send(op.to_sys_action());
+            }
+            PaletteAction::OpenConfig => {
+                let path = crate::core::config::Config::config_path();
+                self.svc.actions.send(SysAction::LaunchPath(path));
+            }
+            PaletteAction::ClearClipboard { include_pinned } => {
+                self.svc.state.clear_clipboard_history(include_pinned);
+                let msg = strings(self.svc.state.lang()).toast_clip_cleared;
+                self.svc.state.set_toast(msg, false, 1800);
             }
         }
     }

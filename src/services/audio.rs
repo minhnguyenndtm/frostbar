@@ -101,6 +101,12 @@ impl AudioSender {
     pub fn set_session_mute(&self, session_id: String, mute: bool) {
         let _ = self.tx.send(AudioCmd::SetSessionMute(session_id, mute));
     }
+
+    #[doc(hidden)]
+    pub fn channel_for_test() -> (Self, mpsc::Receiver<AudioCmd>) {
+        let (tx, rx) = mpsc::channel();
+        (Self { tx }, rx)
+    }
 }
 
 pub fn spawn(state: Arc<AppState>) -> AudioSender {

@@ -290,6 +290,7 @@ fn try_load_from_full_json_round_trips_values() {
     }];
     original.borders = BorderConfig {
         enabled: Some(false),
+        auto_sync_theme: false,
         width: 3,
         offset: 2,
         radius: "8".into(),

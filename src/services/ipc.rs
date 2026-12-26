@@ -1,0 +1,501 @@
+//! Local-only Windows Named Pipe IPC (`\\.\pipe\frostbar-ipc`) for CLI `cmd` and `query`.
+
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_BROKEN_PIPE, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
+    GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_NONE,
+    OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+};
+use windows::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, WaitNamedPipeW, PIPE_READMODE_BYTE,
+    PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+};
+
+use crate::core::state::{AppState, DIRTY_BORDERS, DIRTY_SYSSTATE, DIRTY_WM};
+use crate::services::actions::{ActionSender, SysAction};
+use crate::services::audio::AudioSender;
+use crate::wm::win32::{inspect_window, WindowInspectInfo};
+use crate::wm::{WmCommand, WmSender};
+
+pub const PIPE_NAME: &str = r"\\.\pipe\frostbar-ipc";
+pub const MAX_IPC_REQUEST_BYTES: usize = 64 * 1024;
+pub const MAX_IPC_RESPONSE_BYTES: usize = 256 * 1024;
+pub const IPC_CLIENT_TIMEOUT_MS: u32 = 500;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum IpcRequest {
+    Cmd {
+        command: String,
+    },
+    Query {
+        #[serde(default)]
+        inspect: bool,
+    },
+}
+
+pub fn parse_request(bytes: &[u8]) -> Result<IpcRequest, String> {
+    if bytes.len() > MAX_IPC_REQUEST_BYTES {
+        return Err(format!(
+            "request exceeds {} bytes limit",
+            MAX_IPC_REQUEST_BYTES
+        ));
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "invalid utf-8".to_string())?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("empty request".into());
+    }
+    serde_json::from_str::<IpcRequest>(trimmed).map_err(|e| format!("invalid json: {e}"))
+}
+
+pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>) -> Value {
+    let wm_snap = state.wm.read().map(|g| g.clone()).unwrap_or_default();
+    let focused_mon = wm_snap.focused_monitor().map(|m| m.id.clone());
+    let focused_ws = wm_snap
+        .focused_monitor()
+        .and_then(|m| m.workspaces.iter().find(|w| w.has_focus))
+        .map(|w| w.name.clone());
+    let focused_hwnd = wm_snap.focused_window_handle();
+
+    let monitors: Vec<Value> = wm_snap
+        .monitors
+        .iter()
+        .map(|m| {
+            let workspaces: Vec<Value> = m
+                .workspaces
+                .iter()
+                .map(|ws| {
+                    let windows: Vec<Value> = ws
+                        .windows
+                        .iter()
+                        .map(|w| {
+                            json!({
+                                "id": w.id,
+                                "hwnd": w.handle,
+                                "title": w.title,
+                                "process": w.process_name,
+                                "has_focus": w.has_focus,
+                                "is_minimized": w.is_minimized,
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "name": ws.name,
+                        "display_name": ws.display_name,
+                        "has_focus": ws.has_focus,
+                        "is_displayed": ws.is_displayed,
+                        "has_notification": ws.has_notification,
+                        "layout_mode": ws.layout_mode,
+                        "windows": windows,
+                    })
+                })
+                .collect();
+            json!({
+                "id": m.id,
+                "device_name": m.device_name,
+                "x": m.x,
+                "y": m.y,
+                "has_focus": m.has_focus,
+                "workspaces": workspaces,
+            })
+        })
+        .collect();
+
+    let audio = state
+        .audio
+        .read()
+        .ok()
+        .and_then(|a| {
+            a.default_playback().map(|d| {
+                json!({
+                    "volume": d.volume,
+                    "is_muted": d.is_muted,
+                    "default_device": d.name,
+                })
+            })
+        })
+        .unwrap_or(Value::Null);
+
+    let media = state
+        .media
+        .read()
+        .map(|m| {
+            json!({
+                "title": m.title,
+                "artist": m.artist,
+                "is_playing": m.is_playing,
+            })
+        })
+        .unwrap_or(Value::Null);
+
+    let mut out = json!({
+        "ok": true,
+        "version": env!("CARGO_PKG_VERSION"),
+        "focused_monitor": focused_mon,
+        "focused_workspace": focused_ws,
+        "focused_hwnd": focused_hwnd,
+        "on_desk": wm_snap.on_desk,
+        "paused": wm_snap.paused,
+        "tiling_direction": wm_snap.tiling_direction,
+        "monitors": monitors,
+        "audio": audio,
+        "media": media,
+    });
+    if let Some(info) = inspect {
+        if let Some(obj) = out.as_object_mut() {
+            obj.insert("inspect".into(), json!(info));
+        }
+    }
+    out
+}
+
+pub fn dispatch_cmd_text(
+    raw: &str,
+    state: &AppState,
+    wm: &WmSender,
+    audio: &AudioSender,
+    actions: &ActionSender,
+) -> Value {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return json!({ "ok": false, "error": "empty command" });
+    }
+    let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+    if tokens[0].eq_ignore_ascii_case("inspect") {
+        let hwnd = state.wm.read().ok().and_then(|g| g.focused_window_handle());
+        let info = hwnd.and_then(inspect_window);
+        return json!({ "ok": true, "inspect": info });
+    }
+    if tokens[0].eq_ignore_ascii_case("theme") && tokens.len() == 2 {
+        let preset = crate::core::theme::ThemePreset::parse(tokens[1])
+            .as_str()
+            .to_string();
+        if let Ok(mut cfg) = state.config.write() {
+            cfg.theme = preset.clone();
+        }
+        crate::core::theme::apply_preset(&preset);
+        if preset == "wallpaper" {
+            actions.send(SysAction::ApplyWallpaperTheme(None));
+        } else {
+            state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS);
+        }
+        return json!({ "ok": true, "theme": preset });
+    }
+    if tokens[0].eq_ignore_ascii_case("volume") && tokens.len() == 2 {
+        let target = state.audio.read().ok().and_then(|a| {
+            a.default_playback()
+                .map(|d| (d.id.clone(), d.volume, d.is_muted))
+        });
+        let Some((id, cur_vol, cur_muted)) = target else {
+            return json!({ "ok": false, "error": "no default playback device" });
+        };
+        if tokens[1].eq_ignore_ascii_case("mute") {
+            let next = !cur_muted;
+            audio.set_mute(id, next);
+            return json!({ "ok": true, "muted": next });
+        }
+        let arg = tokens[1];
+        let next_vol = if arg.starts_with('+') || arg.starts_with('-') {
+            match arg.parse::<i16>() {
+                Ok(delta) => (cur_vol as i16 + delta).clamp(0, 100) as u8,
+                Err(_) => return json!({ "ok": false, "error": "invalid volume delta" }),
+            }
+        } else {
+            match arg.parse::<u8>() {
+                Ok(v) => v.min(100),
+                Err(_) => return json!({ "ok": false, "error": "invalid volume value" }),
+            }
+        };
+        audio.set_volume(id, next_vol);
+        return json!({ "ok": true, "volume": next_vol });
+    }
+
+    match WmCommand::parse(trimmed) {
+        Some(cmd) => {
+            wm.send_cmd(cmd);
+            json!({ "ok": true, "command": trimmed })
+        }
+        None => json!({ "ok": false, "error": format!("unknown command: {trimmed}") }),
+    }
+}
+
+pub struct IpcServerHandle {
+    stop: Arc<AtomicBool>,
+    pipe_name: String,
+}
+
+impl IpcServerHandle {
+    pub fn stop(&self) {
+        if self.stop.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        // Wake blocking `ConnectNamedPipe` by opening and immediately closing a client handle.
+        let wide = wide_null(&self.pipe_name);
+        unsafe {
+            if let Ok(h) = CreateFileW(
+                PCWSTR(wide.as_ptr()),
+                GENERIC_READ.0 | GENERIC_WRITE.0,
+                FILE_SHARE_NONE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAGS_AND_ATTRIBUTES(0),
+                HANDLE::default(),
+            ) {
+                if h != INVALID_HANDLE_VALUE && !h.is_invalid() {
+                    let _ = CloseHandle(h);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for IpcServerHandle {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+pub fn spawn(
+    state: Arc<AppState>,
+    wm: WmSender,
+    audio: AudioSender,
+    actions: ActionSender,
+) -> IpcServerHandle {
+    spawn_on_pipe(PIPE_NAME.to_string(), state, wm, audio, actions)
+}
+
+pub fn spawn_on_pipe(
+    pipe_name: String,
+    state: Arc<AppState>,
+    wm: WmSender,
+    audio: AudioSender,
+    actions: ActionSender,
+) -> IpcServerHandle {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let name_for_thread = pipe_name.clone();
+
+    let _ = thread::Builder::new()
+        .name("frostbar-ipc-pipe".into())
+        .spawn(move || {
+            let wide = wide_null(&name_for_thread);
+            while !stop_flag.load(Ordering::Acquire) {
+                let pipe = unsafe {
+                    CreateNamedPipeW(
+                        PCWSTR(wide.as_ptr()),
+                        PIPE_ACCESS_DUPLEX,
+                        PIPE_TYPE_BYTE
+                            | PIPE_READMODE_BYTE
+                            | PIPE_WAIT
+                            | PIPE_REJECT_REMOTE_CLIENTS,
+                        PIPE_UNLIMITED_INSTANCES,
+                        65536,
+                        65536,
+                        IPC_CLIENT_TIMEOUT_MS,
+                        None,
+                    )
+                };
+                if pipe == INVALID_HANDLE_VALUE || pipe.is_invalid() {
+                    thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+
+                let connected = unsafe {
+                    ConnectNamedPipe(pipe, None).is_ok() || GetLastError() == ERROR_PIPE_CONNECTED
+                };
+                if stop_flag.load(Ordering::Acquire) {
+                    unsafe {
+                        let _ = DisconnectNamedPipe(pipe);
+                        let _ = CloseHandle(pipe);
+                    }
+                    break;
+                }
+                if connected {
+                    let req_bytes = read_pipe_line(pipe, MAX_IPC_REQUEST_BYTES + 1);
+                    let resp = match parse_request(&req_bytes) {
+                        Ok(IpcRequest::Cmd { command }) => {
+                            dispatch_cmd_text(&command, &state, &wm, &audio, &actions)
+                        }
+                        Ok(IpcRequest::Query { inspect }) => {
+                            let info = if inspect {
+                                state
+                                    .wm
+                                    .read()
+                                    .ok()
+                                    .and_then(|g| g.focused_window_handle())
+                                    .and_then(inspect_window)
+                            } else {
+                                None
+                            };
+                            build_query_snapshot(&state, info)
+                        }
+                        Err(err) => json!({ "ok": false, "error": err }),
+                    };
+                    let mut out = serde_json::to_vec(&resp)
+                        .unwrap_or_else(|_| br#"{"ok":false,"error":"serialize failed"}"#.to_vec());
+                    out.push(b'\n');
+                    write_all_pipe(pipe, &out);
+                    unsafe {
+                        let _ = FlushFileBuffers(pipe);
+                        let _ = DisconnectNamedPipe(pipe);
+                    }
+                }
+                unsafe {
+                    let _ = CloseHandle(pipe);
+                }
+            }
+        });
+
+    IpcServerHandle { stop, pipe_name }
+}
+
+pub fn send_request(req: &IpcRequest) -> Result<String, String> {
+    send_request_on_pipe(PIPE_NAME, req, IPC_CLIENT_TIMEOUT_MS)
+}
+
+pub fn send_request_on_pipe(
+    pipe_name: &str,
+    req: &IpcRequest,
+    timeout_ms: u32,
+) -> Result<String, String> {
+    let wide = wide_null(pipe_name);
+    let open = || unsafe {
+        CreateFileW(
+            PCWSTR(wide.as_ptr()),
+            GENERIC_READ.0 | GENERIC_WRITE.0,
+            FILE_SHARE_NONE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            HANDLE::default(),
+        )
+    };
+
+    let handle = match open() {
+        Ok(h) if h != INVALID_HANDLE_VALUE && !h.is_invalid() => h,
+        _ => {
+            let err = unsafe { GetLastError() };
+            if err == ERROR_PIPE_BUSY
+                && unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), timeout_ms).as_bool() }
+            {
+                open().map_err(|e| format!("open pipe after wait: {e}"))?
+            } else {
+                return Err(format!("frostbar IPC pipe unavailable ({pipe_name})"));
+            }
+        }
+    };
+
+    let mut payload = serde_json::to_vec(req).map_err(|e| format!("encode request: {e}"))?;
+    payload.push(b'\n');
+    let write_ok = write_all_pipe(handle, &payload);
+    let resp_bytes = if write_ok {
+        read_pipe_until_eof(handle, MAX_IPC_RESPONSE_BYTES)
+    } else {
+        Vec::new()
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    if !write_ok {
+        return Err("failed to write IPC request".into());
+    }
+    let text = String::from_utf8(resp_bytes)
+        .map_err(|_| "invalid utf-8 response".to_string())?
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        Err("empty IPC response".into())
+    } else {
+        Ok(text)
+    }
+}
+
+fn wide_null(s: &str) -> Vec<u16> {
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn write_all_pipe(h: HANDLE, bytes: &[u8]) -> bool {
+    let mut off = 0usize;
+    while off < bytes.len() {
+        let mut written = 0u32;
+        let ok = unsafe { WriteFile(h, Some(&bytes[off..]), Some(&mut written as *mut u32), None) };
+        if ok.is_err() || written == 0 {
+            return false;
+        }
+        off += written as usize;
+    }
+    true
+}
+
+fn read_pipe_line(h: HANDLE, max_bytes: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while out.len() < max_bytes {
+        let want = (max_bytes - out.len()).min(chunk.len());
+        let mut read = 0u32;
+        let ok = unsafe {
+            ReadFile(
+                h,
+                Some(&mut chunk[..want]),
+                Some(&mut read as *mut u32),
+                None,
+            )
+        };
+        if ok.is_err() {
+            let err = unsafe { GetLastError() };
+            if err == ERROR_BROKEN_PIPE {
+                break;
+            }
+            break;
+        }
+        if read == 0 {
+            break;
+        }
+        let slice = &chunk[..read as usize];
+        out.extend_from_slice(slice);
+        if slice.contains(&b'\n') {
+            break;
+        }
+    }
+    out
+}
+
+fn read_pipe_until_eof(h: HANDLE, max_bytes: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while out.len() < max_bytes {
+        let want = (max_bytes - out.len()).min(chunk.len());
+        let mut read = 0u32;
+        let ok = unsafe {
+            ReadFile(
+                h,
+                Some(&mut chunk[..want]),
+                Some(&mut read as *mut u32),
+                None,
+            )
+        };
+        if ok.is_err() || read == 0 {
+            break;
+        }
+        out.extend_from_slice(&chunk[..read as usize]);
+        if out.last() == Some(&b'\n') {
+            break;
+        }
+    }
+    out
+}

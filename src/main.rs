@@ -7,7 +7,7 @@ use std::sync::Arc;
 use frostbar::core::config::Config;
 use frostbar::core::state::AppState;
 use frostbar::services::{
-    actions, audio, media, sysinfo, systray, taskbar, visualizer, wallpapers,
+    actions, audio, ipc, media, sysinfo, systray, taskbar, visualizer, wallpapers,
 };
 use frostbar::ui::{Services, UiShell};
 use frostbar::wm::{self, WmSender};
@@ -84,6 +84,7 @@ fn main() {
     }
     let media = media::spawn(state.clone());
     let actions = actions::spawn(state.clone());
+    let ipc_server = ipc::spawn(state.clone(), wm.clone(), audio.clone(), actions.clone());
     let tray = systray::spawn(state.clone());
     let wallpapers = wallpapers::WallpaperManager::new(state.clone());
 
@@ -112,6 +113,7 @@ fn main() {
         }
     }
 
+    ipc_server.stop();
     app::shutdown_shell();
     wm::win32::unhide_all_tracked();
     unsafe {

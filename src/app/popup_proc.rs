@@ -8,8 +8,8 @@ use frostbar::ui::{ControlTab, HitAction, PopupKind, UiShell};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_RETURN,
-    VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE,
+    VK_RETURN, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetForegroundWindow, GetWindowThreadProcessId, KillTimer, SetTimer,
@@ -282,6 +282,10 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         }
                     } else if vk == VK_RETURN.0 {
                         sh.run_palette_entry(sh.popup.palette_selected);
+                    } else if vk == b'B' as u16 && ctrl_down {
+                        sh.palette_toggle_pin(sh.popup.palette_selected);
+                    } else if vk == VK_DELETE.0 {
+                        sh.palette_delete_clip(sh.popup.palette_selected);
                     } else if vk == b'V' as u16 && ctrl_down {
                         if let Some(text) = read_clipboard_text(hwnd) {
                             sh.popup.palette_high_surrogate = None;

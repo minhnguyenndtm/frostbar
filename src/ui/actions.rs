@@ -241,6 +241,12 @@ impl UiShell {
             HitAction::PaletteRun(idx) => {
                 self.run_palette_entry(idx);
             }
+            HitAction::PaletteTogglePin(idx) => {
+                self.palette_toggle_pin(idx);
+            }
+            HitAction::PaletteDeleteClip(idx) => {
+                self.palette_delete_clip(idx);
+            }
         }
     }
 

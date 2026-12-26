@@ -125,6 +125,30 @@ impl WmState {
             .map(|w| w.windows.len())
             .sum()
     }
+
+    /// Returns the currently focused managed window handle, falling back to MRU.
+    /// Avoids `GetForegroundWindow()` returning `FrostBarPopup` while the palette is open.
+    pub fn focused_window_handle(&self) -> Option<isize> {
+        for mon in &self.monitors {
+            if mon.has_focus {
+                for ws in &mon.workspaces {
+                    if ws.has_focus {
+                        if let Some(w) = ws.windows.iter().find(|w| w.has_focus) {
+                            return Some(w.handle);
+                        }
+                    }
+                }
+            }
+        }
+        for mon in &self.monitors {
+            for ws in &mon.workspaces {
+                if let Some(w) = ws.windows.iter().find(|w| w.has_focus) {
+                    return Some(w.handle);
+                }
+            }
+        }
+        self.mru_hwnds.first().copied()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -282,6 +306,12 @@ pub struct TrayItem {
     pub height: u32,
     /// Premultiplied BGRA pixels ready for Direct2D
     pub bgra: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipboardEntry {
+    pub text: String,
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug)]

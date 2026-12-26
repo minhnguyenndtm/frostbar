@@ -21,6 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::core::config::BorderConfig;
 use crate::core::state::BorderTarget;
+use crate::core::theme::ThemePalette;
 use crate::surface::{D2DContext, LayeredSurface};
 
 const MAX_BORDER_OVERLAYS: usize = 12;
@@ -123,14 +124,63 @@ pub fn compute_border_overlay_rect(
     (x, y, (r - x).max(1), (b - y).max(1))
 }
 
-fn config_hash(cfg: &BorderConfig) -> u64 {
+/// Resolves active gradient colors and inactive stroke color for borders.
+/// When `cfg.auto_sync_theme` is `true`, derives them from the active `ThemePalette`.
+pub fn resolve_border_colors(
+    cfg: &BorderConfig,
+    palette: &ThemePalette,
+) -> (Vec<D2D1_COLOR_F>, D2D1_COLOR_F) {
+    if cfg.auto_sync_theme {
+        let active = vec![
+            palette.accent_cyan,
+            palette.accent_sky,
+            palette.accent_indigo,
+        ];
+        let inactive = D2D1_COLOR_F {
+            r: palette.text_muted.r,
+            g: palette.text_muted.g,
+            b: palette.text_muted.b,
+            a: 0.45,
+        };
+        return (active, inactive);
+    }
+    let active: Vec<D2D1_COLOR_F> = cfg
+        .active_colors
+        .iter()
+        .filter_map(|s| parse_hex_color(s))
+        .collect();
+    let inactive = parse_hex_color(&cfg.inactive_color).unwrap_or(D2D1_COLOR_F {
+        r: 0.12,
+        g: 0.16,
+        b: 0.23,
+        a: 0.53,
+    });
+    (active, inactive)
+}
+
+fn hash_color(h: &mut DefaultHasher, c: D2D1_COLOR_F) {
+    c.r.to_bits().hash(h);
+    c.g.to_bits().hash(h);
+    c.b.to_bits().hash(h);
+    c.a.to_bits().hash(h);
+}
+
+pub fn border_config_hash(
+    cfg: &BorderConfig,
+    active_colors: &[D2D1_COLOR_F],
+    inactive_color: D2D1_COLOR_F,
+) -> u64 {
     let mut h = DefaultHasher::new();
+    cfg.auto_sync_theme.hash(&mut h);
     cfg.width.hash(&mut h);
     cfg.offset.hash(&mut h);
     cfg.radius.hash(&mut h);
-    cfg.active_colors.hash(&mut h);
+    active_colors.len().hash(&mut h);
+    for &c in active_colors {
+        hash_color(&mut h, c);
+    }
     cfg.active_angle_deg.to_bits().hash(&mut h);
-    cfg.inactive_color.hash(&mut h);
+    hash_color(&mut h, inactive_color);
     cfg.show_inactive.hash(&mut h);
     h.finish()
 }
@@ -225,18 +275,9 @@ impl BorderManager {
         }
 
         let win11 = is_windows_11();
-        let cfg_hash = config_hash(cfg);
-        let active_colors: Vec<D2D1_COLOR_F> = cfg
-            .active_colors
-            .iter()
-            .filter_map(|s| parse_hex_color(s))
-            .collect();
-        let inactive_color = parse_hex_color(&cfg.inactive_color).unwrap_or(D2D1_COLOR_F {
-            r: 0.12,
-            g: 0.16,
-            b: 0.23,
-            a: 0.53,
-        });
+        let palette = crate::core::theme::active();
+        let (active_colors, inactive_color) = resolve_border_colors(cfg, &palette);
+        let cfg_hash = border_config_hash(cfg, &active_colors, inactive_color);
 
         let filtered: Vec<&BorderTarget> = targets
             .iter()

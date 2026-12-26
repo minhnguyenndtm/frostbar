@@ -1,4 +1,5 @@
 mod services {
+    mod ipc;
     mod visualizer;
     mod visualizer_deep;
     mod visualizer_unit;

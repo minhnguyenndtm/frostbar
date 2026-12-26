@@ -25,7 +25,7 @@ use windows::Win32::System::Wmi::IWbemServices;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 use crate::core::i18n::{format_wp_applied, strings};
-use crate::core::state::{AppState, ControlState, DIRTY_SYSSTATE, DIRTY_WM};
+use crate::core::state::{AppState, ControlState, DIRTY_BORDERS, DIRTY_SYSSTATE, DIRTY_WM};
 
 pub(super) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -60,6 +60,12 @@ pub struct ActionSender {
 impl ActionSender {
     pub fn send(&self, action: SysAction) {
         let _ = self.tx.send(action);
+    }
+
+    #[doc(hidden)]
+    pub fn channel_for_test() -> (Self, mpsc::Receiver<SysAction>) {
+        let (tx, rx) = mpsc::channel();
+        (Self { tx }, rx)
     }
 }
 
@@ -218,7 +224,7 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                     SysAction::ApplyWallpaperTheme(opt_path) => {
                         if !apply_wallpaper_palette(&state, opt_path.as_deref()) {
                             crate::core::theme::apply_preset("frost");
-                            state.notify(DIRTY_WM | DIRTY_SYSSTATE);
+                            state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS);
                         }
                     }
                     SysAction::CopyText(text) => {
@@ -261,7 +267,7 @@ fn apply_wallpaper_palette(state: &AppState, path: Option<&Path>) -> bool {
     crate::core::theme::set_active(crate::core::theme::ThemePalette::from_wallpaper_rgb(
         primary, secondary, bg_tint,
     ));
-    state.notify(DIRTY_WM | DIRTY_SYSSTATE);
+    state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS);
     true
 }
 
