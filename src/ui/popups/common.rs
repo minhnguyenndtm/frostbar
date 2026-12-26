@@ -14,14 +14,15 @@ pub(crate) fn push_hit(hits: &mut Vec<HitRect>, rect: D2D_RECT_F, action: HitAct
 }
 
 pub(crate) fn draw_panel(surf: &LayeredSurface, w: f32, h: f32) {
+    let th = theme::active();
     let panel = D2D_RECT_F {
         left: 0.0,
         top: 0.0,
         right: w,
         bottom: h,
     };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BG);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, theme::POPUP_BORDER, 1.0, None);
+    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
+    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
 }
 
 pub(crate) fn draw_icon_btn(
@@ -33,22 +34,15 @@ pub(crate) fn draw_icon_btn(
     hovered: bool,
     action: HitAction,
 ) {
-    surf.fill_rounded_rect(
-        rect,
-        7.0,
-        if hovered {
-            theme::CARD_HOVER
-        } else {
-            theme::CARD_BG
-        },
-    );
-    surf.stroke_rounded_rect(rect, 7.0, theme::BORDER_SUBTLE, 1.0, None);
+    let th = theme::active();
+    surf.fill_rounded_rect(rect, 7.0, if hovered { th.card_hover } else { th.card_bg });
+    surf.stroke_rounded_rect(rect, 7.0, th.border_subtle, 1.0, None);
     surf.draw_text(
         ctx,
         icon,
         rect,
         FontKind::Icon13,
-        theme::TEXT,
+        th.text,
         TextAlign::Center,
     );
     push_hit(hits, rect, action);
@@ -86,6 +80,7 @@ pub(crate) fn draw_toast(
     h: f32,
     toast: &ToastMessage,
 ) {
+    let th = theme::active();
     let tr = D2D_RECT_F {
         left: 12.0,
         top: h - 38.0,
@@ -97,18 +92,18 @@ pub(crate) fn draw_toast(
         tr,
         7.0,
         if toast.is_error {
-            theme::TOAST_ERR_BG
+            th.toast_err_bg
         } else {
-            theme::TOAST_OK_BG
+            th.toast_ok_bg
         },
     );
     surf.stroke_rounded_rect(
         tr,
         7.0,
         if toast.is_error {
-            theme::DANGER_BORDER
+            th.danger_border
         } else {
-            theme::TOAST_OK_BORDER
+            th.toast_ok_border
         },
         1.0,
         None,
@@ -124,9 +119,9 @@ pub(crate) fn draw_toast(
         },
         FontKind::Small11,
         if toast.is_error {
-            theme::ACCENT_DANGER
+            th.accent_danger
         } else {
-            theme::ACCENT_TEAL
+            th.accent_teal
         },
         TextAlign::Left,
     );

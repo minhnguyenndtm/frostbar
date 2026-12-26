@@ -20,6 +20,7 @@ pub fn vband(bar_h: f32, box_h: f32) -> (f32, f32) {
 }
 
 pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
+    let th = theme::active();
     let lang = state.lang();
     let s = strings(lang);
     let w = bw.surface.width as f32;
@@ -308,8 +309,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
 
     // Draw 3 floating islands
     for island in [left_rect, center_rect, right_rect] {
-        surf.fill_rounded_rect(island, theme::BAR_RADIUS, theme::BAR_BG);
-        surf.stroke_rounded_rect(island, theme::BAR_RADIUS, theme::BAR_BORDER, 1.0, None);
+        surf.fill_rounded_rect(island, theme::BAR_RADIUS, th.bar_bg);
+        surf.stroke_rounded_rect(island, theme::BAR_RADIUS, th.bar_border, 1.0, None);
     }
 
     // ---- LEFT ISLAND ----

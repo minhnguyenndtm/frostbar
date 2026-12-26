@@ -77,6 +77,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         hits,
         ws_scroll_rect,
     } = p;
+    let th = theme::active();
     let (v22_t, v22_b) = super::vband(h, 22.0);
     let (v20_t, v20_b) = super::vband(h, 20.0);
     let (v14_t, v14_b) = super::vband(h, 14.0);
@@ -105,40 +106,28 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             let hovered = is_hover(r);
 
             if ws.has_focus {
-                surf.fill_gradient_rounded_rect(
-                    r,
-                    6.0,
-                    theme::WS_FOCUSED_A,
-                    theme::WS_FOCUSED_B,
-                    false,
-                );
-                surf.stroke_rounded_rect(r, 6.0, theme::WS_FOCUSED_BORDER, 1.0, None);
+                surf.fill_gradient_rounded_rect(r, 6.0, th.ws_focused_a, th.ws_focused_b, false);
+                surf.stroke_rounded_rect(r, 6.0, th.ws_focused_border, 1.0, None);
             } else if hovered {
-                surf.fill_rounded_rect(r, 6.0, theme::WS_HOVER_BG);
+                surf.fill_rounded_rect(r, 6.0, th.ws_hover_bg);
             } else if ws.is_displayed {
-                surf.fill_rounded_rect(r, 6.0, theme::WS_DISPLAYED_BG);
+                surf.fill_rounded_rect(r, 6.0, th.ws_displayed_bg);
             }
             if is_prev {
-                surf.stroke_rounded_rect(
-                    r,
-                    6.0,
-                    theme::WS_PREV_BORDER,
-                    1.5,
-                    Some(&ctx.dashed_stroke),
-                );
+                surf.stroke_rounded_rect(r, 6.0, th.ws_prev_border, 1.5, Some(&ctx.dashed_stroke));
             }
             if ws.has_notification && !ws.has_focus {
-                surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, theme::WS_PREV_DOT);
+                surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, th.ws_prev_dot);
             }
 
             let rendered_label = workspace_label(ws, show_ws_count, show_app_icons);
             let rendered_label = rendered_label.as_str();
             let col = if ws.has_focus {
-                theme::TEXT_BRIGHT
+                th.text_bright
             } else if ws.is_displayed || is_prev || hovered {
-                theme::TEXT
+                th.text
             } else {
-                theme::TEXT_MUTED
+                th.text_muted
             };
             surf.draw_text(
                 ctx,
@@ -177,14 +166,14 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 right: lx + 56.0,
                 bottom: v22_b,
             };
-            surf.fill_rounded_rect(pr, 6.0, theme::PAUSED_BG);
-            surf.stroke_rounded_rect(pr, 6.0, theme::PAUSED_BORDER, 1.0, None);
+            surf.fill_rounded_rect(pr, 6.0, th.paused_bg);
+            surf.stroke_rounded_rect(pr, 6.0, th.paused_border, 1.0, None);
             surf.draw_text(
                 ctx,
                 "PAUSED",
                 pr,
                 FontKind::Small10Semi,
-                theme::ACCENT_WARN,
+                th.accent_warn,
                 TextAlign::Center,
             );
             hits.push(HitRect {
@@ -205,14 +194,14 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 right: lx + bw_w,
                 bottom: v22_b,
             };
-            surf.fill_rounded_rect(br, 6.0, theme::BINDING_BG);
-            surf.stroke_rounded_rect(br, 6.0, theme::BINDING_BORDER, 1.0, None);
+            surf.fill_rounded_rect(br, 6.0, th.binding_bg);
+            surf.stroke_rounded_rect(br, 6.0, th.binding_border, 1.0, None);
             surf.draw_text(
                 ctx,
                 label,
                 br,
                 FontKind::Small11,
-                theme::TEXT_BRIGHT,
+                th.text_bright,
                 TextAlign::Center,
             );
             hits.push(HitRect {
@@ -236,10 +225,10 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             if is_hover(dr) {
                 theme::rgba(125, 207, 255, 0.22)
             } else {
-                theme::BTN_ICON_BG
+                th.btn_icon_bg
             },
         );
-        surf.stroke_rounded_rect(dr, 6.0, theme::BTN_ICON_BORDER, 1.0, None);
+        surf.stroke_rounded_rect(dr, 6.0, th.btn_icon_border, 1.0, None);
         let dir_icon = if wm.tiling_direction == "horizontal" {
             icons::SWAP_H
         } else {
@@ -250,7 +239,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             dir_icon,
             dr,
             FontKind::Icon13,
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             TextAlign::Center,
         );
         hits.push(HitRect {
@@ -269,7 +258,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     right: lx + 1.0,
                     bottom: v14_b,
                 },
-                theme::DIVIDER,
+                th.divider,
             );
             lx += 1.0 + gap;
 
@@ -282,14 +271,14 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     bottom: v20_b,
                 };
                 if win.has_focus {
-                    surf.fill_rounded_rect(pr, 5.0, theme::PILL_FOCUSED_BG);
-                    surf.stroke_rounded_rect(pr, 5.0, theme::PILL_FOCUSED_BORDER, 1.0, None);
+                    surf.fill_rounded_rect(pr, 5.0, th.pill_focused_bg);
+                    surf.stroke_rounded_rect(pr, 5.0, th.pill_focused_border, 1.0, None);
                 } else if is_hover(pr) {
-                    surf.fill_rounded_rect(pr, 5.0, theme::WS_HOVER_BG);
-                    surf.stroke_rounded_rect(pr, 5.0, theme::WS_HOVER_BORDER, 1.0, None);
+                    surf.fill_rounded_rect(pr, 5.0, th.ws_hover_bg);
+                    surf.stroke_rounded_rect(pr, 5.0, th.ws_hover_border, 1.0, None);
                 } else {
-                    surf.fill_rounded_rect(pr, 5.0, theme::PILL_BG);
-                    surf.stroke_rounded_rect(pr, 5.0, theme::PILL_BORDER, 1.0, None);
+                    surf.fill_rounded_rect(pr, 5.0, th.pill_bg);
+                    surf.stroke_rounded_rect(pr, 5.0, th.pill_border, 1.0, None);
                 }
                 let label = if !win.process_name.is_empty() {
                     &win.process_name
@@ -307,9 +296,9 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     },
                     FontKind::Small10,
                     if win.has_focus {
-                        theme::TEXT_BRIGHT
+                        th.text_bright
                     } else {
-                        theme::TEXT_MUTED
+                        th.text_muted
                     },
                     TextAlign::Center,
                 );
@@ -336,18 +325,18 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     er,
                     5.0,
                     if is_hover(er) {
-                        theme::WS_HOVER_BG
+                        th.ws_hover_bg
                     } else {
-                        theme::PILL_BG
+                        th.pill_bg
                     },
                 );
-                surf.stroke_rounded_rect(er, 5.0, theme::PILL_BORDER, 1.0, None);
+                surf.stroke_rounded_rect(er, 5.0, th.pill_border, 1.0, None);
                 surf.draw_text(
                     ctx,
                     &format!("+{extra_count}"),
                     er,
                     FontKind::Small10,
-                    theme::ACCENT_CYAN,
+                    th.accent_cyan,
                     TextAlign::Center,
                 );
                 hits.push(HitRect {
@@ -369,7 +358,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 bottom: h,
             },
             FontKind::Small11,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Left,
         );
     }

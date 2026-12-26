@@ -52,6 +52,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         hover,
         hits,
     } = p;
+    let th = theme::active();
     let (v24_t, v24_b) = super::vband(h, 24.0);
     let (v20_t, v20_b) = super::vband(h, 20.0);
     let (v14_t, v14_b) = super::vband(h, 14.0);
@@ -65,7 +66,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         bottom: v24_b,
     };
     if is_hover(date_r) {
-        surf.fill_rounded_rect(date_r, 6.0, theme::WS_HOVER_BG);
+        surf.fill_rounded_rect(date_r, 6.0, th.ws_hover_bg);
     }
     surf.draw_text(
         ctx,
@@ -77,7 +78,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             bottom: date_r.bottom,
         },
         FontKind::Icon13,
-        theme::ACCENT_CYAN,
+        th.accent_cyan,
         TextAlign::Center,
     );
     surf.draw_text(
@@ -90,7 +91,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             bottom: date_r.bottom,
         },
         FontKind::Regular12,
-        theme::TEXT_BRIGHT,
+        th.text_bright,
         TextAlign::Left,
     );
     hits.push(HitRect {
@@ -107,7 +108,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             right: cx + 1.0,
             bottom: v14_b,
         },
-        theme::DIVIDER,
+        th.divider,
     );
     cx += 1.0 + gap;
 
@@ -123,9 +124,9 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             bottom: by + bh,
         };
         let col = if lvl >= 7 {
-            theme::ACCENT_CYAN
+            th.accent_cyan
         } else if lvl >= 4 {
-            theme::ACCENT_SKY
+            th.accent_sky
         } else {
             theme::rgba(56, 189, 248, 0.72)
         };
@@ -142,7 +143,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                 right: cx + 1.0,
                 bottom: v14_b,
             },
-            theme::DIVIDER,
+            th.divider,
         );
         cx += 1.0 + gap;
 
@@ -154,14 +155,14 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                 bottom: v20_b,
             };
             if is_hover(pr) {
-                surf.fill_rounded_rect(pr, 5.0, theme::WS_HOVER_BG);
+                surf.fill_rounded_rect(pr, 5.0, th.ws_hover_bg);
             }
             surf.draw_text(
                 ctx,
                 icons::PREV,
                 pr,
                 FontKind::Icon13,
-                theme::ACCENT_CYAN,
+                th.accent_cyan,
                 TextAlign::Center,
             );
             hits.push(HitRect {
@@ -178,7 +179,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             bottom: v20_b,
         };
         if is_hover(play_r) {
-            surf.fill_rounded_rect(play_r, 5.0, theme::WS_HOVER_BG);
+            surf.fill_rounded_rect(play_r, 5.0, th.ws_hover_bg);
         }
         surf.draw_text(
             ctx,
@@ -189,7 +190,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             },
             play_r,
             FontKind::Icon13,
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             TextAlign::Center,
         );
         hits.push(HitRect {
@@ -226,7 +227,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                         bottom: title_r.bottom,
                     },
                     FontKind::Small11,
-                    theme::TEXT,
+                    th.text,
                     TextAlign::Left,
                 );
             }
@@ -237,7 +238,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                 media_label,
                 title_r,
                 FontKind::Small11,
-                theme::TEXT,
+                th.text,
                 TextAlign::Left,
             );
         }
@@ -249,7 +250,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                 right: title_r.right,
                 bottom: title_r.bottom,
             };
-            surf.fill_rect(bar_r, theme::DIVIDER);
+            surf.fill_rect(bar_r, th.divider);
             if frac > 0.0 {
                 surf.fill_rect(
                     D2D_RECT_F {
@@ -258,7 +259,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                         right: bar_r.left + (bar_r.right - bar_r.left) * frac,
                         bottom: bar_r.bottom,
                     },
-                    theme::ACCENT_CYAN,
+                    th.accent_cyan,
                 );
             }
         }
@@ -277,14 +278,14 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                 bottom: v20_b,
             };
             if is_hover(nr) {
-                surf.fill_rounded_rect(nr, 5.0, theme::WS_HOVER_BG);
+                surf.fill_rounded_rect(nr, 5.0, th.ws_hover_bg);
             }
             surf.draw_text(
                 ctx,
                 icons::NEXT,
                 nr,
                 FontKind::Icon13,
-                theme::ACCENT_CYAN,
+                th.accent_cyan,
                 TextAlign::Center,
             );
             hits.push(HitRect {

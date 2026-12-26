@@ -17,6 +17,7 @@ pub(super) fn draw_battery(
     v24_t: f32,
     v24_b: f32,
 ) -> f32 {
+    let th = theme::active();
     if !sys.has_battery {
         return rx;
     }
@@ -28,11 +29,11 @@ pub(super) fn draw_battery(
         bottom: v24_b,
     };
     let bat_col = if sys.is_charging {
-        theme::ACCENT_TEAL
+        th.accent_teal
     } else if sys.battery_pct <= 25 {
-        theme::ACCENT_DANGER
+        th.accent_danger
     } else {
-        theme::TEXT
+        th.text
     };
     let mut bx = br.left + 2.0;
     if sys.is_charging {
@@ -46,7 +47,7 @@ pub(super) fn draw_battery(
                 bottom: br.bottom,
             },
             FontKind::Icon13,
-            theme::ACCENT_TEAL,
+            th.accent_teal,
             TextAlign::Center,
         );
         bx += 12.0;
@@ -103,6 +104,7 @@ pub(super) fn draw_ram(
     v24_b: f32,
     is_hover: &impl Fn(D2D_RECT_F) -> bool,
 ) -> f32 {
+    let th = theme::active();
     rx -= ram_w;
     let ram_r = D2D_RECT_F {
         left: rx,
@@ -111,12 +113,12 @@ pub(super) fn draw_ram(
         bottom: v24_b,
     };
     if is_hover(ram_r) {
-        bw.surface.fill_rounded_rect(ram_r, 6.0, theme::WS_HOVER_BG);
+        bw.surface.fill_rounded_rect(ram_r, 6.0, th.ws_hover_bg);
     }
     let ram_col = if sys.mem_usage > 85.0 {
-        theme::ACCENT_DANGER
+        th.accent_danger
     } else {
-        theme::TEXT
+        th.text
     };
     bw.surface.draw_text(
         ctx,
@@ -129,9 +131,9 @@ pub(super) fn draw_ram(
         },
         FontKind::Icon13,
         if sys.mem_usage > 85.0 {
-            theme::ACCENT_DANGER
+            th.accent_danger
         } else {
-            theme::ACCENT_INDIGO
+            th.accent_indigo
         },
         TextAlign::Center,
     );
@@ -172,6 +174,7 @@ pub(super) fn draw_cpu(
     v24_b: f32,
     is_hover: &impl Fn(D2D_RECT_F) -> bool,
 ) -> f32 {
+    let th = theme::active();
     rx -= cpu_w;
     let cpu_r = D2D_RECT_F {
         left: rx,
@@ -180,12 +183,12 @@ pub(super) fn draw_cpu(
         bottom: v24_b,
     };
     if is_hover(cpu_r) {
-        bw.surface.fill_rounded_rect(cpu_r, 6.0, theme::WS_HOVER_BG);
+        bw.surface.fill_rounded_rect(cpu_r, 6.0, th.ws_hover_bg);
     }
     let cpu_col = if sys.cpu_usage > 85.0 {
-        theme::ACCENT_DANGER
+        th.accent_danger
     } else {
-        theme::TEXT
+        th.text
     };
     bw.surface.draw_text(
         ctx,
@@ -198,9 +201,9 @@ pub(super) fn draw_cpu(
         },
         FontKind::Icon13,
         if sys.cpu_usage > 85.0 {
-            theme::ACCENT_DANGER
+            th.accent_danger
         } else {
-            theme::ACCENT_CYAN
+            th.accent_cyan
         },
         TextAlign::Center,
     );
@@ -234,6 +237,7 @@ pub(super) fn draw_network(
     v24_t: f32,
     v24_b: f32,
 ) -> f32 {
+    let th = theme::active();
     rx -= net_w;
     let net_r = D2D_RECT_F {
         left: rx,
@@ -264,9 +268,9 @@ pub(super) fn draw_network(
         },
         FontKind::Icon13,
         if sys.net_kind == NetworkKind::Offline {
-            theme::TEXT_MUTED
+            th.text_muted
         } else {
-            theme::ACCENT_CYAN
+            th.accent_cyan
         },
         TextAlign::Center,
     );
@@ -281,7 +285,7 @@ pub(super) fn draw_network(
                 bottom: net_r.bottom,
             },
             FontKind::Small11,
-            theme::TEXT_MUTED,
+            th.text_muted,
             TextAlign::Left,
         );
     }
@@ -301,6 +305,7 @@ pub(super) fn draw_volume(
     v24_b: f32,
     is_hover: &impl Fn(D2D_RECT_F) -> bool,
 ) {
+    let th = theme::active();
     rx -= vol_w;
     let vr = D2D_RECT_F {
         left: rx,
@@ -309,7 +314,7 @@ pub(super) fn draw_volume(
         bottom: v24_b,
     };
     if is_hover(vr) {
-        bw.surface.fill_rounded_rect(vr, 6.0, theme::WS_HOVER_BG);
+        bw.surface.fill_rounded_rect(vr, 6.0, th.ws_hover_bg);
     }
     let vicon = if dev.is_muted || dev.volume == 0 {
         icons::VOL_OFF
@@ -320,11 +325,7 @@ pub(super) fn draw_volume(
     } else {
         icons::VOL_HIGH
     };
-    let vcol = if dev.is_muted {
-        theme::TEXT_MUTED
-    } else {
-        theme::TEXT
-    };
+    let vcol = if dev.is_muted { th.text_muted } else { th.text };
     bw.surface.draw_text(
         ctx,
         vicon,
@@ -336,9 +337,9 @@ pub(super) fn draw_volume(
         },
         FontKind::Icon13,
         if dev.is_muted {
-            theme::TEXT_MUTED
+            th.text_muted
         } else {
-            theme::ACCENT_CYAN
+            th.accent_cyan
         },
         TextAlign::Center,
     );

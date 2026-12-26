@@ -64,6 +64,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         h,
         hover,
     } = p;
+    let th = theme::active();
     let surf = &bw.surface;
     let (v26_t, v26_b) = super::vband(h, 26.0);
     let (v24_t, v24_b) = super::vband(h, 24.0);
@@ -86,19 +87,19 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         (
             icons::BELL,
             HitAction::Notifications,
-            theme::TEXT,
+            th.text,
             s.notif_tip.to_string(),
         ),
         (
             icons::TUNE,
             HitAction::OpenPopup(PopupKind::Control),
-            theme::TEXT,
+            th.text,
             s.control_tip.to_string(),
         ),
         (
             icons::IMG,
             HitAction::OpenPopup(PopupKind::Wallpapers),
-            theme::TEXT,
+            th.text,
             s.wallpapers_tip.to_string(),
         ),
         (
@@ -109,9 +110,9 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             },
             HitAction::ToggleBluetooth,
             match bt_on {
-                Some(true) => theme::ACCENT_CYAN,
-                Some(false) => theme::TEXT_MUTED,
-                None => theme::TEXT,
+                Some(true) => th.accent_cyan,
+                Some(false) => th.text_muted,
+                None => th.text,
             },
             match bt_on {
                 Some(true) => s.bt_on_tip.to_string(),
@@ -124,7 +125,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         action_specs.push((
             icons::COFFEE,
             HitAction::ToggleCaffeine,
-            theme::ACCENT_CYAN,
+            th.accent_cyan,
             s.caffeine_tip.to_string(),
         ));
     }
@@ -139,15 +140,15 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         };
         let hov = is_hover(ar);
         if hov {
-            surf.fill_rounded_rect(ar, 6.0, theme::WS_HOVER_BG);
-            surf.stroke_rounded_rect(ar, 6.0, theme::WS_HOVER_BORDER, 1.0, None);
+            surf.fill_rounded_rect(ar, 6.0, th.ws_hover_bg);
+            surf.stroke_rounded_rect(ar, 6.0, th.ws_hover_border, 1.0, None);
         }
         surf.draw_text(
             ctx,
             icon,
             ar,
             FontKind::Icon13,
-            if hov { theme::ACCENT_CYAN } else { col },
+            if hov { th.accent_cyan } else { col },
             TextAlign::Center,
         );
         bw.hits.push(HitRect {
@@ -165,7 +166,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             right: rx,
             bottom: v14_b,
         },
-        theme::DIVIDER,
+        th.divider,
     );
     rx -= 1.0 + gap;
 
@@ -179,8 +180,8 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             bottom: v22_b,
         };
         if is_hover(tr) {
-            surf.fill_rounded_rect(tr, 6.0, theme::WS_HOVER_BG);
-            surf.stroke_rounded_rect(tr, 6.0, theme::WS_HOVER_BORDER, 1.0, None);
+            surf.fill_rounded_rect(tr, 6.0, th.ws_hover_bg);
+            surf.stroke_rounded_rect(tr, 6.0, th.ws_hover_border, 1.0, None);
         }
         surf.draw_text(
             ctx,
@@ -191,7 +192,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             },
             tr,
             FontKind::Icon13,
-            theme::TEXT,
+            th.text,
             TextAlign::Center,
         );
         bw.hits.push(HitRect {
@@ -227,7 +228,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
                     bottom: v22_b,
                 };
                 if is_hover(ir) {
-                    surf.fill_rounded_rect(ir, 5.0, theme::WS_HOVER_BG);
+                    surf.fill_rounded_rect(ir, 5.0, th.ws_hover_bg);
                 }
                 if let Some(bmp) = &tray_bmps[i] {
                     surf.draw_bitmap(
@@ -271,7 +272,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
                 right: rx,
                 bottom: v14_b,
             },
-            theme::DIVIDER,
+            th.divider,
         );
         rx -= 1.0 + gap;
     }

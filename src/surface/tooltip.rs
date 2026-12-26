@@ -99,6 +99,7 @@ impl TooltipWindow {
         dpi: f32,
         mon_bounds: Option<(i32, i32, i32, i32)>,
     ) {
+        let th = theme::active();
         if text.is_empty() {
             self.hide();
             return;
@@ -139,8 +140,8 @@ impl TooltipWindow {
                 right: w as f32,
                 bottom: h as f32,
             };
-            surf.fill_rounded_rect(rect, 6.0, theme::TOOLTIP_BG);
-            surf.stroke_rounded_rect(rect, 6.0, theme::POPUP_BORDER, 1.0, None);
+            surf.fill_rounded_rect(rect, 6.0, th.tooltip_bg);
+            surf.stroke_rounded_rect(rect, 6.0, th.popup_border, 1.0, None);
             surf.draw_text(
                 ctx,
                 text,
@@ -151,7 +152,7 @@ impl TooltipWindow {
                     bottom: h as f32,
                 },
                 FontKind::Small11,
-                theme::TEXT_BRIGHT,
+                th.text_bright,
                 TextAlign::Left,
             );
             let _ = surf.end_and_present(self.hwnd, screen_x, screen_y);
