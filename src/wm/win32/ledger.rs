@@ -2,7 +2,10 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND};
+use windows::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsWindow, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
     SWP_NOZORDER, SWP_SHOWWINDOW,
@@ -57,13 +60,19 @@ pub(super) fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io
 #[serde(untagged)]
 enum PersistedEntry {
     Legacy(isize),
-    Tagged { hwnd: isize, pid: u32 },
+    Tagged {
+        hwnd: isize,
+        pid: u32,
+        #[serde(default)]
+        creation_time: u64,
+    },
 }
 
 #[derive(serde::Serialize)]
 struct PersistedOut {
     hwnd: isize,
     pid: u32,
+    creation_time: u64,
 }
 
 fn window_pid(raw: isize) -> u32 {
@@ -79,14 +88,38 @@ fn window_pid(raw: isize) -> u32 {
     pid
 }
 
-pub(super) fn parse_hidden_state(raw: &str) -> Vec<(isize, u32)> {
+fn process_creation_time(pid: u32) -> u64 {
+    if pid == 0 {
+        return 0;
+    }
+    let Ok(proc_h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return 0;
+    };
+    let mut ct = FILETIME::default();
+    let mut et = FILETIME::default();
+    let mut kt = FILETIME::default();
+    let mut ut = FILETIME::default();
+    let ok = unsafe { GetProcessTimes(proc_h, &mut ct, &mut et, &mut kt, &mut ut) }.is_ok();
+    let _ = unsafe { CloseHandle(proc_h) };
+    if ok {
+        ((ct.dwHighDateTime as u64) << 32) | (ct.dwLowDateTime as u64)
+    } else {
+        0
+    }
+}
+
+pub(super) fn parse_hidden_state(raw: &str) -> Vec<(isize, u32, u64)> {
     serde_json::from_str::<Vec<PersistedEntry>>(raw)
         .map(|entries| {
             entries
                 .into_iter()
                 .map(|entry| match entry {
-                    PersistedEntry::Legacy(hwnd) => (hwnd, 0),
-                    PersistedEntry::Tagged { hwnd, pid } => (hwnd, pid),
+                    PersistedEntry::Legacy(hwnd) => (hwnd, 0, 0),
+                    PersistedEntry::Tagged {
+                        hwnd,
+                        pid,
+                        creation_time,
+                    } => (hwnd, pid, creation_time),
                 })
                 .collect()
         })
@@ -100,7 +133,11 @@ pub fn persist_hidden_windows() {
             s.iter()
                 .filter_map(|&hwnd| {
                     let pid = window_pid(hwnd);
-                    (pid != 0).then_some(PersistedOut { hwnd, pid })
+                    (pid != 0).then(|| PersistedOut {
+                        hwnd,
+                        pid,
+                        creation_time: process_creation_time(pid),
+                    })
                 })
                 .collect()
         })
@@ -113,10 +150,18 @@ pub fn persist_hidden_windows() {
     }
 }
 
-pub(super) fn unhide_persisted(hwnd: isize, pid: u32) {
-    // shortcut: PID-only identity (no process creation time); upgrade if PID+HWND reuse is observed.
-    if pid != 0 && window_pid(hwnd) != pid {
-        return;
+pub(super) fn unhide_persisted(hwnd: isize, pid: u32, creation_time: u64) {
+    if pid != 0 {
+        let cur_pid = window_pid(hwnd);
+        if cur_pid != pid {
+            return;
+        }
+        if creation_time != 0 {
+            let cur_ct = process_creation_time(cur_pid);
+            if cur_ct != 0 && cur_ct != creation_time {
+                return;
+            }
+        }
     }
     unhide_hwnd(hwnd);
 }
@@ -150,9 +195,9 @@ pub(super) fn unhide_all_tracked_at(path: &std::path::Path) {
         unhide_hwnd(raw);
     }
     if let Ok(raw) = std::fs::read_to_string(path) {
-        for (hwnd, pid) in parse_hidden_state(&raw) {
+        for (hwnd, pid, ct) in parse_hidden_state(&raw) {
             if !hwnds.contains(&hwnd) {
-                unhide_persisted(hwnd, pid);
+                unhide_persisted(hwnd, pid, ct);
             }
         }
     }
@@ -168,8 +213,8 @@ pub fn unhide_all_tracked() {
 /// and brings back the native Explorer taskbar.
 pub fn restore_all_windows() {
     if let Ok(raw) = std::fs::read_to_string(hidden_state_path()) {
-        for (h, pid) in parse_hidden_state(&raw) {
-            unhide_persisted(h, pid);
+        for (h, pid, ct) in parse_hidden_state(&raw) {
+            unhide_persisted(h, pid, ct);
         }
     }
     unhide_all_tracked();

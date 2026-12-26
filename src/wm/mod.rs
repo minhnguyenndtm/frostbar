@@ -37,6 +37,11 @@ pub enum WmCommand {
     ToggleDesktop,
     ToggleScratchpad,
     MoveToScratchpad,
+    ToggleNamedScratchpad(String),
+    MarkSet(char),
+    MarkJump(char),
+    MarkClear(char),
+    EnterMarkMode { jump: bool },
     CycleLayout,
     SetLayout(String),
     SwapMaster,
@@ -179,6 +184,19 @@ impl WmCommand {
             "toggle-desktop" => Some(Self::ToggleDesktop),
             "toggle-scratchpad" => Some(Self::ToggleScratchpad),
             "move-to-scratchpad" => Some(Self::MoveToScratchpad),
+            "scratchpad-toggle" => {
+                let name = tokens.get(1)?.trim();
+                (!name.is_empty()).then(|| Self::ToggleNamedScratchpad(name.to_string()))
+            }
+            "mark-set" => match tokens.get(1) {
+                Some(tok) => parse_mark_char(tok).map(Self::MarkSet),
+                None => Some(Self::EnterMarkMode { jump: false }),
+            },
+            "mark-jump" => match tokens.get(1) {
+                Some(tok) => parse_mark_char(tok).map(Self::MarkJump),
+                None => Some(Self::EnterMarkMode { jump: true }),
+            },
+            "mark-clear" => parse_mark_char(tokens.get(1)?).map(Self::MarkClear),
             "cycle-layout" => Some(Self::CycleLayout),
             "set-layout" => Some(Self::SetLayout(tokens.get(1)?.to_string())),
             "swap-master" => Some(Self::SwapMaster),
@@ -224,6 +242,15 @@ impl WmCommand {
             _ => None,
         }
     }
+}
+
+fn parse_mark_char(s: &str) -> Option<char> {
+    let mut chars = s.trim().chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() || !ch.is_ascii_alphabetic() {
+        return None;
+    }
+    Some(ch.to_ascii_lowercase())
 }
 
 fn parse_dir(s: &str) -> Option<Direction> {

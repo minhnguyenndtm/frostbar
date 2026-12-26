@@ -327,6 +327,7 @@ fn session_load_rejects_corrupt_json_and_wrong_version() {
         workspaces: BTreeMap::new(),
         windows: Vec::new(),
         scratchpad: Vec::new(),
+        ..WmSessionSnapshot::default()
     };
     save_session(&stale, &snap).unwrap();
     assert_eq!(load_session(&stale), None);
@@ -384,6 +385,7 @@ fn apply_session_ignores_closed_hwnds_and_restores_layout_and_live_windows() {
             },
         ],
         scratchpad: vec![101, 888],
+        ..WmSessionSnapshot::default()
     };
 
     let live: HashSet<isize> = [100, 101, 777].into_iter().collect();

@@ -10,4 +10,5 @@ mod wm {
     mod tree_deep;
     mod ux_v06;
     mod v07_features;
+    mod v09_wave2;
 }

@@ -133,7 +133,7 @@ impl BuiltinWmSender {
 
 mod helpers;
 use helpers::*;
-pub use helpers::{is_unread_title_change, should_ignore_empty_ws_fallback};
+pub use helpers::{is_owned_app_dialog, is_unread_title_change, should_ignore_empty_ws_fallback};
 
 struct WmRuntime {
     state: Arc<AppState>,
@@ -153,6 +153,7 @@ struct WmRuntime {
     last_placed_rects: HashMap<isize, Rect>,
     empty_ws_guard_until: Option<Instant>,
     overlay_over_empty_ws: bool,
+    pending_scratchpad_spawn: Option<(String, Instant)>,
 }
 
 thread_local! {
@@ -366,6 +367,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 last_placed_rects: HashMap::new(),
                 empty_ws_guard_until: None,
                 overlay_over_empty_ws: false,
+                pending_scratchpad_spawn: None,
             };
             rt.sync_flags();
             // Recover windows left hidden in the persisted ledger by a crashed or killed

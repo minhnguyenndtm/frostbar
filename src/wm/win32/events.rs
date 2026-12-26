@@ -98,13 +98,18 @@ impl super::WmRuntime {
                                 || self
                                     .empty_ws_guard_until
                                     .is_some_and(|u| Instant::now() < u);
-                            if should_ignore_empty_ws_fallback(
+                            let cursor_in = cursor_inside_window(hwnd);
+                            let mouse_down = any_mouse_button_down();
+                            // WM-04: cancel switch guard immediately on verified user click/hover.
+                            if cursor_in && mouse_down {
+                                self.empty_ws_guard_until = None;
+                            } else if should_ignore_empty_ws_fallback(
                                 focused_empty_or_dying,
                                 win_in_focused_ws,
                                 in_switch_guard,
                                 self.overlay_over_empty_ws,
-                                cursor_inside_window(hwnd),
-                                any_mouse_button_down(),
+                                cursor_in,
+                                mouse_down,
                             ) {
                                 self.empty_ws_guard_until =
                                     Some(Instant::now() + Duration::from_millis(500));
@@ -164,13 +169,16 @@ impl super::WmRuntime {
                             let was_on_desk = self.tree.any_monitor_on_desk();
                             if self.tree.add_window(
                                 raw,
-                                title,
-                                proc_name,
+                                title.clone(),
+                                proc_name.clone(),
                                 rect,
                                 floating,
                                 rule.workspace.as_deref(),
                             ) {
                                 self.apply_rule_match(raw, &rule);
+                                let cls = get_window_class(hwnd);
+                                let _ = self
+                                    .try_claim_pending_scratchpad(raw, &proc_name, &cls, &title);
                                 self.empty_ws_guard_until = None;
                                 self.overlay_over_empty_ws = false;
                                 added = true;
@@ -204,18 +212,37 @@ impl super::WmRuntime {
                     {
                         let floating = rule.action == RuleAction::Floating;
                         let was_on_desk = self.tree.any_monitor_on_desk();
-                        if self.tree.add_window(
-                            raw,
-                            title,
-                            proc_name,
-                            rect,
-                            floating,
-                            rule.workspace.as_deref(),
-                        ) {
+                        let is_fg = unsafe { GetForegroundWindow() == hwnd };
+                        // WM-05: background show/uncloak on `0 Desk` without an explicit rule
+                        // workspace must not involuntarily exit `0 Desk` or steal focus.
+                        let added = if !is_fg && was_on_desk && rule.workspace.is_none() {
+                            self.tree.add_window_background(
+                                raw,
+                                title.clone(),
+                                proc_name.clone(),
+                                rect,
+                                floating,
+                            )
+                        } else {
+                            self.tree.add_window(
+                                raw,
+                                title.clone(),
+                                proc_name.clone(),
+                                rect,
+                                floating,
+                                rule.workspace.as_deref(),
+                            )
+                        };
+                        if added {
                             self.apply_rule_match(raw, &rule);
-                            self.empty_ws_guard_until = None;
-                            self.overlay_over_empty_ws = false;
-                            self.apply_layout(was_on_desk, false);
+                            let cls = get_window_class(hwnd);
+                            let claimed =
+                                self.try_claim_pending_scratchpad(raw, &proc_name, &cls, &title);
+                            if claimed || is_fg || !was_on_desk {
+                                self.empty_ws_guard_until = None;
+                                self.overlay_over_empty_ws = false;
+                            }
+                            self.apply_layout(claimed || (was_on_desk && is_fg), false);
                         }
                     } else if self.tree.focused_hwnd.is_none()
                         && unsafe { IsWindowVisible(hwnd).as_bool() }

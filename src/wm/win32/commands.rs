@@ -83,10 +83,20 @@ impl super::WmRuntime {
                 if matches!(cmd, WmCommand::SystemResumed) {
                     self.hk_handle.reinstall();
                 }
-                let mons = current_monitors();
-                self.tree.sync_monitors(mons);
-                self.last_placed_rects.clear();
-                self.apply_layout(false, false);
+                // WM-14: retry briefly when a dock/display transition emits an empty snapshot.
+                let mut mons = current_monitors();
+                for _ in 0..3 {
+                    if !mons.is_empty() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(50));
+                    mons = current_monitors();
+                }
+                if !mons.is_empty() {
+                    self.tree.sync_monitors(mons);
+                    self.last_placed_rects.clear();
+                    self.apply_layout(false, false);
+                }
             }
             WmCommand::Redraw => {
                 self.last_placed_rects.clear();
@@ -250,6 +260,63 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::ToggleNamedScratchpad(name) => {
+                let sp_cfg = self.cfg.scratchpads.get(&name).cloned();
+                let size = sp_cfg.as_ref().and_then(|c| c.width.zip(c.height));
+                if self.tree.toggle_named_scratchpad(&name, size).is_some() {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(true, false);
+                } else if let Some(cfg) = sp_cfg {
+                    // Try claiming an already-open managed window matching the slot's config.
+                    let matched_hwnd = self.find_matching_scratchpad_hwnd(&cfg);
+                    if let Some(hwnd) = matched_hwnd {
+                        if self.tree.assign_named_scratchpad(&name, hwnd, size, true) {
+                            self.last_placed_rects.clear();
+                            self.apply_layout(true, false);
+                        }
+                    } else if !cfg.command.is_empty() {
+                        self.pending_scratchpad_spawn = Some((name, Instant::now()));
+                        spawn_shell_exec(cfg.command);
+                    }
+                } else if let Some(fh) = self.tree.focused_hwnd {
+                    // Ad-hoc named scratchpad: stash currently focused window into `<name>`.
+                    if self.tree.assign_named_scratchpad(&name, fh, None, false) {
+                        self.last_placed_rects.clear();
+                        self.apply_layout(true, false);
+                    }
+                }
+            }
+            WmCommand::EnterMarkMode { jump } => {
+                let mode = if jump { "mark-jump" } else { "mark-set" };
+                self.tree.set_binding_mode(Some(mode.into()));
+                self.sync_flags();
+                self.publish_state();
+            }
+            WmCommand::MarkSet(ch) => {
+                if self.tree.binding_mode.as_deref() == Some("mark-set") {
+                    self.tree.set_binding_mode(None);
+                }
+                let _ = self.tree.set_mark_focused(ch);
+                self.sync_flags();
+                self.publish_state();
+            }
+            WmCommand::MarkJump(ch) => {
+                if self.tree.binding_mode.as_deref() == Some("mark-jump") {
+                    self.tree.set_binding_mode(None);
+                }
+                if self.tree.jump_mark(ch) {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(true, true);
+                } else {
+                    self.sync_flags();
+                    self.publish_state();
+                }
+            }
+            WmCommand::MarkClear(ch) => {
+                if self.tree.clear_mark(ch) {
+                    self.publish_state();
+                }
+            }
             WmCommand::CycleLayout => {
                 if self.tree.cycle_layout() {
                     self.last_placed_rects.clear();
@@ -292,6 +359,78 @@ impl super::WmRuntime {
                     self.publish_state();
                 }
             }
+        }
+        false
+    }
+
+    pub(super) fn scratchpad_matches_window(
+        sp: &crate::core::config::ScratchpadConfig,
+        process: &str,
+        class: &str,
+        title: &str,
+    ) -> bool {
+        fn strip_exe(s: &str) -> &str {
+            let t = s.trim();
+            t.strip_suffix(".exe")
+                .or_else(|| t.strip_suffix(".EXE"))
+                .unwrap_or(t)
+        }
+        if !sp.process.trim().is_empty()
+            && !crate::wm::rules::matches_pattern(strip_exe(&sp.process), strip_exe(process))
+        {
+            return false;
+        }
+        if let Some(ref cls_pat) = sp.class {
+            if !crate::wm::rules::matches_pattern(cls_pat, class.trim()) {
+                return false;
+            }
+        }
+        if let Some(ref title_pat) = sp.title {
+            if !crate::wm::rules::matches_pattern(title_pat, title.trim()) {
+                return false;
+            }
+        }
+        !sp.process.trim().is_empty() || sp.class.is_some() || sp.title.is_some()
+    }
+
+    pub(super) fn find_matching_scratchpad_hwnd(
+        &self,
+        sp: &crate::core::config::ScratchpadConfig,
+    ) -> Option<isize> {
+        for (&hwnd, win) in &self.tree.windows {
+            if self.tree.is_in_any_scratchpad(hwnd) {
+                continue;
+            }
+            let cls = get_window_class(HWND(hwnd as _));
+            if Self::scratchpad_matches_window(sp, &win.process_name, &cls, &win.title) {
+                return Some(hwnd);
+            }
+        }
+        None
+    }
+
+    pub(super) fn try_claim_pending_scratchpad(
+        &mut self,
+        hwnd: isize,
+        process: &str,
+        class: &str,
+        title: &str,
+    ) -> bool {
+        let Some((name, started_at)) = self.pending_scratchpad_spawn.clone() else {
+            return false;
+        };
+        if started_at.elapsed() > Duration::from_secs(8) {
+            self.pending_scratchpad_spawn = None;
+            return false;
+        }
+        let Some(sp_cfg) = self.cfg.scratchpads.get(&name).cloned() else {
+            self.pending_scratchpad_spawn = None;
+            return false;
+        };
+        if Self::scratchpad_matches_window(&sp_cfg, process, class, title) {
+            self.pending_scratchpad_spawn = None;
+            let size = sp_cfg.width.zip(sp_cfg.height);
+            return self.tree.assign_named_scratchpad(&name, hwnd, size, true);
         }
         false
     }

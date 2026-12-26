@@ -7,7 +7,7 @@ use std::time::Duration;
 use systray_util::{StableId, Systray, SystrayEvent, SystrayIcon, SystrayIconAction};
 use tokio::sync::mpsc;
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindowThreadProcessId, IsWindow};
 
 use crate::core::state::{AppState, TrayItem, DIRTY_SYSTRAY};
 use crate::surface::rgba_to_premul_bgra;
@@ -38,7 +38,7 @@ pub fn spawn(state: Arc<AppState>) -> TraySender {
                 let Ok(mut tray) = Systray::new() else {
                     return;
                 };
-                let mut prune_tick = tokio::time::interval(Duration::from_secs(5));
+                let mut prune_tick = tokio::time::interval(Duration::from_secs(2));
                 prune_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
                 loop {
@@ -59,11 +59,20 @@ pub fn spawn(state: Arc<AppState>) -> TraySender {
                         }
                         cmd = rx.recv() => {
                             if let Some((id, action)) = cmd {
-                                if tray.send_action(&id, &action).is_err() {
-                                    // If window is dead, prune icon immediately
+                                // UI-09: verify target icon HWND+PID before dispatching click.
+                                let dead = state.tray.read().ok().is_some_and(|g| {
+                                    g.iter().find(|it| it.id == id).is_some_and(|it| {
+                                        it.window_handle.is_some_and(|h| !is_valid_tray_hwnd(h, it.owner_pid))
+                                    })
+                                });
+                                if dead || tray.send_action(&id, &action).is_err() {
                                     if let Ok(mut guard) = state.tray.write() {
                                         let before = guard.len();
-                                        guard.retain(|it| it.id != id || it.window_handle.is_none_or(is_valid_hwnd));
+                                        guard.retain(|it| {
+                                            it.id != id
+                                                || it.window_handle
+                                                    .is_none_or(|h| is_valid_tray_hwnd(h, it.owner_pid))
+                                        });
                                         if guard.len() != before {
                                             drop(guard);
                                             state.notify(DIRTY_SYSTRAY);
@@ -77,7 +86,10 @@ pub fn spawn(state: Arc<AppState>) -> TraySender {
                         _ = prune_tick.tick() => {
                             let pruned = if let Ok(mut guard) = state.tray.write() {
                                 let before = guard.len();
-                                guard.retain(|it| it.window_handle.is_none_or(is_valid_hwnd));
+                                guard.retain(|it| {
+                                    it.window_handle
+                                        .is_none_or(|h| is_valid_tray_hwnd(h, it.owner_pid))
+                                });
                                 guard.len() != before
                             } else {
                                 false
@@ -95,22 +107,41 @@ pub fn spawn(state: Arc<AppState>) -> TraySender {
     TraySender { tx }
 }
 
-fn is_valid_hwnd(h: isize) -> bool {
+fn hwnd_pid(h: isize) -> u32 {
+    if h == 0 {
+        return 0;
+    }
+    let mut pid = 0u32;
+    unsafe {
+        if GetWindowThreadProcessId(HWND(h as _), Some(&mut pid)) == 0 {
+            return 0;
+        }
+    }
+    pid
+}
+
+fn is_valid_tray_hwnd(h: isize, expected_pid: u32) -> bool {
     if h == 0 {
         return false;
     }
-    unsafe { IsWindow(HWND(h as _)).as_bool() }
+    if !unsafe { IsWindow(HWND(h as _)).as_bool() } {
+        return false;
+    }
+    expected_pid == 0 || hwnd_pid(h) == expected_pid
 }
 
 fn convert_icon(icon: &SystrayIcon) -> Option<TrayItem> {
     if !icon.is_visible {
         return None;
     }
-    if let Some(h) = icon.window_handle {
-        if !is_valid_hwnd(h) {
+    let owner_pid = if let Some(h) = icon.window_handle {
+        if !is_valid_tray_hwnd(h, 0) {
             return None;
         }
-    }
+        hwnd_pid(h)
+    } else {
+        0
+    };
     let img = icon.icon_image.as_ref()?;
     let (w, h) = img.dimensions();
     if w == 0 || h == 0 {
@@ -127,6 +158,7 @@ fn convert_icon(icon: &SystrayIcon) -> Option<TrayItem> {
         id: icon.stable_id.clone(),
         tooltip: icon.tooltip.clone(),
         window_handle: icon.window_handle,
+        owner_pid,
         image_hash,
         width: w,
         height: h,

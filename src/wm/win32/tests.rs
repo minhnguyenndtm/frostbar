@@ -149,12 +149,12 @@ fn atomic_write_preserves_prior_file_and_parses_corrupt_json() {
     super::ledger::write_file_atomic(&path, br#"[1,2,3]"#).expect("first write");
     assert_eq!(
         super::ledger::parse_hidden_state(&std::fs::read_to_string(&path).unwrap()),
-        vec![(1, 0), (2, 0), (3, 0)]
+        vec![(1, 0, 0), (2, 0, 0), (3, 0, 0)]
     );
     super::ledger::write_file_atomic(&path, br#"[4,5]"#).expect("overwrite");
     assert_eq!(
         super::ledger::parse_hidden_state(&std::fs::read_to_string(&path).unwrap()),
-        vec![(4, 0), (5, 0)]
+        vec![(4, 0, 0), (5, 0, 0)]
     );
     assert!(super::ledger::parse_hidden_state("{corrupt").is_empty());
     let _ = std::fs::remove_dir_all(&dir);
@@ -163,14 +163,16 @@ fn atomic_write_preserves_prior_file_and_parses_corrupt_json() {
 #[test]
 fn parse_hidden_state_accepts_tagged_and_legacy_entries() {
     assert_eq!(
-        super::ledger::parse_hidden_state(r#"[{"hwnd":10,"pid":20},30]"#),
-        vec![(10, 20), (30, 0)]
+        super::ledger::parse_hidden_state(
+            r#"[{"hwnd":10,"pid":20},{"hwnd":15,"pid":25,"creation_time":999},30]"#
+        ),
+        vec![(10, 20, 0), (15, 25, 999), (30, 0, 0)]
     );
 }
 
 #[test]
 fn unhide_persisted_ignores_non_window_value() {
-    super::ledger::unhide_persisted(0x7FFF_FFFC_isize, 12345);
+    super::ledger::unhide_persisted(0x7FFF_FFFC_isize, 12345, 999);
 }
 
 static LEDGER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

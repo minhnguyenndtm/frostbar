@@ -401,6 +401,7 @@ fn session_roundtrip_restores_layout_floating_scratchpad_and_filters_dead_hwnds(
             },
         ],
         scratchpad: vec![888],
+        ..WmSessionSnapshot::default()
     };
     let live_with_dead: HashSet<isize> = [999, 888].into_iter().collect();
     let before = capture_session(&restored);
@@ -451,6 +452,7 @@ fn session_atomic_save_preserves_prior_valid_file_on_failure() {
         workspaces,
         windows: Vec::new(),
         scratchpad: Vec::new(),
+        ..WmSessionSnapshot::default()
     };
     save_session(&path, &original).unwrap();
     assert_eq!(load_session(&path), Some(original.clone()));
@@ -465,6 +467,7 @@ fn session_atomic_save_preserves_prior_valid_file_on_failure() {
         workspaces: BTreeMap::new(),
         windows: Vec::new(),
         scratchpad: vec![42],
+        ..WmSessionSnapshot::default()
     };
     let result = save_session(&path, &replacement);
     make_writable(&path);

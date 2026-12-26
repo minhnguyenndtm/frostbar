@@ -140,6 +140,17 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         })
         .unwrap_or(Value::Null);
 
+    let marks: serde_json::Map<String, Value> = wm_snap
+        .marks
+        .iter()
+        .map(|(k, &v)| (k.to_string(), json!(v)))
+        .collect();
+    let scratchpads: serde_json::Map<String, Value> = wm_snap
+        .named_scratchpads
+        .iter()
+        .map(|(k, &(hwnd, visible))| (k.clone(), json!({ "hwnd": hwnd, "visible": visible })))
+        .collect();
+
     let mut out = json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
@@ -150,6 +161,8 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         "paused": wm_snap.paused,
         "tiling_direction": wm_snap.tiling_direction,
         "monitors": monitors,
+        "marks": marks,
+        "scratchpads": scratchpads,
         "audio": audio,
         "media": media,
     });

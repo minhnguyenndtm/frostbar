@@ -325,7 +325,7 @@ impl WmTree {
     }
 
     pub fn relocate_window_to_drop_monitor(&mut self, hwnd: isize, rect: Rect) -> bool {
-        if self.scratchpad.contains(&hwnd) {
+        if self.is_in_any_scratchpad(hwnd) {
             return false;
         }
         let Some(win) = self.windows.get(&hwnd) else {
@@ -363,7 +363,7 @@ impl WmTree {
         let Some(old_ws) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {
             return false;
         };
-        let in_scratchpad = self.scratchpad.contains(&hwnd);
+        let in_scratchpad = self.is_in_any_scratchpad(hwnd);
         if old_ws == target_ws && !in_scratchpad {
             return false;
         }
@@ -400,6 +400,7 @@ impl WmTree {
             if self.scratchpad.is_empty() {
                 self.scratchpad_visible = false;
             }
+            self.detach_from_named_scratchpad(hwnd);
         }
         if let Some(ws) = self.workspaces.get_mut(&old_ws) {
             BspNode::remove(&mut ws.root, hwnd);

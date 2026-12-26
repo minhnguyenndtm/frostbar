@@ -56,6 +56,10 @@ pub struct WmState {
     pub mru_hwnds: Vec<isize>,
     /// True when the focused monitor shows an empty desk workspace.
     pub on_desk: bool,
+    /// Active window marks (`a-z` -> HWND).
+    pub marks: std::collections::BTreeMap<char, isize>,
+    /// Named scratchpads (`name` -> (HWND, visible)).
+    pub named_scratchpads: std::collections::BTreeMap<String, (Option<isize>, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -301,6 +305,7 @@ pub struct TrayItem {
     pub id_key: String,
     pub tooltip: String,
     pub window_handle: Option<isize>,
+    pub owner_pid: u32,
     pub image_hash: u64,
     pub width: u32,
     pub height: u32,

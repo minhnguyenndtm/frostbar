@@ -15,6 +15,10 @@ pub struct WmSessionSnapshot {
     pub workspaces: BTreeMap<String, WorkspaceSnapshot>,
     pub windows: Vec<WindowSnapshot>,
     pub scratchpad: Vec<isize>,
+    #[serde(default)]
+    pub marks: BTreeMap<char, isize>,
+    #[serde(default)]
+    pub named_scratchpads: BTreeMap<String, isize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -73,11 +77,18 @@ pub fn capture_session(tree: &WmTree) -> WmSessionSnapshot {
         })
         .collect();
     windows.sort_by_key(|w| w.hwnd);
+    let named_scratchpads: BTreeMap<String, isize> = tree
+        .named_scratchpads
+        .iter()
+        .filter_map(|(name, slot)| slot.hwnd.map(|h| (name.clone(), h)))
+        .collect();
     WmSessionSnapshot {
         version: SESSION_VERSION,
         workspaces,
         windows,
         scratchpad: tree.scratchpad.clone(),
+        marks: tree.marks.clone(),
+        named_scratchpads,
     }
 }
 
@@ -178,11 +189,15 @@ pub fn apply_session(tree: &mut WmTree, snap: &WmSessionSnapshot, live_hwnds: &H
         }
     }
 
+    let named_hwnds: HashSet<isize> = snap.named_scratchpads.values().copied().collect();
     for w in &snap.windows {
         if !live_hwnds.contains(&w.hwnd) || !tree.windows.contains_key(&w.hwnd) {
             continue;
         }
-        if tree.scratchpad.contains(&w.hwnd) || snap.scratchpad.contains(&w.hwnd) {
+        if tree.is_in_any_scratchpad(w.hwnd)
+            || snap.scratchpad.contains(&w.hwnd)
+            || named_hwnds.contains(&w.hwnd)
+        {
             continue;
         }
         tree.move_window_to_workspace(w.hwnd, &w.workspace_id, false);
@@ -193,9 +208,25 @@ pub fn apply_session(tree: &mut WmTree, snap: &WmSessionSnapshot, live_hwnds: &H
         if !live_hwnds.contains(&hwnd) || !tree.windows.contains_key(&hwnd) {
             continue;
         }
-        if tree.scratchpad.contains(&hwnd) {
+        if tree.is_in_any_scratchpad(hwnd) {
             continue;
         }
         tree.move_to_scratchpad(hwnd);
+    }
+
+    for (name, &hwnd) in &snap.named_scratchpads {
+        if !live_hwnds.contains(&hwnd) || !tree.windows.contains_key(&hwnd) {
+            continue;
+        }
+        if tree.is_in_any_scratchpad(hwnd) {
+            continue;
+        }
+        tree.assign_named_scratchpad(name, hwnd, None, false);
+    }
+
+    for (&mark, &hwnd) in &snap.marks {
+        if live_hwnds.contains(&hwnd) && tree.windows.contains_key(&hwnd) {
+            tree.set_mark(mark, hwnd);
+        }
     }
 }

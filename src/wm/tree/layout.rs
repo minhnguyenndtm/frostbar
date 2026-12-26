@@ -471,6 +471,40 @@ impl super::WmTree {
             });
         }
 
+        // Named scratchpads: independent slots reusing the same SWP_HIDEWINDOW + ledger flow.
+        for slot in self.named_scratchpads.values() {
+            let Some(hwnd) = slot.hwnd else {
+                continue;
+            };
+            let Some(w) = self.windows.get(&hwnd) else {
+                continue;
+            };
+            if matches!(w.mode, WindowMode::Minimized) {
+                continue;
+            }
+            if !slot.visible {
+                plan.hide_hwnds.push(hwnd);
+                continue;
+            }
+            let Some((mon_rect, dpi)) = scratch_mon else {
+                continue;
+            };
+            let rect = match w.mode {
+                WindowMode::Floating(r) => r,
+                _ => scratchpad_rect(mon_rect),
+            };
+            plan.show_hwnds.push(hwnd);
+            plan.placements.push(WindowPlacement {
+                hwnd,
+                rect,
+                visible: true,
+                is_floating: true,
+                is_fullscreen: false,
+                is_minimized: false,
+                monitor_dpi: dpi,
+            });
+        }
+
         // Hide every managed window on non-displayed workspaces.
         for (name, ws) in &self.workspaces {
             let is_displayed = self

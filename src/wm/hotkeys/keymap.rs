@@ -59,6 +59,7 @@ fn parse_vk_token(tok: &str) -> Option<u32> {
             b'.' => Some(0xBE),
             b'/' => Some(0xBF),
             b'`' => Some(0xC0),
+            b'\'' => Some(0xDE),
             _ => None,
         };
     }
@@ -79,6 +80,7 @@ fn parse_vk_token(tok: &str) -> Option<u32> {
         "pgdn" | "pagedown" => Some(0x22),
         "minus" => Some(0xBD),
         "plus" | "equal" => Some(0xBB),
+        "apostrophe" | "quote" => Some(0xDE),
         _ => {
             if let Some(num) = tok.strip_prefix('f') {
                 let n = num.parse::<u32>().ok()?;
@@ -110,6 +112,23 @@ pub fn compile_keybindings(map: &BTreeMap<String, String>) -> (CustomKeymap, Vec
         }
     }
     (CustomKeymap { entries }, invalid)
+}
+
+/// Handles the second keystroke of interactive `mark-set` / `mark-jump` mode.
+pub fn match_mark_mode_key(vk: u32, mods: Modifiers, jump: bool) -> Option<WmCommand> {
+    let mode_name = if jump { "mark-jump" } else { "mark-set" };
+    if vk == 0x1B || vk == 0x0D {
+        return Some(WmCommand::DisableBindingMode(mode_name.into()));
+    }
+    if !mods.alt && !mods.ctrl && !mods.any_win() && (0x41..=0x5A).contains(&vk) {
+        let ch = ((vk - 0x41) as u8 + b'a') as char;
+        return Some(if jump {
+            WmCommand::MarkJump(ch)
+        } else {
+            WmCommand::MarkSet(ch)
+        });
+    }
+    Some(WmCommand::DisableBindingMode(mode_name.into()))
 }
 
 pub fn match_hotkey_with_map(
@@ -297,6 +316,7 @@ pub fn match_hotkey_ext(
             0x45 => Some(WmCommand::WmExit),
             0x52 => Some(WmCommand::ReloadConfig),
             0xBD => Some(WmCommand::MoveToScratchpad), // Alt+Shift+Minus
+            0xDE => Some(WmCommand::EnterMarkMode { jump: false }), // Alt+Shift+'
             0x47 => Some(WmCommand::CycleLayout),      // Alt+Shift+G
             0x4D => Some(WmCommand::SwapMaster),       // Alt+Shift+M
             0x42 => Some(WmCommand::BalanceTree),      // Alt+Shift+B
@@ -349,6 +369,7 @@ pub fn match_hotkey_ext(
         0x31..=0x36 => Some(WmCommand::FocusWorkspace(((vk - 0x30) as u8).to_string())),
         0x57 => Some(WmCommand::OpenWallpapers),
         0xBD => Some(WmCommand::ToggleScratchpad), // Alt+Minus
+        0xDE => Some(WmCommand::EnterMarkMode { jump: true }), // Alt+'
         x if x == VK_SPACE.0 as u32 => Some(WmCommand::OpenPalette), // Alt+Space (overridable/unbindable)
         _ => None,
     }

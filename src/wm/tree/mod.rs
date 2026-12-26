@@ -31,6 +31,12 @@ fn scratchpad_rect(mon: Rect) -> Rect {
     )
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NamedScratchpadSlot {
+    pub hwnd: Option<isize>,
+    pub visible: bool,
+}
+
 pub struct WmTree {
     pub monitors: Vec<MonitorRect>,
     pub displayed_ws: HashMap<String, String>, // monitor_id -> workspace_name
@@ -38,6 +44,8 @@ pub struct WmTree {
     pub windows: HashMap<isize, ManagedWindow>,
     pub scratchpad: Vec<isize>,
     pub scratchpad_visible: bool,
+    pub named_scratchpads: BTreeMap<String, NamedScratchpadSlot>,
+    pub marks: BTreeMap<char, isize>,
     pub focused_monitor_idx: usize,
     pub focused_hwnd: Option<isize>,
     pub tiling_direction: SplitDir,
@@ -81,6 +89,8 @@ impl WmTree {
             windows: HashMap::new(),
             scratchpad: Vec::new(),
             scratchpad_visible: false,
+            named_scratchpads: BTreeMap::new(),
+            marks: BTreeMap::new(),
             focused_monitor_idx: 0,
             focused_hwnd: None,
             tiling_direction: SplitDir::Horizontal,
@@ -129,6 +139,96 @@ impl WmTree {
     pub fn is_focused_monitor_on_desk(&self) -> bool {
         self.focused_workspace_name()
             .is_some_and(|ws| is_desk_name(&ws))
+    }
+
+    pub fn is_in_any_scratchpad(&self, hwnd: isize) -> bool {
+        self.scratchpad.contains(&hwnd)
+            || self
+                .named_scratchpads
+                .values()
+                .any(|slot| slot.hwnd == Some(hwnd))
+    }
+
+    pub(super) fn detach_from_named_scratchpad(&mut self, hwnd: isize) -> bool {
+        let mut detached = false;
+        for slot in self.named_scratchpads.values_mut() {
+            if slot.hwnd == Some(hwnd) {
+                slot.hwnd = None;
+                slot.visible = false;
+                detached = true;
+            }
+        }
+        detached
+    }
+
+    /// Adds a window that became visible in the background while `0 Desk` is active,
+    /// placing it on its saved workspace without exiting `0 Desk` or stealing focus (`WM-05`).
+    pub fn add_window_background(
+        &mut self,
+        hwnd: isize,
+        title: String,
+        process_name: String,
+        current_rect: Rect,
+        floating: bool,
+    ) -> bool {
+        if self.windows.contains_key(&hwnd) {
+            return false;
+        }
+        let midx = self.monitor_idx_for_rect(current_rect);
+        let mid = self
+            .monitors
+            .get(midx)
+            .map(|m| m.id.clone())
+            .unwrap_or_default();
+        let ws_name = self
+            .desktop_toggle
+            .workspaces
+            .get(&mid)
+            .filter(|n| !is_desk_name(n))
+            .cloned()
+            .or_else(|| {
+                self.workspaces
+                    .values()
+                    .find(|ws| ws.monitor_id == mid && !is_desk_name(&ws.name))
+                    .map(|ws| ws.name.clone())
+            })
+            .unwrap_or_else(|| "1".into());
+        if !self.workspaces.contains_key(&ws_name) {
+            let label = self.workspace_names.get(&ws_name).cloned();
+            self.workspaces.insert(
+                ws_name.clone(),
+                Workspace::new(ws_name.clone(), label, mid, true),
+            );
+        }
+        let mode = if floating {
+            WindowMode::Floating(current_rect)
+        } else {
+            WindowMode::Tiling
+        };
+        if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+            if floating {
+                ws.floating_order.push(hwnd);
+            } else if let Some(ref mut root) = ws.root {
+                root.insert_rightmost(hwnd, self.tiling_direction);
+            } else {
+                ws.root = Some(BspNode::Leaf(hwnd));
+            }
+        }
+        self.windows.insert(
+            hwnd,
+            ManagedWindow {
+                hwnd,
+                title,
+                process_name,
+                workspace_id: ws_name,
+                mode,
+                prev_non_fs_mode: None,
+                prev_non_min_mode: None,
+                min_size: (0, 0),
+                sticky: false,
+            },
+        );
+        true
     }
 
     pub fn add_window(
@@ -261,11 +361,13 @@ impl WmTree {
             return false;
         };
         self.mru_hwnds.retain(|&h| h != hwnd);
-        let was_scratch = self.scratchpad.contains(&hwnd);
+        self.marks.retain(|_, &mut h| h != hwnd);
+        let was_scratch = self.is_in_any_scratchpad(hwnd);
         self.scratchpad.retain(|&h| h != hwnd);
         if self.scratchpad.is_empty() {
             self.scratchpad_visible = false;
         }
+        self.detach_from_named_scratchpad(hwnd);
         let mut prune_ws = false;
         let mut fallback_focus = None;
         if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
@@ -328,6 +430,18 @@ impl WmTree {
         // Scratchpad windows are not in any workspace: only focusable while shown.
         if self.scratchpad.contains(&hwnd) {
             if !self.scratchpad_visible || !self.windows.contains_key(&hwnd) {
+                return false;
+            }
+            self.focused_hwnd = Some(hwnd);
+            self.touch_mru(hwnd);
+            return true;
+        }
+        if let Some(slot) = self
+            .named_scratchpads
+            .values()
+            .find(|s| s.hwnd == Some(hwnd))
+        {
+            if !slot.visible || !self.windows.contains_key(&hwnd) {
                 return false;
             }
             self.focused_hwnd = Some(hwnd);

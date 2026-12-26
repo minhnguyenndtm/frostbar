@@ -90,6 +90,12 @@ impl WmTree {
             .map(|m| (m.clone(), Some(m.clone())))
             .collect();
 
+        let named_scratchpads = self
+            .named_scratchpads
+            .iter()
+            .map(|(k, v)| (k.clone(), (v.hwnd, v.visible)))
+            .collect();
+
         WmState {
             connected: true,
             paused: self.paused,
@@ -100,6 +106,8 @@ impl WmTree {
             last_focused_ws: self.focused_workspace_name(),
             mru_hwnds: self.mru_hwnds.clone(),
             on_desk: self.is_focused_monitor_on_desk(),
+            marks: self.marks.clone(),
+            named_scratchpads,
         }
     }
 }

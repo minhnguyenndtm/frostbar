@@ -86,7 +86,8 @@ fn collect_explorer_taskbars() -> Vec<(HWND, bool)> {
 }
 
 pub fn set_explorer_taskbar_autohide(auto_hide: bool) {
-    for (hwnd, is_primary) in collect_explorer_taskbars() {
+    let taskbars = collect_explorer_taskbars();
+    for &(hwnd, is_primary) in &taskbars {
         if !is_primary {
             continue;
         }
@@ -106,6 +107,17 @@ pub fn set_explorer_taskbar_autohide(auto_hide: bool) {
         });
         unsafe {
             let _ = SHAppBarMessage(ABM_SETSTATE, &mut abd);
+        }
+    }
+    // UI-08: Windows applies ABM_SETSTATE globally via primary; keep secondary Explorer
+    // taskbars synchronized in visibility when restoring from autohide.
+    if !auto_hide {
+        for &(hwnd, is_primary) in &taskbars {
+            if !is_primary && !unsafe { IsWindowVisible(hwnd).as_bool() } {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-use super::{match_hotkey_ext, CustomKeymap, Modifiers};
+use super::{match_hotkey_ext, match_mark_mode_key, CustomKeymap, Modifiers};
 use crate::core::state::{WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP};
 use crate::wm::win32::BuiltinWmSender;
 
@@ -29,6 +29,7 @@ pub(super) struct HookCtx {
     pub(super) switcher_active: Arc<AtomicBool>,
     pub(super) ipc_hwnd: Arc<AtomicIsize>,
     pub(super) merge_mode: Arc<AtomicBool>,
+    pub(super) mark_mode: Arc<AtomicU8>,
     pub(super) resize_step_bits: Arc<AtomicU32>,
 }
 
@@ -210,9 +211,17 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                         };
                         let resize_mode = ctx.resize_mode.load(Ordering::Acquire);
                         let merge_mode = ctx.merge_mode.load(Ordering::Acquire);
+                        let mark_mode = ctx.mark_mode.load(Ordering::Acquire);
                         let resize_step =
                             f32::from_bits(ctx.resize_step_bits.load(Ordering::Acquire));
                         let paused = ctx.paused.load(Ordering::Acquire);
+                        if !paused && mark_mode != 0 {
+                            if let Some(cmd) = match_mark_mode_key(vk, mods, mark_mode == 2) {
+                                ctx.mark_mode.store(0, Ordering::Release);
+                                ctx.sender.send(cmd);
+                                return true;
+                            }
+                        }
                         // Never block the WH_KEYBOARD_LL hook thread waiting on a writer.
                         let km_guard = ctx.keymap.try_read().ok();
                         if let Some(cmd) = match_hotkey_ext(

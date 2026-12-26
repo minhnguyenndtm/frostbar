@@ -57,9 +57,7 @@ pub fn matches_pattern(pattern: &str, text: &str) -> bool {
 }
 
 fn contains_ci(haystack: &str, needle: &str) -> bool {
-    haystack
-        .to_ascii_lowercase()
-        .contains(&needle.to_ascii_lowercase())
+    haystack.to_lowercase().contains(&needle.to_lowercase())
 }
 
 fn equals_any_ci(value: &str, list: &[&str]) -> bool {
@@ -87,7 +85,7 @@ fn field_matches(pattern: Option<&str>, text: &str) -> bool {
 
 /// A user rule matches when every non-empty field matches (AND).
 /// A rule with no match fields never matches.
-fn user_rule_matches(rule: &WindowRule, info: &WindowMatchInfo<'_>) -> bool {
+pub fn rule_matches_window(rule: &WindowRule, info: &WindowMatchInfo<'_>) -> bool {
     let process = trimmed_field(&rule.process);
     let class = trimmed_field(&rule.class);
     let title = trimmed_field(&rule.title);
@@ -129,7 +127,7 @@ fn user_rule_outcome(rule: &WindowRule) -> RuleMatch {
 
 /// Evaluates user window rules first (first match wins), then built-in and legacy rules.
 pub fn evaluate_rules_detail(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleMatch {
-    if let Some(rule) = cfg.rules.iter().find(|r| user_rule_matches(r, info)) {
+    if let Some(rule) = cfg.rules.iter().find(|r| rule_matches_window(r, info)) {
         return user_rule_outcome(rule);
     }
     RuleMatch {
@@ -171,6 +169,15 @@ fn legacy_action(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleAction {
             "UniKeyNT",
             "EVKey64",
             "EVKey32",
+            "OpenKey",
+            "OpenKey64",
+            "OpenKey32",
+            "GoTiengViet",
+            "ctfmon",
+            "ChsIME",
+            "ChtIME",
+            "InputPersonalization",
+            "TabTip",
             "ScreenClippingHost",
             "SnippingTool",
             "TextInputHost",
@@ -184,11 +191,14 @@ fn legacy_action(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleAction {
         return RuleAction::Ignore;
     }
 
-    if matches_pattern("PowerToys.*", proc_base) {
+    if matches_pattern("PowerToys.*", proc_base)
+        || matches_pattern("OpenKey*", proc_base)
+        || matches_pattern("GoTiengViet*", proc_base)
+    {
         return RuleAction::Ignore;
     }
 
-    // Shell / system window classes that should never be tiled.
+    // Shell / system / IME candidate window classes that should never be tiled.
     if equals_any_ci(
         cls,
         &[
@@ -200,20 +210,38 @@ fn legacy_action(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleAction {
             "XamlExplorerHostIslandWindow",
             "NotifyIconOverflowWindow",
             "DV2ControlHost",
+            "IME",
+            "MSCTFIME UI",
+            "CicMarshalWndClass",
+            "CTF.TimListCache",
             "FrostBar",
             "FrostBarPopup",
             "FrostBarTooltip",
             "FrostBarBorder",
             "FrostBarIpc",
             "FrostBarWm",
+            "FrostBarOsd",
         ],
-    ) {
+    ) || matches_pattern("MSIME*", cls)
+        || matches_pattern("Sogou_TSF_*", cls)
+    {
         return RuleAction::Ignore;
     }
 
-    // Picture-in-Picture windows in Chromium / Firefox.
-    if (equals_any_ci(cls, &["Chrome_WidgetWin_1", "MozillaDialogClass"]))
-        && (contains_ci(title, "picture-in-picture") || contains_ci(title, "picture in picture"))
+    // Picture-in-Picture windows in Chromium / Firefox (multi-locale).
+    if equals_any_ci(cls, &["Chrome_WidgetWin_1", "MozillaDialogClass"])
+        && [
+            "picture-in-picture",
+            "picture in picture",
+            "hình trong hình",
+            "bild-im-bild",
+            "image dans l'image",
+            "imagen en imagen",
+            "ピクチャー イン ピクチャー",
+            "画中画",
+        ]
+        .iter()
+        .any(|needle| contains_ci(title, needle))
     {
         return RuleAction::Ignore;
     }
@@ -257,7 +285,10 @@ fn legacy_action(info: &WindowMatchInfo<'_>, cfg: &WmConfig) -> RuleAction {
         return RuleAction::Floating;
     }
     if proc_base.eq_ignore_ascii_case("ApplicationFrameHost")
-        && (contains_ci(title, "Calculator") || contains_ci(title, "Settings"))
+        && (contains_ci(title, "Calculator")
+            || contains_ci(title, "Settings")
+            || contains_ci(title, "Máy tính")
+            || contains_ci(title, "Cài đặt"))
     {
         return RuleAction::Floating;
     }

@@ -24,6 +24,12 @@ impl super::WmRuntime {
         );
         self.hk_handle
             .set_merge_mode(self.tree.binding_mode.as_deref() == Some("merge"));
+        let mark_mode = match self.tree.binding_mode.as_deref() {
+            Some("mark-set") => 1,
+            Some("mark-jump") => 2,
+            _ => 0,
+        };
+        self.hk_handle.set_mark_mode(mark_mode);
         self.hk_handle.set_resize_step(self.cfg.resize_step);
         self.paused.store(self.tree.paused, Ordering::Release);
         self.hk_handle

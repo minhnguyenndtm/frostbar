@@ -38,6 +38,8 @@ pub struct WmConfig {
     pub keybindings: std::collections::BTreeMap<String, String>,
     /// Declarative window rules, evaluated in order (first match wins).
     pub rules: Vec<WindowRule>,
+    /// Named scratchpad slots: slot name -> launch/match/geometry config.
+    pub scratchpads: std::collections::BTreeMap<String, ScratchpadConfig>,
 }
 
 impl Default for WmConfig {
@@ -66,6 +68,7 @@ impl Default for WmConfig {
             extra_floating_processes: Vec::new(),
             keybindings: std::collections::BTreeMap::new(),
             rules: Vec::new(),
+            scratchpads: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -165,7 +168,36 @@ impl WmConfig {
                 }
             })
             .collect();
+        self.scratchpads = std::mem::take(&mut self.scratchpads)
+            .into_iter()
+            .filter_map(|(name, mut sp)| {
+                let key = name.trim().to_string();
+                sp.command = sp.command.trim().to_string();
+                sp.process = sp.process.trim().to_string();
+                sp.class = trim_non_empty(sp.class);
+                sp.title = trim_non_empty(sp.title);
+                sp.width = sp.width.map(|w| w.clamp(240, 3840));
+                sp.height = sp.height.map(|h| h.clamp(180, 2160));
+                let has_target = !sp.command.is_empty()
+                    || !sp.process.is_empty()
+                    || sp.class.is_some()
+                    || sp.title.is_some();
+                (!key.is_empty() && has_target).then_some((key, sp))
+            })
+            .collect();
     }
+}
+
+/// Configuration for a named scratchpad slot (`wm.scratchpads.<name>`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScratchpadConfig {
+    pub command: String,
+    pub process: String,
+    pub class: Option<String>,
+    pub title: Option<String>,
+    pub width: Option<i32>,
+    pub height: Option<i32>,
 }
 
 /// Declarative window rule. Every non-empty `process` / `class` / `title` field must match (AND).

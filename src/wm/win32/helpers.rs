@@ -24,6 +24,26 @@ pub fn should_track_owned_companion(
         && !class_name.to_ascii_lowercase().starts_with("frostbar")
 }
 
+const WS_CAPTION_MASK: u32 = 0x00C0_0000;
+const WS_DLGFRAME_MASK: u32 = 0x0040_0000;
+const WS_SYSMENU_MASK: u32 = 0x0008_0000;
+
+/// Classifies interactive owned app dialogs (e.g. file pickers, confirm modals)
+/// separately from non-interactive shadows/tooltips (`WM-16`).
+pub fn is_owned_app_dialog(class_name: &str, style: u32, ex_style: u32, rect: Rect) -> bool {
+    if (ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0)) != 0 {
+        return false;
+    }
+    if rect.width() < 120 || rect.height() < 80 {
+        return false;
+    }
+    if class_name.eq_ignore_ascii_case("#32770") {
+        return true;
+    }
+    (style & WS_CAPTION_MASK) == WS_CAPTION_MASK
+        && ((style & WS_DLGFRAME_MASK) != 0 || (style & WS_SYSMENU_MASK) != 0)
+}
+
 pub(super) fn evaluate_window_eligibility(
     hwnd: HWND,
     cfg: &WmConfig,
@@ -34,6 +54,9 @@ pub(super) fn evaluate_window_eligibility(
         return None;
     }
     let style;
+    let ex_style;
+    let owned_non_app;
+    let owner_hwnd;
     unsafe {
         if !IsWindow(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
             return None;
@@ -42,7 +65,7 @@ pub(super) fn evaluate_window_eligibility(
         if (style & WS_CHILD.0) != 0 {
             return None;
         }
-        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
         if (ex_style & (WS_EX_TOPMOST.0 | WS_EX_NOACTIVATE.0)) != 0 {
             return None;
         }
@@ -51,10 +74,8 @@ pub(super) fn evaluate_window_eligibility(
         if is_tool && !is_app {
             return None;
         }
-        let owner = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
-        if !owner.0.is_null() && !is_app {
-            return None;
-        }
+        owner_hwnd = GetWindow(hwnd, GW_OWNER).unwrap_or_default();
+        owned_non_app = !owner_hwnd.0.is_null() && !is_app;
     }
 
     if is_cloaked(hwnd) {
@@ -67,6 +88,32 @@ pub(super) fn evaluate_window_eligibility(
     }
     let cls = get_window_class(hwnd);
     let title = get_window_title(hwnd);
+    let rect = extended_frame_rect(hwnd)
+        .map(rect_to_wm)
+        .unwrap_or_default();
+
+    if owned_non_app {
+        // Owned app dialogs only enter tree as Floating when explicitly matched by a user rule;
+        // otherwise they stay owner-coordinated in `events.rs` (never tiled).
+        let (owner_pid, _) = get_process_name(owner_hwnd);
+        if owner_pid != pid || !is_owned_app_dialog(&cls, style, ex_style, rect) {
+            return None;
+        }
+        let has_user_rule = cfg.rules.iter().any(|r| {
+            crate::wm::rules::rule_matches_window(
+                r,
+                &WindowMatchInfo {
+                    process: &proc_name,
+                    class: &cls,
+                    title: &title,
+                },
+            )
+        });
+        if !has_user_rule {
+            return None;
+        }
+    }
+
     let mut rule = evaluate_rules_detail(
         &WindowMatchInfo {
             process: &proc_name,
@@ -78,13 +125,13 @@ pub(super) fn evaluate_window_eligibility(
     if rule.action == RuleAction::Ignore {
         return None;
     }
+    if owned_non_app && rule.action == RuleAction::Tiling {
+        rule.action = RuleAction::Floating;
+    }
     if rule.action == RuleAction::Tiling && !rule.fullscreen && (style & WS_THICKFRAME.0) == 0 {
         rule.action = RuleAction::Floating;
     }
 
-    let rect = extended_frame_rect(hwnd)
-        .map(rect_to_wm)
-        .unwrap_or_default();
     if !unsafe { IsIconic(hwnd).as_bool() } && (rect.width() < 40 || rect.height() < 40) {
         return None;
     }
