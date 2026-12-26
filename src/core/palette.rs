@@ -26,6 +26,7 @@ pub enum PaletteAction {
     RenameWorkspace(Option<String>),
     CopyText(String),
     LaunchApp(std::path::PathBuf),
+    SetTheme(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -519,6 +520,51 @@ pub fn build_entries_with_extras(
                     "Chọn hình nền",
                     "wallpapers",
                     PaletteAction::OpenPopup(PopupKind::Wallpapers),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Theme: Frost",
+                    "Giao diện: Frost",
+                    "theme",
+                    PaletteAction::SetTheme("frost".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Theme: Catppuccin",
+                    "Giao diện: Catppuccin",
+                    "theme",
+                    PaletteAction::SetTheme("catppuccin".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Theme: Nord",
+                    "Giao diện: Nord",
+                    "theme",
+                    PaletteAction::SetTheme("nord".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Theme: Gruvbox",
+                    "Giao diện: Gruvbox",
+                    "theme",
+                    PaletteAction::SetTheme("gruvbox".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Theme: Wallpaper Auto",
+                    "Giao diện: Tự động theo hình nền",
+                    "theme",
+                    PaletteAction::SetTheme("wallpaper".into()),
                 );
                 push_command(
                     &mut out,

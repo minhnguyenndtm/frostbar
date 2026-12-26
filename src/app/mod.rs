@@ -9,6 +9,8 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
+use frostbar::core::theme;
+use frostbar::services::actions::SysAction;
 use frostbar::ui::UiShell;
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -36,7 +38,13 @@ thread_local! {
     pub static LAST_CFG_MTIME: RefCell<Option<SystemTime>> = const { RefCell::new(None) };
 }
 
-pub fn init_shell(shell: UiShell, init_mtime: Option<SystemTime>) {
+pub fn init_shell(mut shell: UiShell, init_mtime: Option<SystemTime>) {
+    let cfg = shell.svc.state.config_snapshot();
+    theme::apply_preset(&cfg.theme);
+    if cfg.theme == "wallpaper" {
+        shell.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+    }
+    shell.render_all_bars();
     let ipc_hwnd = HWND(shell.svc.state.ipc_hwnd.load(Ordering::Acquire) as usize as _);
     if !ipc_hwnd.0.is_null() {
         unsafe {

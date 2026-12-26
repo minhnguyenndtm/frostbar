@@ -1,3 +1,4 @@
+use crate::core::i18n::strings;
 use crate::core::palette::{self as core_palette, PaletteAction};
 use crate::services::actions::SysAction;
 use crate::ui::popups::palette;
@@ -97,6 +98,18 @@ impl UiShell {
             }
             PaletteAction::LaunchApp(path) => {
                 self.svc.actions.send(SysAction::LaunchPath(path));
+            }
+            PaletteAction::SetTheme(name) => {
+                if let Ok(mut cfg) = self.svc.state.config.write() {
+                    cfg.theme = name.clone();
+                }
+                crate::core::theme::apply_preset(&name);
+                if name == "wallpaper" {
+                    self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+                }
+                let msg = strings(self.svc.state.lang()).toast_theme_applied;
+                self.svc.state.set_toast(msg, false, 2000);
+                self.render_all_bars();
             }
         }
     }

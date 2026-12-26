@@ -2,10 +2,36 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER,
+    SystemParametersInfoW, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETDESKWALLPAPER,
+    SPI_SETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
 use crate::core::i18n::{strings, Lang};
+
+pub(super) fn current_desktop_wallpaper() -> Option<PathBuf> {
+    let mut buf = [0u16; 260];
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETDESKWALLPAPER,
+            buf.len() as u32,
+            Some(buf.as_mut_ptr() as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    if ok.is_err() {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    if len == 0 {
+        return None;
+    }
+    let path = PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+    if path.as_os_str().is_empty() || !path.exists() {
+        None
+    } else {
+        Some(path)
+    }
+}
 
 pub(super) fn apply_wallpaper(path: &PathBuf, lang: Lang) -> Result<String, String> {
     let s = strings(lang);

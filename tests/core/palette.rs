@@ -243,6 +243,18 @@ fn all_mode_ranks_start_menu_app_below_identical_open_window() {
 }
 
 #[test]
+fn theme_command_sets_theme_action() {
+    let st = sample_state();
+    let entries = build_entries("> theme nord", &st, Lang::En);
+    assert!(
+        entries
+            .iter()
+            .any(|e| e.action == PaletteAction::SetTheme("nord".into())),
+        "missing Theme: Nord command"
+    );
+}
+
+#[test]
 fn v05_wm_commands_are_discoverable_in_en_and_vi() {
     use frostbar::wm::WmCommand;
     let st = sample_state();

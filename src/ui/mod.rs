@@ -110,6 +110,10 @@ impl UiShell {
         let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
 
         self.svc.state.update_config(fresh.clone());
+        crate::core::theme::apply_preset(&fresh.theme);
+        if fresh.theme == "wallpaper" {
+            self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+        }
 
         if font_changed {
             let _ = self.ctx.reload_font(&fresh.font_family);

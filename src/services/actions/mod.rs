@@ -9,7 +9,7 @@ mod tests;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -25,7 +25,7 @@ use windows::Win32::System::Wmi::IWbemServices;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 use crate::core::i18n::{format_wp_applied, strings};
-use crate::core::state::{AppState, ControlState, DIRTY_SYSSTATE};
+use crate::core::state::{AppState, ControlState, DIRTY_SYSSTATE, DIRTY_WM};
 
 pub(super) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -47,6 +47,7 @@ pub enum SysAction {
     Shutdown,
     CloseWindow(isize),
     SetWallpaper(PathBuf),
+    ApplyWallpaperTheme(Option<PathBuf>),
     CopyText(String),
     LaunchPath(PathBuf),
 }
@@ -73,6 +74,12 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
 
             // Initial state load
             refresh_control_state(&state, &wmi);
+            let t = state.config_snapshot().theme;
+            if t == "wallpaper" {
+                apply_wallpaper_palette(&state, None);
+            } else {
+                crate::core::theme::apply_preset(&t);
+            }
 
             while let Ok(action) = rx.recv() {
                 match action {
@@ -200,9 +207,18 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         let lang = state.lang();
                         match wallpaper::apply_wallpaper(&path, lang) {
                             Ok(name) => {
-                                state.set_toast(format_wp_applied(lang, &name), false, 2200)
+                                state.set_toast(format_wp_applied(lang, &name), false, 2200);
+                                if state.config_snapshot().theme == "wallpaper" {
+                                    apply_wallpaper_palette(&state, Some(&path));
+                                }
                             }
                             Err(e) => state.set_toast(e, true, 2800),
+                        }
+                    }
+                    SysAction::ApplyWallpaperTheme(opt_path) => {
+                        if !apply_wallpaper_palette(&state, opt_path.as_deref()) {
+                            crate::core::theme::apply_preset("frost");
+                            state.notify(DIRTY_WM | DIRTY_SYSSTATE);
                         }
                     }
                     SysAction::CopyText(text) => {
@@ -227,6 +243,26 @@ pub(super) fn wide_null(s: &str) -> Vec<u16> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect()
+}
+
+fn apply_wallpaper_palette(state: &AppState, path: Option<&Path>) -> bool {
+    let resolved = match path {
+        Some(p) => p.to_path_buf(),
+        None => match wallpaper::current_desktop_wallpaper() {
+            Some(p) => p,
+            None => return false,
+        },
+    };
+    let Some((primary, secondary, bg_tint)) =
+        crate::services::wallpapers::extract_wallpaper_colors(&resolved)
+    else {
+        return false;
+    };
+    crate::core::theme::set_active(crate::core::theme::ThemePalette::from_wallpaper_rgb(
+        primary, secondary, bg_tint,
+    ));
+    state.notify(DIRTY_WM | DIRTY_SYSSTATE);
+    true
 }
 
 fn refresh_control_state(state: &AppState, wmi: &Option<IWbemServices>) {
