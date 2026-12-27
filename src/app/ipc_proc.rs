@@ -141,6 +141,9 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 2 => SysAction::ToggleBluetooth,
                 3 => SysAction::ToggleTheme,
                 4 => SysAction::Screenshot,
+                5 => SysAction::Notifications,
+                6 => SysAction::Settings,
+                7 => SysAction::Lock,
                 _ => return LRESULT(0),
             };
             with_shell(|sh| sh.svc.actions.send(action));

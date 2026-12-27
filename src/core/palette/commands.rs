@@ -1179,6 +1179,25 @@ pub(super) fn push_commands(
             &["screenshot", "snip", "chup man hinh"][..],
             WmCommand::Screenshot,
         ),
+        (
+            "System: Notifications",
+            "Hệ thống: Thông báo",
+            "open-notifications · action center · thong bao",
+            &[
+                "open-notifications",
+                "notifications",
+                "action center",
+                "thong bao",
+            ][..],
+            WmCommand::OpenNotifications,
+        ),
+        (
+            "System: Settings",
+            "Hệ thống: Cài đặt",
+            "open-settings · windows settings · cai dat",
+            &["open-settings", "settings", "windows settings", "cai dat"][..],
+            WmCommand::OpenSettings,
+        ),
     ] {
         let before = out.len();
         push_command(
@@ -1255,15 +1274,37 @@ pub(super) fn push_commands(
             });
         }
     }
+    let lock_before = out.len();
     push_command(
         out,
         term,
         lang,
         "Power: Lock",
         "Nguồn: Khóa máy",
-        "power lock",
+        "power lock · lock-workstation · khoa may",
         PaletteAction::SysPower(PowerOp::Lock),
     );
+    if out.len() == lock_before {
+        if let Some((score, _)) = ["lock-workstation", "khoa may"]
+            .iter()
+            .find_map(|a| fuzzy_score(term, a))
+        {
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: if lang == Lang::Vi {
+                    "Nguồn: Khóa máy"
+                } else {
+                    "Power: Lock"
+                }
+                .into(),
+                subtitle: "power lock · lock-workstation · khoa may".into(),
+                badge: "CMD".into(),
+                action: PaletteAction::SysPower(PowerOp::Lock),
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     push_command(
         out,
         term,

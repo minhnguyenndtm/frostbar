@@ -680,3 +680,19 @@ fn system_toggle_commands_parse_strictly() {
         );
     }
 }
+
+#[test]
+fn system_utility_commands_parse_strictly() {
+    for (raw, expected) in [
+        ("open-notifications", WmCommand::OpenNotifications),
+        ("open-settings", WmCommand::OpenSettings),
+        ("lock-workstation", WmCommand::LockWorkstation),
+    ] {
+        assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
+        assert_eq!(
+            WmCommand::parse(&format!("{raw} extra")),
+            None,
+            "should reject extra arg: {raw}"
+        );
+    }
+}

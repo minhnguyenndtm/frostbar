@@ -82,6 +82,9 @@ pub enum WmCommand {
     ToggleBluetooth,
     ToggleTheme,
     Screenshot,
+    OpenNotifications,
+    OpenSettings,
+    LockWorkstation,
     WmExit,
     Shutdown,
 }
@@ -311,6 +314,9 @@ impl WmCommand {
             "toggle-bluetooth" => (tokens.len() == 1).then_some(Self::ToggleBluetooth),
             "toggle-theme" => (tokens.len() == 1).then_some(Self::ToggleTheme),
             "screenshot" => (tokens.len() == 1).then_some(Self::Screenshot),
+            "open-notifications" => (tokens.len() == 1).then_some(Self::OpenNotifications),
+            "open-settings" => (tokens.len() == 1).then_some(Self::OpenSettings),
+            "lock-workstation" => (tokens.len() == 1).then_some(Self::LockWorkstation),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

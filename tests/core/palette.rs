@@ -564,3 +564,45 @@ fn palette_system_toggle_commands_match_en_and_vi_aliases() {
         .iter()
         .any(|e| e.title == "System: Toggle Dark/Light"));
 }
+
+#[test]
+fn palette_system_utility_commands_match_en_and_vi_aliases() {
+    use frostbar::ui::PowerOp;
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, expected) in [
+        (
+            Lang::En,
+            ">open-notifications",
+            WmCommand::OpenNotifications,
+        ),
+        (Lang::Vi, ">thong bao", WmCommand::OpenNotifications),
+        (Lang::En, ">open-settings", WmCommand::OpenSettings),
+        (Lang::Vi, ">cai dat", WmCommand::OpenSettings),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone())),
+            "missing {expected:?} for {lang:?} {q}"
+        );
+    }
+    assert!(build_entries(">open-notifications", &st, Lang::Vi)
+        .iter()
+        .any(|e| e.title == "Hệ thống: Thông báo"));
+    assert!(build_entries(">open-settings", &st, Lang::En)
+        .iter()
+        .any(|e| e.title == "System: Settings"));
+    for (lang, q, title) in [
+        (Lang::En, ">lock-workstation", "Power: Lock"),
+        (Lang::Vi, ">khoa may", "Nguồn: Khóa máy"),
+    ] {
+        let locks: Vec<_> = build_entries(q, &st, lang)
+            .into_iter()
+            .filter(|e| e.action == PaletteAction::SysPower(PowerOp::Lock))
+            .collect();
+        assert_eq!(locks.len(), 1, "expected 1 lock entry for {lang:?} {q}");
+        assert_eq!(locks[0].title, title);
+    }
+}

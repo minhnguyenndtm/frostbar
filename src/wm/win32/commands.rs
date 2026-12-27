@@ -277,7 +277,10 @@ impl super::WmRuntime {
             | WmCommand::ToggleDnd
             | WmCommand::ToggleBluetooth
             | WmCommand::ToggleTheme
-            | WmCommand::Screenshot => {
+            | WmCommand::Screenshot
+            | WmCommand::OpenNotifications
+            | WmCommand::OpenSettings
+            | WmCommand::LockWorkstation => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {
                     let code = match cmd {
@@ -286,6 +289,9 @@ impl super::WmRuntime {
                         WmCommand::ToggleBluetooth => 2,
                         WmCommand::ToggleTheme => 3,
                         WmCommand::Screenshot => 4,
+                        WmCommand::OpenNotifications => 5,
+                        WmCommand::OpenSettings => 6,
+                        WmCommand::LockWorkstation => 7,
                         _ => unreachable!(),
                     };
                     unsafe {
