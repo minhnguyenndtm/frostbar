@@ -318,6 +318,9 @@ impl super::WmRuntime {
                 if is_hidden_by_us(raw) {
                     return;
                 }
+                if self.alt_drag.as_ref().is_some_and(|d| d.hwnd == raw) {
+                    self.clear_alt_drag(false);
+                }
                 if self.tree.remove_window(raw) {
                     if let Some(comps) = self.hidden_companions.remove(&raw) {
                         for comp in comps {
@@ -330,6 +333,12 @@ impl super::WmRuntime {
                 }
             }
             EVENT_OBJECT_DESTROY => {
+                if self.alt_drag.as_ref().is_some_and(|d| d.hwnd == raw) {
+                    self.clear_alt_drag(false);
+                }
+                if self.ffm_pending.is_some_and(|(h, _)| h == raw) {
+                    self.ffm_pending = None;
+                }
                 let mut unmarked = unmark_hidden(raw);
                 if let Some(comps) = self.hidden_companions.remove(&raw) {
                     for comp in comps {
@@ -501,5 +510,337 @@ impl super::WmRuntime {
         } else {
             self.publish_borders(false);
         }
+    }
+
+    pub(super) fn sync_pointer_timer(&mut self) {
+        if self.wm_hwnd.0.is_null() {
+            return;
+        }
+        let desired = if !self.cfg.focus_follows_mouse && !self.cfg.alt_drag_windows {
+            0
+        } else if self.alt_drag.is_some() {
+            POINTER_DRAG_MS
+        } else {
+            POINTER_POLL_MS
+        };
+        if desired == self.pointer_timer_ms {
+            return;
+        }
+        unsafe {
+            if desired == 0 {
+                let _ = KillTimer(self.wm_hwnd, TIMER_POINTER);
+            } else {
+                let _ = SetTimer(self.wm_hwnd, TIMER_POINTER, desired, None);
+            }
+        }
+        self.pointer_timer_ms = desired;
+        if desired == 0 {
+            self.last_cursor = None;
+            self.ffm_pending = None;
+            self.prev_drag_button_down = false;
+        }
+    }
+
+    pub(super) fn clear_alt_drag(&mut self, commit: bool) {
+        let Some(drag) = self.alt_drag.take() else {
+            return;
+        };
+        self.sync_pointer_timer();
+        if commit && drag.activated {
+            let hwnd = HWND(drag.hwnd as _);
+            if unsafe { IsWindow(hwnd).as_bool() } {
+                let final_rect = extended_frame_rect(hwnd)
+                    .map(rect_to_wm)
+                    .unwrap_or(drag.last_rect);
+                let moved_mon = self
+                    .tree
+                    .relocate_window_to_drop_monitor(drag.hwnd, final_rect);
+                if moved_mon {
+                    self.apply_layout(false, false);
+                } else {
+                    self.tree.update_floating_rect(drag.hwnd, final_rect);
+                    self.last_placed_rects.insert(drag.hwnd, final_rect);
+                    self.publish_state();
+                    self.publish_borders(true);
+                }
+            }
+        }
+    }
+
+    fn is_window_displayed(&self, raw: isize) -> bool {
+        let Some(win) = self.tree.windows.get(&raw) else {
+            return false;
+        };
+        if matches!(win.mode, WindowMode::Minimized) || is_hidden_by_us(raw) {
+            return false;
+        }
+        let Some(ws) = self.tree.workspaces.get(&win.workspace_id) else {
+            return false;
+        };
+        let Some(disp) = self.tree.displayed_ws.get(&ws.monitor_id) else {
+            return false;
+        };
+        disp == &win.workspace_id || (win.sticky && !crate::wm::tree::is_desk_name(disp))
+    }
+
+    fn any_displayed_fullscreen(&self) -> bool {
+        for mon in &self.tree.monitors {
+            if let Some(ws_name) = self.tree.displayed_ws.get(&mon.id) {
+                if let Some(ws) = self.tree.workspaces.get(ws_name) {
+                    if ws.all_hwnds().into_iter().any(|h| {
+                        self.tree
+                            .windows
+                            .get(&h)
+                            .is_some_and(|w| matches!(w.mode, WindowMode::Fullscreen))
+                    }) {
+                        return true;
+                    }
+                }
+            }
+        }
+        let fg = unsafe { GetForegroundWindow() };
+        if fg.0.is_null() || !unsafe { IsWindowVisible(fg).as_bool() } {
+            return false;
+        }
+        let cls = get_window_class(fg);
+        if is_shell_or_frostbar_class(&cls) {
+            return false;
+        }
+        let Some(frame) = extended_frame_rect(fg) else {
+            return false;
+        };
+        self.tree.monitors.iter().any(|m| {
+            frame.left <= m.rect.left
+                && frame.top <= m.rect.top
+                && frame.right >= m.rect.right
+                && frame.bottom >= m.rect.bottom
+        })
+    }
+
+    pub(super) fn handle_pointer_tick(&mut self) {
+        if !self.cfg.focus_follows_mouse && !self.cfg.alt_drag_windows {
+            self.clear_alt_drag(false);
+            self.sync_pointer_timer();
+            return;
+        }
+        let mut pt = POINT::default();
+        if unsafe { GetCursorPos(&mut pt) }.is_err() {
+            return;
+        }
+        let cursor = (pt.x, pt.y);
+        let cursor_moved = match self.last_cursor {
+            Some(prev) => {
+                if prev != cursor {
+                    self.last_cursor = Some(cursor);
+                    true
+                } else {
+                    false
+                }
+            }
+            None => {
+                self.last_cursor = Some(cursor);
+                false
+            }
+        };
+        let popup_open = self.state.active_popup() != POPUP_NONE;
+        let alt_down = is_alt_down();
+        let left_down = is_left_button_down();
+        let right_down = is_right_button_down();
+        let drag_btn_down = left_down || right_down;
+        let prev_btn_down = self.prev_drag_button_down;
+        self.prev_drag_button_down = drag_btn_down;
+
+        if self.handle_alt_drag_tick(
+            cursor,
+            popup_open,
+            alt_down,
+            left_down,
+            right_down,
+            prev_btn_down,
+        ) {
+            self.ffm_pending = None;
+            return;
+        }
+
+        if !self.cfg.focus_follows_mouse {
+            self.ffm_pending = None;
+            return;
+        }
+        let hover_hwnd = window_under_cursor(cursor);
+        let is_managed_hover = hover_hwnd.is_some_and(|h| self.tree.windows.contains_key(&h));
+        let is_hover_displayed = hover_hwnd.is_some_and(|h| self.is_window_displayed(h));
+        let step = ffm_step(
+            FfmInputs {
+                enabled: self.cfg.focus_follows_mouse,
+                paused: self.tree.paused,
+                popup_open,
+                in_movesize: self.in_movesize,
+                alt_drag_active: self.alt_drag.is_some(),
+                mouse_button_down: drag_btn_down || any_mouse_button_down(),
+                any_fullscreen: self.any_displayed_fullscreen(),
+                cursor_moved,
+                hover_hwnd,
+                focused_hwnd: self.tree.focused_hwnd,
+                is_managed_hover,
+                is_hover_displayed,
+            },
+            self.ffm_pending,
+            Instant::now(),
+        );
+        self.ffm_pending = step.next_pending;
+        if let Some(target) = step.focus_hwnd {
+            let hwnd = HWND(target as _);
+            if unsafe { IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() } {
+                let prev_ws = self.tree.focused_workspace_name();
+                if self.tree.set_focus(target) {
+                    self.suppress_events = true;
+                    focus_window_reliable(hwnd);
+                    self.suppress_events = false;
+                    let next_ws = self.tree.focused_workspace_name();
+                    if prev_ws != next_ws {
+                        self.apply_layout(false, false);
+                    } else {
+                        self.publish_state();
+                        self.publish_borders(true);
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_alt_drag_tick(
+        &mut self,
+        cursor: (i32, i32),
+        popup_open: bool,
+        alt_down: bool,
+        left_down: bool,
+        right_down: bool,
+        prev_btn_down: bool,
+    ) -> bool {
+        if let Some(mut drag) = self.alt_drag {
+            let btn_down = match drag.kind {
+                AltDragKind::Move => left_down,
+                AltDragKind::Resize => right_down,
+            };
+            let hwnd = HWND(drag.hwnd as _);
+            let alive = unsafe { IsWindow(hwnd).as_bool() };
+            let fg = unsafe { GetForegroundWindow().0 as isize };
+            let focus_lost = drag.focus_established && fg != 0 && fg != drag.hwnd;
+            if !alive
+                || !alt_drag_should_continue(
+                    self.cfg.alt_drag_windows,
+                    self.tree.paused,
+                    popup_open,
+                    alt_down,
+                    btn_down,
+                    focus_lost,
+                )
+            {
+                self.clear_alt_drag(alive && !focus_lost);
+                return true;
+            }
+            if !drag.activated {
+                if !alt_drag_exceeded_threshold(drag.start_cursor, cursor) {
+                    self.alt_drag = Some(drag);
+                    return true;
+                }
+                drag.activated = true;
+                if matches!(drag.kind, AltDragKind::Move) {
+                    let _ = self.tree.float_window_at(drag.hwnd, drag.start_rect);
+                }
+                let _ = self.tree.set_focus(drag.hwnd);
+                self.suppress_events = true;
+                focus_window_reliable(hwnd);
+                self.suppress_events = false;
+                drag.focus_established = true;
+                self.publish_state();
+            }
+            let next_rect = compute_alt_drag_rect(
+                drag.kind,
+                drag.start_cursor,
+                drag.start_rect,
+                drag.min_size,
+                cursor,
+            );
+            if next_rect != drag.last_rect {
+                let (li, ti, ri, bi) = invisible_frame_insets(hwnd);
+                let x = next_rect.left - li;
+                let y = next_rect.top - ti;
+                let w = (next_rect.width() + li + ri).max(80);
+                let h = (next_rect.height() + ti + bi).max(60);
+                let flags = SWP_NOACTIVATE
+                    | SWP_NOZORDER
+                    | if matches!(drag.kind, AltDragKind::Move) {
+                        SWP_NOSIZE
+                    } else {
+                        Default::default()
+                    };
+                let res = unsafe { SetWindowPos(hwnd, HWND::default(), x, y, w, h, flags) };
+                if res.is_err() {
+                    if unsafe { GetLastError() } == ERROR_ACCESS_DENIED {
+                        self.ignored_uipi.insert(drag.hwnd);
+                    }
+                    self.clear_alt_drag(false);
+                    return true;
+                }
+                drag.last_rect = next_rect;
+                self.tree.update_floating_rect(drag.hwnd, next_rect);
+                self.last_placed_rects.insert(drag.hwnd, next_rect);
+                self.publish_borders(false);
+            }
+            self.alt_drag = Some(drag);
+            return true;
+        }
+
+        if prev_btn_down || self.in_movesize {
+            return false;
+        }
+        let Some(kind) = alt_drag_start_kind(
+            self.cfg.alt_drag_windows,
+            self.tree.paused,
+            popup_open,
+            alt_down,
+            left_down,
+            right_down,
+        ) else {
+            return false;
+        };
+        if self.any_displayed_fullscreen() {
+            return false;
+        }
+        let Some(raw) = window_under_cursor(cursor) else {
+            return false;
+        };
+        if self.ignored_uipi.contains(&raw) || !self.is_window_displayed(raw) {
+            return false;
+        }
+        let Some(win) = self.tree.windows.get(&raw) else {
+            return false;
+        };
+        if !alt_drag_can_start(kind, win.mode) {
+            return false;
+        }
+        let hwnd = HWND(raw as _);
+        let start_rect = extended_frame_rect(hwnd)
+            .map(rect_to_wm)
+            .or(match win.mode {
+                WindowMode::Floating(r) => Some(r),
+                _ => None,
+            });
+        let Some(start_rect) = start_rect else {
+            return false;
+        };
+        self.alt_drag = Some(AltDragState {
+            hwnd: raw,
+            kind,
+            start_cursor: cursor,
+            start_rect,
+            last_rect: start_rect,
+            min_size: win.min_size,
+            activated: false,
+            focus_established: false,
+        });
+        self.sync_pointer_timer();
+        true
     }
 }

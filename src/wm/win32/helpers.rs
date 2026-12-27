@@ -217,6 +217,217 @@ pub(super) fn any_mouse_button_down() -> bool {
     }
 }
 
+pub(super) fn is_alt_down() -> bool {
+    unsafe { GetAsyncKeyState(VK_MENU.0 as i32) < 0 }
+}
+
+pub(super) fn is_left_button_down() -> bool {
+    unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 }
+}
+
+pub(super) fn is_right_button_down() -> bool {
+    unsafe { GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 }
+}
+
+pub(super) fn is_shell_or_frostbar_class(cls: &str) -> bool {
+    (cls.len() >= 8 && cls[..8].eq_ignore_ascii_case("frostbar"))
+        || cls.eq_ignore_ascii_case("Progman")
+        || cls.eq_ignore_ascii_case("WorkerW")
+        || cls.eq_ignore_ascii_case("Shell_TrayWnd")
+        || cls.eq_ignore_ascii_case("Shell_SecondaryTrayWnd")
+}
+
+pub(super) fn window_under_cursor(cursor: (i32, i32)) -> Option<isize> {
+    let pt = POINT {
+        x: cursor.0,
+        y: cursor.1,
+    };
+    let hit = unsafe { WindowFromPoint(pt) };
+    if hit.0.is_null() {
+        return None;
+    }
+    let root = unsafe { GetAncestor(hit, GA_ROOT) };
+    if root.0.is_null() {
+        return None;
+    }
+    let cls = get_window_class(root);
+    if is_shell_or_frostbar_class(&cls) {
+        return None;
+    }
+    Some(root.0 as isize)
+}
+
+pub const FFM_DEBOUNCE: Duration = Duration::from_millis(80);
+pub const ALT_DRAG_THRESHOLD_PX: i32 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FfmInputs {
+    pub enabled: bool,
+    pub paused: bool,
+    pub popup_open: bool,
+    pub in_movesize: bool,
+    pub alt_drag_active: bool,
+    pub mouse_button_down: bool,
+    pub any_fullscreen: bool,
+    pub cursor_moved: bool,
+    pub hover_hwnd: Option<isize>,
+    pub focused_hwnd: Option<isize>,
+    pub is_managed_hover: bool,
+    pub is_hover_displayed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FfmStep {
+    pub next_pending: Option<(isize, Instant)>,
+    pub focus_hwnd: Option<isize>,
+}
+
+/// Pure debounced Focus-Follows-Mouse decision step.
+pub fn ffm_step(inp: FfmInputs, pending: Option<(isize, Instant)>, now: Instant) -> FfmStep {
+    if !inp.enabled
+        || inp.paused
+        || inp.popup_open
+        || inp.in_movesize
+        || inp.alt_drag_active
+        || inp.mouse_button_down
+        || inp.any_fullscreen
+        || !inp.is_managed_hover
+        || !inp.is_hover_displayed
+    {
+        return FfmStep {
+            next_pending: None,
+            focus_hwnd: None,
+        };
+    }
+    let Some(target) = inp.hover_hwnd else {
+        return FfmStep {
+            next_pending: None,
+            focus_hwnd: None,
+        };
+    };
+    if inp.focused_hwnd == Some(target) {
+        return FfmStep {
+            next_pending: None,
+            focus_hwnd: None,
+        };
+    }
+    match pending {
+        Some((hwnd, since)) if hwnd == target => {
+            if now.duration_since(since) >= FFM_DEBOUNCE {
+                FfmStep {
+                    next_pending: None,
+                    focus_hwnd: Some(target),
+                }
+            } else {
+                FfmStep {
+                    next_pending: Some((hwnd, since)),
+                    focus_hwnd: None,
+                }
+            }
+        }
+        _ if inp.cursor_moved => FfmStep {
+            next_pending: Some((target, now)),
+            focus_hwnd: None,
+        },
+        _ => FfmStep {
+            next_pending: None,
+            focus_hwnd: None,
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AltDragKind {
+    Move,
+    Resize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AltDragState {
+    pub hwnd: isize,
+    pub kind: AltDragKind,
+    pub start_cursor: (i32, i32),
+    pub start_rect: Rect,
+    pub last_rect: Rect,
+    pub min_size: (i32, i32),
+    pub activated: bool,
+    pub focus_established: bool,
+}
+
+pub fn alt_drag_start_kind(
+    enabled: bool,
+    paused: bool,
+    popup_open: bool,
+    alt_down: bool,
+    left_down: bool,
+    right_down: bool,
+) -> Option<AltDragKind> {
+    if !enabled || paused || popup_open || !alt_down {
+        return None;
+    }
+    if left_down {
+        Some(AltDragKind::Move)
+    } else if right_down {
+        Some(AltDragKind::Resize)
+    } else {
+        None
+    }
+}
+
+pub fn alt_drag_can_start(kind: AltDragKind, mode: WindowMode) -> bool {
+    match kind {
+        AltDragKind::Move => matches!(mode, WindowMode::Tiling | WindowMode::Floating(_)),
+        AltDragKind::Resize => matches!(mode, WindowMode::Floating(_)),
+    }
+}
+
+pub fn alt_drag_exceeded_threshold(start: (i32, i32), cur: (i32, i32)) -> bool {
+    (cur.0 - start.0).abs() >= ALT_DRAG_THRESHOLD_PX
+        || (cur.1 - start.1).abs() >= ALT_DRAG_THRESHOLD_PX
+}
+
+pub fn compute_alt_drag_rect(
+    kind: AltDragKind,
+    start_cursor: (i32, i32),
+    start_rect: Rect,
+    min_size: (i32, i32),
+    cursor: (i32, i32),
+) -> Rect {
+    let dx = cursor.0 - start_cursor.0;
+    let dy = cursor.1 - start_cursor.1;
+    match kind {
+        AltDragKind::Move => Rect {
+            left: start_rect.left + dx,
+            top: start_rect.top + dy,
+            right: start_rect.right + dx,
+            bottom: start_rect.bottom + dy,
+        },
+        AltDragKind::Resize => {
+            let min_w = min_size.0.max(120);
+            let min_h = min_size.1.max(80);
+            let w = (start_rect.width() + dx).max(min_w);
+            let h = (start_rect.height() + dy).max(min_h);
+            Rect {
+                left: start_rect.left,
+                top: start_rect.top,
+                right: start_rect.left + w,
+                bottom: start_rect.top + h,
+            }
+        }
+    }
+}
+
+pub fn alt_drag_should_continue(
+    enabled: bool,
+    paused: bool,
+    popup_open: bool,
+    alt_down: bool,
+    button_down: bool,
+    focus_lost: bool,
+) -> bool {
+    enabled && !paused && !popup_open && alt_down && button_down && !focus_lost
+}
+
 pub(super) fn is_task_switcher_class(cls: &str) -> bool {
     cls.eq_ignore_ascii_case("MultitaskingViewFrame")
         || cls.eq_ignore_ascii_case("TaskSwitcherWnd")

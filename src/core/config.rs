@@ -24,6 +24,10 @@ pub struct WmConfig {
     pub cursor_jump: bool,
     #[serde(default = "default_true")]
     pub follow_on_move: bool,
+    /// Focus managed windows under the cursor after a short debounce (opt-in).
+    pub focus_follows_mouse: bool,
+    /// Hold Alt + left-drag to move (auto-floating tiled windows) or right-drag to resize floating windows (opt-in).
+    pub alt_drag_windows: bool,
     pub workspaces: Vec<String>,
     /// Optional pin map: workspace name -> `"primary" | "secondary" | "0" | "DISPLAY2" | "\\\\.\\DISPLAY2"`.
     pub workspace_monitors: std::collections::BTreeMap<String, String>,
@@ -56,6 +60,8 @@ impl Default for WmConfig {
             scale_with_dpi: true,
             cursor_jump: true,
             follow_on_move: true,
+            focus_follows_mouse: false,
+            alt_drag_windows: false,
             workspaces: (1..=6).map(|i| i.to_string()).collect(),
             workspace_monitors: std::collections::BTreeMap::new(),
             workspace_names: std::collections::HashMap::new(),

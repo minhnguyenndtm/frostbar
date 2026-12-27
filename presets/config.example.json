@@ -55,6 +55,8 @@
     "scale_with_dpi": true,
     "cursor_jump": true,
     "follow_on_move": true,
+    "focus_follows_mouse": false,
+    "alt_drag_windows": false,
     "workspaces": ["1", "2", "3", "4", "5", "6"],
     "workspace_monitors": {},
     "workspace_names": {},

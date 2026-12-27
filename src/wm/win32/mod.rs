@@ -35,28 +35,29 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_MENU, VK_RBUTTON,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     BeginDeferWindowPos, BringWindowToTop, CreateWindowExW, DefWindowProcW, DeferWindowPos,
     DeregisterShellHookWindow, DestroyWindow, DispatchMessageW, EndDeferWindowPos, EnumWindows,
-    GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetShellWindow, GetWindow,
-    GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
-    IsWindowVisible, IsZoomed, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
+    GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetShellWindow,
+    GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindow, IsWindowVisible, IsZoomed, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterShellHookWindow, RegisterWindowMessageW, SendMessageTimeoutW, SetCursorPos,
     SetForegroundWindow, SetLayeredWindowAttributes, SetTimer, SetWindowLongW, SetWindowPos,
-    ShowWindow, TranslateMessage, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST,
-    LWA_ALPHA, MINMAXINFO, MSG, SMTO_ABORTIFHUNG, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_GETMINMAXINFO, WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_APPWINDOW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
+    ShowWindow, TranslateMessage, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GWL_STYLE, GW_OWNER,
+    HWND_NOTOPMOST, HWND_TOPMOST, LWA_ALPHA, MINMAXINFO, MSG, SMTO_ABORTIFHUNG, SWP_FRAMECHANGED,
+    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_DESTROY, WM_GETMINMAXINFO,
+    WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 
 use crate::core::config::WmConfig;
 use crate::core::state::{
-    AppState, BorderTarget, DIRTY_BORDERS, DIRTY_WM, WM_OPEN_CHEATSHEET, WM_OPEN_PALETTE,
-    WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG,
+    AppState, BorderTarget, DIRTY_BORDERS, DIRTY_WM, POPUP_NONE, WM_OPEN_CHEATSHEET,
+    WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG,
 };
 use crate::services::taskbar;
 use crate::ui::enum_monitors;
@@ -66,6 +67,9 @@ use crate::wm::WmCommand;
 
 const WM_WM_WAKE: u32 = WM_APP + 20;
 const TIMER_PRUNE: usize = 1;
+const TIMER_POINTER: usize = 2;
+const POINTER_POLL_MS: u32 = 40;
+const POINTER_DRAG_MS: u32 = 16;
 
 const OBJID_WINDOW: i32 = 0;
 const CHILDID_SELF: i32 = 0;
@@ -134,9 +138,15 @@ impl BuiltinWmSender {
 
 mod helpers;
 use helpers::*;
-pub use helpers::{is_owned_app_dialog, is_unread_title_change, should_ignore_empty_ws_fallback};
+pub use helpers::{
+    alt_drag_can_start, alt_drag_exceeded_threshold, alt_drag_should_continue, alt_drag_start_kind,
+    compute_alt_drag_rect, ffm_step, is_owned_app_dialog, is_unread_title_change,
+    should_ignore_empty_ws_fallback, AltDragKind, FfmInputs, FfmStep, ALT_DRAG_THRESHOLD_PX,
+    FFM_DEBOUNCE,
+};
 
 struct WmRuntime {
+    wm_hwnd: HWND,
     state: Arc<AppState>,
     cfg: WmConfig,
     tree: WmTree,
@@ -159,6 +169,11 @@ struct WmRuntime {
     opacity_modified: HashMap<isize, bool>,
     /// HWNDs pinned topmost by FrostBar so we restore `HWND_NOTOPMOST` on exit.
     topmost_by_us: HashSet<isize>,
+    pointer_timer_ms: u32,
+    last_cursor: Option<(i32, i32)>,
+    ffm_pending: Option<(isize, Instant)>,
+    alt_drag: Option<AltDragState>,
+    prev_drag_button_down: bool,
 }
 
 thread_local! {
@@ -230,6 +245,16 @@ unsafe extern "system" fn wm_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
             });
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == TIMER_POINTER => {
+            WM_RT.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(rt) = b.as_mut() {
+                        rt.handle_pointer_tick();
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
@@ -259,6 +284,7 @@ impl Drop for WmThreadGuard {
         unsafe {
             if self.timer_armed && !self.hwnd.0.is_null() {
                 let _ = KillTimer(self.hwnd, TIMER_PRUNE);
+                let _ = KillTimer(self.hwnd, TIMER_POINTER);
             }
             if !self.hwnd.0.is_null() {
                 let _ = DeregisterShellHookWindow(self.hwnd);
@@ -359,6 +385,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
             let mons = current_monitors();
             let tree = WmTree::new(mons, &cfg);
             let mut rt = WmRuntime {
+                wm_hwnd: hwnd,
                 state,
                 cfg,
                 tree,
@@ -378,6 +405,11 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 pending_scratchpad_spawn: None,
                 opacity_modified: HashMap::new(),
                 topmost_by_us: HashSet::new(),
+                pointer_timer_ms: 0,
+                last_cursor: None,
+                ffm_pending: None,
+                alt_drag: None,
+                prev_drag_button_down: false,
             };
             rt.sync_flags();
             // Recover windows left hidden in the persisted ledger by a crashed or killed
@@ -390,6 +422,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 crate::wm::session::apply_session(&mut rt.tree, &snap, &live);
                 rt.apply_layout(false, false);
             }
+            rt.sync_pointer_timer();
             WM_RT.with(|cell| *cell.borrow_mut() = Some(rt));
 
             // Install WinEvent hooks covering foreground, lifecycle, movesize, location, title, cloak.

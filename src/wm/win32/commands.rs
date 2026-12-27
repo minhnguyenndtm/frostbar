@@ -131,12 +131,14 @@ impl super::WmRuntime {
     pub(super) fn handle_command(&mut self, cmd: WmCommand) -> bool {
         match cmd {
             WmCommand::Shutdown => {
+                self.clear_alt_drag(false);
                 self.persist_session();
                 self.restore_window_effects();
                 unhide_all_tracked();
                 return true;
             }
             WmCommand::WmExit => {
+                self.clear_alt_drag(false);
                 self.persist_session();
                 self.restore_window_effects();
                 unhide_all_tracked();
@@ -193,6 +195,13 @@ impl super::WmRuntime {
             }
             WmCommand::ApplyReloadedConfig => {
                 self.cfg = self.state.config_snapshot().wm;
+                if !self.cfg.alt_drag_windows {
+                    self.clear_alt_drag(false);
+                }
+                if !self.cfg.focus_follows_mouse {
+                    self.ffm_pending = None;
+                }
+                self.sync_pointer_timer();
                 self.tree.update_config(&self.cfg);
                 let (km, _) = crate::wm::hotkeys::compile_keybindings(&self.cfg.keybindings);
                 self.hk_handle.update_keymap(km);

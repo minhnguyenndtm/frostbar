@@ -65,6 +65,29 @@ impl WmTree {
         }
     }
 
+    /// Converts a tiled window to floating in-place at `rect` (preserving its current bounds).
+    pub fn float_window_at(&mut self, hwnd: isize, rect: Rect) -> bool {
+        if self.is_in_any_scratchpad(hwnd) {
+            return false;
+        }
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        if !matches!(win.mode, WindowMode::Tiling) {
+            return false;
+        }
+        if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+            BspNode::remove(&mut ws.root, hwnd);
+            if !ws.floating_order.contains(&hwnd) {
+                ws.floating_order.push(hwnd);
+            }
+        }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            w.mode = WindowMode::Floating(rect);
+        }
+        true
+    }
+
     /// Re-sizes and/or re-centers a floating window according to a window rule.
     /// Returns `false` when the window is not floating or no geometry was requested.
     pub fn apply_rule_geometry(
