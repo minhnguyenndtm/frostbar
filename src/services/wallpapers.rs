@@ -2,7 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex, RwLock};
+use std::sync::{mpsc, Arc, Mutex, Once, RwLock};
 use std::thread;
 use std::time::UNIX_EPOCH;
 
@@ -92,9 +92,12 @@ pub struct WallpaperManager {
     root: RwLock<PathBuf>,
     thumb_dir: PathBuf,
     catalog: Mutex<WallpaperCatalog>,
-    cache: Mutex<LruCache>,
-    in_flight: Mutex<HashSet<u64>>,
+    cache: Arc<Mutex<LruCache>>,
+    in_flight: Arc<Mutex<HashSet<u64>>>,
     job_tx: mpsc::Sender<WallpaperItem>,
+    job_rx: Mutex<Option<mpsc::Receiver<WallpaperItem>>>,
+    workers_once: Once,
+    state: Arc<AppState>,
 }
 
 impl WallpaperManager {
@@ -108,44 +111,53 @@ impl WallpaperManager {
         let _ = std::fs::create_dir_all(&thumb_dir);
 
         let (job_tx, job_rx) = mpsc::channel::<WallpaperItem>();
-        let shared_rx = Arc::new(Mutex::new(job_rx));
 
-        let mgr = Arc::new(Self {
+        Arc::new(Self {
             root: RwLock::new(root),
             thumb_dir,
             catalog: Mutex::new(WallpaperCatalog::default()),
-            cache: Mutex::new(LruCache::new(MAX_RAM_THUMBS)),
-            in_flight: Mutex::new(HashSet::new()),
+            cache: Arc::new(Mutex::new(LruCache::new(MAX_RAM_THUMBS))),
+            in_flight: Arc::new(Mutex::new(HashSet::new())),
             job_tx,
-        });
+            job_rx: Mutex::new(Some(job_rx)),
+            workers_once: Once::new(),
+            state,
+        })
+    }
 
-        // 2 low-priority background thumbnail workers
-        for i in 0..2 {
-            let rx_c = shared_rx.clone();
-            let mgr_c = mgr.clone();
-            let st_c = state.clone();
-            let _ = thread::Builder::new()
-                .name(format!("wp-thumb-{i}"))
-                .spawn(move || loop {
-                    let item = {
-                        let Ok(rx) = rx_c.lock() else { break };
-                        rx.recv().ok()
-                    };
-                    let Some(item) = item else { break };
-                    let thumb = load_or_build_thumb(&mgr_c.thumb_dir, &item);
-                    if let Ok(mut inf) = mgr_c.in_flight.lock() {
-                        inf.remove(&item.cache_key);
-                    }
-                    if let Some(t) = thumb {
-                        if let Ok(mut c) = mgr_c.cache.lock() {
-                            c.insert(item.cache_key, Arc::new(t));
+    fn ensure_workers_started(&self) {
+        self.workers_once.call_once(|| {
+            let rx = self.job_rx.lock().ok().and_then(|mut g| g.take());
+            let Some(rx) = rx else { return };
+            let shared_rx = Arc::new(Mutex::new(rx));
+            // Lazy-spawn 2 thumbnail workers only when Wallpapers popup is actually opened.
+            for i in 0..2 {
+                let rx_c = shared_rx.clone();
+                let thumb_dir = self.thumb_dir.clone();
+                let cache_c = self.cache.clone();
+                let inf_c = self.in_flight.clone();
+                let st_c = self.state.clone();
+                let _ = thread::Builder::new()
+                    .name(format!("wp-thumb-{i}"))
+                    .spawn(move || loop {
+                        let item = {
+                            let Ok(rx) = rx_c.lock() else { break };
+                            rx.recv().ok()
+                        };
+                        let Some(item) = item else { break };
+                        let thumb = load_or_build_thumb(&thumb_dir, &item);
+                        if let Ok(mut inf) = inf_c.lock() {
+                            inf.remove(&item.cache_key);
                         }
-                        st_c.notify(DIRTY_WALLPAPERS);
-                    }
-                });
-        }
-
-        mgr
+                        if let Some(t) = thumb {
+                            if let Ok(mut c) = cache_c.lock() {
+                                c.insert(item.cache_key, Arc::new(t));
+                            }
+                            st_c.notify(DIRTY_WALLPAPERS);
+                        }
+                    });
+            }
+        });
     }
 
     pub fn root_display(&self) -> String {
@@ -202,6 +214,7 @@ impl WallpaperManager {
                 return Some(hit);
             }
         }
+        self.ensure_workers_started();
         if let Ok(mut inf) = self.in_flight.lock() {
             if inf.insert(item.cache_key) {
                 let _ = self.job_tx.send(item.clone());

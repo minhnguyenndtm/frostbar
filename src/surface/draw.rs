@@ -9,10 +9,10 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    IDWriteInlineObject, IDWriteTextLayout, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    IDWriteTextLayout, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
@@ -127,11 +127,23 @@ impl LayeredSurface {
         }
         let max_w = (rect.right - rect.left).max(1.0);
         let max_h = (rect.bottom - rect.top).max(1.0);
-        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut stack = [0u16; 128];
+        let heap: Vec<u16>;
+        let wide: &[u16] = if text.len() <= stack.len() {
+            let mut n = 0;
+            for u in text.encode_utf16() {
+                stack[n] = u;
+                n += 1;
+            }
+            &stack[..n]
+        } else {
+            heap = text.encode_utf16().collect();
+            &heap
+        };
         unsafe {
             let fmt = ctx.format(kind);
             let Ok(layout): windows::core::Result<IDWriteTextLayout> =
-                ctx.dwrite.CreateTextLayout(&wide, fmt, max_w, max_h)
+                ctx.dwrite.CreateTextLayout(wide, fmt, max_w, max_h)
             else {
                 return;
             };
@@ -147,8 +159,7 @@ impl LayeredSurface {
                 delimiter: 0,
                 delimiterCount: 0,
             };
-            let sign: Option<IDWriteInlineObject> = ctx.dwrite.CreateEllipsisTrimmingSign(fmt).ok();
-            let _ = layout.SetTrimming(&trim, sign.as_ref());
+            let _ = layout.SetTrimming(&trim, ctx.trimming_sign(kind));
             self.set_color(color);
             self.target.DrawTextLayout(
                 D2D_POINT_2F {

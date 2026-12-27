@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::core::i18n::strings;
-use crate::core::state::TIMER_ANIM;
+use crate::core::state::{TIMER_ANIM, TIMER_BRIGHT};
 use crate::services::actions::SysAction;
 use crate::surface::{
     scale_px, D2DContext, DockHover, LayeredSurface, LiquidDroplet, PressPulse, SmoothPointer,
@@ -44,12 +44,14 @@ pub struct UiShell {
     last_osd_brightness: Option<u8>,
     last_osd_media: Option<(String, String, bool)>,
     anim_timer_active: bool,
+    bright_timer_active: bool,
     last_anim_tick: Instant,
 }
 
 impl UiShell {
     pub fn new(hinstance: HINSTANCE, svc: Services) -> windows::core::Result<Self> {
         let cfg = svc.state.config_snapshot();
+        crate::surface::set_software_render(cfg.software_render);
         let ctx = D2DContext::new(&cfg.font_family)?;
         let tooltip = TooltipWindow::new(hinstance)?;
         let osd = osd::OsdWindow::new(hinstance)?;
@@ -89,6 +91,7 @@ impl UiShell {
             last_osd_brightness: None,
             last_osd_media: None,
             anim_timer_active: false,
+            bright_timer_active: false,
             last_anim_tick: Instant::now(),
         };
         shell.rebuild_bars();
@@ -128,11 +131,13 @@ impl UiShell {
         let viz_changed = old.visualizer_enabled != fresh.visualizer_enabled;
         let bar_geom_changed =
             old.bar_height != fresh.bar_height || old.bar_offset_y != fresh.bar_offset_y;
+        let sw_changed = old.software_render != fresh.software_render;
         let font_changed = old.font_family != fresh.font_family;
         let hide_changed = old.hide_taskbar != fresh.hide_taskbar;
         let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
 
         self.svc.state.update_config(fresh.clone());
+        crate::surface::set_software_render(fresh.software_render);
         crate::core::theme::set_glass_variant(crate::core::theme::GlassVariant::parse(
             &fresh.glass_variant,
         ));
@@ -155,8 +160,11 @@ impl UiShell {
         if font_changed {
             let _ = self.ctx.reload_font(&fresh.font_family);
         }
-        if bar_geom_changed {
+        if bar_geom_changed || sw_changed {
             self.close_popup();
+            if sw_changed {
+                self.borders.destroy_all();
+            }
             self.rebuild_bars();
         } else {
             self.render_all_bars();
@@ -262,6 +270,7 @@ impl UiShell {
                 island_rects: [D2D_RECT_F::default(); 3],
                 dock_hover: DockHover::default(),
                 last_glass_light: None,
+                viz_rect: None,
             };
             bar::render(&self.ctx, &self.svc.state, &mut bw);
             unsafe {
@@ -276,6 +285,25 @@ impl UiShell {
             bar::render(&self.ctx, &self.svc.state, bw);
         }
         self.ensure_anim_timer();
+        self.ensure_bright_timer();
+    }
+
+    pub fn render_all_bars_viz_only(&mut self) {
+        let mut any_full = false;
+        for bw in &mut self.bars {
+            if !bar::render_viz_only(&self.svc.state, bw) {
+                bar::render(&self.ctx, &self.svc.state, bw);
+                any_full = true;
+            }
+        }
+        if any_full {
+            self.ensure_anim_timer();
+            self.ensure_bright_timer();
+        }
+    }
+
+    pub fn is_anim_timer_active(&self) -> bool {
+        self.anim_timer_active
     }
 
     pub fn render_bar_for_hwnd(&mut self, hwnd: HWND) {
@@ -283,6 +311,62 @@ impl UiShell {
             bar::render(&self.ctx, &self.svc.state, bw);
         }
         self.ensure_anim_timer();
+        self.ensure_bright_timer();
+    }
+
+    pub fn needs_bright_timer(&self) -> bool {
+        if self.popup.pending_brightness.is_some() || self.osd.is_visible() {
+            return true;
+        }
+        self.bars.iter().any(|b| b.media_marquee_overflows)
+            && self
+                .svc
+                .state
+                .media
+                .read()
+                .ok()
+                .is_some_and(|m| m.is_playing)
+    }
+
+    /// Runs the 80ms utility timer only while brightness debounce, OSD expiry, or an
+    /// overflowing playing media marquee is active (0 wakeups/s at idle).
+    pub fn ensure_bright_timer(&mut self) {
+        if !self.needs_bright_timer() {
+            if self.bright_timer_active {
+                self.stop_bright_timer();
+            }
+            return;
+        }
+        if self.bright_timer_active {
+            return;
+        }
+        let ipc = self.svc.state.ipc_hwnd.load(Ordering::Acquire);
+        if ipc != 0 {
+            unsafe {
+                let _ = SetTimer(HWND(ipc as usize as _), TIMER_BRIGHT, 80, None);
+            }
+            self.bright_timer_active = true;
+        }
+    }
+
+    fn stop_bright_timer(&mut self) {
+        if !self.bright_timer_active {
+            return;
+        }
+        let ipc = self.svc.state.ipc_hwnd.load(Ordering::Acquire);
+        if ipc != 0 {
+            unsafe {
+                let _ = KillTimer(HWND(ipc as usize as _), TIMER_BRIGHT);
+            }
+        }
+        self.bright_timer_active = false;
+    }
+
+    pub fn tick_bright_timer(&mut self) {
+        self.flush_pending_brightness(false);
+        self.tick_media_marquee();
+        self.osd.hide_if_expired();
+        self.ensure_bright_timer();
     }
 
     pub fn has_active_animations(&self) -> bool {
@@ -596,11 +680,14 @@ impl UiShell {
                     self.svc.state.lang(),
                 );
                 self.ensure_anim_timer();
+                self.ensure_bright_timer();
             }
         }
     }
 
     pub fn shutdown(&mut self) {
+        self.stop_anim_timer();
+        self.stop_bright_timer();
         self.borders.destroy_all();
         self.close_popup();
         self.tooltip.destroy();

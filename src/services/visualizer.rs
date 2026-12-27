@@ -233,23 +233,27 @@ unsafe fn run_capture_session(state: &Arc<AppState>) -> windows::core::Result<()
     let mut last_nonzero = Instant::now();
     let mut last_bars = [0u8; 8];
     let mut last_dev_check = Instant::now();
+    let mut last_com_dev_check = Instant::now();
     let mut sleep_idle = false;
 
     loop {
         if last_dev_check.elapsed() >= Duration::from_millis(1000) {
             last_dev_check = Instant::now();
-            // Poll default playback endpoint directly so BT/headphone switches recover immediately.
-            let live_id = en
-                .GetDefaultAudioEndpoint(eRender, eMultimedia)
-                .ok()
-                .map(|d| device_id_owned(&d))
-                .unwrap_or_default();
-            if !live_id.is_empty() && live_id != cur_dev_id {
-                let _ = client.Stop();
-                return Ok(());
-            }
+            // Audio thread tracks endpoint changes via COM callbacks; read state directly first.
             if let Ok(a) = state.audio.read() {
                 if !a.default_playback_id.is_empty() && a.default_playback_id != cur_dev_id {
+                    let _ = client.Stop();
+                    return Ok(());
+                }
+            }
+            if last_com_dev_check.elapsed() >= Duration::from_secs(10) {
+                last_com_dev_check = Instant::now();
+                let live_id = en
+                    .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                    .ok()
+                    .map(|d| device_id_owned(&d))
+                    .unwrap_or_default();
+                if !live_id.is_empty() && live_id != cur_dev_id {
                     let _ = client.Stop();
                     return Ok(());
                 }
@@ -347,7 +351,7 @@ unsafe fn run_capture_session(state: &Arc<AppState>) -> windows::core::Result<()
             }
         }
 
-        thread::sleep(Duration::from_millis(if sleep_idle { 120 } else { 55 }));
+        thread::sleep(Duration::from_millis(if sleep_idle { 150 } else { 66 }));
     }
 }
 

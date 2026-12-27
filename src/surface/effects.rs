@@ -1,10 +1,11 @@
 use windows::core::Interface;
+use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
     D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP, D2D_POINT_2F, D2D_RECT_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1PathGeometry, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    ID2D1Bitmap, ID2D1PathGeometry, D2D1_BRUSH_PROPERTIES, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
     D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
 };
 
@@ -435,14 +436,20 @@ impl LayeredSurface {
         spot_radius: f32,
         intensity: f32,
     ) {
+        // Fixed base stops scaled via brush opacity so `grad_stops_cache` never thrashes at 60fps.
+        const BASE_SCALE: f32 = 1.5;
+        let opacity = (intensity / BASE_SCALE).clamp(0.0, 1.0);
+        if opacity <= 0.002 {
+            return;
+        }
         let stops = [
             D2D1_GRADIENT_STOP {
                 position: 0.0,
-                color: theme::rgba(255, 255, 255, 0.22 * intensity),
+                color: theme::rgba(255, 255, 255, 0.22 * BASE_SCALE),
             },
             D2D1_GRADIENT_STOP {
                 position: 0.45,
-                color: theme::rgba(180, 228, 255, 0.07 * intensity),
+                color: theme::rgba(180, 228, 255, 0.07 * BASE_SCALE),
             },
             D2D1_GRADIENT_STOP {
                 position: 1.0,
@@ -455,6 +462,10 @@ impl LayeredSurface {
             radiusX: spot_radius,
             radiusY: spot_radius,
         };
+        let brush_props = D2D1_BRUSH_PROPERTIES {
+            opacity,
+            transform: Matrix3x2::identity(),
+        };
         let rr = D2D1_ROUNDED_RECT {
             rect,
             radiusX: radius,
@@ -462,7 +473,10 @@ impl LayeredSurface {
         };
         if let Some(col) = self.cached_gradient_stops(&stops) {
             unsafe {
-                if let Ok(brush) = self.target.CreateRadialGradientBrush(&props, None, &col) {
+                if let Ok(brush) =
+                    self.target
+                        .CreateRadialGradientBrush(&props, Some(&brush_props), &col)
+                {
                     self.target.FillRoundedRectangle(&rr, &brush);
                 }
             }
@@ -559,7 +573,7 @@ impl LayeredSurface {
             Some(p) => inflate_rect(rect, p.inflate_px),
             None => rect,
         };
-        let glow = press_hit.map(|p| p.glow).unwrap_or(0.0);
+        let glow = (press_hit.map(|p| p.glow).unwrap_or(0.0) * 16.0).round() / 16.0;
         let w = rect.right - rect.left;
         let h = rect.bottom - rect.top;
         if w <= 2.0 || h <= 2.0 {
@@ -981,7 +995,7 @@ impl LayeredSurface {
         };
         let bmp = self.create_bitmap_bgra(dst_w, dst_h, &bgra)?;
         let mut cache = self.lens_cache.borrow_mut();
-        if cache.len() >= 16 {
+        if cache.len() >= 24 {
             cache.clear();
         }
         cache.insert(lens_key, bmp.clone());
@@ -1116,7 +1130,7 @@ impl LayeredSurface {
                 let cy = (rect.top + rect.bottom) * 0.5;
                 let ptr_angle = (pt.y - cy).atan2(pt.x - cx).to_degrees() + 180.0;
                 rim_angle = blend_angle_deg(135.0, ptr_angle, eff * 0.72);
-                rim_boost = eff * 0.14;
+                rim_boost = ((eff * 16.0).round() / 16.0) * 0.14;
             }
         }
 

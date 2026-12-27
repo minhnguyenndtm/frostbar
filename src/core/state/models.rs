@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 use systray_util::StableId;
 
@@ -257,7 +258,7 @@ pub struct MediaState {
     pub art_hash: u64,
     pub art_w: u32,
     pub art_h: u32,
-    pub art_bgra: Vec<u8>,
+    pub art_bgra: Arc<[u8]>,
     pub active_session_id: String,
     pub sessions: Vec<MediaSessionSummary>,
 }
@@ -312,7 +313,7 @@ pub struct TrayItem {
     pub width: u32,
     pub height: u32,
     /// Premultiplied BGRA pixels ready for Direct2D
-    pub bgra: Vec<u8>,
+    pub bgra: Arc<[u8]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

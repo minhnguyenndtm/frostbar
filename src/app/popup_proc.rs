@@ -114,7 +114,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     a.map(|r| (r.left, r.top, r.right, r.bottom))
                         != b.map(|r| (r.left, r.top, r.right, r.bottom))
                 });
-                if changed {
+                if changed
+                    && !(frostbar::core::theme::active().liquid_glass && sh.is_anim_timer_active())
+                {
                     sh.render_popup();
                 }
                 sh.ensure_anim_timer();

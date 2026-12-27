@@ -268,6 +268,7 @@ impl UiShell {
                 }
                 self.popup.pending_brightness =
                     Some((pct, Instant::now() + Duration::from_millis(80)));
+                self.ensure_bright_timer();
                 self.render_popup();
             }
             SliderKind::PlaybackVol => {

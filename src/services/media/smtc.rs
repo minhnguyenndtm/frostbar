@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus,
@@ -33,6 +35,7 @@ pub(super) fn read_media_state(
     manager_opt: &Option<GlobalSystemMediaTransportControlsSessionManager>,
     preferred_session_id: Option<&str>,
     art_cache: &mut ArtCache,
+    include_all_titles: bool,
 ) -> MediaState {
     let raw_sessions = list_sessions(manager_opt);
     let mut sessions = Vec::with_capacity(raw_sessions.len());
@@ -41,13 +44,16 @@ pub(super) fn read_media_state(
             .SourceAppUserModelId()
             .map(|v| v.to_string())
             .unwrap_or_default();
-        let title = sess
-            .TryGetMediaPropertiesAsync()
-            .and_then(|op| op.get())
-            .ok()
-            .and_then(|props| props.Title().ok())
-            .map(|v| v.to_string())
-            .unwrap_or_default();
+        let title = if include_all_titles {
+            sess.TryGetMediaPropertiesAsync()
+                .and_then(|op| op.get())
+                .ok()
+                .and_then(|props| props.Title().ok())
+                .map(|v| v.to_string())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         sessions.push(MediaSessionSummary {
             id: source_app.clone(),
             label: friendly_app_label(&source_app),
@@ -131,7 +137,7 @@ pub(super) fn read_media_state(
             },
             p,
         ),
-        None => (0, 0, 0, Vec::new()),
+        None => (0, 0, 0, Arc::default()),
     };
 
     MediaState {

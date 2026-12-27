@@ -83,7 +83,7 @@ fn ipc_query_snapshot_excludes_heavy_art_and_serializes_state() {
             title: "Song".into(),
             artist: "Artist".into(),
             is_playing: true,
-            art_bgra: vec![255; 4096],
+            art_bgra: vec![255; 4096].into(),
             ..Default::default()
         };
     }

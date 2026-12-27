@@ -37,7 +37,7 @@ fn render_offscreen_en_vi_with_art_and_sessions() {
                 art_hash: 0xDEAD_BEEF,
                 art_w: 4,
                 art_h: 4,
-                art_bgra: vec![128u8; 4 * 4 * 4],
+                art_bgra: vec![128u8; 4 * 4 * 4].into(),
                 active_session_id: "Spotify.exe".into(),
                 sessions: vec![
                     MediaSessionSummary {

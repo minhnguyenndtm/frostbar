@@ -142,6 +142,14 @@ impl UiShell {
         );
         self.last_pos = (x, y);
 
+        let popup_code = match kind {
+            PopupKind::Control => crate::core::state::POPUP_CONTROL,
+            PopupKind::System => crate::core::state::POPUP_SYSTEM,
+            PopupKind::Media => crate::core::state::POPUP_MEDIA,
+            _ => crate::core::state::POPUP_OTHER,
+        };
+        self.svc.state.set_active_popup(popup_code);
+
         match kind {
             PopupKind::Calendar => {
                 let (cy, cm, _) = local_ymd();
@@ -154,6 +162,7 @@ impl UiShell {
                 self.popup.show_out_menu = false;
                 self.popup.show_in_menu = false;
                 self.popup.confirm_power = None;
+                self.svc.audio.refresh();
                 self.svc.actions.send(SysAction::RefreshState);
             }
             PopupKind::System => {
@@ -205,7 +214,9 @@ impl UiShell {
                     .unwrap_or_default();
                 self.popup.switcher_selected = 0;
             }
-            PopupKind::Media => {}
+            PopupKind::Media => {
+                self.svc.media.refresh();
+            }
             PopupKind::Cheatsheet => {
                 self.popup.cheatsheet_scroll_y = 0.0;
                 self.popup.cheatsheet_max_scroll_y = 0.0;
@@ -301,6 +312,9 @@ impl UiShell {
     }
 
     pub fn close_popup(&mut self) {
+        self.svc
+            .state
+            .set_active_popup(crate::core::state::POPUP_NONE);
         if let Some(kind) = self.popup.kind.take() {
             self.popup.last_closed = Some((kind, Instant::now()));
         }

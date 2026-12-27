@@ -57,6 +57,7 @@ fn offscreen_bar_at_dpi(ctx: &D2DContext, dpi: f32) -> BarWindow {
         island_rects: [D2D_RECT_F::default(); 3],
         dock_hover: crate::surface::DockHover::default(),
         last_glass_light: None,
+        viz_rect: None,
     }
 }
 
@@ -960,5 +961,29 @@ fn apple_liquid_glass_renders_all_variants_tones_and_bento_offscreen() {
     // Restore global state
     theme::set_glass_variant(GlassVariant::Regular);
     theme::set_glass_appearance(GlassAppearance::Auto);
+    theme::apply_preset("frost");
+}
+
+#[test]
+fn bar_viz_only_fast_path_runs_in_classic_and_falls_back_on_hover_or_glass() {
+    use crate::core::theme;
+    let _g = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    theme::apply_preset("frost");
+    let Ok(ctx) = D2DContext::new("Segoe UI") else {
+        return;
+    };
+    let state = populated_state(Lang::En);
+    let mut bw = offscreen_bar(&ctx);
+    assert!(!bar::render_viz_only(&state, &mut bw));
+    bar::render(&ctx, &state, &mut bw);
+    assert!(bw.viz_rect.is_some());
+    assert!(bar::render_viz_only(&state, &mut bw));
+
+    bw.hover_pt = Some((100.0, 16.0));
+    assert!(!bar::render_viz_only(&state, &mut bw));
+    bw.hover_pt = None;
+
+    theme::apply_preset("liquid-glass");
+    assert!(!bar::render_viz_only(&state, &mut bw));
     theme::apply_preset("frost");
 }

@@ -2,6 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -25,6 +26,8 @@ use crate::core::theme::ThemePalette;
 use crate::surface::{D2DContext, LayeredSurface};
 
 const MAX_BORDER_OVERLAYS: usize = 12;
+/// Delay before releasing the shared border scratch surface after the last redraw.
+pub const BORDER_SCRATCH_IDLE_EVICT: Duration = Duration::from_secs(4);
 
 /// Parses `#RRGGBB` or `#RRGGBBAA` into a Direct2D color.
 pub fn parse_hex_color(input: &str) -> Option<D2D1_COLOR_F> {
@@ -227,14 +230,12 @@ struct RenderKey {
 
 struct BorderOverlay {
     hwnd: HWND,
-    surface: Option<LayeredSurface>,
     last_key: Option<RenderKey>,
     last_pos: (i32, i32),
 }
 
 impl Drop for BorderOverlay {
     fn drop(&mut self) {
-        self.surface = None;
         if !self.hwnd.0.is_null() {
             unsafe {
                 let _ = DestroyWindow(self.hwnd);
@@ -248,6 +249,8 @@ pub struct BorderManager {
     hinstance: HINSTANCE,
     class_registered: bool,
     overlays: HashMap<isize, BorderOverlay>,
+    scratch: Option<LayeredSurface>,
+    last_draw: Option<Instant>,
 }
 
 impl BorderManager {
@@ -256,6 +259,8 @@ impl BorderManager {
             hinstance,
             class_registered: false,
             overlays: HashMap::new(),
+            scratch: None,
+            last_draw: None,
         }
     }
 
@@ -307,6 +312,10 @@ impl BorderManager {
             return;
         }
         self.ensure_class();
+
+        // Reuse one shared scratch surface during rapid focus/resize bursts, then lazily
+        // evict it via `evict_idle_scratch` on `TIMER_CLOCK` after idle grace.
+        let mut drew_any = false;
 
         for target in filtered {
             let target_hwnd = HWND(target.hwnd as _);
@@ -361,7 +370,6 @@ impl BorderManager {
                 };
                 BorderOverlay {
                     hwnd,
-                    surface: None,
                     last_key: None,
                     last_pos: (ox, oy),
                 }
@@ -380,9 +388,9 @@ impl BorderManager {
                 cfg_hash,
             };
 
-            let need_redraw = entry.last_key != Some(key) || entry.surface.is_none();
+            let need_redraw = entry.last_key != Some(key);
             if need_redraw {
-                if let Some(surf) = entry.surface.as_mut() {
+                if let Some(surf) = self.scratch.as_mut() {
                     if surf.width != logical_w
                         || surf.height != logical_h
                         || (surf.dpi - dpi).abs() >= 0.01
@@ -390,10 +398,10 @@ impl BorderManager {
                         let _ = surf.resize(logical_w, logical_h, dpi);
                     }
                 } else {
-                    entry.surface = LayeredSurface::new(ctx, logical_w, logical_h, dpi).ok();
+                    self.scratch = LayeredSurface::new(ctx, logical_w, logical_h, dpi).ok();
                 }
 
-                if let Some(surf) = entry.surface.as_mut() {
+                if let Some(surf) = self.scratch.as_mut() {
                     surf.begin();
                     let stroke_w = cfg.width.max(1) as f32;
                     let draw_rect = D2D_RECT_F {
@@ -427,6 +435,7 @@ impl BorderManager {
                     let _ = surf.end_and_present(entry.hwnd, ox, oy);
                     entry.last_key = Some(key);
                     entry.last_pos = (ox, oy);
+                    drew_any = true;
                 }
             }
 
@@ -451,9 +460,61 @@ impl BorderManager {
                 }
             }
         }
+        if drew_any {
+            self.last_draw = Some(Instant::now());
+        }
+    }
+
+    /// Drops the shared scratch surface once idle for `max_idle` so stationary windows hold
+    /// zero DIB/D2D memory while rapid Alt+Tab and resize bursts reuse one allocation.
+    pub fn evict_idle_scratch(&mut self, max_idle: Duration) -> bool {
+        if self.scratch.is_some() && self.last_draw.is_none_or(|t| t.elapsed() >= max_idle) {
+            self.scratch = None;
+            self.last_draw = None;
+            return true;
+        }
+        false
+    }
+
+    pub fn has_scratch(&self) -> bool {
+        self.scratch.is_some()
+    }
+
+    pub fn invalidate_all(&mut self) {
+        for ov in self.overlays.values_mut() {
+            ov.last_key = None;
+        }
     }
 
     pub fn destroy_all(&mut self) {
         self.overlays.clear();
+        self.scratch = None;
+        self.last_draw = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evict_idle_scratch_respects_grace_and_clears_after_idle() {
+        let Ok(ctx) = D2DContext::new("Segoe UI") else {
+            return;
+        };
+        let Ok(surf) = LayeredSurface::new(&ctx, 64, 64, 96.0) else {
+            return;
+        };
+        let mut mgr = BorderManager::new(HINSTANCE::default());
+        mgr.scratch = Some(surf);
+        mgr.last_draw = Some(Instant::now());
+
+        assert!(!mgr.evict_idle_scratch(Duration::from_secs(4)));
+        assert!(mgr.has_scratch());
+
+        mgr.last_draw = Instant::now().checked_sub(Duration::from_secs(5));
+        assert!(mgr.evict_idle_scratch(Duration::from_secs(4)));
+        assert!(!mgr.has_scratch());
+        assert!(!mgr.evict_idle_scratch(Duration::from_secs(4)));
     }
 }

@@ -165,6 +165,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     bw.tray_scroll_rect = None;
     bw.ws_scroll_rect = None;
     bw.vol_scroll_rect = None;
+    bw.viz_rect = None;
 
     let hover = bw.hover_pt;
 
@@ -677,6 +678,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             hover,
             dock: make_dock(1),
             hits: &mut bw.hits,
+            viz_rect_out: &mut bw.viz_rect,
         });
 
         // ---- RIGHT ISLAND ----
@@ -716,4 +718,45 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         let win_y = bw.monitor.top + (((bar_offset_y as f32) - pad_top) * scale).round() as i32;
         let _ = bw.surface.end_and_present(bw.hwnd, bar_x, win_y);
     });
+}
+
+/// Fast-path partial repaint for `DIRTY_VIZ`-only ticks: redraws only the 8 equalizer bars
+/// inside their cached flat-background rect, skipping all text shaping, RwLock clones, and
+/// left/right islands. Returns `false` when a full `render` is required.
+pub fn render_viz_only(state: &AppState, bw: &mut BarWindow) -> bool {
+    let th = theme::active();
+    if th.liquid_glass || bw.dock_hover.is_active() || bw.hover_pt.is_some() {
+        return false;
+    }
+    let Some(vr) = bw.viz_rect else {
+        return false;
+    };
+    let (bar_height, bar_offset_y) = state.bar_metrics();
+    let h = bar_height as f32;
+    let extra_h = (bw.surface.height - bar_height).max(0) as f32;
+    let pad_top = bw.bleed_top.clamp(0.0, extra_h);
+    let scale = bw.monitor.scale();
+    let bar_x = bw.monitor.left;
+    let win_y = bw.monitor.top + (((bar_offset_y as f32) - pad_top) * scale).round() as i32;
+    let viz_bars = state.get_viz_bars();
+
+    let surf = &bw.surface;
+    surf.begin_partial();
+    if pad_top > 0.0 {
+        surf.set_transform(Matrix3x2::translation(0.0, pad_top));
+    }
+    let clip = D2D_RECT_F {
+        left: (vr.left - 1.0).max(0.0),
+        top: vr.top,
+        right: vr.right + 1.0,
+        bottom: vr.bottom,
+    };
+    surf.push_clip(clip);
+    surf.clear_clipped_transparent();
+    surf.fill_rect(clip, th.bar_bg);
+    center::draw_viz_bars(surf, &viz_bars, vr.left, h);
+    surf.pop_clip();
+    surf.set_transform(Matrix3x2::identity());
+    let _ = surf.end_and_present(bw.hwnd, bar_x, win_y);
+    true
 }

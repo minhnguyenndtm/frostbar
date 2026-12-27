@@ -151,7 +151,7 @@ fn convert_icon(icon: &SystrayIcon) -> Option<TrayItem> {
     let mut hasher = DefaultHasher::new();
     raw.hash(&mut hasher);
     let image_hash = hasher.finish();
-    let bgra = rgba_to_premul_bgra(raw);
+    let bgra: Arc<[u8]> = Arc::from(rgba_to_premul_bgra(raw));
 
     Some(TrayItem {
         id_key: icon.stable_id.to_string(),

@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties;
 use windows::Storage::Streams::DataReader;
 
@@ -25,7 +27,7 @@ pub(super) struct ArtCache {
     hash: u64,
     width: u32,
     height: u32,
-    bgra: Vec<u8>,
+    bgra: Arc<[u8]>,
 }
 
 impl ArtCache {
@@ -33,7 +35,7 @@ impl ArtCache {
         &mut self,
         key: ArtKey,
         props: &GlobalSystemMediaTransportControlsSessionMediaProperties,
-    ) -> (u64, u32, u32, Vec<u8>) {
+    ) -> (u64, u32, u32, Arc<[u8]>) {
         if self.key.as_ref() != Some(&key) {
             self.key = Some(key);
             match load_album_art(props) {
@@ -41,17 +43,17 @@ impl ArtCache {
                     self.hash = art.hash;
                     self.width = art.width;
                     self.height = art.height;
-                    self.bgra = art.bgra;
+                    self.bgra = Arc::from(art.bgra);
                 }
                 None => {
                     self.hash = 0;
                     self.width = 0;
                     self.height = 0;
-                    self.bgra = Vec::new();
+                    self.bgra = Arc::default();
                 }
             }
         }
-        (self.hash, self.width, self.height, self.bgra.clone())
+        (self.hash, self.width, self.height, Arc::clone(&self.bgra))
     }
 }
 

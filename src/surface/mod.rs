@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use windows::Foundation::Numerics::Matrix3x2;
@@ -11,7 +12,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1GradientStopCollection, ID2D1SolidColorBrush,
     D2D1_EXTEND_MODE_CLAMP, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
-    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE, D2D1_RENDER_TARGET_TYPE_DEFAULT,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -40,6 +42,16 @@ pub use lens::{
 };
 pub use motion::*;
 pub use tooltip::*;
+
+static SOFTWARE_RENDER: AtomicBool = AtomicBool::new(false);
+
+pub fn set_software_render(enabled: bool) {
+    SOFTWARE_RENDER.store(enabled, Ordering::Release);
+}
+
+pub fn software_render_enabled() -> bool {
+    SOFTWARE_RENDER.load(Ordering::Acquire)
+}
 
 pub fn scale_px(logical: i32, dpi: f32) -> i32 {
     let scale = (dpi / 96.0).max(0.5);
@@ -80,6 +92,44 @@ impl LayeredSurface {
         logical_height: i32,
         dpi: f32,
     ) -> windows::core::Result<Self> {
+        if software_render_enabled() {
+            return Self::new_with_type(
+                ctx,
+                logical_width,
+                logical_height,
+                dpi,
+                D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            );
+        }
+        match Self::new_with_type(
+            ctx,
+            logical_width,
+            logical_height,
+            dpi,
+            D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        ) {
+            Ok(surf) => Ok(surf),
+            Err(_) => {
+                // Auto-fallback to WARP when hardware D3D11/Direct2D initialization fails.
+                SOFTWARE_RENDER.store(true, Ordering::Release);
+                Self::new_with_type(
+                    ctx,
+                    logical_width,
+                    logical_height,
+                    dpi,
+                    D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                )
+            }
+        }
+    }
+
+    fn new_with_type(
+        ctx: &D2DContext,
+        logical_width: i32,
+        logical_height: i32,
+        dpi: f32,
+        rt_type: D2D1_RENDER_TARGET_TYPE,
+    ) -> windows::core::Result<Self> {
         let lw = logical_width.max(1);
         let lh = logical_height.max(1);
         let safe_dpi = dpi.max(48.0);
@@ -99,7 +149,7 @@ impl LayeredSurface {
             };
 
             let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
-                r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+                r#type: rt_type,
                 pixelFormat: D2D1_PIXEL_FORMAT {
                     format: DXGI_FORMAT_B8G8R8A8_UNORM,
                     alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
@@ -316,12 +366,37 @@ impl LayeredSurface {
         if !th.liquid_glass {
             self.captured_backdrop.borrow_mut().take();
             self.clear_lens_cache();
+            if self.grad_stops_cache.borrow().len() > 16 {
+                self.grad_stops_cache.borrow_mut().clear();
+            }
         }
         let id = Matrix3x2::identity();
         self.transform.set(id);
         unsafe {
             self.target.BeginDraw();
             self.target.SetTransform(&id);
+            self.target.Clear(Some(&D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            }));
+        }
+    }
+
+    /// Starts a partial redraw over the retained DIB without clearing the full surface.
+    pub fn begin_partial(&self) {
+        let id = Matrix3x2::identity();
+        self.transform.set(id);
+        unsafe {
+            self.target.BeginDraw();
+            self.target.SetTransform(&id);
+        }
+    }
+
+    /// Clears only the current axis-aligned clip rectangle to transparent.
+    pub fn clear_clipped_transparent(&self) {
+        unsafe {
             self.target.Clear(Some(&D2D1_COLOR_F {
                 r: 0.0,
                 g: 0.0,

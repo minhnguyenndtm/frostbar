@@ -38,11 +38,19 @@ pub const DIRTY_TOAST: usize = 1 << 8;
 pub const DIRTY_BORDERS: usize = 1 << 9;
 pub const DIRTY_THEME: usize = 1 << 10;
 
+pub const TIMER_BRIGHT: usize = 3;
 pub const TIMER_ANIM: usize = 4;
+
+pub const POPUP_NONE: u8 = 0;
+pub const POPUP_CONTROL: u8 = 1;
+pub const POPUP_SYSTEM: u8 = 2;
+pub const POPUP_MEDIA: u8 = 3;
+pub const POPUP_OTHER: u8 = 4;
 
 pub struct AppState {
     pub config: RwLock<Config>,
     lang: AtomicU8, // 0 = En, 1 = Vi
+    active_popup: AtomicU8,
     pub ipc_hwnd: AtomicU64,
     pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
@@ -66,6 +74,7 @@ impl AppState {
         Self {
             config: RwLock::new(config),
             lang: AtomicU8::new(lang_code),
+            active_popup: AtomicU8::new(POPUP_NONE),
             ipc_hwnd: AtomicU64::new(0),
             pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
@@ -100,6 +109,26 @@ impl AppState {
     pub fn set_lang(&self, lang: Lang) {
         self.lang
             .store(if lang == Lang::Vi { 1 } else { 0 }, Ordering::Relaxed);
+    }
+
+    pub fn set_active_popup(&self, popup: u8) {
+        self.active_popup.store(popup, Ordering::Release);
+    }
+
+    pub fn active_popup(&self) -> u8 {
+        self.active_popup.load(Ordering::Acquire)
+    }
+
+    pub fn is_control_popup_open(&self) -> bool {
+        self.active_popup() == POPUP_CONTROL
+    }
+
+    pub fn is_system_popup_open(&self) -> bool {
+        self.active_popup() == POPUP_SYSTEM
+    }
+
+    pub fn is_media_popup_open(&self) -> bool {
+        self.active_popup() == POPUP_MEDIA
     }
 
     pub fn config_snapshot(&self) -> Config {

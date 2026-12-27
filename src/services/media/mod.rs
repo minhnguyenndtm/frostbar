@@ -21,9 +21,9 @@ use self::art::ArtCache;
 use self::smtc::{map_repeat_mode, read_media_state, windows_repeat_mode};
 use crate::core::state::{AppState, MediaRepeatMode, DIRTY_MEDIA};
 
-const POLL_TICK_MS: u64 = 200;
-const PLAYING_POLL_TICKS: u32 = 2;
-const IDLE_POLL_TICKS: u32 = 5;
+const PLAYING_POLL_MS: u64 = 400;
+const IDLE_POLL_MS: u64 = 1500;
+const NO_MANAGER_RETRY_MS: u64 = 4000;
 
 pub enum MediaCmd {
     Prev,
@@ -33,6 +33,7 @@ pub enum MediaCmd {
     ToggleShuffle,
     CycleRepeat,
     SelectSession(String),
+    Refresh,
 }
 
 #[derive(Clone)]
@@ -62,6 +63,9 @@ impl MediaSender {
     pub fn select_session(&self, id: String) {
         let _ = self.tx.send(MediaCmd::SelectSession(id));
     }
+    pub fn refresh(&self) {
+        let _ = self.tx.send(MediaCmd::Refresh);
+    }
 }
 
 pub fn spawn(state: Arc<AppState>) -> MediaSender {
@@ -70,79 +74,84 @@ pub fn spawn(state: Arc<AppState>) -> MediaSender {
         .name("media".into())
         .spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            let mut manager_opt: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
+            let mut manager_opt: Option<GlobalSystemMediaTransportControlsSessionManager> =
+                GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+                    .ok()
+                    .and_then(|op| op.get().ok());
             let mut preferred_session_id: Option<String> = None;
             let mut art_cache = ArtCache::default();
-            let mut last_is_playing = false;
-            let mut tick = 0u32;
-            let mut since_poll = IDLE_POLL_TICKS;
 
             loop {
-                if manager_opt.is_none() && tick.is_multiple_of(20) {
+                if manager_opt.is_none() {
                     manager_opt = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
                         .ok()
                         .and_then(|op| op.get().ok());
                 }
 
-                let mut force_poll = false;
-                while let Ok(cmd) = rx.try_recv() {
-                    force_poll = true;
-                    match cmd {
-                        MediaCmd::SelectSession(id) => preferred_session_id = Some(id),
-                        other => dispatch_cmd(&manager_opt, preferred_session_id.as_deref(), other),
-                    }
-                }
-
-                let interval = if last_is_playing {
-                    PLAYING_POLL_TICKS
-                } else {
-                    IDLE_POLL_TICKS
-                };
-                if force_poll || since_poll >= interval {
-                    let next = read_media_state(
-                        &manager_opt,
-                        preferred_session_id.as_deref(),
-                        &mut art_cache,
-                    );
-                    last_is_playing = next.is_playing;
-                    since_poll = 0;
-                    let changed = if let Ok(mut guard) = state.media.write() {
-                        let same = guard.title == next.title
-                            && guard.artist == next.artist
-                            && guard.album == next.album
-                            && guard.source_app == next.source_app
-                            && guard.is_playing == next.is_playing
-                            && guard.can_prev == next.can_prev
-                            && guard.can_next == next.can_next
-                            && guard.can_seek == next.can_seek
-                            && guard.shuffle == next.shuffle
-                            && guard.repeat == next.repeat
-                            && guard.duration_ms == next.duration_ms
-                            && guard.position_ms / 1000 == next.position_ms / 1000
-                            && guard.art_hash == next.art_hash
-                            && guard.art_w == next.art_w
-                            && guard.art_h == next.art_h
-                            && guard.active_session_id == next.active_session_id
-                            && guard.sessions == next.sessions;
-                        if !same {
-                            *guard = next;
-                            true
-                        } else {
-                            false
-                        }
+                let include_all_titles = state.is_media_popup_open();
+                let next = read_media_state(
+                    &manager_opt,
+                    preferred_session_id.as_deref(),
+                    &mut art_cache,
+                    include_all_titles,
+                );
+                let last_is_playing = next.is_playing;
+                let changed = if let Ok(mut guard) = state.media.write() {
+                    let same = guard.title == next.title
+                        && guard.artist == next.artist
+                        && guard.album == next.album
+                        && guard.source_app == next.source_app
+                        && guard.is_playing == next.is_playing
+                        && guard.can_prev == next.can_prev
+                        && guard.can_next == next.can_next
+                        && guard.can_seek == next.can_seek
+                        && guard.shuffle == next.shuffle
+                        && guard.repeat == next.repeat
+                        && guard.duration_ms == next.duration_ms
+                        && guard.position_ms / 1000 == next.position_ms / 1000
+                        && guard.art_hash == next.art_hash
+                        && guard.art_w == next.art_w
+                        && guard.art_h == next.art_h
+                        && guard.active_session_id == next.active_session_id
+                        && guard.sessions == next.sessions;
+                    if !same {
+                        *guard = next;
+                        true
                     } else {
                         false
-                    };
-                    if changed {
-                        state.notify(DIRTY_MEDIA);
                     }
+                } else {
+                    false
+                };
+                if changed {
+                    state.notify(DIRTY_MEDIA);
                 }
 
-                tick = tick.wrapping_add(1);
-                since_poll = since_poll.saturating_add(1);
-                thread::sleep(Duration::from_millis(POLL_TICK_MS));
+                let wait = if manager_opt.is_none() {
+                    Duration::from_millis(NO_MANAGER_RETRY_MS)
+                } else if last_is_playing {
+                    Duration::from_millis(PLAYING_POLL_MS)
+                } else {
+                    Duration::from_millis(IDLE_POLL_MS)
+                };
+
+                let first = match rx.recv_timeout(wait) {
+                    Ok(cmd) => Some(cmd),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                };
+                let mut handle_cmd = |cmd: MediaCmd| match cmd {
+                    MediaCmd::SelectSession(id) => preferred_session_id = Some(id),
+                    MediaCmd::Refresh => {}
+                    other => dispatch_cmd(&manager_opt, preferred_session_id.as_deref(), other),
+                };
+                if let Some(cmd) = first {
+                    handle_cmd(cmd);
+                    while let Ok(cmd) = rx.try_recv() {
+                        handle_cmd(cmd);
+                    }
+                }
             }
-            #[allow(unreachable_code)]
             CoUninitialize();
         })
         .expect("spawn media thread");
@@ -271,7 +280,7 @@ fn dispatch_cmd(
                     .and_then(|op| op.get())
                     .unwrap_or(false)
             }
-            MediaCmd::SelectSession(_) => false,
+            MediaCmd::SelectSession(_) | MediaCmd::Refresh => false,
         }
     } else {
         false

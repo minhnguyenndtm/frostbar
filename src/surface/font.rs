@@ -7,11 +7,11 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_STROKE_STYLE_PROPERTIES,
 };
 use windows::Win32::Graphics::DirectWrite::{
-    DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
-    DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_BOLD,
-    DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_READING_DIRECTION_LEFT_TO_RIGHT,
-    DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWriteCreateFactory, IDWriteFactory, IDWriteInlineObject, IDWriteTextFormat,
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_READING_DIRECTION_LEFT_TO_RIGHT, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 
 use crate::core::theme;
@@ -108,6 +108,7 @@ unsafe fn resolve_nerd_font(dwrite: &IDWriteFactory, requested: &str) -> (String
 
 pub struct D2DContext {
     formats: HashMap<FontKind, IDWriteTextFormat>,
+    trimming_signs: HashMap<FontKind, IDWriteInlineObject>,
     pub dashed_stroke: ID2D1StrokeStyle,
     pub round_stroke: ID2D1StrokeStyle,
     pub dwrite: IDWriteFactory,
@@ -116,13 +117,21 @@ pub struct D2DContext {
     pub nerd_font_found: bool,
 }
 
+type BuiltFormats = (
+    HashMap<FontKind, IDWriteTextFormat>,
+    HashMap<FontKind, IDWriteInlineObject>,
+    String,
+    bool,
+);
+
 unsafe fn build_text_formats(
     dwrite: &IDWriteFactory,
     font_family: &str,
-) -> windows::core::Result<(HashMap<FontKind, IDWriteTextFormat>, String, bool)> {
+) -> windows::core::Result<BuiltFormats> {
     let (resolved_font, nerd_font_found) = resolve_nerd_font(dwrite, font_family);
 
     let mut formats = HashMap::new();
+    let mut trimming_signs = HashMap::new();
     let specs = [
         (FontKind::Regular12, 12.0, DWRITE_FONT_WEIGHT_NORMAL),
         (FontKind::Semi12, 12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
@@ -155,10 +164,13 @@ unsafe fn build_text_formats(
         fmt.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
         fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         fmt.SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT)?;
+        if let Ok(sign) = dwrite.CreateEllipsisTrimmingSign(&fmt) {
+            trimming_signs.insert(kind, sign);
+        }
         formats.insert(kind, fmt);
     }
     let _ = DWRITE_FONT_WEIGHT_MEDIUM;
-    Ok((formats, resolved_font, nerd_font_found))
+    Ok((formats, trimming_signs, resolved_font, nerd_font_found))
 }
 
 impl D2DContext {
@@ -167,7 +179,7 @@ impl D2DContext {
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
 
-            let (formats, resolved_font, nerd_font_found) =
+            let (formats, trimming_signs, resolved_font, nerd_font_found) =
                 build_text_formats(&dwrite, font_family)?;
 
             let dashed_props = D2D1_STROKE_STYLE_PROPERTIES {
@@ -193,6 +205,7 @@ impl D2DContext {
                 d2d,
                 dwrite,
                 formats,
+                trimming_signs,
                 dashed_stroke,
                 round_stroke,
                 resolved_font,
@@ -202,9 +215,10 @@ impl D2DContext {
     }
 
     pub fn reload_font(&mut self, font_family: &str) -> windows::core::Result<()> {
-        let (formats, resolved_font, nerd_font_found) =
+        let (formats, trimming_signs, resolved_font, nerd_font_found) =
             unsafe { build_text_formats(&self.dwrite, font_family)? };
         self.formats = formats;
+        self.trimming_signs = trimming_signs;
         self.resolved_font = resolved_font;
         self.nerd_font_found = nerd_font_found;
         Ok(())
@@ -214,15 +228,31 @@ impl D2DContext {
         &self.formats[&kind]
     }
 
+    pub fn trimming_sign(&self, kind: FontKind) -> Option<&IDWriteInlineObject> {
+        self.trimming_signs.get(&kind)
+    }
+
     pub fn measure_text(&self, text: &str, kind: FontKind) -> f32 {
         if text.is_empty() {
             return 0.0;
         }
+        let mut stack = [0u16; 128];
+        let heap: Vec<u16>;
+        let wide: &[u16] = if text.len() <= stack.len() {
+            let mut n = 0;
+            for u in text.encode_utf16() {
+                stack[n] = u;
+                n += 1;
+            }
+            &stack[..n]
+        } else {
+            heap = text.encode_utf16().collect();
+            &heap
+        };
         unsafe {
-            let wide: Vec<u16> = text.encode_utf16().collect();
             let Ok(layout) = self
                 .dwrite
-                .CreateTextLayout(&wide, self.format(kind), 4000.0, 200.0)
+                .CreateTextLayout(wide, self.format(kind), 4000.0, 200.0)
             else {
                 return (text.chars().count() as f32) * 7.2;
             };

@@ -29,6 +29,33 @@ pub(super) struct CenterParams<'a> {
     pub hover: Option<(f32, f32)>,
     pub dock: DockCtx,
     pub hits: &'a mut Vec<HitRect>,
+    pub viz_rect_out: &'a mut Option<D2D_RECT_F>,
+}
+
+pub(super) fn draw_viz_bars(surf: &LayeredSurface, viz_bars: &[u8; 8], x0: f32, h: f32) {
+    let th = theme::active();
+    for (i, &lvl) in viz_bars.iter().enumerate() {
+        let bh = ((lvl as f32 / 9.0) * 14.0).max(2.0);
+        let bx = x0 + (i as f32) * 5.0;
+        let by = (h - bh) * 0.5;
+        let br = D2D_RECT_F {
+            left: bx,
+            top: by,
+            right: bx + 3.0,
+            bottom: by + bh,
+        };
+        let col = if lvl >= 7 {
+            th.accent_cyan
+        } else if lvl >= 4 {
+            th.accent_sky
+        } else {
+            D2D1_COLOR_F {
+                a: 0.72,
+                ..th.accent_sky
+            }
+        };
+        surf.fill_rounded_rect(br, 1.5, col);
+    }
 }
 
 pub(super) fn draw_center(p: CenterParams<'_>) {
@@ -54,6 +81,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         hover,
         dock,
         hits,
+        viz_rect_out,
     } = p;
     let th = theme::active();
     let (v24_t, v24_b) = super::vband(h, 24.0);
@@ -125,29 +153,11 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         right: cx + viz_w,
         bottom: v20_b,
     };
+    if viz_r.top >= 2.0 && viz_r.bottom <= h - 2.0 {
+        *viz_rect_out = Some(viz_r);
+    }
     dock.lift(surf, viz_r, 4.0, false, || {
-        for (i, &lvl) in viz_bars.iter().enumerate() {
-            let bh = ((lvl as f32 / 9.0) * 14.0).max(2.0);
-            let bx = cx + (i as f32) * 5.0;
-            let by = (h - bh) * 0.5;
-            let br = D2D_RECT_F {
-                left: bx,
-                top: by,
-                right: bx + 3.0,
-                bottom: by + bh,
-            };
-            let col = if lvl >= 7 {
-                th.accent_cyan
-            } else if lvl >= 4 {
-                th.accent_sky
-            } else {
-                D2D1_COLOR_F {
-                    a: 0.72,
-                    ..th.accent_sky
-                }
-            };
-            surf.fill_rounded_rect(br, 1.5, col);
-        }
+        draw_viz_bars(surf, viz_bars, cx, h);
     });
     cx += viz_w;
 

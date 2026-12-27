@@ -355,6 +355,9 @@ pub struct Config {
     pub show_workspace_window_count: bool,
     #[serde(default)]
     pub workspace_app_icons: bool,
+    /// Opt-in Direct2D software (WARP) rendering for GPUs with broken drivers or very low VRAM.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub software_render: bool,
     pub palette: PaletteConfig,
     pub osd: OsdConfig,
     pub wm: WmConfig,
@@ -376,6 +379,7 @@ impl Default for Config {
             visualizer_enabled: true,
             show_workspace_window_count: false,
             workspace_app_icons: false,
+            software_render: false,
             palette: PaletteConfig::default(),
             osd: OsdConfig::default(),
             wm: WmConfig::default(),
@@ -485,4 +489,19 @@ fn replace_ci(input: &str, needle: &str, replacement: &str) -> String {
     }
     out.push_str(&input[pos..]);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn software_render_defaults_false_and_parses_opt_in() {
+        let def = Config::default();
+        assert!(!def.software_render);
+        let serialized = serde_json::to_string(&def).unwrap();
+        assert!(!serialized.contains("software_render"));
+        let opted: Config = serde_json::from_str(r#"{"software_render": true}"#).unwrap();
+        assert!(opted.software_render);
+    }
 }

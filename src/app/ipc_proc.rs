@@ -3,8 +3,9 @@ use std::time::Instant;
 
 use frostbar::core::config::Config;
 use frostbar::core::state::{
-    TIMER_ANIM, WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS,
-    WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+    TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_PALETTE,
+    WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP,
+    WM_TOGGLE_DESKTOP,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
@@ -21,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::dirty::handle_dirty;
 use super::{
     with_shell, CFG_POLL_TICK, LAST_CFG_MTIME, LAST_MINUTE, PBT_APMRESUMEAUTOMATIC,
-    TASKBAR_CREATED_MSG, TIMER_BRIGHT, TIMER_CLOCK, TIMER_GUARD, WM_DPICHANGED, WM_POWERBROADCAST,
+    TASKBAR_CREATED_MSG, TIMER_CLOCK, WM_DPICHANGED, WM_POWERBROADCAST,
 };
 
 pub unsafe extern "system" fn ipc_wnd_proc(
@@ -32,6 +33,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
 ) -> LRESULT {
     let tb_msg = TASKBAR_CREATED_MSG.load(Ordering::Acquire);
     if tb_msg != 0 && msg == tb_msg {
+        taskbar::invalidate_taskbar_cache();
         if with_shell(|sh| sh.svc.state.hide_taskbar()).unwrap_or(false) {
             taskbar::set_explorer_taskbar_autohide(true);
             taskbar::set_explorer_taskbar_visible(false);
@@ -86,10 +88,12 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            taskbar::invalidate_taskbar_cache();
             with_shell(|sh| {
                 sh.close_popup();
                 sh.tooltip.hide();
                 sh.osd.hide();
+                sh.borders.invalidate_all();
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });
@@ -153,24 +157,22 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             LRESULT(0)
         }
         WM_POWERBROADCAST if wp.0 == PBT_APMRESUMEAUTOMATIC => {
+            taskbar::invalidate_taskbar_cache();
             with_shell(|sh| {
                 sh.close_popup();
                 sh.tooltip.hide();
                 sh.osd.hide();
+                sh.borders.invalidate_all();
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::SystemResumed);
             });
             LRESULT(1)
         }
         WM_TIMER => match wp.0 {
-            TIMER_GUARD => {
-                let hide_tb = with_shell(|sh| sh.svc.state.hide_taskbar()).unwrap_or(false);
-                if hide_tb {
+            TIMER_CLOCK => {
+                if with_shell(|sh| sh.svc.state.hide_taskbar()).unwrap_or(false) {
                     taskbar::set_explorer_taskbar_visible(false);
                 }
-                LRESULT(0)
-            }
-            TIMER_CLOCK => {
                 let should_poll_cfg = CFG_POLL_TICK.with(|c| {
                     let mut b = c.borrow_mut();
                     *b = b.wrapping_add(1);
@@ -201,6 +203,8 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                     }
                 });
                 with_shell(|sh| {
+                    sh.borders
+                        .evict_idle_scratch(frostbar::ui::borders::BORDER_SCRATCH_IDLE_EVICT);
                     if cfg_changed {
                         sh.apply_config_reload();
                     }
@@ -242,9 +246,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             }
             TIMER_BRIGHT => {
                 with_shell(|sh| {
-                    sh.flush_pending_brightness(false);
-                    sh.tick_media_marquee();
-                    sh.osd.hide_if_expired();
+                    sh.tick_bright_timer();
                 });
                 LRESULT(0)
             }
@@ -257,7 +259,6 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         },
         WM_CLOSE => {
-            let _ = KillTimer(hwnd, TIMER_GUARD);
             let _ = KillTimer(hwnd, TIMER_CLOCK);
             let _ = KillTimer(hwnd, TIMER_BRIGHT);
             let _ = KillTimer(hwnd, TIMER_ANIM);
@@ -267,7 +268,6 @@ pub unsafe extern "system" fn ipc_wnd_proc(
         WM_ENDSESSION => {
             frostbar::wm::win32::unhide_all_tracked();
             taskbar::restore_on_exit();
-            let _ = KillTimer(hwnd, TIMER_GUARD);
             let _ = KillTimer(hwnd, TIMER_CLOCK);
             let _ = KillTimer(hwnd, TIMER_BRIGHT);
             let _ = KillTimer(hwnd, TIMER_ANIM);

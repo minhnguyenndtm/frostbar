@@ -426,6 +426,10 @@ impl OsdWindow {
         self.expires_at = Instant::now() + Duration::from_millis(cfg.duration_ms.clamp(500, 5000));
     }
 
+    pub fn is_visible(&self) -> bool {
+        self.visible
+    }
+
     pub fn has_active_flow(&self) -> bool {
         self.visible && self.flow_anim.is_active()
     }

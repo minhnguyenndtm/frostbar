@@ -22,6 +22,10 @@ pub fn handle_dirty(flags: usize) {
             | DIRTY_SYSSTATE
             | DIRTY_VIZ
             | DIRTY_THEME;
+        if flags == DIRTY_VIZ {
+            sh.render_all_bars_viz_only();
+            return;
+        }
         if flags & bar_flags != 0 {
             sh.render_all_bars();
         }

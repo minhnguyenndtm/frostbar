@@ -246,6 +246,7 @@ pub struct BarWindow {
     pub island_rects: [D2D_RECT_F; 3],
     pub dock_hover: DockHover,
     pub last_glass_light: Option<bool>,
+    pub viz_rect: Option<D2D_RECT_F>,
 }
 
 impl BarWindow {

@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
+use std::sync::Mutex;
 
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
@@ -10,9 +11,17 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_ALWAYSONTOP, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SW_HIDE,
-    SW_SHOW,
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, ShowWindow,
+    SW_HIDE, SW_SHOW,
 };
+
+static CACHED_TASKBARS: Mutex<Vec<(isize, bool)>> = Mutex::new(Vec::new());
+
+pub fn invalidate_taskbar_cache() {
+    if let Ok(mut g) = CACHED_TASKBARS.lock() {
+        g.clear();
+    }
+}
 
 fn window_class(hwnd: HWND) -> String {
     let mut buf = [0u16; 64];
@@ -85,8 +94,25 @@ fn collect_explorer_taskbars() -> Vec<(HWND, bool)> {
     ctx.found
 }
 
+fn cached_explorer_taskbars() -> Vec<(HWND, bool)> {
+    if let Ok(g) = CACHED_TASKBARS.lock() {
+        if !g.is_empty()
+            && g.iter()
+                .all(|&(raw, _)| raw != 0 && unsafe { IsWindow(HWND(raw as _)).as_bool() })
+        {
+            return g.iter().map(|&(raw, p)| (HWND(raw as _), p)).collect();
+        }
+    }
+    let fresh = collect_explorer_taskbars();
+    if let Ok(mut g) = CACHED_TASKBARS.lock() {
+        *g = fresh.iter().map(|&(h, p)| (h.0 as isize, p)).collect();
+    }
+    fresh
+}
+
 pub fn set_explorer_taskbar_autohide(auto_hide: bool) {
-    let taskbars = collect_explorer_taskbars();
+    invalidate_taskbar_cache();
+    let taskbars = cached_explorer_taskbars();
     for &(hwnd, is_primary) in &taskbars {
         if !is_primary {
             continue;
@@ -124,7 +150,7 @@ pub fn set_explorer_taskbar_autohide(auto_hide: bool) {
 
 pub fn set_explorer_taskbar_visible(visible: bool) {
     let cmd = if visible { SW_SHOW } else { SW_HIDE };
-    for (hwnd, _) in collect_explorer_taskbars() {
+    for (hwnd, _) in cached_explorer_taskbars() {
         let currently_visible = unsafe { IsWindowVisible(hwnd).as_bool() };
         if currently_visible != visible {
             unsafe {

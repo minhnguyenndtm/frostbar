@@ -102,9 +102,7 @@ fn main() {
     app::init_shell(shell, Config::config_mtime(&Config::config_path()));
 
     unsafe {
-        let _ = SetTimer(ipc_hwnd, app::TIMER_GUARD, 500, None);
         let _ = SetTimer(ipc_hwnd, app::TIMER_CLOCK, 1000, None);
-        let _ = SetTimer(ipc_hwnd, app::TIMER_BRIGHT, 80, None);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {

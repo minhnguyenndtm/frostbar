@@ -25,9 +25,7 @@ pub const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 pub const WM_DPICHANGED: u32 = 0x02E0;
 
-pub const TIMER_GUARD: usize = 1;
 pub const TIMER_CLOCK: usize = 2;
-pub const TIMER_BRIGHT: usize = 3;
 
 pub(super) static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
 
