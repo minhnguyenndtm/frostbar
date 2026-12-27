@@ -61,6 +61,7 @@ fn ipc_query_snapshot_excludes_heavy_art_and_serializes_state() {
                         process_name: "code.exe".into(),
                         has_focus: true,
                         is_minimized: false,
+                        has_notification: false,
                     }],
                     ..Default::default()
                 }],

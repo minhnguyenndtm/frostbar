@@ -37,6 +37,11 @@ impl UiShell {
                     self.close_popup();
                 }
             }
+            HitAction::ToggleBarWindow(hwnd) => {
+                self.svc
+                    .wm
+                    .send_cmd(crate::wm::WmCommand::FocusOrToggleContainerId(hwnd));
+            }
             HitAction::CloseWindow(hwnd) => {
                 self.svc.actions.send(SysAction::CloseWindow(hwnd));
             }

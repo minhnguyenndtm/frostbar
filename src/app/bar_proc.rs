@@ -169,6 +169,15 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 if is_right || is_middle {
                     if matches!(action, HitAction::TrayClick(_)) {
                         sh.handle_action(action, Some(mon), is_right, is_middle);
+                    } else if is_middle {
+                        if let HitAction::ToggleBarWindow(win_hwnd) = action {
+                            sh.handle_action(
+                                HitAction::CloseWindow(win_hwnd),
+                                Some(mon),
+                                false,
+                                true,
+                            );
+                        }
                     }
                     return;
                 }
@@ -189,7 +198,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 let Some(idx) = sh.find_bar_idx(hwnd) else {
                     return;
                 };
-                let (lx, ly, tray_r, ws_r, vol_r) = {
+                let (lx, ly, tray_r, ws_r, win_r, vol_r, mon) = {
                     let bw = &sh.bars[idx];
                     let scale = bw.monitor.scale();
                     let (_, bar_off_y) = sh.svc.state.bar_metrics();
@@ -199,7 +208,9 @@ pub unsafe extern "system" fn bar_wnd_proc(
                         (pt.y - bar_y) as f32 / scale,
                         bw.tray_scroll_rect,
                         bw.ws_scroll_rect,
+                        bw.win_scroll_rect,
                         bw.vol_scroll_rect,
+                        bw.monitor.clone(),
                     )
                 };
                 if tray_r.is_some_and(|r| rect_contains(r, lx, ly)) {
@@ -212,6 +223,32 @@ pub unsafe extern "system" fn bar_wnd_proc(
                         sh.svc.wm.send("focus --prev-active-workspace");
                     } else {
                         sh.svc.wm.send("focus --next-active-workspace");
+                    }
+                } else if win_r.is_some_and(|r| rect_contains(r, lx, ly)) {
+                    let target = sh.svc.state.wm.read().ok().and_then(|wm| {
+                        let m = wm
+                            .find_monitor_idx(&mon.device_name, mon.left, mon.top)
+                            .map(|i| &wm.monitors[i])?;
+                        let ws = m.workspaces.iter().find(|w| w.is_displayed)?;
+                        let open: Vec<(isize, bool)> = ws
+                            .windows
+                            .iter()
+                            .filter(|w| !w.is_minimized)
+                            .map(|w| (w.handle, w.has_focus))
+                            .collect();
+                        if open.len() >= 2 {
+                            let step: isize = if delta > 0.0 { -1 } else { 1 };
+                            let cur = open.iter().position(|&(_, f)| f).unwrap_or(0) as isize;
+                            let next = (cur + step).rem_euclid(open.len() as isize) as usize;
+                            Some(open[next].0)
+                        } else if open.len() == 1 && !open[0].1 {
+                            Some(open[0].0)
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(target_hwnd) = target {
+                        sh.svc.wm.send_cmd(WmCommand::FocusContainerId(target_hwnd));
                     }
                 } else if vol_r.is_some_and(|r| rect_contains(r, lx, ly)) {
                     let step: i32 = if delta > 0.0 { 5 } else { -5 };

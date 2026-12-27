@@ -64,7 +64,7 @@ fn add_win(tree: &mut WmTree, hwnd: isize, title: &str, proc_name: &str, ws: Opt
 // ---------- Feature #1: Workspace Notification & Previous Border ----------
 
 #[test]
-fn notification_ignores_unknown_and_focused_workspace_including_unfocused_split() {
+fn notification_ignores_unknown_and_focused_window_and_tracks_per_window_on_focused_ws() {
     let cfg = WmConfig::default();
     let mut tree = WmTree::new(vec![mon_primary()], &cfg);
     assert!(!tree.mark_window_notification(9999));
@@ -74,9 +74,84 @@ fn notification_ignores_unknown_and_focused_workspace_including_unfocused_split(
     assert_eq!(tree.focused_hwnd, Some(2));
     // Focused window on focused ws -> ignored.
     assert!(!tree.mark_window_notification(2));
-    // Unfocused split window on currently focused ws -> also ignored (prevents stale dot on switch).
+    assert!(!tree.windows[&2].has_notification);
+    // Unfocused window on focused ws -> marks per-window dot only, NOT workspace dot.
+    assert!(tree.mark_window_notification(1));
     assert!(!tree.mark_window_notification(1));
+    assert!(tree.windows[&1].has_notification);
     assert!(!tree.workspaces["1"].has_notification);
+
+    let gs = tree.to_wm_state();
+    let w1 = gs.monitors[0].workspaces[0]
+        .windows
+        .iter()
+        .find(|w| w.handle == 1)
+        .unwrap();
+    assert!(w1.has_notification);
+
+    // Focusing window 1 clears its per-window notification dot.
+    assert!(tree.set_focus(1));
+    assert!(!tree.windows[&1].has_notification);
+}
+
+#[test]
+fn focus_or_toggle_minimize_restores_focuses_and_toggles_minimized() {
+    use frostbar::wm::tree::WindowClickOutcome;
+
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon_primary()], &cfg);
+    add_win(&mut tree, 10, "Code", "code.exe", Some("1"));
+    add_win(&mut tree, 20, "Chat", "discord.exe", Some("1"));
+    assert_eq!(tree.focused_hwnd, Some(20));
+
+    // Clicking unfocused window focuses it.
+    assert_eq!(
+        tree.focus_or_toggle_minimize(10, false, false),
+        Some(WindowClickOutcome::Focused)
+    );
+    assert_eq!(tree.focused_hwnd, Some(10));
+
+    // Clicking focused window when covered (not foreground) brings it to front without minimizing.
+    assert_eq!(
+        tree.focus_or_toggle_minimize(10, false, false),
+        Some(WindowClickOutcome::Focused)
+    );
+    assert_eq!(tree.focused_hwnd, Some(10));
+
+    // Clicking focused window when actually foreground minimizes it.
+    assert_eq!(
+        tree.focus_or_toggle_minimize(10, true, false),
+        Some(WindowClickOutcome::Minimized)
+    );
+    assert!(matches!(
+        tree.windows[&10].mode,
+        frostbar::wm::tree::WindowMode::Minimized
+    ));
+    assert_eq!(tree.focused_hwnd, Some(20));
+
+    // Marking notification on minimized window sets per-window flag; clicking restores & clears it.
+    assert!(tree.mark_window_notification(10));
+    assert!(tree.windows[&10].has_notification);
+    assert_eq!(
+        tree.focus_or_toggle_minimize(10, false, true),
+        Some(WindowClickOutcome::Restored)
+    );
+    assert_eq!(tree.focused_hwnd, Some(10));
+    assert!(!tree.windows[&10].has_notification);
+    assert!(!matches!(
+        tree.windows[&10].mode,
+        frostbar::wm::tree::WindowMode::Minimized
+    ));
+
+    // Even if tree lost sync with Win32 minimize state, `is_actually_iconic = true` still restores.
+    assert_eq!(
+        tree.focus_or_toggle_minimize(10, false, true),
+        Some(WindowClickOutcome::Restored)
+    );
+    assert_eq!(
+        WmCommand::parse("focus --toggle-container-id 10"),
+        Some(WmCommand::FocusOrToggleContainerId(10))
+    );
 }
 
 #[test]

@@ -226,6 +226,11 @@ impl WmTree {
             .workspaces
             .get(target_name)
             .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+        if let Some(fh) = self.focused_hwnd {
+            if let Some(w) = self.windows.get_mut(&fh) {
+                w.has_notification = false;
+            }
+        }
         true
     }
 
@@ -234,17 +239,26 @@ impl WmTree {
             return false;
         };
         let focused_ws = self.focused_workspace_name();
-        if focused_ws.as_deref() == Some(ws_name.as_str()) {
+        let on_focused_ws = focused_ws.as_deref() == Some(ws_name.as_str());
+        if on_focused_ws && self.focused_hwnd == Some(hwnd) {
             return false;
         }
-        let Some(ws) = self.workspaces.get_mut(&ws_name) else {
-            return false;
-        };
-        if ws.has_notification {
-            return false;
+        let mut changed = false;
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            if !w.has_notification {
+                w.has_notification = true;
+                changed = true;
+            }
         }
-        ws.has_notification = true;
-        true
+        if !on_focused_ws {
+            if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+                if !ws.has_notification {
+                    ws.has_notification = true;
+                    changed = true;
+                }
+            }
+        }
+        changed
     }
 
     pub fn active_workspace_names_sorted(&self) -> Vec<String> {

@@ -37,6 +37,19 @@ impl DockCtx {
         let w = self.weight(rect);
         with_dock_lift(surf, rect, w, radius, self.max_lift, draw_shadow, f);
     }
+
+    pub(super) fn lift_with_floor(
+        self,
+        surf: &LayeredSurface,
+        rect: D2D_RECT_F,
+        min_weight: f32,
+        radius: f32,
+        draw_shadow: bool,
+        f: impl FnOnce(),
+    ) {
+        let w = self.weight(rect).max(min_weight);
+        with_dock_lift(surf, rect, w, radius, self.max_lift, draw_shadow, f);
+    }
 }
 
 /// Draws `f` with a macOS Dock-style isotropic magnification + subtle upward lift around `rect`.

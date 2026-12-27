@@ -81,6 +81,13 @@ pub enum WindowMode {
     Minimized,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowClickOutcome {
+    Restored,
+    Focused,
+    Minimized,
+}
+
 #[derive(Clone, Debug)]
 pub struct ManagedWindow {
     pub hwnd: isize,
@@ -93,4 +100,5 @@ pub struct ManagedWindow {
     /// Minimum visible frame size `(width, height)` derived from `WM_GETMINMAXINFO`.
     pub min_size: (i32, i32),
     pub sticky: bool,
+    pub has_notification: bool,
 }

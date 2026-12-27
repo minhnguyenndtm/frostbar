@@ -1,5 +1,9 @@
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use std::collections::HashMap;
 
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+
+use super::measure::{APP_EXTRA_W, APP_ICON_GAP, APP_ICON_W};
 use super::DockCtx;
 use crate::core::i18n::Strings;
 use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
@@ -22,15 +26,17 @@ pub(super) struct LeftParams<'a> {
     pub ws_widths: &'a [f32],
     pub displayed_wins: &'a [WmWindow],
     pub visible_count: usize,
-    pub pill_widths: &'a [f32],
     pub extra_count: usize,
+    pub reduce_motion: bool,
     pub pad_x: f32,
     pub gap: f32,
     pub h: f32,
     pub hover: Option<(f32, f32)>,
     pub dock: DockCtx,
+    pub app_icon_bmps: &'a mut HashMap<isize, Option<ID2D1Bitmap>>,
     pub hits: &'a mut Vec<HitRect>,
     pub ws_scroll_rect: &'a mut Option<D2D_RECT_F>,
+    pub win_scroll_rect: &'a mut Option<D2D_RECT_F>,
     pub ws_droplet: &'a mut LiquidDroplet,
 }
 
@@ -135,22 +141,23 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         ws_widths,
         displayed_wins,
         visible_count,
-        pill_widths,
         extra_count,
+        reduce_motion,
         pad_x,
         gap,
         h,
         hover,
         dock,
+        app_icon_bmps,
         hits,
         ws_scroll_rect,
+        win_scroll_rect,
         ws_droplet,
     } = p;
     let th = theme::active();
     let ws_r = if th.liquid_glass { 11.0 } else { 6.0 };
-    let pill_r = if th.liquid_glass { 10.0 } else { 5.0 };
+    let icon_r = if th.liquid_glass { 11.0 } else { 6.0 };
     let (v22_t, v22_b) = super::vband(h, 22.0);
-    let (v20_t, v20_b) = super::vband(h, 20.0);
     let (v14_t, v14_b) = super::vband(h, 14.0);
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
@@ -387,7 +394,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         });
         lx += 24.0;
 
-        if !pill_widths.is_empty() {
+        if visible_count > 0 || extra_count > 0 {
             lx += gap;
             surf.fill_rect(
                 D2D_RECT_F {
@@ -400,88 +407,178 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             );
             lx += 1.0 + gap;
 
-            for (idx, win) in displayed_wins.iter().take(visible_count).enumerate() {
-                let pw = pill_widths[idx];
+            let icons_start = lx;
+            let high_contrast = crate::surface::system_high_contrast();
+            let reduce_tp = crate::surface::system_reduce_transparency();
+            for win in displayed_wins.iter().take(visible_count) {
                 let pr = D2D_RECT_F {
                     left: lx,
-                    top: v20_t,
-                    right: lx + pw,
-                    bottom: v20_b,
+                    top: v22_t,
+                    right: lx + APP_ICON_W,
+                    bottom: v22_b,
                 };
-                let pill_hov = is_hover(pr);
-                let pill_shadow = !(th.liquid_glass && !win.has_focus && pill_hov);
-                dock.lift(surf, pr, pill_r, pill_shadow, || {
-                    if th.liquid_glass {
-                        if win.has_focus {
-                            surf.draw_glass_control(pr, pill_r, GlassControlStyle::Prominent);
-                        } else if !pill_hov {
-                            surf.draw_glass_control(pr, pill_r, GlassControlStyle::Regular);
-                        }
-                    } else if win.has_focus {
-                        surf.fill_rounded_rect(pr, pill_r, th.pill_focused_bg);
-                        surf.stroke_rounded_rect(pr, pill_r, th.pill_focused_border, 1.0, None);
-                    } else if pill_hov {
-                        surf.fill_rounded_rect(pr, pill_r, th.ws_hover_bg);
-                        surf.stroke_rounded_rect(pr, pill_r, th.ws_hover_border, 1.0, None);
-                    } else {
-                        surf.fill_rounded_rect(pr, pill_r, th.pill_bg);
-                        surf.stroke_rounded_rect(pr, pill_r, th.pill_border, 1.0, None);
-                    }
-                    let label = if !win.process_name.is_empty() {
-                        &win.process_name
-                    } else {
-                        &win.title
-                    };
-                    surf.draw_text(
-                        ctx,
-                        label,
-                        D2D_RECT_F {
-                            left: pr.left + 6.0,
-                            top: pr.top,
-                            right: pr.right - 6.0,
-                            bottom: pr.bottom,
-                        },
-                        FontKind::Small10,
-                        if win.has_focus {
-                            th.prominent_text
-                        } else {
-                            th.text_muted
-                        },
-                        TextAlign::Center,
-                    );
-                });
-                let tip = if !win.title.is_empty() {
-                    win.title.clone()
+                let is_focused = win.has_focus && !win.is_minimized;
+                let is_minimized = win.is_minimized;
+                let icon_hov = is_hover(pr);
+                let base_lift = if is_focused && !reduce_motion {
+                    0.52
                 } else {
-                    win.process_name.clone()
+                    0.0
+                };
+                let pill_shadow = is_focused || !(th.liquid_glass && icon_hov);
+                if is_focused && reduce_motion {
+                    // Static elevation shadow when Reduce Motion disables transform lift.
+                    surf.fill_rounded_rect(
+                        D2D_RECT_F {
+                            left: pr.left - 0.8,
+                            top: pr.top + 0.8,
+                            right: pr.right + 0.8,
+                            bottom: pr.bottom + 1.8,
+                        },
+                        icon_r + 1.0,
+                        D2D1_COLOR_F {
+                            r: 0.0,
+                            g: 0.0,
+                            b: 0.0,
+                            a: if th.is_light { 0.07 } else { 0.14 },
+                        },
+                    );
+                }
+                dock.lift_with_floor(surf, pr, base_lift, icon_r, pill_shadow, || {
+                    if is_focused {
+                        if th.liquid_glass {
+                            surf.draw_glass_control(pr, icon_r, GlassControlStyle::Hover);
+                        } else {
+                            surf.fill_rounded_rect(pr, icon_r, th.ws_hover_bg);
+                            surf.stroke_rounded_rect(pr, icon_r, th.ws_hover_border, 1.0, None);
+                        }
+                    } else if !th.liquid_glass && icon_hov {
+                        surf.fill_rounded_rect(pr, icon_r, th.ws_hover_bg);
+                        surf.stroke_rounded_rect(pr, icon_r, th.ws_hover_border, 1.0, None);
+                    }
+
+                    let slot_h = (pr.bottom - pr.top).max(12.0);
+                    let icon_sz = (slot_h - 6.0).clamp(12.0, 16.0);
+                    let icon_l = ((pr.left + pr.right - icon_sz) * 0.5).round();
+                    let icon_t = (pr.top + 2.0).round();
+                    let icon_rect = D2D_RECT_F {
+                        left: icon_l,
+                        top: icon_t,
+                        right: icon_l + icon_sz,
+                        bottom: icon_t + icon_sz,
+                    };
+                    let opacity = if is_minimized {
+                        if icon_hov {
+                            0.80
+                        } else {
+                            0.42
+                        }
+                    } else {
+                        1.0
+                    };
+                    let glyph_col = if is_focused {
+                        th.text_bright
+                    } else if icon_hov {
+                        th.text
+                    } else {
+                        th.text_muted
+                    };
+                    crate::ui::popups::app_icon::draw_app_icon_bare(
+                        ctx,
+                        surf,
+                        app_icon_bmps,
+                        win.handle,
+                        &win.process_name,
+                        icon_rect,
+                        glyph_col,
+                        opacity,
+                    );
+
+                    let cx = (pr.left + pr.right) * 0.5;
+                    if is_focused {
+                        let bar = D2D_RECT_F {
+                            left: (cx - 5.0).round(),
+                            top: pr.bottom - 3.0,
+                            right: (cx + 5.0).round(),
+                            bottom: pr.bottom - 1.0,
+                        };
+                        if !high_contrast && !reduce_tp && !(th.liquid_glass && th.is_light) {
+                            let mut glow = th.accent_cyan;
+                            glow.a = 0.28;
+                            surf.fill_rounded_rect(
+                                D2D_RECT_F {
+                                    left: bar.left - 1.5,
+                                    top: bar.top - 0.5,
+                                    right: bar.right + 1.5,
+                                    bottom: bar.bottom + 0.5,
+                                },
+                                1.5,
+                                glow,
+                            );
+                        }
+                        surf.fill_rounded_rect(bar, 1.0, th.accent_cyan);
+                    } else if !is_minimized {
+                        let mut dot = th.text;
+                        dot.a = if icon_hov { 0.85 } else { 0.50 };
+                        surf.fill_circle(cx, pr.bottom - 2.0, 1.35, dot);
+                    }
+
+                    if win.has_notification && !win.has_focus {
+                        let nx = pr.right - 4.0;
+                        let ny = pr.top + 4.0;
+                        if !high_contrast && !reduce_tp {
+                            let mut halo = th.ws_prev_dot;
+                            halo.a = 0.30;
+                            surf.fill_circle(nx, ny, 3.2, halo);
+                        }
+                        surf.fill_circle(nx, ny, 2.0, th.ws_prev_dot);
+                    }
+                });
+                let base_tip = if !win.title.is_empty() {
+                    win.title.as_str()
+                } else {
+                    win.process_name.as_str()
+                };
+                let tip = if is_minimized {
+                    format!("{base_tip} ({})", s.minimized_tag)
+                } else {
+                    base_tip.to_string()
                 };
                 hits.push(HitRect {
                     rect: pr,
-                    action: HitAction::FocusWindow(win.id.clone()),
+                    action: HitAction::ToggleBarWindow(win.handle),
                     tooltip: Some(tip),
                 });
-                lx += pw + 4.0;
+                lx += APP_ICON_W + APP_ICON_GAP;
+            }
+            if visible_count > 0 {
+                *win_scroll_rect = Some(D2D_RECT_F {
+                    left: icons_start,
+                    top: 0.0,
+                    right: lx - APP_ICON_GAP,
+                    bottom: h,
+                });
             }
             if extra_count > 0 {
                 let er = D2D_RECT_F {
                     left: lx,
-                    top: v20_t,
-                    right: lx + 26.0,
-                    bottom: v20_b,
+                    top: v22_t,
+                    right: lx + APP_EXTRA_W,
+                    bottom: v22_b,
                 };
                 let er_hov = is_hover(er);
-                dock.lift(surf, er, pill_r, !(th.liquid_glass && er_hov), || {
+                dock.lift(surf, er, icon_r, !(th.liquid_glass && er_hov), || {
                     if th.liquid_glass {
                         if !er_hov {
-                            surf.draw_glass_control(er, pill_r, GlassControlStyle::Regular);
+                            surf.draw_glass_control(er, icon_r, GlassControlStyle::Regular);
                         }
                     } else {
                         surf.fill_rounded_rect(
                             er,
-                            pill_r,
+                            icon_r,
                             if er_hov { th.ws_hover_bg } else { th.pill_bg },
                         );
-                        surf.stroke_rounded_rect(er, pill_r, th.pill_border, 1.0, None);
+                        surf.stroke_rounded_rect(er, icon_r, th.pill_border, 1.0, None);
                     }
                     surf.draw_text(
                         ctx,

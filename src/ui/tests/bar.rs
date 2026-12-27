@@ -17,8 +17,94 @@ fn bar_render_offscreen_populates_hits_and_scroll_rects_in_en_and_vi() {
         bar::render(&ctx, &state, &mut bw);
         assert!(!bw.hits.is_empty(), "bar should register hit rects");
         assert!(bw.ws_scroll_rect.is_some(), "workspace scroll rect missing");
+        assert!(bw.win_scroll_rect.is_some(), "window scroll rect missing");
         assert!(bw.vol_scroll_rect.is_some(), "volume scroll rect missing");
     }
+}
+
+#[test]
+fn bar_render_app_icons_fit_dynamically_cache_prune_and_state_tooltips() {
+    use crate::core::state::WmWindow;
+    use crate::ui::PopupKind;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+
+    for (lang, min_tag) in [(Lang::En, "(Minimized)"), (Lang::Vi, "(Đang thu nhỏ)")] {
+        let state = populated_state(lang);
+        if let Ok(mut g) = state.wm.write() {
+            g.monitors[0].workspaces[1].windows = (1..=6)
+                .map(|i| WmWindow {
+                    id: format!("w{i}"),
+                    handle: 1000 + i,
+                    title: format!("App {i}"),
+                    process_name: if i % 2 == 0 {
+                        "code.exe".into()
+                    } else {
+                        "msedge.exe".into()
+                    },
+                    has_focus: i == 1,
+                    is_minimized: i == 3,
+                    has_notification: i == 2 || i == 3,
+                })
+                .collect();
+        }
+        let mut bw = offscreen_bar(&ctx);
+        for preset in ["liquid-glass", "frost"] {
+            theme::apply_preset(preset);
+            bar::render(&ctx, &state, &mut bw);
+            let win_hits: Vec<_> = bw
+                .hits
+                .iter()
+                .filter(|h| matches!(h.action, HitAction::ToggleBarWindow(_)))
+                .collect();
+            assert_eq!(win_hits.len(), 6, "all 6 app icons should fit dynamically");
+            assert!(bw.win_scroll_rect.is_some());
+            assert_eq!(bw.app_icon_bmps.len(), 6);
+            let min_tip = win_hits[2].tooltip.as_deref().unwrap_or("");
+            assert!(
+                min_tip.contains(min_tag),
+                "minimized icon tooltip should include {min_tag}, got {min_tip}"
+            );
+            assert!(
+                !win_hits[0]
+                    .tooltip
+                    .as_deref()
+                    .unwrap_or("")
+                    .contains(min_tag),
+                "active icon tooltip must not have minimized tag"
+            );
+        }
+
+        // Closing windows prunes stale cached icon bitmaps immediately.
+        if let Ok(mut g) = state.wm.write() {
+            g.monitors[0].workspaces[1].windows.truncate(2);
+        }
+        bar::render(&ctx, &state, &mut bw);
+        assert_eq!(bw.app_icon_bmps.len(), 2);
+
+        // Many windows overflow cleanly into the +N badge without overlapping center island.
+        if let Ok(mut g) = state.wm.write() {
+            g.monitors[0].workspaces[1].windows = (1..=30)
+                .map(|i| WmWindow {
+                    id: format!("o{i}"),
+                    handle: 2000 + i,
+                    title: format!("Overflow {i}"),
+                    process_name: "notepad.exe".into(),
+                    has_focus: i == 1,
+                    is_minimized: false,
+                    has_notification: false,
+                })
+                .collect();
+        }
+        bar::render(&ctx, &state, &mut bw);
+        assert!(bw.island_rects[0].right < bw.island_rects[1].left);
+        assert!(bw
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, HitAction::OpenPopup(PopupKind::System))));
+    }
+    theme::apply_preset("frost");
 }
 
 #[test]

@@ -31,6 +31,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let prev_hits = std::mem::take(&mut bw.hits);
     bw.tray_scroll_rect = None;
     bw.ws_scroll_rect = None;
+    bw.win_scroll_rect = None;
     bw.vol_scroll_rect = None;
     bw.viz_rect = None;
 
@@ -65,9 +66,17 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         .unwrap_or_default();
     let viz_bars = state.get_viz_bars();
 
-    // Prune unused tray bitmaps
+    // Prune unused tray & app icon bitmaps (keep icons for all live windows across workspaces)
     let valid_keys: Vec<&str> = tray_items.iter().map(|t| t.id_key.as_str()).collect();
     bw.prune_tray_bmps(&valid_keys);
+    let live_hwnds: Vec<isize> = wm
+        .monitors
+        .iter()
+        .flat_map(|m| &m.workspaces)
+        .flat_map(|ws| &ws.windows)
+        .map(|w| w.handle)
+        .collect();
+    bw.prune_app_icon_bmps(&live_hwnds);
 
     // Pre-upload tray bitmaps
     let tray_bmps: Vec<_> = tray_items
@@ -122,7 +131,6 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         show_ws_count,
         show_app_icons,
         cm.rect.left,
-        w,
         h,
         pad_x,
         gap,
@@ -258,6 +266,15 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                                     .any(|ws| ws.has_focus && ws.name == *name)
                             })
                         }
+                        crate::ui::HitAction::ToggleBarWindow(hwnd) => !gl_mon.is_some_and(|m| {
+                            m.workspaces.iter().any(|ws| {
+                                ws.is_displayed
+                                    && ws
+                                        .windows
+                                        .iter()
+                                        .any(|w| w.handle == hwnd && w.has_focus && !w.is_minimized)
+                            })
+                        }),
                         crate::ui::HitAction::TogglePause
                         | crate::ui::HitAction::DisableBindingMode(_) => false,
                         _ => true,
@@ -326,15 +343,17 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             ws_widths: &lm.ws_widths,
             displayed_wins: &lm.displayed_wins,
             visible_count: lm.visible_count,
-            pill_widths: &lm.pill_widths,
             extra_count: lm.extra_count,
+            reduce_motion,
             pad_x,
             gap,
             h,
             hover,
             dock: make_dock(0),
+            app_icon_bmps: &mut bw.app_icon_bmps,
             hits: &mut bw.hits,
             ws_scroll_rect: &mut bw.ws_scroll_rect,
+            win_scroll_rect: &mut bw.win_scroll_rect,
             ws_droplet: &mut bw.ws_droplet,
         });
 

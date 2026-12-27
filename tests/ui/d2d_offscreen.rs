@@ -528,6 +528,7 @@ fn popup_system_renders_app_icons_minimized_badge_and_caches_handles() {
                         process_name: "code.exe".into(),
                         has_focus: true,
                         is_minimized: false,
+                        has_notification: false,
                     },
                     WmWindow {
                         id: "102".into(),
@@ -536,6 +537,7 @@ fn popup_system_renders_app_icons_minimized_badge_and_caches_handles() {
                         process_name: "notepad.exe".into(),
                         has_focus: false,
                         is_minimized: true,
+                        has_notification: false,
                     },
                 ],
                 ..Default::default()

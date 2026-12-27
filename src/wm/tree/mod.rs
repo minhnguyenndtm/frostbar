@@ -228,6 +228,7 @@ impl WmTree {
                 prev_non_min_mode: None,
                 min_size: (0, 0),
                 sticky: false,
+                has_notification: false,
             },
         );
         true
@@ -322,6 +323,7 @@ impl WmTree {
                 prev_non_min_mode: None,
                 min_size: (0, 0),
                 sticky: false,
+                has_notification: false,
             },
         );
         if ws_displayed {
@@ -434,6 +436,9 @@ impl WmTree {
             if !self.scratchpad_visible || !self.windows.contains_key(&hwnd) {
                 return false;
             }
+            if let Some(w) = self.windows.get_mut(&hwnd) {
+                w.has_notification = false;
+            }
             self.focused_hwnd = Some(hwnd);
             self.touch_mru(hwnd);
             return true;
@@ -445,6 +450,9 @@ impl WmTree {
         {
             if !slot.visible || !self.windows.contains_key(&hwnd) {
                 return false;
+            }
+            if let Some(w) = self.windows.get_mut(&hwnd) {
+                w.has_notification = false;
             }
             self.focused_hwnd = Some(hwnd);
             self.touch_mru(hwnd);
@@ -484,6 +492,9 @@ impl WmTree {
         {
             self.focus_workspace(&ws_name);
         }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            w.has_notification = false;
+        }
         self.focused_hwnd = Some(hwnd);
         self.touch_mru(hwnd);
         true
@@ -507,6 +518,38 @@ impl WmTree {
             }
             None
         }
+    }
+
+    /// Taskbar-style click behavior for bar app icons:
+    /// - Minimized (in tree or Win32 `IsIconic`) -> restore and focus.
+    /// - Already focused and truly foreground -> minimize.
+    /// - Otherwise -> focus (bringing covered or unfocused windows to front).
+    pub fn focus_or_toggle_minimize(
+        &mut self,
+        hwnd: isize,
+        is_actually_foreground: bool,
+        is_actually_iconic: bool,
+    ) -> Option<WindowClickOutcome> {
+        let tracked_min = matches!(self.windows.get(&hwnd)?.mode, WindowMode::Minimized);
+        if tracked_min || is_actually_iconic {
+            if tracked_min {
+                self.set_minimized(hwnd, false);
+            }
+            if self.set_focus(hwnd) {
+                return Some(WindowClickOutcome::Restored);
+            }
+            if tracked_min {
+                self.set_minimized(hwnd, true);
+            }
+            return None;
+        }
+        if self.focused_hwnd == Some(hwnd) && is_actually_foreground {
+            if self.set_minimized(hwnd, true) {
+                return Some(WindowClickOutcome::Minimized);
+            }
+            return None;
+        }
+        self.set_focus(hwnd).then_some(WindowClickOutcome::Focused)
     }
 
     pub fn toggle_tiling_dir(&mut self) {

@@ -23,6 +23,7 @@ pub enum WmCommand {
     FocusUrgentWorkspace,
     MoveWorkspaceDirection(Direction),
     FocusContainerId(isize),
+    FocusOrToggleContainerId(isize),
     ToggleTilingDir,
     ToggleFloating { centered: bool },
     SetTiling,
@@ -73,6 +74,10 @@ impl WmCommand {
                     Some(Self::FocusDirection(parse_dir(tokens.get(2)?)?))
                 } else if tokens.get(1) == Some(&"--container-id") {
                     Some(Self::FocusContainerId(
+                        tokens.get(2)?.parse::<isize>().ok()?,
+                    ))
+                } else if tokens.get(1) == Some(&"--toggle-container-id") {
+                    Some(Self::FocusOrToggleContainerId(
                         tokens.get(2)?.parse::<isize>().ok()?,
                     ))
                 } else if tokens.get(1) == Some(&"--next-active-workspace") {

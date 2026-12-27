@@ -31,13 +31,39 @@ pub(super) struct RightMeasure {
     pub rect: D2D_RECT_F,
 }
 
+pub(super) const APP_ICON_W: f32 = 26.0;
+pub(super) const APP_ICON_GAP: f32 = 4.0;
+pub(super) const APP_EXTRA_W: f32 = 26.0;
+
 pub(super) struct LeftMeasure {
     pub ws_widths: Vec<f32>,
     pub displayed_wins: Vec<WmWindow>,
     pub visible_count: usize,
-    pub pill_widths: Vec<f32>,
     pub extra_count: usize,
     pub rect: D2D_RECT_F,
+}
+
+/// Computes `(visible_count, extra_count)` for uniform app icon slots within `avail_w`,
+/// reserving space for the `+N` overflow badge only when not all windows fit.
+pub(super) fn fit_app_icon_count(total: usize, avail_w: f32) -> (usize, usize) {
+    if total == 0 || avail_w <= 0.0 {
+        return (0, 0);
+    }
+    let full_w = total as f32 * APP_ICON_W + (total - 1) as f32 * APP_ICON_GAP;
+    if full_w <= avail_w + 0.5 {
+        return (total, 0);
+    }
+    if avail_w < APP_EXTRA_W {
+        return (0, 0);
+    }
+    let rem = avail_w - (APP_ICON_GAP + APP_EXTRA_W);
+    let fit = if rem >= APP_ICON_W {
+        1 + ((rem - APP_ICON_W) / (APP_ICON_W + APP_ICON_GAP)).floor() as usize
+    } else {
+        0
+    };
+    let visible = fit.min(total.saturating_sub(1));
+    (visible, total - visible)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -238,13 +264,11 @@ pub(super) fn measure_left(
     show_ws_count: bool,
     show_app_icons: bool,
     center_left: f32,
-    w: f32,
     h: f32,
     pad_x: f32,
     gap: f32,
 ) -> LeftMeasure {
     let max_left_w = (center_left - theme::BAR_PAD_X - 8.0).max(120.0);
-    let max_pills = if w <= 1440.0 { 2usize } else { 3usize };
     let mut left_content_w = 0.0f32;
     let mut ws_widths: Vec<f32> = Vec::new();
     let mut displayed_wins = Vec::new();
@@ -288,25 +312,19 @@ pub(super) fn measure_left(
         left_content_w = ctx.measure_text(label, FontKind::Small11) + 8.0;
     }
 
-    let visible_count = displayed_wins.len().min(max_pills);
-    let extra_count = displayed_wins.len().saturating_sub(max_pills);
-    let pill_widths: Vec<f32> = displayed_wins
-        .iter()
-        .take(visible_count)
-        .map(|win| {
-            let label = if !win.process_name.is_empty() {
-                &win.process_name
-            } else {
-                &win.title
-            };
-            (ctx.measure_text(label, FontKind::Small10) + 12.0).clamp(40.0, 112.0)
-        })
-        .collect();
-    if !pill_widths.is_empty() {
-        left_content_w += gap + 1.0 + gap;
-        left_content_w += pill_widths.iter().sum::<f32>() + (pill_widths.len() - 1) as f32 * 4.0;
-        if extra_count > 0 {
-            left_content_w += 4.0 + 26.0;
+    let divider_w = gap + 1.0 + gap;
+    let avail_icons_w = (max_left_w - pad_x * 2.0 - left_content_w - divider_w).max(0.0);
+    let (visible_count, extra_count) = fit_app_icon_count(displayed_wins.len(), avail_icons_w);
+    if visible_count > 0 || extra_count > 0 {
+        left_content_w += divider_w;
+        if visible_count > 0 {
+            left_content_w +=
+                visible_count as f32 * APP_ICON_W + (visible_count - 1) as f32 * APP_ICON_GAP;
+            if extra_count > 0 {
+                left_content_w += APP_ICON_GAP + APP_EXTRA_W;
+            }
+        } else {
+            left_content_w += APP_EXTRA_W;
         }
     }
     let left_w = (pad_x * 2.0 + left_content_w).min(max_left_w);
@@ -314,7 +332,6 @@ pub(super) fn measure_left(
         ws_widths,
         displayed_wins,
         visible_count,
-        pill_widths,
         extra_count,
         rect: D2D_RECT_F {
             left: theme::BAR_PAD_X,
@@ -322,5 +339,23 @@ pub(super) fn measure_left(
             right: theme::BAR_PAD_X + left_w,
             bottom: h,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_app_icon_count_fills_available_space_and_reserves_overflow_badge() {
+        assert_eq!(fit_app_icon_count(0, 300.0), (0, 0));
+        assert_eq!(fit_app_icon_count(1, 26.0), (1, 0));
+        assert_eq!(fit_app_icon_count(1, 25.0), (0, 0));
+        // 5 icons = 5*26 + 4*4 = 146px -> all fit in 150px
+        assert_eq!(fit_app_icon_count(5, 150.0), (5, 0));
+        // 5 icons in 140px -> reserve 4+26=30px -> 110px fits 3 icons (3*26+2*4=86) + badge (+2)
+        assert_eq!(fit_app_icon_count(5, 140.0), (3, 2));
+        // Very tight space (30px) fits only the +N badge
+        assert_eq!(fit_app_icon_count(5, 30.0), (0, 5));
     }
 }

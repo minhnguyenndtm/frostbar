@@ -31,6 +31,7 @@ fn sample_wm_state() -> WmState {
                         process_name: "notepad.exe".into(),
                         has_focus: true,
                         is_minimized: false,
+                        has_notification: false,
                     },
                     WmWindow {
                         id: "202".into(),
@@ -39,6 +40,7 @@ fn sample_wm_state() -> WmState {
                         process_name: "msedge.exe".into(),
                         has_focus: false,
                         is_minimized: false,
+                        has_notification: false,
                     },
                 ],
                 ..Default::default()

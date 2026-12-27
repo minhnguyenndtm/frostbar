@@ -182,11 +182,36 @@ impl super::WmRuntime {
                 }
             }
             WmCommand::FocusContainerId(raw) => {
+                let iconic = unsafe { IsIconic(HWND(raw as _)).as_bool() };
                 if let Some(was_min) = self.tree.focus_or_restore(raw) {
-                    if was_min {
+                    if was_min || iconic {
                         self.restore_minimized_hwnd(raw);
                     }
                     self.apply_layout(true, true);
+                }
+            }
+            WmCommand::FocusOrToggleContainerId(raw) => {
+                let hwnd = HWND(raw as _);
+                let iconic = unsafe { IsIconic(hwnd).as_bool() };
+                let is_fg = unsafe { GetForegroundWindow() == hwnd };
+                if let Some(outcome) = self.tree.focus_or_toggle_minimize(raw, is_fg, iconic) {
+                    match outcome {
+                        crate::wm::tree::WindowClickOutcome::Restored => {
+                            self.restore_minimized_hwnd(raw);
+                            self.apply_layout(true, true);
+                        }
+                        crate::wm::tree::WindowClickOutcome::Focused => {
+                            self.apply_layout(true, true);
+                        }
+                        crate::wm::tree::WindowClickOutcome::Minimized => {
+                            self.last_placed_rects.remove(&raw);
+                            unsafe {
+                                let _ = ShowWindow(hwnd, SW_MINIMIZE);
+                            }
+                            self.apply_layout(true, false);
+                            self.arm_empty_ws_guard_if_needed();
+                        }
+                    }
                 }
             }
             WmCommand::ToggleTilingDir => {

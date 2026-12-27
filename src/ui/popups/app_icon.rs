@@ -260,7 +260,40 @@ pub fn extract_window_icon_bgra(hwnd_raw: isize, size: u32) -> Option<Vec<u8>> {
     }
 }
 
-/// Draws the real window icon (cached per popup session), falling back to a Nerd Font glyph
+/// Draws the real window icon (cached per surface), falling back to a Nerd Font glyph
+/// when the HWND has no accessible icon (including synthetic handles in offscreen tests).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_app_icon_bare(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    cache: &mut HashMap<isize, Option<ID2D1Bitmap>>,
+    hwnd_raw: isize,
+    process_name: &str,
+    rect: D2D_RECT_F,
+    glyph_color: D2D1_COLOR_F,
+    opacity: f32,
+) {
+    let bmp_opt = cache.entry(hwnd_raw).or_insert_with(|| {
+        let bgra = extract_window_icon_bgra(hwnd_raw, ICON_BITMAP_SIZE)?;
+        surf.create_bitmap_bgra(ICON_BITMAP_SIZE, ICON_BITMAP_SIZE, &bgra)
+    });
+    if let Some(bmp) = bmp_opt.as_ref() {
+        surf.draw_bitmap_opacity(bmp, rect, opacity);
+        return;
+    }
+    let mut col = glyph_color;
+    col.a = (col.a * opacity).clamp(0.0, 1.0);
+    surf.draw_text(
+        ctx,
+        theme::process_app_icon(process_name),
+        rect,
+        FontKind::Icon13,
+        col,
+        TextAlign::Center,
+    );
+}
+
+/// Draws the real window icon (cached per popup session), falling back to a framed Nerd Font glyph
 /// when the HWND has no accessible icon (including synthetic handles in offscreen tests).
 pub(crate) fn draw_app_icon(
     ctx: &D2DContext,

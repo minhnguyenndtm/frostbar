@@ -200,11 +200,15 @@ impl LayeredSurface {
     }
 
     pub fn draw_bitmap(&self, bmp: &ID2D1Bitmap, rect: D2D_RECT_F) {
+        self.draw_bitmap_opacity(bmp, rect, 1.0);
+    }
+
+    pub fn draw_bitmap_opacity(&self, bmp: &ID2D1Bitmap, rect: D2D_RECT_F, opacity: f32) {
         unsafe {
             self.target.DrawBitmap(
                 bmp,
                 Some(&rect),
-                1.0,
+                opacity.clamp(0.0, 1.0),
                 D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                 None,
             );

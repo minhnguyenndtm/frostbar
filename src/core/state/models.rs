@@ -20,6 +20,7 @@ pub struct WmWindow {
     pub process_name: String,
     pub has_focus: bool,
     pub is_minimized: bool,
+    pub has_notification: bool,
 }
 
 #[derive(Clone, Debug, Default)]

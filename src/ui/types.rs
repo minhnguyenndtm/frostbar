@@ -58,8 +58,9 @@ pub enum HitAction {
     ToggleTilingDir,
     TogglePause,
     DisableBindingMode(String),
-    FocusWindow(String), // container id
-    CloseWindow(isize),  // hwnd
+    FocusWindow(String),    // container id
+    ToggleBarWindow(isize), // hwnd (bar icon click: restore / focus / minimize)
+    CloseWindow(isize),     // hwnd
     // Popups
     OpenPopup(PopupKind),
     ClosePopup,
@@ -222,10 +223,12 @@ pub struct BarWindow {
     pub hwnd: HWND,
     pub monitor: MonitorInfo,
     pub(super) tray_bmps: HashMap<String, (u64, ID2D1Bitmap)>,
+    pub(super) app_icon_bmps: HashMap<isize, Option<ID2D1Bitmap>>,
     pub surface: LayeredSurface,
     pub hits: Vec<HitRect>,
     pub tray_scroll_rect: Option<D2D_RECT_F>,
     pub ws_scroll_rect: Option<D2D_RECT_F>,
+    pub win_scroll_rect: Option<D2D_RECT_F>,
     pub vol_scroll_rect: Option<D2D_RECT_F>,
     pub tray_expanded: bool,
     pub tray_scroll_x: f32,
@@ -272,6 +275,10 @@ impl BarWindow {
     pub fn prune_tray_bmps(&mut self, valid_keys: &[&str]) {
         self.tray_bmps
             .retain(|k, _| valid_keys.iter().any(|vk| vk == &k.as_str()));
+    }
+
+    pub fn prune_app_icon_bmps(&mut self, valid_hwnds: &[isize]) {
+        self.app_icon_bmps.retain(|h, _| valid_hwnds.contains(h));
     }
 }
 
