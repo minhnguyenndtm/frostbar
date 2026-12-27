@@ -606,3 +606,40 @@ fn palette_system_utility_commands_match_en_and_vi_aliases() {
         assert_eq!(locks[0].title, title);
     }
 }
+
+#[test]
+fn palette_volume_commands_match_prefix_and_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    let en_dyn = build_entries(">volume 75%", &st, Lang::En);
+    assert_eq!(en_dyn[0].title, "Set audio volume: 75%");
+    assert_eq!(
+        en_dyn[0].action,
+        PaletteAction::WmCmd(WmCommand::SetVolume(75))
+    );
+    let vi_dyn = build_entries(">volume +10", &st, Lang::Vi);
+    assert_eq!(vi_dyn[0].title, "Đặt âm lượng: +10");
+    assert_eq!(
+        vi_dyn[0].action,
+        PaletteAction::WmCmd(WmCommand::AdjustVolume(10))
+    );
+    assert!(!build_entries(">volume 150", &st, Lang::En)
+        .iter()
+        .any(|e| matches!(e.action, PaletteAction::WmCmd(WmCommand::SetVolume(150)))));
+
+    for (lang, q, expected) in [
+        (Lang::En, ">volume +10%", WmCommand::AdjustVolume(10)),
+        (Lang::Vi, ">am luong", WmCommand::AdjustVolume(10)),
+        (Lang::Vi, ">am luong", WmCommand::AdjustVolume(-10)),
+        (Lang::En, ">volume 50%", WmCommand::SetVolume(50)),
+        (Lang::Vi, ">am luong", WmCommand::SetVolume(100)),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone())),
+            "missing {expected:?} for {lang:?} {q}"
+        );
+    }
+}

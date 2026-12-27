@@ -255,6 +255,27 @@ pub(super) fn push_commands(
             });
         }
     }
+    let mut vol_chars = term.chars();
+    let vol_prefix: String = vol_chars.by_ref().take(7).collect();
+    if vol_prefix.eq_ignore_ascii_case("volume ") {
+        let arg = vol_chars.as_str().trim();
+        if let Some(cmd) = WmCommand::parse(&format!("volume {arg}")) {
+            let title = if lang == Lang::Vi {
+                format!("Đặt âm lượng: {arg}")
+            } else {
+                format!("Set audio volume: {arg}")
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title,
+                subtitle: format!("volume {arg}"),
+                badge: "CMD".into(),
+                action: PaletteAction::WmCmd(cmd),
+                score: i32::MAX,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     let mut sl_chars = term.chars();
     let sl_prefix: String = sl_chars.by_ref().take(12).collect();
     if sl_prefix.eq_ignore_ascii_case("save-layout ") {
@@ -1028,6 +1049,58 @@ pub(super) fn push_commands(
         );
         if out.len() == before {
             if let Some((score, _)) = fuzzy_score(term, alias) {
+                let title = if lang == Lang::Vi { title_vi } else { title_en };
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Commands,
+                    title: title.to_string(),
+                    subtitle: subtitle.to_string(),
+                    badge: "CMD".into(),
+                    action: PaletteAction::WmCmd(cmd),
+                    score,
+                    match_indices: Vec::new(),
+                });
+            }
+        }
+    }
+    // Quick Actions: Master audio volume (`> volume <val>`, `> am luong`)
+    for (title_en, title_vi, subtitle, cmd) in [
+        (
+            "Volume +10%",
+            "Âm lượng +10%",
+            "volume +10 · am luong",
+            WmCommand::AdjustVolume(10),
+        ),
+        (
+            "Volume -10%",
+            "Âm lượng -10%",
+            "volume -10 · am luong",
+            WmCommand::AdjustVolume(-10),
+        ),
+        (
+            "Volume 50%",
+            "Âm lượng 50%",
+            "volume 50 · am luong",
+            WmCommand::SetVolume(50),
+        ),
+        (
+            "Volume 100%",
+            "Âm lượng 100%",
+            "volume 100 · am luong",
+            WmCommand::SetVolume(100),
+        ),
+    ] {
+        let before = out.len();
+        push_command(
+            out,
+            term,
+            lang,
+            title_en,
+            title_vi,
+            subtitle,
+            PaletteAction::WmCmd(cmd.clone()),
+        );
+        if out.len() == before {
+            if let Some((score, _)) = fuzzy_score(term, "am luong") {
                 let title = if lang == Lang::Vi { title_vi } else { title_en };
                 out.push(PaletteEntry {
                     mode: PaletteMode::Commands,

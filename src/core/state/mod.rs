@@ -35,6 +35,7 @@ pub const WM_AUDIO_TOGGLE_MUTE: u32 = WM_APP + 15;
 pub const WM_MEDIA_CMD: u32 = WM_APP + 16;
 pub const WM_BRIGHTNESS_CMD: u32 = WM_APP + 17;
 pub const WM_SYS_TOGGLE_CMD: u32 = WM_APP + 18;
+pub const WM_VOLUME_CMD: u32 = WM_APP + 19;
 
 pub const DIRTY_WM: usize = 1 << 0;
 pub const DIRTY_SYSINFO: usize = 1 << 1;

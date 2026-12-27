@@ -77,6 +77,8 @@ pub enum WmCommand {
     MediaPrev,
     SetBrightness(u8),
     AdjustBrightness(i16),
+    SetVolume(u8),
+    AdjustVolume(i16),
     ToggleCaffeine,
     ToggleDnd,
     ToggleBluetooth,
@@ -308,7 +310,22 @@ impl WmCommand {
             "media-toggle" => (tokens.len() == 1).then_some(Self::MediaToggle),
             "media-next" => (tokens.len() == 1).then_some(Self::MediaNext),
             "media-prev" => (tokens.len() == 1).then_some(Self::MediaPrev),
-            "brightness" => parse_brightness_cmd(tokens.get(1).copied(), tokens.len()),
+            "brightness" => {
+                parse_percent_arg(tokens.get(1).copied(), tokens.len()).map(|(rel, v)| {
+                    if rel {
+                        Self::AdjustBrightness(v)
+                    } else {
+                        Self::SetBrightness(v as u8)
+                    }
+                })
+            }
+            "volume" => parse_percent_arg(tokens.get(1).copied(), tokens.len()).map(|(rel, v)| {
+                if rel {
+                    Self::AdjustVolume(v)
+                } else {
+                    Self::SetVolume(v as u8)
+                }
+            }),
             "toggle-caffeine" => (tokens.len() == 1).then_some(Self::ToggleCaffeine),
             "toggle-dnd" => (tokens.len() == 1).then_some(Self::ToggleDnd),
             "toggle-bluetooth" => (tokens.len() == 1).then_some(Self::ToggleBluetooth),
@@ -353,7 +370,8 @@ fn parse_opacity_cmd(arg: Option<&str>, token_count: usize) -> Option<WmCommand>
         .then_some(WmCommand::SetOpacity(pct as u8))
 }
 
-fn parse_brightness_cmd(arg: Option<&str>, token_count: usize) -> Option<WmCommand> {
+/// Parses `<0..=100>` or `<+N|-N>` (with optional trailing `%`), returning `(is_relative, value)`.
+fn parse_percent_arg(arg: Option<&str>, token_count: usize) -> Option<(bool, i16)> {
     if token_count != 2 {
         return None;
     }
@@ -361,11 +379,10 @@ fn parse_brightness_cmd(arg: Option<&str>, token_count: usize) -> Option<WmComma
     let cleaned = raw.strip_suffix('%').unwrap_or(raw);
     if cleaned.starts_with('+') || cleaned.starts_with('-') {
         let delta = cleaned.parse::<i16>().ok()?;
-        return (delta != 0 && (-100..=100).contains(&delta))
-            .then_some(WmCommand::AdjustBrightness(delta));
+        return (delta != 0 && (-100..=100).contains(&delta)).then_some((true, delta));
     }
     let pct = cleaned.parse::<u16>().ok()?;
-    (pct <= 100).then_some(WmCommand::SetBrightness(pct as u8))
+    (pct <= 100).then_some((false, pct as i16))
 }
 
 /// Computes the target display brightness (`0..=100`), returning `None` if a relative
@@ -373,12 +390,24 @@ fn parse_brightness_cmd(arg: Option<&str>, token_count: usize) -> Option<WmComma
 pub fn resolve_brightness_target(current: Option<u8>, cmd: &WmCommand) -> Option<u8> {
     match *cmd {
         WmCommand::SetBrightness(v) => Some(v.min(100)),
-        WmCommand::AdjustBrightness(delta) => {
-            let base = i16::from(current?);
-            Some((base + delta.clamp(-100, 100)).clamp(0, 100) as u8)
-        }
+        WmCommand::AdjustBrightness(delta) => resolve_percent_delta(current?, delta),
         _ => None,
     }
+}
+
+/// Computes the target master audio volume (`0..=100`), returning `None` if a relative
+/// adjustment cannot be applied because the current volume is unknown.
+pub fn resolve_volume_target(current: Option<u8>, cmd: &WmCommand) -> Option<u8> {
+    match *cmd {
+        WmCommand::SetVolume(v) => Some(v.min(100)),
+        WmCommand::AdjustVolume(delta) => resolve_percent_delta(current?, delta),
+        _ => None,
+    }
+}
+
+fn resolve_percent_delta(current: u8, delta: i16) -> Option<u8> {
+    let base = i16::from(current);
+    Some((base + delta.clamp(-100, 100)).clamp(0, 100) as u8)
 }
 
 fn parse_mark_char(s: &str) -> Option<char> {

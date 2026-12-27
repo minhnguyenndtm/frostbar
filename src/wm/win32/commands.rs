@@ -273,6 +273,20 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::SetVolume(_) | WmCommand::AdjustVolume(_) => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    let (mode, val) = match cmd {
+                        WmCommand::SetVolume(v) => (0, v as isize),
+                        WmCommand::AdjustVolume(d) => (1, d as isize),
+                        _ => unreachable!(),
+                    };
+                    unsafe {
+                        let _ =
+                            PostMessageW(HWND(ipc as _), WM_VOLUME_CMD, WPARAM(mode), LPARAM(val));
+                    }
+                }
+            }
             WmCommand::ToggleCaffeine
             | WmCommand::ToggleDnd
             | WmCommand::ToggleBluetooth

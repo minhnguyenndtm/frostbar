@@ -8,12 +8,13 @@ use frostbar::core::state::{
     WM_BRIGHTNESS_CMD, WM_MEDIA_CMD, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES,
     WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG,
     WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_SYS_TOGGLE_CMD, WM_TOGGLE_DESKTOP,
+    WM_VOLUME_CMD,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
 use frostbar::services::taskbar;
 use frostbar::ui::{self, PopupKind};
-use frostbar::wm::{resolve_brightness_target, WmCommand};
+use frostbar::wm::{resolve_brightness_target, resolve_volume_target, WmCommand};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::RemoveClipboardFormatListener;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -130,6 +131,30 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 let cur = sh.svc.state.control.read().ok().and_then(|c| c.brightness);
                 if let Some(target) = resolve_brightness_target(cur, &cmd) {
                     sh.svc.actions.send(SysAction::SetBrightness(target));
+                }
+            });
+            LRESULT(0)
+        }
+        WM_VOLUME_CMD => {
+            let cmd = match wp.0 {
+                0 if (0..=100).contains(&lp.0) => WmCommand::SetVolume(lp.0 as u8),
+                1 if (-100..=100).contains(&lp.0) && lp.0 != 0 => {
+                    WmCommand::AdjustVolume(lp.0 as i16)
+                }
+                _ => return LRESULT(0),
+            };
+            with_shell(|sh| {
+                let cur = sh
+                    .svc
+                    .state
+                    .audio
+                    .read()
+                    .ok()
+                    .and_then(|a| a.default_playback().map(|d| (d.id.clone(), d.volume)));
+                if let Some((id, vol)) = cur {
+                    if let Some(target) = resolve_volume_target(Some(vol), &cmd) {
+                        sh.svc.audio.set_volume(id, target);
+                    }
                 }
             });
             LRESULT(0)

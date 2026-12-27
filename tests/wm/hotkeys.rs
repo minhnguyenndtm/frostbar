@@ -696,3 +696,57 @@ fn system_utility_commands_parse_strictly() {
         );
     }
 }
+
+#[test]
+fn volume_commands_parse_and_clamp_strictly() {
+    use frostbar::wm::resolve_volume_target;
+    assert_eq!(WmCommand::parse("volume 0"), Some(WmCommand::SetVolume(0)));
+    assert_eq!(
+        WmCommand::parse("volume 65%"),
+        Some(WmCommand::SetVolume(65))
+    );
+    assert_eq!(
+        WmCommand::parse("volume 100"),
+        Some(WmCommand::SetVolume(100))
+    );
+    assert_eq!(
+        WmCommand::parse("volume +10"),
+        Some(WmCommand::AdjustVolume(10))
+    );
+    assert_eq!(
+        WmCommand::parse("volume -15%"),
+        Some(WmCommand::AdjustVolume(-15))
+    );
+    for invalid in [
+        "volume",
+        "volume 101",
+        "volume +0",
+        "volume -0",
+        "volume +101",
+        "volume -101",
+        "volume abc",
+        "volume 50 extra",
+    ] {
+        assert_eq!(WmCommand::parse(invalid), None, "expected None: {invalid}");
+    }
+    assert_eq!(
+        resolve_volume_target(None, &WmCommand::SetVolume(40)),
+        Some(40)
+    );
+    assert_eq!(
+        resolve_volume_target(Some(60), &WmCommand::SetVolume(120)),
+        Some(100)
+    );
+    assert_eq!(
+        resolve_volume_target(None, &WmCommand::AdjustVolume(10)),
+        None
+    );
+    assert_eq!(
+        resolve_volume_target(Some(95), &WmCommand::AdjustVolume(10)),
+        Some(100)
+    );
+    assert_eq!(
+        resolve_volume_target(Some(5), &WmCommand::AdjustVolume(-10)),
+        Some(0)
+    );
+}
