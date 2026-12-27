@@ -256,6 +256,8 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 6 => SysAction::Settings,
                 7 => SysAction::Lock,
                 20 => SysAction::RefreshState,
+                21 => SysAction::SwitchWindows,
+                22 => SysAction::LaunchPath(Config::config_path()),
                 _ => return LRESULT(0),
             };
             with_shell(|sh| sh.svc.actions.send(action));

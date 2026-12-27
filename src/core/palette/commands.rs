@@ -1018,15 +1018,37 @@ pub(super) fn push_commands(
             PaletteAction::CopyText(info.rule_json.clone()),
         );
     }
+    let cfg_before = out.len();
     push_command(
         out,
         term,
         lang,
         "Open config.json",
         "Mở file cấu hình config.json",
-        "config",
+        "open-config · config",
         PaletteAction::OpenConfig,
     );
+    if out.len() == cfg_before {
+        if let Some((score, _)) = ["open-config", "cau hinh"]
+            .iter()
+            .find_map(|a| fuzzy_score(term, a))
+        {
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: if lang == Lang::Vi {
+                    "Mở file cấu hình config.json"
+                } else {
+                    "Open config.json"
+                }
+                .into(),
+                subtitle: "open-config · config".into(),
+                badge: "CMD".into(),
+                action: PaletteAction::OpenConfig,
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     let clear_all = lower_term.contains("all");
     push_command(
         out,
@@ -1392,6 +1414,18 @@ pub(super) fn push_commands(
                 "cap nhat trang thai",
             ][..],
             WmCommand::RefreshState,
+        ),
+        (
+            "System: Switch to Windows mode",
+            "Hệ thống: Chuyển sang chế độ Windows",
+            "switch-windows · windows mode · che do windows · taskbar",
+            &[
+                "switch-windows",
+                "windows mode",
+                "che do windows",
+                "thoat frostbar",
+            ][..],
+            WmCommand::SwitchWindows,
         ),
     ] {
         let before = out.len();

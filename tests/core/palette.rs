@@ -887,3 +887,51 @@ fn palette_refresh_state_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_switch_windows_and_open_config_match_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title) in [
+        (
+            Lang::En,
+            ">switch-windows",
+            "System: Switch to Windows mode",
+        ),
+        (Lang::En, ">windows mode", "System: Switch to Windows mode"),
+        (
+            Lang::Vi,
+            ">switch-windows",
+            "Hệ thống: Chuyển sang chế độ Windows",
+        ),
+        (
+            Lang::Vi,
+            ">che do windows",
+            "Hệ thống: Chuyển sang chế độ Windows",
+        ),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries.iter().any(
+                |e| e.action == PaletteAction::WmCmd(WmCommand::SwitchWindows) && e.title == title
+            ),
+            "missing SwitchWindows ({title}) for {lang:?} {q}"
+        );
+    }
+    for (lang, q, title) in [
+        (Lang::En, ">open-config", "Open config.json"),
+        (Lang::Vi, ">open-config", "Mở file cấu hình config.json"),
+        (Lang::Vi, ">cau hinh", "Mở file cấu hình config.json"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        let cfg_matches: Vec<_> = entries
+            .iter()
+            .filter(|e| e.action == PaletteAction::OpenConfig && e.title == title)
+            .collect();
+        assert_eq!(
+            cfg_matches.len(),
+            1,
+            "expected single OpenConfig ({title}) for {lang:?} {q}"
+        );
+    }
+}

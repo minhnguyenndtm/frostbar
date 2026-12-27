@@ -700,6 +700,8 @@ fn system_utility_commands_parse_strictly() {
         ("open-media", WmCommand::OpenMedia),
         ("close-popup", WmCommand::ClosePopup),
         ("refresh-state", WmCommand::RefreshState),
+        ("switch-windows", WmCommand::SwitchWindows),
+        ("open-config", WmCommand::OpenConfig),
     ] {
         assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
         assert_eq!(
