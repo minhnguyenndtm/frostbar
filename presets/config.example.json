@@ -14,6 +14,8 @@
   },
   "font_family": "JetBrainsMono NF",
   "wallpaper_dir": "",
+  "wallpaper_slideshow_mins": 0,
+  "wallpaper_slideshow_shuffle": false,
   "hide_taskbar": true,
   "bar_height": 32,
   "bar_offset_y": 6,

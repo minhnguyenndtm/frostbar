@@ -506,6 +506,8 @@ pub struct Config {
     pub theme_schedule: ThemeScheduleConfig,
     pub font_family: String,
     pub wallpaper_dir: String,
+    pub wallpaper_slideshow_mins: u32,
+    pub wallpaper_slideshow_shuffle: bool,
     pub hide_taskbar: bool,
     pub bar_height: i32,
     pub bar_offset_y: i32,
@@ -534,6 +536,8 @@ impl Default for Config {
             theme_schedule: ThemeScheduleConfig::default(),
             font_family: theme::FONT_FAMILY.into(),
             wallpaper_dir: String::new(),
+            wallpaper_slideshow_mins: 0,
+            wallpaper_slideshow_shuffle: false,
             hide_taskbar: true,
             bar_height: 32,
             bar_offset_y: 6,
@@ -590,6 +594,7 @@ impl Config {
             .as_str()
             .to_string();
         self.theme_schedule.normalize();
+        self.wallpaper_slideshow_mins = self.wallpaper_slideshow_mins.min(1440);
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
         if self.font_family.trim().is_empty() {

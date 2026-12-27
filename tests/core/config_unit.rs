@@ -153,3 +153,22 @@ fn theme_schedule_defaults_serde_and_normalize() {
     assert_eq!(s.slot_target(ScheduleSlot::Day), ("nord", "auto"));
     assert_eq!(s.slot_target(ScheduleSlot::Night), ("frost", "dark"));
 }
+
+#[test]
+fn wallpaper_slideshow_defaults_serde_and_clamp() {
+    let def = Config::default();
+    assert_eq!(def.wallpaper_slideshow_mins, 0);
+    assert!(!def.wallpaper_slideshow_shuffle);
+
+    let mut cfg: Config = serde_json::from_str(
+        r#"{"wallpaper_slideshow_mins":9999,"wallpaper_slideshow_shuffle":true}"#,
+    )
+    .expect("parse slideshow config");
+    cfg.normalize();
+    assert_eq!(cfg.wallpaper_slideshow_mins, 1440);
+    assert!(cfg.wallpaper_slideshow_shuffle);
+
+    let partial: Config = serde_json::from_str(r#"{"language":"vi"}"#).expect("parse partial");
+    assert_eq!(partial.wallpaper_slideshow_mins, 0);
+    assert!(!partial.wallpaper_slideshow_shuffle);
+}

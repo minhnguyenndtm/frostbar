@@ -298,6 +298,44 @@ impl UiShell {
         self.last_schedule_slot = slot;
     }
 
+    pub fn note_manual_wallpaper(&mut self, path: std::path::PathBuf) {
+        self.slideshow_last_change = Instant::now();
+        self.slideshow_last_path = Some(path);
+    }
+
+    /// Advances the wallpaper slideshow on the existing clock timer when enabled and due.
+    /// Uses `SysAction::SetWallpaper`, which also refreshes wallpaper auto-color / glass backdrop.
+    pub fn tick_wallpaper_slideshow(&mut self) -> bool {
+        let (interval_mins, shuffle) = match self.svc.state.config.read() {
+            Ok(cfg) => (
+                cfg.wallpaper_slideshow_mins,
+                cfg.wallpaper_slideshow_shuffle,
+            ),
+            Err(_) => return false,
+        };
+        if !crate::services::wallpapers::is_slideshow_due(
+            interval_mins,
+            self.slideshow_last_change.elapsed().as_secs(),
+        ) {
+            return false;
+        }
+        self.slideshow_last_change = Instant::now();
+        let cat = self.svc.wallpapers.scan(false);
+        self.slideshow_seed = self.slideshow_seed.wrapping_add(1);
+        let Some(item) = crate::services::wallpapers::select_next_wallpaper(
+            &cat.items,
+            self.slideshow_last_path.as_deref(),
+            shuffle,
+            self.slideshow_seed,
+        ) else {
+            return false;
+        };
+        let next_path = item.full_path.clone();
+        self.slideshow_last_path = Some(next_path.clone());
+        self.svc.actions.send(SysAction::SetWallpaper(next_path));
+        true
+    }
+
     /// Applies the scheduled Day/Night theme only when the active slot changes,
     /// preserving manual theme switches until the next boundary.
     pub fn apply_theme_schedule_at(&mut self, now_mins: u16) -> Option<ScheduleSlot> {

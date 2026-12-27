@@ -235,6 +235,7 @@ impl UiShell {
                 self.render_popup();
             }
             HitAction::WpApply(item) => {
+                self.note_manual_wallpaper(item.full_path.clone());
                 self.svc
                     .actions
                     .send(SysAction::SetWallpaper(item.full_path));

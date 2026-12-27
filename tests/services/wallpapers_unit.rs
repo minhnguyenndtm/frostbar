@@ -3,7 +3,8 @@ use std::sync::Arc;
 use frostbar::core::config::Config;
 use frostbar::core::state::AppState;
 use frostbar::services::wallpapers::{
-    decode_supported_image, LruCache, ThumbData, WallpaperManager, MAX_RAM_THUMBS,
+    decode_supported_image, is_slideshow_due, next_slideshow_index, select_next_wallpaper,
+    LruCache, ThumbData, WallpaperItem, WallpaperManager, MAX_RAM_THUMBS,
 };
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
@@ -91,4 +92,57 @@ fn lru_get_refreshes_recency_and_scan_ignores_non_images_and_empty_dir() {
     assert_eq!(cat.items[0].name, "valid.png");
 
     let _ = std::fs::remove_dir_all(&tmp_base);
+}
+
+#[test]
+fn slideshow_due_and_next_selection_sequential_and_shuffle() {
+    assert!(!is_slideshow_due(0, 0));
+    assert!(!is_slideshow_due(0, 9999));
+    assert!(!is_slideshow_due(5, 299));
+    assert!(is_slideshow_due(5, 300));
+    assert!(is_slideshow_due(5, 420));
+
+    // Empty and single-item lists never advance.
+    assert_eq!(next_slideshow_index(0, None, false, 1), None);
+    assert_eq!(next_slideshow_index(1, Some(0), false, 1), None);
+    assert_eq!(next_slideshow_index(1, Some(0), true, 1), None);
+
+    // Sequential wraps around cleanly.
+    assert_eq!(next_slideshow_index(3, None, false, 0), Some(0));
+    assert_eq!(next_slideshow_index(3, Some(0), false, 0), Some(1));
+    assert_eq!(next_slideshow_index(3, Some(2), false, 0), Some(0));
+
+    // Shuffle never immediately repeats the current index across many seeds.
+    for len in 2..=6 {
+        for cur in 0..len {
+            for seed in 0..64 {
+                let next = next_slideshow_index(len, Some(cur), true, seed).unwrap();
+                assert!(next < len);
+                assert_ne!(next, cur, "shuffle repeated current={cur} for len={len}");
+            }
+        }
+    }
+    let items: Vec<WallpaperItem> = (0..3)
+        .map(|i| WallpaperItem {
+            rel: format!("w{i}.png"),
+            folder: "Root".into(),
+            name: format!("w{i}.png"),
+            ext: "png".into(),
+            full_path: std::path::PathBuf::from(format!("C:/wp/w{i}.png")),
+            cache_key: i,
+        })
+        .collect();
+    assert_eq!(
+        select_next_wallpaper(&items, None, false, 1).map(|it| it.name.as_str()),
+        Some("w0.png")
+    );
+    assert_eq!(
+        select_next_wallpaper(&items, Some(items[1].full_path.as_path()), false, 1)
+            .map(|it| it.name.as_str()),
+        Some("w2.png")
+    );
+    let shuffled = select_next_wallpaper(&items, Some(items[1].full_path.as_path()), true, 42)
+        .map(|it| it.name.as_str())
+        .unwrap();
+    assert_ne!(shuffled, "w1.png");
 }

@@ -219,6 +219,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                         if !switched {
                             sh.render_all_bars();
                         }
+                        sh.tick_wallpaper_slideshow();
                     }
                     if sh.popup.kind == Some(PopupKind::Calendar) {
                         sh.render_popup();

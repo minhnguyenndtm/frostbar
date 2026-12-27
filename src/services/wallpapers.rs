@@ -239,6 +239,54 @@ fn fnv1a64(s: &str) -> u64 {
     hash
 }
 
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e3779b97f4a7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^ (x >> 31)
+}
+
+/// Returns true when the wallpaper slideshow is enabled and enough time has elapsed.
+pub fn is_slideshow_due(interval_mins: u32, elapsed_secs: u64) -> bool {
+    interval_mins > 0 && elapsed_secs >= u64::from(interval_mins) * 60
+}
+
+/// Picks the next slideshow index (sequential wrap or deterministic shuffle without
+/// immediately repeating `current_idx`). Returns `None` when fewer than 2 items exist.
+pub fn next_slideshow_index(
+    len: usize,
+    current_idx: Option<usize>,
+    shuffle: bool,
+    seed: u64,
+) -> Option<usize> {
+    if len <= 1 {
+        return None;
+    }
+    if !shuffle {
+        return Some(current_idx.map_or(0, |i| (i + 1) % len));
+    }
+    let mix = splitmix64(seed) as usize;
+    match current_idx.filter(|&i| i < len) {
+        Some(cur) => {
+            let r = mix % (len - 1);
+            Some(if r >= cur { r + 1 } else { r })
+        }
+        None => Some(mix % len),
+    }
+}
+
+/// Selects the next wallpaper item from `items` for slideshow playback.
+pub fn select_next_wallpaper<'a>(
+    items: &'a [WallpaperItem],
+    current: Option<&Path>,
+    shuffle: bool,
+    seed: u64,
+) -> Option<&'a WallpaperItem> {
+    let current_idx = current.and_then(|cur| items.iter().position(|it| it.full_path == cur));
+    let next_idx = next_slideshow_index(items.len(), current_idx, shuffle, seed)?;
+    items.get(next_idx)
+}
+
 fn scan_dir(root: &Path) -> WallpaperCatalog {
     let mut items = Vec::new();
     let mut folder_set = HashSet::new();

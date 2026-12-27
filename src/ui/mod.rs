@@ -9,7 +9,8 @@ pub mod types;
 pub use types::*;
 
 use std::collections::HashMap;
-use std::time::Instant;
+use std::path::PathBuf;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
@@ -44,6 +45,9 @@ pub struct UiShell {
     last_osd_brightness: Option<u8>,
     last_osd_media: Option<(String, String, bool)>,
     last_schedule_slot: Option<ScheduleSlot>,
+    slideshow_last_change: Instant,
+    slideshow_last_path: Option<PathBuf>,
+    slideshow_seed: u64,
     pending_reload_toast: Option<String>,
     anim_timer_active: bool,
     bright_timer_active: bool,
@@ -93,6 +97,12 @@ impl UiShell {
             last_osd_brightness: None,
             last_osd_media: None,
             last_schedule_slot: None,
+            slideshow_last_change: Instant::now(),
+            slideshow_last_path: None,
+            slideshow_seed: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1),
             pending_reload_toast: None,
             anim_timer_active: false,
             bright_timer_active: false,
@@ -205,7 +215,14 @@ impl UiShell {
                 crate::services::taskbar::restore_on_exit();
             }
         }
+        if old.wallpaper_slideshow_mins != fresh.wallpaper_slideshow_mins
+            || old.wallpaper_slideshow_shuffle != fresh.wallpaper_slideshow_shuffle
+        {
+            self.slideshow_last_change = Instant::now();
+        }
         if self.svc.wallpapers.set_root(fresh.resolved_wallpaper_dir()) {
+            self.slideshow_last_change = Instant::now();
+            self.slideshow_last_path = None;
             self.popup.wp_bmps.clear();
             if self.popup.kind == Some(PopupKind::Wallpapers) {
                 let _ = self.svc.wallpapers.scan(true);
