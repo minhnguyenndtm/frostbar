@@ -139,6 +139,7 @@ fn popup_dims_matrix_holds_across_dpis_portrait_ultrawide_and_negative_monitors(
                 PopupKind::Cheatsheet,
                 PopupKind::Notes,
                 PopupKind::Overview,
+                PopupKind::Clipboard,
             ] {
                 let (x, y, _lw, _lh, pw, ph) = UiShell::popup_dims_and_pos(kind, &mon, 6, 32);
                 assert!(pw > 0 && ph > 0, "dpi {dpi} geom ({l},{t},{r},{b})");
@@ -186,7 +187,8 @@ fn popup_dims_matrix_holds_across_dpis_portrait_ultrawide_and_negative_monitors(
                     PopupKind::Switcher
                     | PopupKind::Cheatsheet
                     | PopupKind::Notes
-                    | PopupKind::Overview => {
+                    | PopupKind::Overview
+                    | PopupKind::Clipboard => {
                         assert_eq!(
                             x,
                             mon.left + (mon.width() - pw) / 2,

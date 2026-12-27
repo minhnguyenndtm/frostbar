@@ -1,6 +1,7 @@
 pub mod app_icon;
 pub mod calendar;
 pub mod cheatsheet;
+pub mod clipboard;
 pub(crate) mod common;
 pub mod control;
 mod lifecycle;

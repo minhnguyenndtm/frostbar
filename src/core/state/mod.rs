@@ -15,6 +15,7 @@ use crate::core::i18n::Lang;
 pub const MAX_CLIPBOARD_HISTORY: usize = 25;
 pub const MAX_CLIPBOARD_TOTAL: usize = 50;
 pub const MAX_CLIPBOARD_CHARS: usize = 4096;
+pub const MAX_CLIPBOARD_BYTES: usize = 8192;
 
 pub const WM_APP_DIRTY: u32 = WM_APP + 1;
 pub const WM_OPEN_WALLPAPERS: u32 = WM_APP + 2;
@@ -27,6 +28,7 @@ pub const WM_SWITCHER_CANCEL: u32 = WM_APP + 8;
 pub const WM_OPEN_CHEATSHEET: u32 = WM_APP + 9;
 pub const WM_OPEN_NOTES: u32 = WM_APP + 10;
 pub const WM_OPEN_OVERVIEW: u32 = WM_APP + 11;
+pub const WM_OPEN_CLIPBOARD: u32 = WM_APP + 12;
 
 pub const DIRTY_WM: usize = 1 << 0;
 pub const DIRTY_SYSINFO: usize = 1 << 1;
@@ -207,9 +209,29 @@ impl AppState {
     }
 
     pub fn push_clipboard_entry(&self, text: String) {
-        if text.trim().is_empty() || text.chars().count() > MAX_CLIPBOARD_CHARS {
-            return;
+        self.push_clipboard_entry_with_limit(text, MAX_CLIPBOARD_HISTORY);
+    }
+
+    pub fn record_clipboard_entry(&self, text: String) -> bool {
+        let (enabled, limit) = self
+            .config
+            .read()
+            .map(|c| (c.clipboard_history, c.clipboard_history_limit.clamp(5, 50)))
+            .unwrap_or((false, 20));
+        if !enabled {
+            return false;
         }
+        self.push_clipboard_entry_with_limit(text, limit)
+    }
+
+    pub fn push_clipboard_entry_with_limit(&self, text: String, limit: usize) -> bool {
+        if text.trim().is_empty()
+            || text.len() > MAX_CLIPBOARD_BYTES
+            || text.chars().count() > MAX_CLIPBOARD_CHARS
+        {
+            return false;
+        }
+        let unpinned_cap = limit.clamp(5, MAX_CLIPBOARD_TOTAL);
         if let Ok(mut hist) = self.clipboard_history.write() {
             let was_pinned = hist
                 .iter()
@@ -227,13 +249,15 @@ impl AppState {
                     true
                 } else {
                     unpinned_seen += 1;
-                    unpinned_seen <= MAX_CLIPBOARD_HISTORY
+                    unpinned_seen <= unpinned_cap
                 }
             });
             if hist.len() > MAX_CLIPBOARD_TOTAL {
                 hist.truncate(MAX_CLIPBOARD_TOTAL);
             }
+            return true;
         }
+        false
     }
 
     pub fn toggle_clipboard_pin(&self, text: &str) -> bool {
@@ -354,5 +378,30 @@ mod tests {
 
         state.push_clipboard_entry("y".repeat(MAX_CLIPBOARD_CHARS));
         assert_eq!(state.clipboard_snapshot().len(), 1);
+    }
+
+    #[test]
+    fn clipboard_record_respects_opt_in_limit_and_byte_cap() {
+        let state = AppState::new(Config::default());
+        assert!(!state.record_clipboard_entry("should-ignore".into()));
+        assert!(state.clipboard_snapshot().is_empty());
+
+        let cfg = Config {
+            clipboard_history: true,
+            clipboard_history_limit: 5,
+            ..Config::default()
+        };
+        state.update_config(cfg);
+        for i in 0..8 {
+            assert!(state.record_clipboard_entry(format!("clip-{i}")));
+        }
+        assert_eq!(
+            state.clipboard_snapshot(),
+            vec!["clip-7", "clip-6", "clip-5", "clip-4", "clip-3"]
+        );
+
+        // 3000 x 'ệ' = 3000 chars (<= MAX_CLIPBOARD_CHARS) but 9000 UTF-8 bytes (> MAX_CLIPBOARD_BYTES)
+        assert!(!state.record_clipboard_entry("ệ".repeat(3000)));
+        assert!(state.record_clipboard_entry("ệ".repeat(2700))); // 8100 bytes <= 8192
     }
 }

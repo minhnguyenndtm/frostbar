@@ -1,5 +1,9 @@
+use windows::core::w;
 use windows::Win32::Foundation::{HGLOBAL, HWND};
-use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW,
+};
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 
 const CF_UNICODETEXT: u32 = 13;
@@ -59,11 +63,32 @@ pub fn read_clipboard_text(hwnd: HWND) -> Option<String> {
 }
 
 pub fn read_clipboard_text_capped(hwnd: HWND, max_units: usize) -> Option<String> {
+    read_clipboard_text_inner(hwnd, max_units, false)
+}
+
+/// Reads clipboard text while skipping entries tagged with
+/// `ExcludeClipboardContentFromMonitorProcessing` (used by password managers).
+pub fn read_clipboard_text_if_allowed(hwnd: HWND, max_units: usize) -> Option<String> {
+    read_clipboard_text_inner(hwnd, max_units, true)
+}
+
+fn read_clipboard_text_inner(
+    hwnd: HWND,
+    max_units: usize,
+    respect_exclude_format: bool,
+) -> Option<String> {
     unsafe {
         if OpenClipboard(hwnd).is_err() {
             return None;
         }
         let _cb = ClipboardGuard;
+        if respect_exclude_format {
+            let excl_fmt =
+                RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+            if excl_fmt != 0 && IsClipboardFormatAvailable(excl_fmt).is_ok() {
+                return None;
+            }
+        }
         let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
         let hglobal = HGLOBAL(handle.0);
         let ptr = GlobalLock(hglobal) as *const u16;

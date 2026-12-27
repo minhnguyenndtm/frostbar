@@ -66,6 +66,7 @@ pub enum WmCommand {
     OpenCheatsheet,
     OpenNotes,
     OpenOverview,
+    OpenClipboard,
     WmExit,
     Shutdown,
 }
@@ -257,6 +258,7 @@ impl WmCommand {
             "open-cheatsheet" => Some(Self::OpenCheatsheet),
             "open-notes" => Some(Self::OpenNotes),
             "open-overview" => Some(Self::OpenOverview),
+            "open-clipboard" => Some(Self::OpenClipboard),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

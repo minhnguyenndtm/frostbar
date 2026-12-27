@@ -227,6 +227,7 @@ fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
         PopupKind::Cheatsheet => (680, 480),
         PopupKind::Notes => (480, 420),
         PopupKind::Overview => (720, 480),
+        PopupKind::Clipboard => (480, 440),
     };
     let mut popup = PopupState {
         kind: Some(kind),

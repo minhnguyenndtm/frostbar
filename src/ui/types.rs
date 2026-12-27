@@ -35,6 +35,7 @@ pub enum PopupKind {
     Cheatsheet,
     Notes,
     Overview,
+    Clipboard,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -115,6 +116,11 @@ pub enum HitAction {
     PaletteHover(usize),
     PaletteTogglePin(usize),
     PaletteDeleteClip(usize),
+    // Clipboard
+    ClipboardCopy(String),
+    ClipboardPin(String),
+    ClipboardDelete(String),
+    ClipboardClearAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -361,6 +367,12 @@ pub struct PopupState {
     // Overview
     pub overview_scroll_y: f32,
     pub overview_max_scroll_y: f32,
+    // Clipboard
+    pub clip_query: String,
+    pub clip_ime_comp: String,
+    pub clip_high_surrogate: Option<u16>,
+    pub clip_selected: usize,
+    pub clip_scroll: usize,
 }
 
 impl Default for PopupState {
@@ -430,6 +442,11 @@ impl Default for PopupState {
             notes_follow_caret: false,
             overview_scroll_y: 0.0,
             overview_max_scroll_y: 0.0,
+            clip_query: String::new(),
+            clip_ime_comp: String::new(),
+            clip_high_surrogate: None,
+            clip_selected: 0,
+            clip_scroll: 0,
         }
     }
 }

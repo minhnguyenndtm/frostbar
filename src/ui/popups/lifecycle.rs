@@ -8,7 +8,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::surface::ScreenRegion;
 use crate::ui::popups::{
-    calendar, cheatsheet, control, media, notes, overview, palette, switcher, system, wallpapers,
+    calendar, cheatsheet, clipboard, control, media, notes, overview, palette, switcher, system,
+    wallpapers,
 };
 use crate::ui::*;
 
@@ -74,6 +75,10 @@ impl UiShell {
                 720.min((mon.logical_width() - 24).max(200)),
                 480.min((mon.logical_height() - 60).max(200)),
             ),
+            PopupKind::Clipboard => (
+                480.min((mon.logical_width() - 24).max(200)),
+                440.min((mon.logical_height() - 60).max(200)),
+            ),
         };
         let pw = scale_px(lw, mon.dpi);
         let ph = scale_px(lh, mon.dpi);
@@ -88,7 +93,8 @@ impl UiShell {
             | PopupKind::Switcher
             | PopupKind::Cheatsheet
             | PopupKind::Notes
-            | PopupKind::Overview => (
+            | PopupKind::Overview
+            | PopupKind::Clipboard => (
                 mon.left + (mon.width() - pw) / 2,
                 mon.top + (mon.height() - ph) / 2,
             ),
@@ -248,6 +254,13 @@ impl UiShell {
                 self.popup.overview_scroll_y = 0.0;
                 self.popup.overview_max_scroll_y = 0.0;
             }
+            PopupKind::Clipboard => {
+                self.popup.clip_query.clear();
+                self.popup.clip_ime_comp.clear();
+                self.popup.clip_high_surrogate = None;
+                self.popup.clip_selected = 0;
+                self.popup.clip_scroll = 0;
+            }
         }
 
         let surf_opt = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
@@ -308,7 +321,7 @@ impl UiShell {
         crate::wm::win32::focus_window_reliable(self.popup_hwnd);
         if matches!(
             kind,
-            PopupKind::Palette | PopupKind::Wallpapers | PopupKind::Notes
+            PopupKind::Palette | PopupKind::Wallpapers | PopupKind::Notes | PopupKind::Clipboard
         ) {
             unsafe {
                 let _ = SetFocus(self.popup_hwnd);
@@ -394,6 +407,11 @@ impl UiShell {
         self.popup.notes_follow_caret = false;
         self.popup.overview_scroll_y = 0.0;
         self.popup.overview_max_scroll_y = 0.0;
+        self.popup.clip_query.clear();
+        self.popup.clip_ime_comp.clear();
+        self.popup.clip_high_surrogate = None;
+        self.popup.clip_selected = 0;
+        self.popup.clip_scroll = 0;
         // Release popup DIB & wallpaper RAM immediately when hidden
         self.popup.last_glass_light = None;
         self.popup.surface = None;
@@ -587,6 +605,16 @@ impl UiShell {
             }
             PopupKind::Overview => {
                 overview::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
+            }
+            PopupKind::Clipboard => {
+                clipboard::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,

@@ -508,6 +508,10 @@ pub struct Config {
     pub wallpaper_dir: String,
     pub wallpaper_slideshow_mins: u32,
     pub wallpaper_slideshow_shuffle: bool,
+    /// Opt-in in-memory clipboard history tracking via `WM_CLIPBOARDUPDATE` (never persisted to disk).
+    pub clipboard_history: bool,
+    /// Maximum unpinned clipboard entries kept in memory (clamped `5..=50`).
+    pub clipboard_history_limit: usize,
     pub hide_taskbar: bool,
     pub bar_height: i32,
     pub bar_offset_y: i32,
@@ -538,6 +542,8 @@ impl Default for Config {
             wallpaper_dir: String::new(),
             wallpaper_slideshow_mins: 0,
             wallpaper_slideshow_shuffle: false,
+            clipboard_history: false,
+            clipboard_history_limit: 20,
             hide_taskbar: true,
             bar_height: 32,
             bar_offset_y: 6,
@@ -595,6 +601,7 @@ impl Config {
             .to_string();
         self.theme_schedule.normalize();
         self.wallpaper_slideshow_mins = self.wallpaper_slideshow_mins.min(1440);
+        self.clipboard_history_limit = self.clipboard_history_limit.clamp(5, 50);
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
         if self.font_family.trim().is_empty() {
@@ -849,5 +856,29 @@ mod tests {
         assert!(partial.bar_modules.battery);
         assert!(!partial.bar_modules.tray);
         assert!(partial.bar_modules.quick_actions);
+    }
+
+    #[test]
+    fn clipboard_history_defaults_false_and_clamps_limit() {
+        let def = Config::default();
+        assert!(!def.clipboard_history);
+        assert_eq!(def.clipboard_history_limit, 20);
+
+        let empty: Config = serde_json::from_str("{}").unwrap();
+        assert!(!empty.clipboard_history);
+        assert_eq!(empty.clipboard_history_limit, 20);
+
+        let mut low: Config =
+            serde_json::from_str(r#"{"clipboard_history": true, "clipboard_history_limit": 1}"#)
+                .unwrap();
+        low.normalize();
+        assert!(low.clipboard_history);
+        assert_eq!(low.clipboard_history_limit, 5);
+
+        let mut high: Config =
+            serde_json::from_str(r#"{"clipboard_history": true, "clipboard_history_limit": 999}"#)
+                .unwrap();
+        high.normalize();
+        assert_eq!(high.clipboard_history_limit, 50);
     }
 }

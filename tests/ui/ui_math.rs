@@ -129,6 +129,7 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
         PopupKind::Cheatsheet,
         PopupKind::Notes,
         PopupKind::Overview,
+        PopupKind::Clipboard,
     ];
 
     for mon in [&primary, &negative, &hidpi, &small] {
@@ -159,7 +160,8 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
                 PopupKind::Switcher
                 | PopupKind::Cheatsheet
                 | PopupKind::Notes
-                | PopupKind::Overview => (
+                | PopupKind::Overview
+                | PopupKind::Clipboard => (
                     mon.left + (mon.width() - pw) / 2,
                     mon.top + (mon.height() - ph) / 2,
                 ),

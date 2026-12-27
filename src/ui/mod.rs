@@ -215,6 +215,29 @@ impl UiShell {
                 crate::services::taskbar::restore_on_exit();
             }
         }
+        if old.clipboard_history != fresh.clipboard_history {
+            let ipc = self
+                .svc
+                .state
+                .ipc_hwnd
+                .load(std::sync::atomic::Ordering::Acquire) as usize;
+            if ipc != 0 {
+                unsafe {
+                    if fresh.clipboard_history {
+                        let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(
+                            HWND(ipc as _),
+                        );
+                    } else {
+                        let _ = windows::Win32::System::DataExchange::RemoveClipboardFormatListener(
+                            HWND(ipc as _),
+                        );
+                    }
+                }
+            }
+            if !fresh.clipboard_history {
+                self.svc.state.clear_clipboard_history(true);
+            }
+        }
         if old.wallpaper_slideshow_mins != fresh.wallpaper_slideshow_mins
             || old.wallpaper_slideshow_shuffle != fresh.wallpaper_slideshow_shuffle
         {

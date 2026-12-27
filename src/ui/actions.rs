@@ -272,6 +272,31 @@ impl UiShell {
             HitAction::PaletteDeleteClip(idx) => {
                 self.palette_delete_clip(idx);
             }
+            HitAction::ClipboardCopy(text) => {
+                self.svc.actions.send(SysAction::CopyText(text));
+                let msg = crate::core::i18n::strings(self.svc.state.lang()).toast_copied;
+                self.svc.state.set_toast(msg, false, 1600);
+                self.close_popup();
+            }
+            HitAction::ClipboardPin(text) => {
+                self.svc.state.toggle_clipboard_pin(&text);
+                self.render_popup();
+            }
+            HitAction::ClipboardDelete(text) => {
+                if self.svc.state.delete_clipboard_entry(&text) {
+                    let new_len = self.clipboard_filtered_entries().len();
+                    if new_len == 0 {
+                        self.popup.clip_selected = 0;
+                        self.popup.clip_scroll = 0;
+                    } else {
+                        self.popup.clip_selected = self.popup.clip_selected.min(new_len - 1);
+                    }
+                    self.render_popup();
+                }
+            }
+            HitAction::ClipboardClearAll => {
+                self.clipboard_clear_all();
+            }
         }
     }
 

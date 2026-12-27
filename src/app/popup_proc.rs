@@ -3,6 +3,7 @@ use frostbar::ui::ime::{
     self, GCS_COMPSTR, GCS_RESULTSTR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_STARTCOMPOSITION,
 };
+use frostbar::ui::popups::clipboard::CLIPBOARD_VISIBLE_ROWS;
 use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
 use frostbar::ui::{ControlTab, HitAction, PopupKind, UiShell};
@@ -38,8 +39,10 @@ use super::input::{
 use super::{hi_i16, lo_i16, popup_scale, track_leave, wheel_delta, with_shell, WM_MOUSELEAVE};
 
 fn is_text_input_active(sh: &UiShell) -> bool {
-    matches!(sh.popup.kind, Some(PopupKind::Palette | PopupKind::Notes))
-        || (sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused)
+    matches!(
+        sh.popup.kind,
+        Some(PopupKind::Palette | PopupKind::Notes | PopupKind::Clipboard)
+    ) || (sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused)
 }
 
 pub unsafe extern "system" fn popup_wnd_proc(
@@ -265,6 +268,15 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             .clamp(0.0, sh.popup.overview_max_scroll_y);
                         sh.render_popup();
                     }
+                    Some(PopupKind::Clipboard) => {
+                        let len = sh.clipboard_filtered_entries().len();
+                        let max_scroll = len.saturating_sub(CLIPBOARD_VISIBLE_ROWS);
+                        let step: isize = if delta > 0.0 { -1 } else { 1 };
+                        sh.popup.clip_scroll = (sh.popup.clip_scroll as isize + step)
+                            .clamp(0, max_scroll as isize)
+                            as usize;
+                        sh.render_popup();
+                    }
                     Some(PopupKind::Switcher) => {
                         let len = sh.popup.switcher_entries.len();
                         if len > 1 {
@@ -358,6 +370,72 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         if notes::append_notes_char(&mut sh.popup.notes_text, '\n', MAX_NOTES_BYTES)
                         {
                             sh.mark_notes_dirty();
+                            sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Clipboard) {
+                    if vk == VK_UP.0 || (vk == b'P' as u16 && ctrl_down) {
+                        let len = sh.clipboard_filtered_entries().len();
+                        if len > 0 {
+                            sh.popup.clip_selected = if sh.popup.clip_selected == 0 {
+                                len - 1
+                            } else {
+                                sh.popup.clip_selected - 1
+                            };
+                            sh.popup.clip_scroll = clamp_palette_scroll(
+                                sh.popup.clip_selected,
+                                sh.popup.clip_scroll,
+                                len,
+                                CLIPBOARD_VISIBLE_ROWS,
+                            );
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_DOWN.0 || (vk == b'N' as u16 && ctrl_down) {
+                        let len = sh.clipboard_filtered_entries().len();
+                        if len > 0 {
+                            sh.popup.clip_selected = (sh.popup.clip_selected + 1) % len;
+                            sh.popup.clip_scroll = clamp_palette_scroll(
+                                sh.popup.clip_selected,
+                                sh.popup.clip_scroll,
+                                len,
+                                CLIPBOARD_VISIBLE_ROWS,
+                            );
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_RETURN.0 {
+                        sh.clipboard_copy_selected();
+                    } else if vk == b'B' as u16 && ctrl_down {
+                        sh.clipboard_toggle_pin_selected();
+                    } else if vk == VK_DELETE.0 {
+                        sh.clipboard_delete_selected();
+                    } else if vk == b'V' as u16 && ctrl_down {
+                        if let Some(text) = read_clipboard_text(hwnd) {
+                            sh.popup.clip_high_surrogate = None;
+                            sh.popup.clip_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
+                            append_sanitized_query(&mut sh.popup.clip_query, &text);
+                            sh.popup.clip_selected = 0;
+                            sh.popup.clip_scroll = 0;
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 {
+                        sh.popup.clip_high_surrogate = None;
+                        let changed = if ctrl_down {
+                            let had_comp = !sh.popup.clip_ime_comp.is_empty();
+                            sh.popup.clip_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
+                            if sh.popup.clip_query.is_empty() {
+                                had_comp
+                            } else {
+                                sh.popup.clip_query.clear();
+                                true
+                            }
+                        } else {
+                            sh.popup.clip_query.pop().is_some()
+                        };
+                        if changed {
+                            sh.popup.clip_selected = 0;
+                            sh.popup.clip_scroll = 0;
                             sh.render_popup();
                         }
                     }
@@ -490,6 +568,21 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     if vis {
                         sh.render_popup();
                     }
+                } else if sh.popup.kind == Some(PopupKind::Clipboard) {
+                    let (vis, eff) = ime::apply_ime_update(
+                        &mut sh.popup.clip_query,
+                        &mut sh.popup.clip_ime_comp,
+                        res_str.as_deref(),
+                        comp_str.as_deref(),
+                        MAX_WP_QUERY_CHARS,
+                    );
+                    if eff {
+                        sh.popup.clip_selected = 0;
+                        sh.popup.clip_scroll = 0;
+                    }
+                    if vis {
+                        sh.render_popup();
+                    }
                 } else if sh.popup.kind == Some(PopupKind::Notes) {
                     let (vis, eff) = notes::apply_notes_ime_update(
                         &mut sh.popup.notes_text,
@@ -537,6 +630,13 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     sh.popup.wp_limit = 24;
                     sh.popup.wp_scroll_y = 0.0;
                     sh.render_popup();
+                } else if sh.popup.kind == Some(PopupKind::Clipboard)
+                    && !sh.popup.clip_ime_comp.is_empty()
+                {
+                    sh.popup.clip_ime_comp.clear();
+                    sh.popup.clip_selected = 0;
+                    sh.popup.clip_scroll = 0;
+                    sh.render_popup();
                 } else if sh.popup.kind == Some(PopupKind::Notes)
                     && !sh.popup.notes_ime_comp.is_empty()
                 {
@@ -582,6 +682,20 @@ pub unsafe extern "system" fn popup_wnd_proc(
                                 sh.mark_notes_dirty();
                                 sh.render_popup();
                             }
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Clipboard) {
+                    if let Some(ch) =
+                        decode_utf16_unit(&mut sh.popup.clip_high_surrogate, wp.0 as u32)
+                    {
+                        if !ch.is_control()
+                            && sh.popup.clip_query.chars().count() < MAX_WP_QUERY_CHARS
+                        {
+                            sh.popup.clip_ime_comp.clear();
+                            sh.popup.clip_query.push(ch);
+                            sh.popup.clip_selected = 0;
+                            sh.popup.clip_scroll = 0;
+                            sh.render_popup();
                         }
                     }
                 } else if sh.popup.kind == Some(PopupKind::Palette) {

@@ -71,7 +71,7 @@ pub fn init_shell(mut shell: UiShell, init_mtime: Option<SystemTime>) {
     }
     shell.render_all_bars();
     let ipc_hwnd = HWND(shell.svc.state.ipc_hwnd.load(Ordering::Acquire) as usize as _);
-    if !ipc_hwnd.0.is_null() {
+    if !ipc_hwnd.0.is_null() && cfg.clipboard_history {
         unsafe {
             let _ = AddClipboardFormatListener(ipc_hwnd);
         }

@@ -19,6 +19,7 @@ fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
         PopupKind::Cheatsheet,
         PopupKind::Notes,
         PopupKind::Overview,
+        PopupKind::Clipboard,
     ];
     let monitors = [
         MonitorInfo {
@@ -558,4 +559,126 @@ fn overview_recomputes_rows_when_scrollbar_flips_columns() {
     let (rows_zero, h_zero) = compute_overview_rows(&items, 0);
     assert_eq!(rows_zero.len(), items.len());
     assert!(h_zero > h2);
+}
+
+#[test]
+fn clipboard_popup_filter_format_and_hotkey_wiring() {
+    use crate::core::palette::{build_entries, PaletteAction};
+    use crate::core::state::{ClipboardEntry, WmState};
+    use crate::ui::popups::clipboard::{filtered_clipboard_entries, format_bytes_short};
+    use crate::wm::hotkeys::{match_hotkey_with_map, Modifiers};
+    use crate::wm::WmCommand;
+
+    let entries = vec![
+        ClipboardEntry {
+            text: "Hello World".into(),
+            pinned: true,
+        },
+        ClipboardEntry {
+            text: "Ghi chú tiếng Việt".into(),
+            pinned: false,
+        },
+        ClipboardEntry {
+            text: "cargo test -j 1".into(),
+            pinned: false,
+        },
+    ];
+    assert_eq!(filtered_clipboard_entries(&entries, "").len(), 3);
+    let filt = filtered_clipboard_entries(&entries, "tiếng việt");
+    assert_eq!(filt.len(), 1);
+    assert_eq!(filt[0].text, "Ghi chú tiếng Việt");
+    assert_eq!(format_bytes_short(42), "42 B");
+    assert_eq!(format_bytes_short(2048), "2.0 KB");
+
+    let wm = WmState::default();
+    for lang in [Lang::En, Lang::Vi] {
+        let res = build_entries("> clipboard", &wm, lang);
+        assert!(res
+            .iter()
+            .any(|e| e.action == PaletteAction::OpenPopup(PopupKind::Clipboard)));
+    }
+    let vi_alias = build_entries("> bo nho tam", &wm, Lang::Vi);
+    assert!(vi_alias
+        .iter()
+        .any(|e| e.action == PaletteAction::OpenPopup(PopupKind::Clipboard)));
+
+    let alt_shift = Modifiers {
+        alt: true,
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        match_hotkey_with_map(0x56, alt_shift, false, false, "wt", None),
+        Some(WmCommand::OpenClipboard)
+    );
+    assert_eq!(
+        WmCommand::parse("open-clipboard"),
+        Some(WmCommand::OpenClipboard)
+    );
+}
+
+#[test]
+fn clipboard_popup_renders_empty_disabled_and_populated_in_en_vi() {
+    use crate::core::config::Config;
+    use crate::core::state::AppState;
+    use crate::core::theme;
+    use crate::ui::popups::clipboard;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let mut cfg = Config {
+                language: if lang == Lang::Vi { "vi" } else { "en" }.into(),
+                clipboard_history: false,
+                ..Default::default()
+            };
+            let state = AppState::new(cfg.clone());
+
+            // Disabled + empty state renders cleanly without row copy hits
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Clipboard),
+                surface: Some(LayeredSurface::new(&ctx, 480, 440, 96.0).expect("surf")),
+                ..Default::default()
+            };
+            clipboard::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+            assert!(!popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClipboardCopy(_))));
+
+            // Enabled + populated state registers copy, pin, delete, and clear hits
+            cfg.clipboard_history = true;
+            state.update_config(cfg);
+            assert!(state.record_clipboard_entry("first snippet".into()));
+            assert!(state.record_clipboard_entry("đoạn tiếng Việt\ndòng 2".into()));
+            state.toggle_clipboard_pin("first snippet");
+
+            popup.hits.clear();
+            clipboard::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClipboardClearAll)));
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClipboardCopy(_))));
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClipboardPin(_))));
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClipboardDelete(_))));
+        }
+    }
+    theme::apply_preset("frost");
 }

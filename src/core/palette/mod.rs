@@ -121,7 +121,7 @@ pub fn build_entries(query: &str, wm: &WmState, lang: Lang) -> Vec<PaletteEntry>
     build_entries_with_extras(query, wm, lang, &[], &[])
 }
 
-fn clipboard_preview(entry: &str) -> String {
+pub fn clipboard_preview(entry: &str) -> String {
     let collapsed = entry.split_whitespace().collect::<Vec<_>>().join(" ");
     const MAX_CHARS: usize = 80;
     if collapsed.chars().count() <= MAX_CHARS {

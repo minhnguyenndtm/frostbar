@@ -324,6 +324,7 @@ pub fn match_hotkey_ext(
             0x42 => Some(WmCommand::BalanceTree),      // Alt+Shift+B
             0x55 => Some(WmCommand::FocusUrgentWorkspace), // Alt+Shift+U
             0x09 => Some(WmCommand::OpenOverview),     // Alt+Shift+Tab
+            0x56 => Some(WmCommand::OpenClipboard),    // Alt+Shift+V
             0x57 => Some(WmCommand::Redraw),
             0x31..=0x36 => Some(WmCommand::MoveToWorkspace {
                 name: ((vk - 0x30) as u8).to_string(),

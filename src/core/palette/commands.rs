@@ -672,6 +672,34 @@ pub(super) fn push_commands(
             });
         }
     }
+    let before_clip = out.len();
+    push_command(
+        out,
+        term,
+        lang,
+        "Clipboard History",
+        "Lịch sử clipboard",
+        "Alt+Shift+V · open-clipboard · bo nho tam",
+        PaletteAction::OpenPopup(PopupKind::Clipboard),
+    );
+    if out.len() == before_clip {
+        if let Some((score, _)) = fuzzy_score(term, "bo nho tam") {
+            let title = if lang == Lang::Vi {
+                "Lịch sử clipboard"
+            } else {
+                "Clipboard History"
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: title.to_string(),
+                subtitle: "Alt+Shift+V · open-clipboard · bo nho tam".to_string(),
+                badge: "CMD".into(),
+                action: PaletteAction::OpenPopup(PopupKind::Clipboard),
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     push_command(
         out,
         term,

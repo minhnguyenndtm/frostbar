@@ -235,6 +235,12 @@ pub fn effective_keybindings(cfg: &WmConfig, lang: Lang) -> Vec<KeybindDisplayIt
         ),
         (
             cat_shell,
+            "Alt+Shift+V",
+            "Clipboard history",
+            "Lịch sử clipboard",
+        ),
+        (
+            cat_shell,
             "Alt+Shift+P",
             "Pause / resume WM",
             "Tạm dừng / tiếp tục WM",
