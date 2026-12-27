@@ -8,6 +8,24 @@ use serde::{Deserialize, Serialize};
 use crate::wm::tree::{BspNode, LayoutMode, Rect, WindowMode, WmTree};
 
 pub const SESSION_VERSION: u32 = 1;
+pub const LAYOUTS_VERSION: u32 = 1;
+pub const MAX_LAYOUT_SNAPSHOTS: usize = 32;
+pub const MAX_LAYOUT_NAME_LEN: usize = 32;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LayoutSnapshotStore {
+    pub version: u32,
+    #[serde(default)]
+    pub snapshots: BTreeMap<String, WorkspaceLayoutSnapshot>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorkspaceLayoutSnapshot {
+    #[serde(default)]
+    pub workspaces: BTreeMap<String, WorkspaceSnapshot>,
+    #[serde(default)]
+    pub workspace_monitors: BTreeMap<String, String>,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct WmSessionSnapshot {
@@ -35,21 +53,38 @@ pub struct WindowSnapshot {
     pub is_floating: bool,
 }
 
+fn frostbar_data_dir() -> PathBuf {
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        return PathBuf::from(local).join("frostbar");
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        return PathBuf::from(profile).join(".config").join("frostbar");
+    }
+    PathBuf::from(".config").join("frostbar")
+}
+
 /// `%LOCALAPPDATA%\frostbar\session.json`, falling back to
 /// `%USERPROFILE%\.config\frostbar\session.json`.
 pub fn session_path() -> PathBuf {
-    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-        return PathBuf::from(local).join("frostbar").join("session.json");
+    frostbar_data_dir().join("session.json")
+}
+
+/// `%LOCALAPPDATA%\frostbar\layouts.json`, falling back to
+/// `%USERPROFILE%\.config\frostbar\layouts.json`.
+pub fn layouts_path() -> PathBuf {
+    frostbar_data_dir().join("layouts.json")
+}
+
+/// Validates a layout snapshot name (`1..=32` ASCII alphanumeric, `-`, or `_`).
+pub fn validate_layout_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_LAYOUT_NAME_LEN {
+        return None;
     }
-    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        return PathBuf::from(profile)
-            .join(".config")
-            .join("frostbar")
-            .join("session.json");
-    }
-    PathBuf::from(".config")
-        .join("frostbar")
-        .join("session.json")
+    trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        .then(|| trimmed.to_string())
 }
 
 pub fn capture_session(tree: &WmTree) -> WmSessionSnapshot {
@@ -229,4 +264,85 @@ pub fn apply_session(tree: &mut WmTree, snap: &WmSessionSnapshot, live_hwnds: &H
             tree.set_mark(mark, hwnd);
         }
     }
+}
+
+/// Captures non-desk workspace layout modes, display names, and monitor assignments.
+pub fn capture_layout_snapshot(tree: &WmTree) -> WorkspaceLayoutSnapshot {
+    let mut workspaces = BTreeMap::new();
+    let mut workspace_monitors = BTreeMap::new();
+    for (name, ws) in &tree.workspaces {
+        if crate::wm::tree::is_desk_name(name) {
+            continue;
+        }
+        workspaces.insert(
+            name.clone(),
+            WorkspaceSnapshot {
+                layout_mode: ws.layout_mode,
+                display_name: ws.display_name.clone(),
+            },
+        );
+        if !ws.monitor_id.is_empty() {
+            workspace_monitors.insert(name.clone(), ws.monitor_id.clone());
+        }
+    }
+    WorkspaceLayoutSnapshot {
+        workspaces,
+        workspace_monitors,
+    }
+}
+
+pub fn save_layouts_store(path: &Path, store: &LayoutSnapshotStore) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(store)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_file_atomic(path, &bytes)
+}
+
+/// Returns `None` when the file is missing, unreadable, corrupt JSON, or has a
+/// different `version`.
+pub fn load_layouts_store(path: &Path) -> Option<LayoutSnapshotStore> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let store: LayoutSnapshotStore = serde_json::from_str(&raw).ok()?;
+    (store.version == LAYOUTS_VERSION).then_some(store)
+}
+
+/// Saves a named snapshot atomically into `path`, enforcing `MAX_LAYOUT_SNAPSHOTS`.
+pub fn save_named_layout(
+    path: &Path,
+    raw_name: &str,
+    snap: WorkspaceLayoutSnapshot,
+) -> std::io::Result<String> {
+    let name = validate_layout_name(raw_name)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid name"))?;
+    let mut store = load_layouts_store(path).unwrap_or_else(|| LayoutSnapshotStore {
+        version: LAYOUTS_VERSION,
+        snapshots: BTreeMap::new(),
+    });
+    if !store.snapshots.contains_key(&name) && store.snapshots.len() >= MAX_LAYOUT_SNAPSHOTS {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "layout snapshot limit reached",
+        ));
+    }
+    store.snapshots.insert(name.clone(), snap);
+    save_layouts_store(path, &store)?;
+    Ok(name)
+}
+
+pub fn load_named_layout(path: &Path, raw_name: &str) -> Option<WorkspaceLayoutSnapshot> {
+    let name = validate_layout_name(raw_name)?;
+    let store = load_layouts_store(path)?;
+    store.snapshots.get(&name).cloned()
+}
+
+/// Applies saved workspace layouts, display names, and monitor assignments while skipping desk workspaces.
+pub fn apply_layout_snapshot(tree: &mut WmTree, snap: &WorkspaceLayoutSnapshot) -> usize {
+    let layouts: BTreeMap<String, (LayoutMode, Option<String>)> = snap
+        .workspaces
+        .iter()
+        .map(|(k, v)| (k.clone(), (v.layout_mode, v.display_name.clone())))
+        .collect();
+    tree.apply_workspace_layouts(&layouts, &snap.workspace_monitors)
 }

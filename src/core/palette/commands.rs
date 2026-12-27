@@ -147,6 +147,46 @@ pub(super) fn push_commands(
             });
         }
     }
+    let mut sl_chars = term.chars();
+    let sl_prefix: String = sl_chars.by_ref().take(12).collect();
+    if sl_prefix.eq_ignore_ascii_case("save-layout ") {
+        if let Some(name) = crate::wm::session::validate_layout_name(sl_chars.as_str()) {
+            let title = if lang == Lang::Vi {
+                format!("Lưu bố cục: {name}")
+            } else {
+                format!("Save layout: {name}")
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title,
+                subtitle: format!("save-layout {name}"),
+                badge: "CMD".into(),
+                action: PaletteAction::WmCmd(WmCommand::SaveLayout(name)),
+                score: i32::MAX,
+                match_indices: Vec::new(),
+            });
+        }
+    }
+    let mut ll_chars = term.chars();
+    let ll_prefix: String = ll_chars.by_ref().take(12).collect();
+    if ll_prefix.eq_ignore_ascii_case("load-layout ") {
+        if let Some(name) = crate::wm::session::validate_layout_name(ll_chars.as_str()) {
+            let title = if lang == Lang::Vi {
+                format!("Tải bố cục: {name}")
+            } else {
+                format!("Load layout: {name}")
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title,
+                subtitle: format!("load-layout {name}"),
+                badge: "CMD".into(),
+                action: PaletteAction::WmCmd(WmCommand::LoadLayout(name)),
+                score: i32::MAX,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     push_command(
         out,
         term,
@@ -371,6 +411,24 @@ pub(super) fn push_commands(
         "Cân bằng bố cục",
         "balance-tree",
         PaletteAction::WmCmd(WmCommand::BalanceTree),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Save layout (default)",
+        "Lưu bố cục (default)",
+        "save-layout default · save-layout <name>",
+        PaletteAction::WmCmd(WmCommand::SaveLayout("default".into())),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Load layout (default)",
+        "Tải bố cục (default)",
+        "load-layout default · load-layout <name>",
+        PaletteAction::WmCmd(WmCommand::LoadLayout("default".into())),
     );
     push_command(
         out,

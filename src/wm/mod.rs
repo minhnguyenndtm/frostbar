@@ -53,6 +53,8 @@ pub enum WmCommand {
     MergeDirection(Direction),
     BalanceTree,
     RenameWorkspace(Option<String>),
+    SaveLayout(String),
+    LoadLayout(String),
     DisplayChanged,
     SystemResumed,
     Redraw,
@@ -221,6 +223,14 @@ impl WmCommand {
                 }
             }
             "balance-tree" => Some(Self::BalanceTree),
+            "save-layout" => (tokens.len() == 2)
+                .then(|| session::validate_layout_name(tokens[1]))
+                .flatten()
+                .map(Self::SaveLayout),
+            "load-layout" => (tokens.len() == 2)
+                .then(|| session::validate_layout_name(tokens[1]))
+                .flatten()
+                .map(Self::LoadLayout),
             "rename-workspace" => {
                 if tokens.get(1) == Some(&"--clear") {
                     Some(Self::RenameWorkspace(None))

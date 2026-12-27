@@ -531,4 +531,60 @@ impl WmTree {
         ws.display_name = label;
         true
     }
+
+    /// Applies saved layout modes, display names, and monitor assignments to existing non-desk workspaces.
+    pub fn apply_workspace_layouts(
+        &mut self,
+        layouts: &BTreeMap<String, (LayoutMode, Option<String>)>,
+        monitors: &BTreeMap<String, String>,
+    ) -> usize {
+        let mut touched = std::collections::HashSet::new();
+        for (name, (mode, display_name)) in layouts {
+            if is_desk_name(name) {
+                continue;
+            }
+            if let Some(ws) = self.workspaces.get_mut(name) {
+                ws.layout_mode = *mode;
+                ws.display_name = display_name.clone();
+                touched.insert(name.as_str());
+            }
+        }
+
+        let mut monitors_changed = false;
+        for (name, target_sel) in monitors {
+            if is_desk_name(name) || !self.workspaces.contains_key(name) {
+                continue;
+            }
+            let Some(target_mon) = resolve_monitor_target(target_sel, &self.monitors) else {
+                continue;
+            };
+            self.workspace_monitors
+                .insert(name.clone(), target_mon.clone());
+            let moved = self
+                .workspaces
+                .get(name)
+                .is_some_and(|ws| ws.monitor_id != target_mon);
+            if moved {
+                let floats = self
+                    .workspaces
+                    .get(name)
+                    .map(|ws| ws.floating_order.clone())
+                    .unwrap_or_default();
+                if let Some(ws) = self.workspaces.get_mut(name) {
+                    ws.monitor_id = target_mon.clone();
+                }
+                for fh in floats {
+                    self.recenter_floating_to_monitor(fh, &target_mon);
+                }
+                monitors_changed = true;
+            }
+            touched.insert(name.as_str());
+        }
+
+        if monitors_changed {
+            let mons = self.monitors.clone();
+            self.sync_monitors(mons);
+        }
+        touched.len()
+    }
 }

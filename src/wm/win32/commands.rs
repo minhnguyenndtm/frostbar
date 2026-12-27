@@ -564,6 +564,43 @@ impl super::WmRuntime {
                     self.publish_state();
                 }
             }
+            WmCommand::SaveLayout(name) => {
+                let snap = crate::wm::session::capture_layout_snapshot(&self.tree);
+                let path = crate::wm::session::layouts_path();
+                let lang = self.state.lang();
+                match crate::wm::session::save_named_layout(&path, &name, snap) {
+                    Ok(saved) => self.state.set_toast(
+                        crate::core::i18n::format_layout_saved(lang, &saved),
+                        false,
+                        2200,
+                    ),
+                    Err(_) => self.state.set_toast(
+                        crate::core::i18n::format_layout_save_err(lang, &name),
+                        true,
+                        2800,
+                    ),
+                }
+            }
+            WmCommand::LoadLayout(name) => {
+                let path = crate::wm::session::layouts_path();
+                let lang = self.state.lang();
+                if let Some(snap) = crate::wm::session::load_named_layout(&path, &name) {
+                    crate::wm::session::apply_layout_snapshot(&mut self.tree, &snap);
+                    self.last_placed_rects.clear();
+                    self.apply_layout(false, false);
+                    self.state.set_toast(
+                        crate::core::i18n::format_layout_loaded(lang, &name),
+                        false,
+                        2200,
+                    );
+                } else {
+                    self.state.set_toast(
+                        crate::core::i18n::format_layout_missing(lang, &name),
+                        true,
+                        2600,
+                    );
+                }
+            }
         }
         false
     }

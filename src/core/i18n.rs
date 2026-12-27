@@ -486,6 +486,34 @@ pub fn format_wp_applied(lang: Lang, name: &str) -> String {
     }
 }
 
+pub fn format_layout_saved(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::En => format!("Layout saved: {name}"),
+        Lang::Vi => format!("Đã lưu bố cục: {name}"),
+    }
+}
+
+pub fn format_layout_loaded(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::En => format!("Layout loaded: {name}"),
+        Lang::Vi => format!("Đã tải bố cục: {name}"),
+    }
+}
+
+pub fn format_layout_missing(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::En => format!("Layout not found: {name}"),
+        Lang::Vi => format!("Không tìm thấy bố cục: {name}"),
+    }
+}
+
+pub fn format_layout_save_err(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::En => format!("Failed to save layout: {name}"),
+        Lang::Vi => format!("Lỗi lưu bố cục: {name}"),
+    }
+}
+
 pub fn format_net_speed(bps: u64) -> String {
     const KIB: f64 = 1024.0;
     const MIB: f64 = 1024.0 * 1024.0;

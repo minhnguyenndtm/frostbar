@@ -1,5 +1,6 @@
 mod wm {
     mod f6_pointer;
+    mod f9_layouts;
     mod fuzz;
     mod hotkeys;
     mod hotkeys_deep;
