@@ -1,12 +1,13 @@
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS, FILETIME, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
-    GetAdaptersAddresses, GetBestInterface, GAA_FLAG_INCLUDE_PREFIX, IF_TYPE_ETHERNET_CSMACD,
-    IF_TYPE_IEEE80211, IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL, IP_ADAPTER_ADDRESSES_LH,
+    FreeMibTable, GetAdaptersAddresses, GetBestInterface, GetIfTable2, GAA_FLAG_INCLUDE_PREFIX,
+    IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL,
+    IF_TYPE_SOFTWARE_LOOPBACK, IP_ADAPTER_ADDRESSES_LH, MIB_IF_TABLE2,
 };
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
 use windows::Win32::NetworkManagement::WiFi::{
@@ -134,6 +135,92 @@ impl Drop for WlanClient {
     }
 }
 
+// Bitfield masks from netioapi.h MIB_IF_ROW2.InterfaceAndOperStatusFlags
+const IF_FLAG_HARDWARE: u8 = 0x01;
+const IF_FLAG_FILTER: u8 = 0x02;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IfSample {
+    index: u32,
+    if_type: u32,
+    flags: u8,
+    is_up: bool,
+    in_octets: u64,
+    out_octets: u64,
+}
+
+fn select_if_octets(rows: &[IfSample], best_idx: Option<u32>) -> Option<(Option<u32>, u64, u64)> {
+    if let Some(idx) = best_idx {
+        if let Some(row) = rows
+            .iter()
+            .find(|r| r.index == idx && r.is_up && r.if_type != IF_TYPE_SOFTWARE_LOOPBACK)
+        {
+            return Some((Some(idx), row.in_octets, row.out_octets));
+        }
+    }
+    let mut found = false;
+    let mut sum_in = 0u64;
+    let mut sum_out = 0u64;
+    for row in rows {
+        if row.is_up
+            && row.if_type != IF_TYPE_SOFTWARE_LOOPBACK
+            && (row.flags & IF_FLAG_FILTER) == 0
+            && (row.flags & IF_FLAG_HARDWARE) != 0
+        {
+            found = true;
+            sum_in = sum_in.saturating_add(row.in_octets);
+            sum_out = sum_out.saturating_add(row.out_octets);
+        }
+    }
+    found.then_some((None, sum_in, sum_out))
+}
+
+fn compute_net_speed_bps(prev_octets: u64, cur_octets: u64, elapsed_ms: u128) -> u64 {
+    if elapsed_ms == 0 || cur_octets < prev_octets {
+        return 0;
+    }
+    let delta = (cur_octets - prev_octets) as u128;
+    delta
+        .saturating_mul(1000)
+        .checked_div(elapsed_ms)
+        .unwrap_or(0)
+        .min(u64::MAX as u128) as u64
+}
+
+fn parse_battery_life_secs(life_time: u32, is_charging: bool) -> Option<u32> {
+    if is_charging || life_time == u32::MAX || life_time == 0 {
+        None
+    } else {
+        Some(life_time)
+    }
+}
+
+fn read_if_octets(best_idx: Option<u32>) -> Option<(Option<u32>, u64, u64)> {
+    let mut table_ptr: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    let ret = unsafe { GetIfTable2(&mut table_ptr) };
+    if ret != ERROR_SUCCESS || table_ptr.is_null() {
+        return None;
+    }
+    let out = unsafe {
+        let count = (*table_ptr).NumEntries as usize;
+        let slice = std::slice::from_raw_parts((*table_ptr).Table.as_ptr(), count);
+        let samples: Vec<IfSample> = slice
+            .iter()
+            .map(|r| IfSample {
+                index: r.InterfaceIndex,
+                if_type: r.Type,
+                flags: r.InterfaceAndOperStatusFlags._bitfield,
+                is_up: r.OperStatus == IfOperStatusUp,
+                in_octets: r.InOctets,
+                out_octets: r.OutOctets,
+            })
+            .collect();
+        FreeMibTable(table_ptr as *const c_void);
+        select_if_octets(&samples, best_idx)
+    };
+    out
+}
+
 pub fn spawn(state: Arc<AppState>) {
     thread::Builder::new()
         .name("sysinfo".into())
@@ -144,6 +231,8 @@ pub fn spawn(state: Arc<AppState>) {
             let mut wlan = WlanClient::new();
             let mut net_buf = vec![0u8; 16384];
             let mut last_bar: Option<BarSysSnapshot> = None;
+            let mut best_if_idx: Option<u32> = None;
+            let mut prev_if: Option<(Option<u32>, u64, u64, Instant)> = None;
 
             loop {
                 let (idle, kernel, user) = read_system_times();
@@ -161,11 +250,38 @@ pub fn spawn(state: Arc<AppState>) {
                 };
 
                 let (mem_pct, used_gb, total_gb) = read_memory();
-                let (has_bat, bat_pct, charging) = read_battery();
+                let (has_bat, bat_pct, charging, bat_secs_left) = read_battery();
                 let net_opt = if tick.is_multiple_of(3) {
-                    Some(read_network(&mut wlan, &mut net_buf))
+                    let (kind, ssid, sig, idx) = read_network(&mut wlan, &mut net_buf);
+                    best_if_idx = idx;
+                    Some((kind, ssid, sig))
                 } else {
                     None
+                };
+
+                let now = Instant::now();
+                let (rx_bps, tx_bps) = match read_if_octets(best_if_idx) {
+                    Some((key, in_b, out_b)) => {
+                        let rates = if let Some((pk, pin, pout, pat)) = prev_if {
+                            if pk == key {
+                                let elapsed_ms = now.duration_since(pat).as_millis();
+                                (
+                                    compute_net_speed_bps(pin, in_b, elapsed_ms),
+                                    compute_net_speed_bps(pout, out_b, elapsed_ms),
+                                )
+                            } else {
+                                (0, 0)
+                            }
+                        } else {
+                            (0, 0)
+                        };
+                        prev_if = Some((key, in_b, out_b, now));
+                        rates
+                    }
+                    None => {
+                        prev_if = None;
+                        (0, 0)
+                    }
                 };
 
                 let cur_bar = if let Ok(mut s) = state.sysinfo.write() {
@@ -181,6 +297,9 @@ pub fn spawn(state: Arc<AppState>) {
                     s.has_battery = has_bat;
                     s.battery_pct = bat_pct;
                     s.is_charging = charging;
+                    s.battery_secs_left = bat_secs_left;
+                    s.net_rx_bps = rx_bps;
+                    s.net_tx_bps = tx_bps;
                     if let Some((kind, ssid, sig)) = net_opt {
                         s.net_kind = kind;
                         s.net_ssid = ssid;
@@ -250,26 +369,31 @@ fn read_memory() -> (f32, f32, f32) {
     (0.0, 0.0, 0.0)
 }
 
-fn read_battery() -> (bool, u8, bool) {
+fn read_battery() -> (bool, u8, bool, Option<u32>) {
     let mut sps = SYSTEM_POWER_STATUS::default();
     unsafe {
         if GetSystemPowerStatus(&mut sps).is_ok() {
             // 128 = no system battery, 255 = unknown
             if sps.BatteryFlag & 128 != 0 || sps.BatteryLifePercent == 255 {
-                return (false, 0, false);
+                return (false, 0, false, None);
             }
             let charging = sps.ACLineStatus == 1 || (sps.BatteryFlag & 8 != 0);
-            return (true, sps.BatteryLifePercent.min(100), charging);
+            let secs_left = parse_battery_life_secs(sps.BatteryLifeTime, charging);
+            return (true, sps.BatteryLifePercent.min(100), charging, secs_left);
         }
     }
-    (false, 0, false)
+    (false, 0, false, None)
 }
 
-fn read_network(wlan: &mut WlanClient, buf: &mut Vec<u8>) -> (NetworkKind, String, u8) {
+fn read_network(
+    wlan: &mut WlanClient,
+    buf: &mut Vec<u8>,
+) -> (NetworkKind, String, u8, Option<u32>) {
     // Check best route interface first (8.8.8.8 in network byte order)
     let mut best_idx = 0u32;
     let best_ok = unsafe { GetBestInterface(u32::from_be_bytes([8, 8, 8, 8]), &mut best_idx) }
         == ERROR_SUCCESS.0;
+    let best_opt = best_ok.then_some(best_idx);
 
     if best_ok {
         if buf.len() < 16384 {
@@ -306,16 +430,16 @@ fn read_network(wlan: &mut WlanClient, buf: &mut Vec<u8>) -> (NetworkKind, Strin
                     if idx == best_idx && ad.OperStatus == IfOperStatusUp {
                         match ad.IfType {
                             IF_TYPE_ETHERNET_CSMACD => {
-                                return (NetworkKind::Ethernet, String::new(), 100);
+                                return (NetworkKind::Ethernet, String::new(), 100, best_opt);
                             }
                             IF_TYPE_PROP_VIRTUAL | IF_TYPE_PPP => {
-                                return (NetworkKind::Vpn, String::new(), 100);
+                                return (NetworkKind::Vpn, String::new(), 100, best_opt);
                             }
                             IF_TYPE_IEEE80211 => {
                                 if let Some((ssid, sig)) = wlan.read_wifi_info() {
-                                    return (NetworkKind::Wifi, ssid, sig);
+                                    return (NetworkKind::Wifi, ssid, sig, best_opt);
                                 }
-                                return (NetworkKind::Wifi, String::new(), 0);
+                                return (NetworkKind::Wifi, String::new(), 0, best_opt);
                             }
                             _ => {}
                         }
@@ -327,9 +451,9 @@ fn read_network(wlan: &mut WlanClient, buf: &mut Vec<u8>) -> (NetworkKind, Strin
     }
 
     if let Some((ssid, sig)) = wlan.read_wifi_info() {
-        return (NetworkKind::Wifi, ssid, sig);
+        return (NetworkKind::Wifi, ssid, sig, best_opt);
     }
-    (NetworkKind::Offline, String::new(), 0)
+    (NetworkKind::Offline, String::new(), 0, None)
 }
 
 #[cfg(test)]
@@ -383,5 +507,134 @@ mod tests {
         assert_eq!(wifi_signal_bucket(25), 1);
         assert_eq!(wifi_signal_bucket(24), 0);
         assert_eq!(wifi_signal_bucket(0), 0);
+    }
+
+    #[test]
+    fn compute_net_speed_bps_handles_normal_zero_elapsed_and_wrap() {
+        assert_eq!(compute_net_speed_bps(1000, 3000, 1000), 2000);
+        assert_eq!(compute_net_speed_bps(1000, 3000, 500), 4000);
+        assert_eq!(compute_net_speed_bps(1000, 3000, 2000), 1000);
+        assert_eq!(compute_net_speed_bps(1000, 3000, 0), 0);
+        // Counter reset / wrap must yield 0 instead of underflowing or spiking.
+        assert_eq!(compute_net_speed_bps(5000, 1200, 1000), 0);
+        assert_eq!(compute_net_speed_bps(100, 100, 1000), 0);
+    }
+
+    #[test]
+    fn select_if_octets_prefers_best_idx_and_skips_loopback_filter_down() {
+        let rows = [
+            IfSample {
+                index: 1,
+                if_type: IF_TYPE_SOFTWARE_LOOPBACK,
+                flags: IF_FLAG_HARDWARE,
+                is_up: true,
+                in_octets: 9999,
+                out_octets: 9999,
+            },
+            IfSample {
+                index: 2,
+                if_type: IF_TYPE_ETHERNET_CSMACD,
+                flags: IF_FLAG_HARDWARE | IF_FLAG_FILTER,
+                is_up: true,
+                in_octets: 5000,
+                out_octets: 5000,
+            },
+            IfSample {
+                index: 3,
+                if_type: IF_TYPE_ETHERNET_CSMACD,
+                flags: IF_FLAG_HARDWARE,
+                is_up: false,
+                in_octets: 800,
+                out_octets: 400,
+            },
+            IfSample {
+                index: 4,
+                if_type: IF_TYPE_IEEE80211,
+                flags: IF_FLAG_HARDWARE,
+                is_up: true,
+                in_octets: 1200,
+                out_octets: 300,
+            },
+            IfSample {
+                index: 5,
+                if_type: IF_TYPE_ETHERNET_CSMACD,
+                flags: IF_FLAG_HARDWARE,
+                is_up: true,
+                in_octets: 200,
+                out_octets: 100,
+            },
+        ];
+
+        assert_eq!(select_if_octets(&rows, Some(4)), Some((Some(4), 1200, 300)));
+        // Best index pointing at loopback falls back to non-loopback non-filter hardware sum.
+        assert_eq!(select_if_octets(&rows, Some(1)), Some((None, 1400, 400)));
+        assert_eq!(select_if_octets(&rows, None), Some((None, 1400, 400)));
+        // Only down/loopback rows yields None.
+        assert_eq!(select_if_octets(&rows[..3], Some(1)), None);
+    }
+
+    #[test]
+    fn parse_battery_life_secs_handles_unknown_zero_and_charging() {
+        assert_eq!(parse_battery_life_secs(u32::MAX, false), None);
+        assert_eq!(parse_battery_life_secs(0, false), None);
+        assert_eq!(parse_battery_life_secs(7200, true), None);
+        assert_eq!(parse_battery_life_secs(5400, false), Some(5400));
+    }
+
+    #[test]
+    fn format_net_speed_and_battery_tooltips_in_en_and_vi() {
+        use crate::core::i18n::{
+            format_battery_remaining, format_battery_tooltip, format_net_speed, format_net_tooltip,
+            Lang,
+        };
+
+        assert_eq!(format_net_speed(0), "0 B/s");
+        assert_eq!(format_net_speed(512), "512 B/s");
+        assert_eq!(format_net_speed(1536), "1.5 KB/s");
+        assert_eq!(format_net_speed(2 * 1024 * 1024 + 524_288), "2.5 MB/s");
+
+        assert_eq!(format_battery_remaining(Lang::En, 45), "1m");
+        assert_eq!(format_battery_remaining(Lang::En, 2700), "45m");
+        assert_eq!(format_battery_remaining(Lang::En, 8100), "2h 15m");
+        assert_eq!(format_battery_remaining(Lang::Vi, 2700), "45p");
+        assert_eq!(format_battery_remaining(Lang::Vi, 8100), "2g 15p");
+
+        assert_eq!(
+            format_net_tooltip(Lang::En, NetworkKind::Offline, "", 0, 0, 0),
+            "Offline"
+        );
+        assert_eq!(
+            format_net_tooltip(Lang::Vi, NetworkKind::Offline, "", 0, 0, 0),
+            "Ngoại tuyến"
+        );
+        assert_eq!(
+            format_net_tooltip(Lang::En, NetworkKind::Wifi, "Home", 85, 2048, 512),
+            "Home (85%) · ↓ 2.0 KB/s  ↑ 512 B/s"
+        );
+        assert_eq!(
+            format_net_tooltip(Lang::Vi, NetworkKind::Ethernet, "", 100, 1024 * 1024, 1024),
+            "Ethernet · ↓ 1.0 MB/s  ↑ 1.0 KB/s"
+        );
+
+        assert_eq!(
+            format_battery_tooltip(Lang::En, 80, false, Some(5400)),
+            "Battery 80% · 1h 30m left"
+        );
+        assert_eq!(
+            format_battery_tooltip(Lang::Vi, 80, false, Some(5400)),
+            "Pin 80% · Còn 1g 30p"
+        );
+        assert_eq!(
+            format_battery_tooltip(Lang::En, 95, true, None),
+            "Battery 95% · Charging"
+        );
+        assert_eq!(
+            format_battery_tooltip(Lang::Vi, 95, true, None),
+            "Pin 95% · Đang sạc"
+        );
+        assert_eq!(
+            format_battery_tooltip(Lang::En, 50, false, None),
+            "Battery 50%"
+        );
     }
 }

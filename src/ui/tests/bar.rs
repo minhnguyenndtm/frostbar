@@ -537,3 +537,38 @@ fn bar_modules_hide_sections_and_empty_islands_cleanly() {
         .iter()
         .any(|h| matches!(h.action, HitAction::OpenPopup(PopupKind::Control))));
 }
+
+#[test]
+fn bar_render_populates_network_speed_and_battery_remaining_tooltips() {
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    for (lang, expected_bat, expected_net) in [
+        (Lang::En, "1h 30m left", "1.5 KB/s"),
+        (Lang::Vi, "Còn 1g 30p", "1.5 KB/s"),
+    ] {
+        let state = populated_state(lang);
+        let mut bw = offscreen_bar(&ctx);
+        bar::render(&ctx, &state, &mut bw);
+
+        let net_tip = bw
+            .hits
+            .iter()
+            .find(|h| matches!(h.action, HitAction::NetworkInfo))
+            .and_then(|h| h.tooltip.as_deref())
+            .expect("network tooltip should be registered");
+        assert!(
+            net_tip.contains(expected_net) && net_tip.contains("512 B/s"),
+            "unexpected net tooltip for {lang:?}: {net_tip}"
+        );
+
+        let bat_tip = bw
+            .hits
+            .iter()
+            .find(|h| matches!(h.action, HitAction::BatteryInfo))
+            .and_then(|h| h.tooltip.as_deref())
+            .expect("battery tooltip should be registered");
+        assert!(
+            bat_tip.contains(expected_bat),
+            "unexpected battery tooltip for {lang:?}: {bat_tip}"
+        );
+    }
+}

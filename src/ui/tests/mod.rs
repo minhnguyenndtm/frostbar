@@ -173,9 +173,12 @@ fn populated_state(lang: Lang) -> Arc<AppState> {
             has_battery: true,
             battery_pct: 81,
             is_charging: false,
+            battery_secs_left: Some(5400),
             net_kind: crate::core::state::NetworkKind::Wifi,
             net_ssid: "FrostNet".into(),
             wifi_signal: 4,
+            net_rx_bps: 1536,
+            net_tx_bps: 512,
         };
     }
 

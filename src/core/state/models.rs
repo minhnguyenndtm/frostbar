@@ -178,9 +178,12 @@ pub struct SysInfoState {
     pub has_battery: bool,
     pub battery_pct: u8,
     pub is_charging: bool,
+    pub battery_secs_left: Option<u32>,
     pub net_kind: NetworkKind,
     pub net_ssid: String,
     pub wifi_signal: u8,
+    pub net_rx_bps: u64,
+    pub net_tx_bps: u64,
 }
 
 #[derive(Clone, Debug, Default)]

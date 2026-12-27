@@ -485,3 +485,91 @@ pub fn format_wp_applied(lang: Lang, name: &str) -> String {
         Lang::Vi => format!("Đã đổi hình nền: {name}"),
     }
 }
+
+pub fn format_net_speed(bps: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    if bps < 1024 {
+        format!("{bps} B/s")
+    } else if bps < 1024 * 1024 {
+        format!("{:.1} KB/s", bps as f64 / KIB)
+    } else {
+        format!("{:.1} MB/s", bps as f64 / MIB)
+    }
+}
+
+pub fn format_battery_remaining(lang: Lang, secs: u32) -> String {
+    let total_mins = (secs / 60).max(1);
+    let hours = total_mins / 60;
+    let mins = total_mins % 60;
+    match (lang, hours) {
+        (Lang::En, 0) => format!("{mins}m"),
+        (Lang::En, h) => format!("{h}h {mins}m"),
+        (Lang::Vi, 0) => format!("{mins}p"),
+        (Lang::Vi, h) => format!("{h}g {mins}p"),
+    }
+}
+
+pub fn format_net_tooltip(
+    lang: Lang,
+    kind: crate::core::state::NetworkKind,
+    ssid: &str,
+    wifi_signal: u8,
+    rx_bps: u64,
+    tx_bps: u64,
+) -> String {
+    use crate::core::state::NetworkKind;
+    let label = match kind {
+        NetworkKind::Offline => {
+            return match lang {
+                Lang::En => "Offline".into(),
+                Lang::Vi => "Ngoại tuyến".into(),
+            }
+        }
+        NetworkKind::Ethernet => "Ethernet".into(),
+        NetworkKind::Vpn => "VPN".into(),
+        NetworkKind::Wifi => {
+            if !ssid.is_empty() {
+                format!("{ssid} ({wifi_signal}%)")
+            } else {
+                format!("Wi-Fi ({wifi_signal}%)")
+            }
+        }
+    };
+    format!(
+        "{label} · ↓ {}  ↑ {}",
+        format_net_speed(rx_bps),
+        format_net_speed(tx_bps)
+    )
+}
+
+pub fn format_battery_tooltip(
+    lang: Lang,
+    pct: u8,
+    is_charging: bool,
+    secs_left: Option<u32>,
+) -> String {
+    match lang {
+        Lang::En => {
+            if is_charging {
+                format!("Battery {pct}% · Charging")
+            } else if let Some(secs) = secs_left {
+                format!(
+                    "Battery {pct}% · {} left",
+                    format_battery_remaining(lang, secs)
+                )
+            } else {
+                format!("Battery {pct}%")
+            }
+        }
+        Lang::Vi => {
+            if is_charging {
+                format!("Pin {pct}% · Đang sạc")
+            } else if let Some(secs) = secs_left {
+                format!("Pin {pct}% · Còn {}", format_battery_remaining(lang, secs))
+            } else {
+                format!("Pin {pct}%")
+            }
+        }
+    }
+}

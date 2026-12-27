@@ -1,16 +1,17 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::DockCtx;
-use crate::core::i18n::Strings;
+use crate::core::i18n::{format_battery_tooltip, format_net_tooltip, Lang, Strings};
 use crate::core::state::{AudioDevice, NetworkKind, SysInfoState};
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{D2DContext, FontKind, TextAlign};
 use crate::ui::{BarWindow, HitAction, HitRect, PopupKind};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_battery(
+    bw: &mut BarWindow,
     ctx: &D2DContext,
-    surf: &LayeredSurface,
+    lang: Lang,
     sys: &SysInfoState,
     bat_txt: &str,
     bat_w: f32,
@@ -37,6 +38,7 @@ pub(super) fn draw_battery(
     } else {
         th.text
     };
+    let surf = &bw.surface;
     dock.lift(surf, br, 6.0, false, || {
         let mut bx = br.left + 2.0;
         if sys.is_charging {
@@ -92,6 +94,16 @@ pub(super) fn draw_battery(
             bat_col,
             TextAlign::Left,
         );
+    });
+    bw.hits.push(HitRect {
+        rect: br,
+        action: HitAction::BatteryInfo,
+        tooltip: Some(format_battery_tooltip(
+            lang,
+            sys.battery_pct,
+            sys.is_charging,
+            sys.battery_secs_left,
+        )),
     });
     rx
 }
@@ -244,8 +256,9 @@ pub(super) fn draw_cpu(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_network(
+    bw: &mut BarWindow,
     ctx: &D2DContext,
-    surf: &LayeredSurface,
+    lang: Lang,
     sys: &SysInfoState,
     net_w: f32,
     mut rx: f32,
@@ -273,6 +286,7 @@ pub(super) fn draw_network(
         },
         NetworkKind::Offline => icons::WIFI_OFF,
     };
+    let surf = &bw.surface;
     dock.lift(surf, net_r, 6.0, false, || {
         surf.draw_text(
             ctx,
@@ -306,6 +320,18 @@ pub(super) fn draw_network(
                 TextAlign::Left,
             );
         }
+    });
+    bw.hits.push(HitRect {
+        rect: net_r,
+        action: HitAction::NetworkInfo,
+        tooltip: Some(format_net_tooltip(
+            lang,
+            sys.net_kind,
+            &sys.net_ssid,
+            sys.wifi_signal,
+            sys.net_rx_bps,
+            sys.net_tx_bps,
+        )),
     });
     rx
 }

@@ -45,6 +45,7 @@ impl UiShell {
             HitAction::CloseWindow(hwnd) => {
                 self.svc.actions.send(SysAction::CloseWindow(hwnd));
             }
+            HitAction::NetworkInfo | HitAction::BatteryInfo => {}
             HitAction::OpenPopup(kind) => {
                 if let Some(m) = mon.or_else(|| {
                     self.bars

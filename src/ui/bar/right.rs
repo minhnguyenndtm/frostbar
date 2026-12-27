@@ -314,8 +314,9 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
 
         let mut drew_status = false;
         if bat_w > 0.0 {
-            rx =
-                right_widgets::draw_battery(ctx, surf, sys, bat_txt, bat_w, rx, v24_t, v24_b, dock);
+            rx = right_widgets::draw_battery(
+                bw, ctx, lang, sys, bat_txt, bat_w, rx, v24_t, v24_b, dock,
+            );
             drew_status = true;
         }
         if ram_w > 0.0 {
@@ -340,7 +341,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             if drew_status {
                 rx -= 4.0;
             }
-            rx = right_widgets::draw_network(ctx, &bw.surface, sys, net_w, rx, v24_t, v24_b, dock);
+            rx = right_widgets::draw_network(bw, ctx, lang, sys, net_w, rx, v24_t, v24_b, dock);
             drew_status = true;
         }
         if vol_w > 0.0 {

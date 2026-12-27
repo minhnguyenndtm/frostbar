@@ -62,6 +62,9 @@ pub enum HitAction {
     FocusWindow(String),    // container id
     ToggleBarWindow(isize), // hwnd (bar icon click: restore / focus / minimize)
     CloseWindow(isize),     // hwnd
+    // Status tooltips (read-only)
+    NetworkInfo,
+    BatteryInfo,
     // Popups
     OpenPopup(PopupKind),
     ClosePopup,

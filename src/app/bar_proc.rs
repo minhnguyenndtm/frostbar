@@ -74,7 +74,29 @@ pub unsafe extern "system" fn bar_wnd_proc(
                             != b.map(|r| (r.left, r.top, r.right, r.bottom))
                     });
                     let tip = UiShell::hit_test(&bw.hits, x, y).and_then(|h| {
-                        h.tooltip.clone().map(|t| {
+                        // Refresh live network speed and battery remaining time without idle bar repaints.
+                        let text = match h.action {
+                            HitAction::NetworkInfo => sh.svc.state.sysinfo.read().ok().map(|s| {
+                                frostbar::core::i18n::format_net_tooltip(
+                                    sh.svc.state.lang(),
+                                    s.net_kind,
+                                    &s.net_ssid,
+                                    s.wifi_signal,
+                                    s.net_rx_bps,
+                                    s.net_tx_bps,
+                                )
+                            }),
+                            HitAction::BatteryInfo => sh.svc.state.sysinfo.read().ok().map(|s| {
+                                frostbar::core::i18n::format_battery_tooltip(
+                                    sh.svc.state.lang(),
+                                    s.battery_pct,
+                                    s.is_charging,
+                                    s.battery_secs_left,
+                                )
+                            }),
+                            _ => h.tooltip.clone(),
+                        };
+                        text.map(|t| {
                             let sx = bw.monitor.left + (h.rect.left * scale).round() as i32;
                             let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
                             let sy = bw.monitor.top
@@ -150,6 +172,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 sh.tooltip.hide();
                 if !is_right
                     && !is_middle
+                    && !matches!(action, HitAction::NetworkInfo | HitAction::BatteryInfo)
                     && frostbar::core::theme::active().liquid_glass
                     && !frostbar::surface::system_reduce_motion()
                 {
