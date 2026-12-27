@@ -688,6 +688,8 @@ fn system_utility_commands_parse_strictly() {
         ("open-settings", WmCommand::OpenSettings),
         ("lock-workstation", WmCommand::LockWorkstation),
         ("power-plan-next", WmCommand::CyclePowerPlan),
+        ("wallpaper-next", WmCommand::NextWallpaper),
+        ("wallpaper-random", WmCommand::RandomWallpaper),
     ] {
         assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
         assert_eq!(

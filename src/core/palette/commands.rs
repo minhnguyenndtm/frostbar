@@ -1284,6 +1284,32 @@ pub(super) fn push_commands(
             ][..],
             WmCommand::CyclePowerPlan,
         ),
+        (
+            "Wallpaper: Next",
+            "Hình nền: Kế tiếp",
+            "wallpaper-next · wallpaper next · doi hinh nen",
+            &[
+                "wallpaper-next",
+                "wallpaper next",
+                "next wallpaper",
+                "doi hinh nen",
+                "hinh nen ke tiep",
+            ][..],
+            WmCommand::NextWallpaper,
+        ),
+        (
+            "Wallpaper: Random",
+            "Hình nền: Ngẫu nhiên",
+            "wallpaper-random · wallpaper random · hinh nen ngau nhien",
+            &[
+                "wallpaper-random",
+                "wallpaper random",
+                "random wallpaper",
+                "hinh nen ngau nhien",
+                "doi hinh nen ngau nhien",
+            ][..],
+            WmCommand::RandomWallpaper,
+        ),
     ] {
         let before = out.len();
         push_command(

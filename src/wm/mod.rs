@@ -88,6 +88,8 @@ pub enum WmCommand {
     OpenSettings,
     LockWorkstation,
     CyclePowerPlan,
+    NextWallpaper,
+    RandomWallpaper,
     WmExit,
     Shutdown,
 }
@@ -336,6 +338,8 @@ impl WmCommand {
             "open-settings" => (tokens.len() == 1).then_some(Self::OpenSettings),
             "lock-workstation" => (tokens.len() == 1).then_some(Self::LockWorkstation),
             "power-plan-next" => (tokens.len() == 1).then_some(Self::CyclePowerPlan),
+            "wallpaper-next" => (tokens.len() == 1).then_some(Self::NextWallpaper),
+            "wallpaper-random" => (tokens.len() == 1).then_some(Self::RandomWallpaper),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

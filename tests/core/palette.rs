@@ -665,3 +665,67 @@ fn palette_power_plan_next_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_wallpaper_cycle_matches_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title, cmd) in [
+        (
+            Lang::En,
+            ">wallpaper-next",
+            "Wallpaper: Next",
+            WmCommand::NextWallpaper,
+        ),
+        (
+            Lang::En,
+            ">wallpaper next",
+            "Wallpaper: Next",
+            WmCommand::NextWallpaper,
+        ),
+        (
+            Lang::Vi,
+            ">wallpaper-next",
+            "Hình nền: Kế tiếp",
+            WmCommand::NextWallpaper,
+        ),
+        (
+            Lang::Vi,
+            ">doi hinh nen",
+            "Hình nền: Kế tiếp",
+            WmCommand::NextWallpaper,
+        ),
+        (
+            Lang::En,
+            ">wallpaper-random",
+            "Wallpaper: Random",
+            WmCommand::RandomWallpaper,
+        ),
+        (
+            Lang::En,
+            ">wallpaper random",
+            "Wallpaper: Random",
+            WmCommand::RandomWallpaper,
+        ),
+        (
+            Lang::Vi,
+            ">wallpaper-random",
+            "Hình nền: Ngẫu nhiên",
+            WmCommand::RandomWallpaper,
+        ),
+        (
+            Lang::Vi,
+            ">hinh nen ngau nhien",
+            "Hình nền: Ngẫu nhiên",
+            WmCommand::RandomWallpaper,
+        ),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(cmd.clone()) && e.title == title),
+            "missing {cmd:?} ({title}) for {lang:?} {q}"
+        );
+    }
+}

@@ -303,6 +303,26 @@ impl UiShell {
         self.slideshow_last_path = Some(path);
     }
 
+    /// Selects and applies the next or random wallpaper via `SysAction::SetWallpaper`,
+    /// resetting the slideshow timer so auto-advance won't fire immediately afterward.
+    pub fn cycle_wallpaper(&mut self, shuffle: bool) -> bool {
+        self.slideshow_last_change = Instant::now();
+        let cat = self.svc.wallpapers.scan(false);
+        self.slideshow_seed = self.slideshow_seed.wrapping_add(1);
+        let Some(item) = crate::services::wallpapers::select_next_wallpaper(
+            &cat.items,
+            self.slideshow_last_path.as_deref(),
+            shuffle,
+            self.slideshow_seed,
+        ) else {
+            return false;
+        };
+        let next_path = item.full_path.clone();
+        self.slideshow_last_path = Some(next_path.clone());
+        self.svc.actions.send(SysAction::SetWallpaper(next_path));
+        true
+    }
+
     /// Advances the wallpaper slideshow on the existing clock timer when enabled and due.
     /// Uses `SysAction::SetWallpaper`, which also refreshes wallpaper auto-color / glass backdrop.
     pub fn tick_wallpaper_slideshow(&mut self) -> bool {
@@ -319,21 +339,7 @@ impl UiShell {
         ) {
             return false;
         }
-        self.slideshow_last_change = Instant::now();
-        let cat = self.svc.wallpapers.scan(false);
-        self.slideshow_seed = self.slideshow_seed.wrapping_add(1);
-        let Some(item) = crate::services::wallpapers::select_next_wallpaper(
-            &cat.items,
-            self.slideshow_last_path.as_deref(),
-            shuffle,
-            self.slideshow_seed,
-        ) else {
-            return false;
-        };
-        let next_path = item.full_path.clone();
-        self.slideshow_last_path = Some(next_path.clone());
-        self.svc.actions.send(SysAction::SetWallpaper(next_path));
-        true
+        self.cycle_wallpaper(shuffle)
     }
 
     /// Applies the scheduled Day/Night theme only when the active slot changes,

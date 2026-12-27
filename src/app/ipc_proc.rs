@@ -171,6 +171,13 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 });
                 return LRESULT(0);
             }
+            if matches!(wp.0, 9 | 10) {
+                let shuffle = wp.0 == 10;
+                with_shell(|sh| {
+                    let _ = sh.cycle_wallpaper(shuffle);
+                });
+                return LRESULT(0);
+            }
             let action = match wp.0 {
                 0 => SysAction::ToggleCaffeine,
                 1 => SysAction::ToggleDnd,
