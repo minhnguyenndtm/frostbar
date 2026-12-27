@@ -1310,6 +1310,20 @@ pub(super) fn push_commands(
             ][..],
             WmCommand::RandomWallpaper,
         ),
+        (
+            "Glass: Next variant",
+            "Kính: Đổi kiểu kế",
+            "glass-variant-next · glass next · doi kieu kinh",
+            &["glass-variant-next", "glass next", "doi kieu kinh"][..],
+            WmCommand::CycleGlassVariant,
+        ),
+        (
+            "Glass: Next appearance",
+            "Kính: Đổi tông sáng/tối",
+            "glass-appearance-next · appearance next · doi tong kinh",
+            &["glass-appearance-next", "appearance next", "doi tong kinh"][..],
+            WmCommand::CycleGlassAppearance,
+        ),
     ] {
         let before = out.len();
         push_command(

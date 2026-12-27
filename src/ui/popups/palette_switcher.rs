@@ -226,26 +226,10 @@ impl UiShell {
                 self.render_all_bars();
             }
             PaletteAction::SetGlassVariant(name) => {
-                let variant = crate::core::theme::GlassVariant::parse(&name);
-                crate::core::theme::set_glass_variant(variant);
-                if let Ok(mut cfg) = self.svc.state.config.write() {
-                    cfg.glass_variant = variant.as_str().to_string();
-                }
-                let msg = strings(self.svc.state.lang()).toast_theme_applied;
-                self.svc.state.set_toast(msg, false, 1800);
-                self.sync_borders();
-                self.render_all_bars();
+                self.apply_glass_variant(crate::core::theme::GlassVariant::parse(&name));
             }
             PaletteAction::SetGlassAppearance(name) => {
-                let appearance = crate::core::theme::GlassAppearance::parse(&name);
-                crate::core::theme::set_glass_appearance(appearance);
-                if let Ok(mut cfg) = self.svc.state.config.write() {
-                    cfg.glass_appearance = appearance.as_str().to_string();
-                }
-                let msg = strings(self.svc.state.lang()).toast_theme_applied;
-                self.svc.state.set_toast(msg, false, 1800);
-                self.sync_borders();
-                self.render_all_bars();
+                self.apply_glass_appearance(crate::core::theme::GlassAppearance::parse(&name));
             }
             PaletteAction::SetAudioOutput(id) => {
                 self.svc.audio.set_default(id);
@@ -267,6 +251,42 @@ impl UiShell {
                 let msg = strings(self.svc.state.lang()).toast_clip_cleared;
                 self.svc.state.set_toast(msg, false, 1800);
             }
+        }
+    }
+
+    pub fn apply_glass_variant(&mut self, variant: crate::core::theme::GlassVariant) {
+        crate::core::theme::set_glass_variant(variant);
+        if let Ok(mut cfg) = self.svc.state.config.write() {
+            cfg.glass_variant = variant.as_str().to_string();
+        }
+        let msg = format!(
+            "{} ({})",
+            strings(self.svc.state.lang()).toast_theme_applied,
+            variant.as_str()
+        );
+        self.svc.state.set_toast(msg, false, 1800);
+        self.sync_borders();
+        self.render_all_bars();
+        if self.popup.kind.is_some() {
+            self.render_popup();
+        }
+    }
+
+    pub fn apply_glass_appearance(&mut self, appearance: crate::core::theme::GlassAppearance) {
+        crate::core::theme::set_glass_appearance(appearance);
+        if let Ok(mut cfg) = self.svc.state.config.write() {
+            cfg.glass_appearance = appearance.as_str().to_string();
+        }
+        let msg = format!(
+            "{} ({})",
+            strings(self.svc.state.lang()).toast_theme_applied,
+            appearance.as_str()
+        );
+        self.svc.state.set_toast(msg, false, 1800);
+        self.sync_borders();
+        self.render_all_bars();
+        if self.popup.kind.is_some() {
+            self.render_popup();
         }
     }
 

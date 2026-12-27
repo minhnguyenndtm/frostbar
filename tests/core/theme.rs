@@ -260,6 +260,14 @@ fn glass_variant_appearance_config_compat_and_wcag() {
     assert_eq!(GlassAppearance::parse_strict("sepia"), None);
     assert_eq!(GlassAppearance::parse("bad"), GlassAppearance::Auto);
 
+    assert_eq!(GlassVariant::Regular.next(), GlassVariant::Clear);
+    assert_eq!(GlassVariant::Clear.next(), GlassVariant::Tinted);
+    assert_eq!(GlassVariant::Tinted.next(), GlassVariant::Regular);
+
+    assert_eq!(GlassAppearance::Auto.next(), GlassAppearance::Light);
+    assert_eq!(GlassAppearance::Light.next(), GlassAppearance::Dark);
+    assert_eq!(GlassAppearance::Dark.next(), GlassAppearance::Auto);
+
     // Backward compatibility: older config.json missing both new fields must default cleanly.
     let mut cfg: frostbar::core::config::Config =
         serde_json::from_str(r#"{"theme":"tahoe"}"#).expect("parse legacy config");

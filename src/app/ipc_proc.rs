@@ -178,6 +178,18 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 });
                 return LRESULT(0);
             }
+            if wp.0 == 11 {
+                with_shell(|sh| {
+                    sh.apply_glass_variant(frostbar::core::theme::glass_variant().next());
+                });
+                return LRESULT(0);
+            }
+            if wp.0 == 12 {
+                with_shell(|sh| {
+                    sh.apply_glass_appearance(frostbar::core::theme::glass_appearance().next());
+                });
+                return LRESULT(0);
+            }
             let action = match wp.0 {
                 0 => SysAction::ToggleCaffeine,
                 1 => SysAction::ToggleDnd,

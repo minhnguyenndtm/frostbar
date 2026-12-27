@@ -34,6 +34,14 @@ impl GlassVariant {
         }
     }
 
+    pub fn next(self) -> Self {
+        match self {
+            Self::Regular => Self::Clear,
+            Self::Clear => Self::Tinted,
+            Self::Tinted => Self::Regular,
+        }
+    }
+
     pub fn as_u8(self) -> u8 {
         self as u8
     }
@@ -82,6 +90,14 @@ impl GlassAppearance {
             Self::Auto => "auto",
             Self::Light => "light",
             Self::Dark => "dark",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::Auto,
         }
     }
 

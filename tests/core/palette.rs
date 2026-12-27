@@ -729,3 +729,67 @@ fn palette_wallpaper_cycle_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_glass_cycle_matches_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title, cmd) in [
+        (
+            Lang::En,
+            ">glass-variant-next",
+            "Glass: Next variant",
+            WmCommand::CycleGlassVariant,
+        ),
+        (
+            Lang::En,
+            ">glass next",
+            "Glass: Next variant",
+            WmCommand::CycleGlassVariant,
+        ),
+        (
+            Lang::Vi,
+            ">glass-variant-next",
+            "Kính: Đổi kiểu kế",
+            WmCommand::CycleGlassVariant,
+        ),
+        (
+            Lang::Vi,
+            ">doi kieu kinh",
+            "Kính: Đổi kiểu kế",
+            WmCommand::CycleGlassVariant,
+        ),
+        (
+            Lang::En,
+            ">glass-appearance-next",
+            "Glass: Next appearance",
+            WmCommand::CycleGlassAppearance,
+        ),
+        (
+            Lang::En,
+            ">appearance next",
+            "Glass: Next appearance",
+            WmCommand::CycleGlassAppearance,
+        ),
+        (
+            Lang::Vi,
+            ">glass-appearance-next",
+            "Kính: Đổi tông sáng/tối",
+            WmCommand::CycleGlassAppearance,
+        ),
+        (
+            Lang::Vi,
+            ">doi tong kinh",
+            "Kính: Đổi tông sáng/tối",
+            WmCommand::CycleGlassAppearance,
+        ),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(cmd.clone()) && e.title == title),
+            "missing {cmd:?} ({title}) for {lang:?} {q}"
+        );
+    }
+}

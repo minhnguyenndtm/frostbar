@@ -690,6 +690,8 @@ fn system_utility_commands_parse_strictly() {
         ("power-plan-next", WmCommand::CyclePowerPlan),
         ("wallpaper-next", WmCommand::NextWallpaper),
         ("wallpaper-random", WmCommand::RandomWallpaper),
+        ("glass-variant-next", WmCommand::CycleGlassVariant),
+        ("glass-appearance-next", WmCommand::CycleGlassAppearance),
     ] {
         assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
         assert_eq!(
