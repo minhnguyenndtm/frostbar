@@ -5,13 +5,14 @@ use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, ERROR_BROKEN_PIPE, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
-    GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
+    CloseHandle, GetLastError, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY,
+    ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, ReadFile, WriteFile, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_NONE,
@@ -32,6 +33,8 @@ pub const PIPE_NAME: &str = r"\\.\pipe\frostbar-ipc";
 pub const MAX_IPC_REQUEST_BYTES: usize = 64 * 1024;
 pub const MAX_IPC_RESPONSE_BYTES: usize = 256 * 1024;
 pub const IPC_CLIENT_TIMEOUT_MS: u32 = 500;
+const IPC_OPEN_RETRY_BUDGET_MS: u64 = 150;
+const IPC_OPEN_RETRY_STEP_MS: u64 = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -88,6 +91,7 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
                                 "process": w.process_name,
                                 "has_focus": w.has_focus,
                                 "is_minimized": w.is_minimized,
+                                "has_notification": w.has_notification,
                             })
                         })
                         .collect();
@@ -291,8 +295,8 @@ impl IpcServerHandle {
         }
         // Wake blocking `ConnectNamedPipe` by opening and immediately closing a client handle.
         let wide = wide_null(&self.pipe_name);
-        unsafe {
-            if let Ok(h) = CreateFileW(
+        let open_wake = || unsafe {
+            CreateFileW(
                 PCWSTR(wide.as_ptr()),
                 GENERIC_READ.0 | GENERIC_WRITE.0,
                 FILE_SHARE_NONE,
@@ -300,8 +304,22 @@ impl IpcServerHandle {
                 OPEN_EXISTING,
                 FILE_FLAGS_AND_ATTRIBUTES(0),
                 HANDLE::default(),
-            ) {
-                if h != INVALID_HANDLE_VALUE && !h.is_invalid() {
+            )
+        };
+        let handle = match open_wake() {
+            Ok(h) => Some(h),
+            Err(_) if unsafe { GetLastError() } == ERROR_PIPE_BUSY => {
+                if unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), 50).as_bool() } {
+                    open_wake().ok()
+                } else {
+                    None
+                }
+            }
+            Err(_) => None,
+        };
+        if let Some(h) = handle {
+            if h != INVALID_HANDLE_VALUE && !h.is_invalid() {
+                unsafe {
                     let _ = CloseHandle(h);
                 }
             }
@@ -339,35 +357,20 @@ pub fn spawn_on_pipe(
         .name("frostbar-ipc-pipe".into())
         .spawn(move || {
             let wide = wide_null(&name_for_thread);
+            let mut pipe = INVALID_HANDLE_VALUE;
             while !stop_flag.load(Ordering::Acquire) {
-                let pipe = unsafe {
-                    CreateNamedPipeW(
-                        PCWSTR(wide.as_ptr()),
-                        PIPE_ACCESS_DUPLEX,
-                        PIPE_TYPE_BYTE
-                            | PIPE_READMODE_BYTE
-                            | PIPE_WAIT
-                            | PIPE_REJECT_REMOTE_CLIENTS,
-                        PIPE_UNLIMITED_INSTANCES,
-                        65536,
-                        65536,
-                        IPC_CLIENT_TIMEOUT_MS,
-                        None,
-                    )
-                };
                 if pipe == INVALID_HANDLE_VALUE || pipe.is_invalid() {
-                    thread::sleep(std::time::Duration::from_millis(100));
-                    continue;
+                    pipe = create_pipe_instance(&wide);
+                    if pipe == INVALID_HANDLE_VALUE || pipe.is_invalid() {
+                        thread::sleep(Duration::from_millis(100));
+                        continue;
+                    }
                 }
 
                 let connected = unsafe {
                     ConnectNamedPipe(pipe, None).is_ok() || GetLastError() == ERROR_PIPE_CONNECTED
                 };
                 if stop_flag.load(Ordering::Acquire) {
-                    unsafe {
-                        let _ = DisconnectNamedPipe(pipe);
-                        let _ = CloseHandle(pipe);
-                    }
                     break;
                 }
                 if connected {
@@ -397,16 +400,41 @@ pub fn spawn_on_pipe(
                     write_all_pipe(pipe, &out);
                     unsafe {
                         let _ = FlushFileBuffers(pipe);
-                        let _ = DisconnectNamedPipe(pipe);
                     }
                 }
+                // Reuse the pipe handle so the kernel object never disappears between requests.
+                if unsafe { DisconnectNamedPipe(pipe).is_err() } {
+                    let replacement = create_pipe_instance(&wide);
+                    unsafe {
+                        let _ = CloseHandle(pipe);
+                    }
+                    pipe = replacement;
+                }
+            }
+            if pipe != INVALID_HANDLE_VALUE && !pipe.is_invalid() {
                 unsafe {
+                    let _ = DisconnectNamedPipe(pipe);
                     let _ = CloseHandle(pipe);
                 }
             }
         });
 
     IpcServerHandle { stop, pipe_name }
+}
+
+fn create_pipe_instance(wide: &[u16]) -> HANDLE {
+    unsafe {
+        CreateNamedPipeW(
+            PCWSTR(wide.as_ptr()),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            65536,
+            65536,
+            IPC_CLIENT_TIMEOUT_MS,
+            None,
+        )
+    }
 }
 
 pub fn send_request(req: &IpcRequest) -> Result<String, String> {
@@ -431,16 +459,43 @@ pub fn send_request_on_pipe(
         )
     };
 
-    let handle = match open() {
-        Ok(h) if h != INVALID_HANDLE_VALUE && !h.is_invalid() => h,
-        _ => {
-            let err = unsafe { GetLastError() };
-            if err == ERROR_PIPE_BUSY
-                && unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), timeout_ms).as_bool() }
-            {
-                open().map_err(|e| format!("open pipe after wait: {e}"))?
-            } else {
-                return Err(format!("frostbar IPC pipe unavailable ({pipe_name})"));
+    let start = Instant::now();
+    let busy_deadline = start + Duration::from_millis(timeout_ms as u64);
+    let not_found_deadline =
+        start + Duration::from_millis((timeout_ms as u64).min(IPC_OPEN_RETRY_BUDGET_MS));
+    let step = Duration::from_millis(IPC_OPEN_RETRY_STEP_MS);
+
+    let handle = loop {
+        match open() {
+            Ok(h) if h != INVALID_HANDLE_VALUE && !h.is_invalid() => break h,
+            _ => {
+                let err = unsafe { GetLastError() };
+                if err == ERROR_PIPE_BUSY {
+                    let now = Instant::now();
+                    if now >= busy_deadline {
+                        return Err(format!("frostbar IPC pipe unavailable ({pipe_name})"));
+                    }
+                    let rem_ms =
+                        (busy_deadline - now).as_millis().clamp(1, u32::MAX as u128) as u32;
+                    if unsafe { WaitNamedPipeW(PCWSTR(wide.as_ptr()), rem_ms).as_bool() } {
+                        continue;
+                    }
+                    let wait_err = unsafe { GetLastError() };
+                    let now = Instant::now();
+                    if wait_err == ERROR_FILE_NOT_FOUND && now < not_found_deadline {
+                        thread::sleep((not_found_deadline - now).min(step));
+                        continue;
+                    }
+                    return Err(format!("frostbar IPC pipe unavailable ({pipe_name})"));
+                } else if err == ERROR_FILE_NOT_FOUND {
+                    let now = Instant::now();
+                    if now >= not_found_deadline {
+                        return Err(format!("frostbar IPC pipe unavailable ({pipe_name})"));
+                    }
+                    thread::sleep((not_found_deadline - now).min(step));
+                } else {
+                    return Err(format!("frostbar IPC pipe unavailable ({pipe_name})"));
+                }
             }
         }
     };

@@ -54,15 +54,26 @@ fn ipc_query_snapshot_excludes_heavy_art_and_serializes_state() {
                     has_focus: true,
                     is_displayed: true,
                     layout_mode: "bsp".into(),
-                    windows: vec![WmWindow {
-                        id: "77".into(),
-                        handle: 77,
-                        title: "Editor".into(),
-                        process_name: "code.exe".into(),
-                        has_focus: true,
-                        is_minimized: false,
-                        has_notification: false,
-                    }],
+                    windows: vec![
+                        WmWindow {
+                            id: "77".into(),
+                            handle: 77,
+                            title: "Editor".into(),
+                            process_name: "code.exe".into(),
+                            has_focus: true,
+                            is_minimized: false,
+                            has_notification: false,
+                        },
+                        WmWindow {
+                            id: "88".into(),
+                            handle: 88,
+                            title: "Chat".into(),
+                            process_name: "chat.exe".into(),
+                            has_focus: false,
+                            is_minimized: true,
+                            has_notification: true,
+                        },
+                    ],
                     ..Default::default()
                 }],
             }],
@@ -97,6 +108,13 @@ fn ipc_query_snapshot_excludes_heavy_art_and_serializes_state() {
     assert_eq!(snap["media"]["title"], "Song");
     assert!(snap["media"].get("art_bgra").is_none());
     assert!(snap.get("inspect").is_none());
+    let wins = snap["monitors"][0]["workspaces"][0]["windows"]
+        .as_array()
+        .expect("windows array");
+    assert_eq!(wins.len(), 2);
+    assert_eq!(wins[0]["has_notification"], false);
+    assert_eq!(wins[1]["has_notification"], true);
+    assert_eq!(wins[1]["is_minimized"], true);
 }
 
 #[test]
@@ -144,22 +162,15 @@ fn ipc_named_pipe_roundtrip_query_and_cmd() {
     assert_eq!(bad_json["ok"], false);
 
     let send = |cmd: &str| -> serde_json::Value {
-        let req = IpcRequest::Cmd {
-            command: cmd.into(),
-        };
-        let mut last_err = String::new();
-        for attempt in 0..5 {
-            match send_request_on_pipe(&pipe_name, &req, 1000) {
-                Ok(raw) => return serde_json::from_str(&raw).expect("valid cmd json"),
-                Err(e) => {
-                    last_err = e;
-                    if attempt < 4 {
-                        std::thread::sleep(Duration::from_millis(15));
-                    }
-                }
-            }
-        }
-        panic!("cmd '{cmd}' failed: {last_err}");
+        let raw = send_request_on_pipe(
+            &pipe_name,
+            &IpcRequest::Cmd {
+                command: cmd.into(),
+            },
+            1000,
+        )
+        .unwrap_or_else(|e| panic!("cmd '{cmd}' failed: {e}"));
+        serde_json::from_str(&raw).expect("valid cmd json")
     };
 
     // Glass IPC commands and query fields
@@ -176,7 +187,6 @@ fn ipc_named_pipe_roundtrip_query_and_cmd() {
     assert_eq!(send("theme frost-glass")["theme"], "liquid-glass");
     assert_eq!(send("theme tahoe")["theme"], "liquid-glass");
 
-    std::thread::sleep(Duration::from_millis(15));
     let q2_raw = send_request_on_pipe(&pipe_name, &IpcRequest::Query { inspect: false }, 1000)
         .expect("query2");
     let q2_json: serde_json::Value = serde_json::from_str(&q2_raw).expect("valid query2 json");
@@ -190,4 +200,47 @@ fn ipc_named_pipe_roundtrip_query_and_cmd() {
     frostbar::core::theme::apply_preset("frost");
 
     server.stop();
+}
+
+#[test]
+fn ipc_named_pipe_consecutive_burst_has_no_race() {
+    let state = Arc::new(AppState::new(Config::default()));
+    let (builtin, wm_rx) = BuiltinWmSender::channel_for_test();
+    let wm = WmSender::from_builtin(builtin);
+    let (audio, _audio_rx) = AudioSender::channel_for_test();
+    let (actions, _actions_rx) = ActionSender::channel_for_test();
+
+    let pipe_name = format!(r"\\.\pipe\frostbar-ipc-burst-{}", std::process::id());
+    let server = spawn_on_pipe(pipe_name.clone(), state, wm, audio, actions);
+
+    // 10 consecutive query + cmd pairs with zero sleep and no external retry.
+    for i in 1..=10 {
+        let q_raw = send_request_on_pipe(&pipe_name, &IpcRequest::Query { inspect: false }, 500)
+            .unwrap_or_else(|e| panic!("burst query #{i} failed: {e}"));
+        let q_json: serde_json::Value = serde_json::from_str(&q_raw).expect("valid query json");
+        assert_eq!(q_json["ok"], true, "query #{i}");
+
+        let ws = ((i - 1) % 9 + 1).to_string();
+        let c_raw = send_request_on_pipe(
+            &pipe_name,
+            &IpcRequest::Cmd {
+                command: format!("focus --workspace {ws}"),
+            },
+            500,
+        )
+        .unwrap_or_else(|e| panic!("burst cmd #{i} failed: {e}"));
+        let c_json: serde_json::Value = serde_json::from_str(&c_raw).expect("valid cmd json");
+        assert_eq!(c_json["ok"], true, "cmd #{i}");
+        assert_eq!(
+            wm_rx.recv_timeout(Duration::from_millis(500)).ok(),
+            Some(WmCommand::FocusWorkspace(ws))
+        );
+    }
+
+    server.stop();
+
+    // Missing pipe must fail cleanly within the bounded retry budget.
+    let missing = format!(r"\\.\pipe\frostbar-ipc-missing-{}", std::process::id());
+    let err = send_request_on_pipe(&missing, &IpcRequest::Query { inspect: false }, 40);
+    assert!(err.is_err());
 }
