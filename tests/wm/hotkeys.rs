@@ -702,6 +702,7 @@ fn system_utility_commands_parse_strictly() {
         ("refresh-state", WmCommand::RefreshState),
         ("switch-windows", WmCommand::SwitchWindows),
         ("open-config", WmCommand::OpenConfig),
+        ("toggle-bar-autohide", WmCommand::ToggleBarAutohide),
     ] {
         assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
         assert_eq!(

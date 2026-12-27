@@ -19,6 +19,82 @@ pub use dock::{bleed_top, vband, BAR_BLEED_BOTTOM, BAR_BLEED_TOP};
 #[cfg(test)]
 pub(crate) use left::{app_audio_badge_rect, ws_prev_indicator_rect};
 
+/// Pure hysteresis check deciding whether an auto-hidden bar should be shown on a monitor.
+/// `reveal_band_px` is the top-edge trigger strip from `mon_top`; `bar_bottom_px` is the
+/// lower edge (including margin) below which a revealed bar hides again. Works with signed
+/// `i32` multi-monitor coordinates.
+pub fn should_show_autohide_bar(
+    cursor_y: i32,
+    mon_top: i32,
+    reveal_band_px: i32,
+    bar_bottom_px: i32,
+    currently_shown: bool,
+    popup_open_on_mon: bool,
+) -> bool {
+    if popup_open_on_mon {
+        return true;
+    }
+    let band = reveal_band_px.max(1);
+    if currently_shown {
+        let bottom = bar_bottom_px.max(mon_top.saturating_add(band));
+        cursor_y >= mon_top && cursor_y <= bottom
+    } else {
+        cursor_y >= mon_top && cursor_y <= mon_top.saturating_add(band)
+    }
+}
+
+/// Monitor-aware auto-hide decision verifying that `cursor` lies inside `mon` and scaling
+/// reveal/hide hysteresis thresholds by `mon.dpi`.
+pub fn should_show_autohide_bar_for_monitor(
+    cursor: Option<(i32, i32)>,
+    mon: &crate::ui::MonitorInfo,
+    bar_height: i32,
+    bar_offset_y: i32,
+    currently_shown: bool,
+    popup_open_on_mon: bool,
+) -> bool {
+    if popup_open_on_mon {
+        return true;
+    }
+    let Some((cx, cy)) = cursor else {
+        return false;
+    };
+    if cx < mon.left || cx >= mon.right || cy < mon.top || cy >= mon.bottom {
+        return false;
+    }
+    let reveal_band_px = crate::surface::scale_px(4, mon.dpi).max(2);
+    let hide_margin_px = crate::surface::scale_px(10, mon.dpi);
+    let bar_bottom_px = mon
+        .top
+        .saturating_add(crate::surface::scale_px(bar_offset_y + bar_height, mon.dpi))
+        .saturating_add(hide_margin_px);
+    should_show_autohide_bar(
+        cy,
+        mon.top,
+        reveal_band_px,
+        bar_bottom_px,
+        currently_shown,
+        false,
+    )
+}
+
+/// Computes `(present_offset_y, alpha)` for smoothly sliding an auto-hidden bar in/out.
+/// At `progress == 1.0`, returns `(0, 255)`; at `progress == 0.0`, slides above the top edge
+/// with `alpha == 0`.
+pub fn autohide_present_params(
+    bar_height: i32,
+    bar_offset_y: i32,
+    scale: f32,
+    progress: f32,
+) -> (i32, u8) {
+    let p = progress.clamp(0.0, 1.0);
+    let eased = 1.0 - (1.0 - p).powi(3);
+    let slide_px = ((bar_offset_y + bar_height).max(1) as f32 * scale.max(0.5)).round();
+    let offset_y = -(((1.0 - eased) * slide_px).round() as i32);
+    let alpha = (eased * 255.0).round().clamp(0.0, 255.0) as u8;
+    (offset_y, alpha)
+}
+
 pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let th = theme::active();
     let lang = state.lang();

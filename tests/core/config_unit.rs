@@ -172,3 +172,16 @@ fn wallpaper_slideshow_defaults_serde_and_clamp() {
     assert_eq!(partial.wallpaper_slideshow_mins, 0);
     assert!(!partial.wallpaper_slideshow_shuffle);
 }
+
+#[test]
+fn bar_autohide_defaults_false_and_deserializes() {
+    assert!(!Config::default().bar_autohide);
+
+    let partial: Config = serde_json::from_str(r#"{"language":"en"}"#).expect("parse partial");
+    assert!(!partial.bar_autohide);
+
+    let mut enabled: Config =
+        serde_json::from_str(r#"{"bar_autohide":true}"#).expect("parse bar_autohide");
+    enabled.normalize();
+    assert!(enabled.bar_autohide);
+}

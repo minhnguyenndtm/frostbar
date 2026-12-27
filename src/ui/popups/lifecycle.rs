@@ -278,6 +278,7 @@ impl UiShell {
         self.popup.kind = Some(kind);
         let mon_scale = mon.scale();
         self.popup.monitor = Some(mon);
+        self.tick_bar_autohide();
         self.popup.opened_at = Instant::now();
         self.popup.hover_pt = None;
         self.popup.glass_pointer.reset();
@@ -427,6 +428,7 @@ impl UiShell {
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW,
             );
         }
+        self.tick_bar_autohide();
     }
 
     pub fn render_popup(&mut self) {

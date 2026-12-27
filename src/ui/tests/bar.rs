@@ -780,3 +780,123 @@ fn bar_render_app_audio_indicator_en_vi_and_themes() {
     }
     theme::apply_preset("frost");
 }
+
+#[test]
+fn bar_autohide_hysteresis_signed_coords_and_popup_override() {
+    // Primary monitor at y = 0: reveal band 4px (0..=4), keep visible down to 48px.
+    assert!(bar::should_show_autohide_bar(0, 0, 4, 48, false, false));
+    assert!(bar::should_show_autohide_bar(4, 0, 4, 48, false, false));
+    assert!(!bar::should_show_autohide_bar(5, 0, 4, 48, false, false));
+    assert!(!bar::should_show_autohide_bar(-1, 0, 4, 48, false, false));
+
+    // Hysteresis: while shown, stays visible across the bar band and hides past bar_bottom_px.
+    assert!(bar::should_show_autohide_bar(24, 0, 4, 48, true, false));
+    assert!(bar::should_show_autohide_bar(48, 0, 4, 48, true, false));
+    assert!(!bar::should_show_autohide_bar(49, 0, 4, 48, true, false));
+    assert!(!bar::should_show_autohide_bar(-1, 0, 4, 48, true, false));
+
+    // Signed negative coordinates (monitor stacked above primary: top = -1080).
+    assert!(bar::should_show_autohide_bar(
+        -1080, -1080, 4, -1032, false, false
+    ));
+    assert!(bar::should_show_autohide_bar(
+        -1076, -1080, 4, -1032, false, false
+    ));
+    assert!(!bar::should_show_autohide_bar(
+        -1075, -1080, 4, -1032, false, false
+    ));
+    assert!(bar::should_show_autohide_bar(
+        -1050, -1080, 4, -1032, true, false
+    ));
+    assert!(!bar::should_show_autohide_bar(
+        -1031, -1080, 4, -1032, true, false
+    ));
+    assert!(!bar::should_show_autohide_bar(
+        -1081, -1080, 4, -1032, true, false
+    ));
+
+    // Open popup on the monitor always forces the bar visible regardless of cursor_y.
+    assert!(bar::should_show_autohide_bar(900, 0, 4, 48, false, true));
+    assert!(bar::should_show_autohide_bar(
+        500, -1080, 4, -1032, false, true
+    ));
+}
+
+#[test]
+fn bar_autohide_monitor_isolation_and_multidpi_present_params() {
+    use crate::ui::MonitorInfo;
+
+    let left_mon = MonitorInfo {
+        device_name: r"\\.\DISPLAY2".into(),
+        left: -1920,
+        top: -200,
+        right: 0,
+        bottom: 880,
+        is_primary: false,
+        dpi: 144.0, // 150% DPI -> reveal_band = 6px, bar_h(32)+off(6)+margin(10) = 48*1.5 = 72px
+    };
+    let right_mon = MonitorInfo {
+        device_name: r"\\.\DISPLAY1".into(),
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+        is_primary: true,
+        dpi: 96.0,
+    };
+
+    // Cursor at top edge of left monitor reveals ONLY left_mon, not right_mon.
+    let c_left = Some((-800, -194)); // 6px below -200 (within 150% DPI 6px reveal band)
+    assert!(bar::should_show_autohide_bar_for_monitor(
+        c_left, &left_mon, 32, 6, false, false
+    ));
+    assert!(!bar::should_show_autohide_bar_for_monitor(
+        c_left, &right_mon, 32, 6, false, false
+    ));
+    // 7px below -200 is outside reveal band when hidden, but stays shown when already visible.
+    assert!(!bar::should_show_autohide_bar_for_monitor(
+        Some((-800, -193)),
+        &left_mon,
+        32,
+        6,
+        false,
+        false
+    ));
+    assert!(bar::should_show_autohide_bar_for_monitor(
+        Some((-800, -130)),
+        &left_mon,
+        32,
+        6,
+        true,
+        false
+    ));
+    assert!(!bar::should_show_autohide_bar_for_monitor(
+        Some((-800, -120)),
+        &left_mon,
+        32,
+        6,
+        true,
+        false
+    ));
+
+    // Unknown cursor hides unless popup is open on that monitor.
+    assert!(!bar::should_show_autohide_bar_for_monitor(
+        None, &right_mon, 32, 6, true, false
+    ));
+    assert!(bar::should_show_autohide_bar_for_monitor(
+        None, &right_mon, 32, 6, false, true
+    ));
+
+    // Present transform params: 0.0 fully hidden above top, 1.0 settled at (0, 255), monotonic easing.
+    let (dy0, a0) = bar::autohide_present_params(32, 6, 1.0, 0.0);
+    let (dy_mid, a_mid) = bar::autohide_present_params(32, 6, 1.0, 0.5);
+    let (dy1, a1) = bar::autohide_present_params(32, 6, 1.0, 1.0);
+    assert_eq!((dy0, a0), (-38, 0));
+    assert_eq!((dy1, a1), (0, 255));
+    assert!(dy0 < dy_mid && dy_mid < dy1);
+    assert!(a0 < a_mid && a_mid < a1);
+
+    // 150% DPI scales slide distance proportionally and clamps out-of-range progress.
+    assert_eq!(bar::autohide_present_params(32, 6, 1.5, -0.5), (-57, 0));
+    assert_eq!(bar::autohide_present_params(32, 6, 1.5, 1.5), (0, 255));
+}

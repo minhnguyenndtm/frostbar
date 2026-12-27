@@ -146,6 +146,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 }
                 sh.tooltip.hide();
                 sh.render_bar_for_hwnd(hwnd);
+                sh.tick_bar_autohide();
             });
             LRESULT(0)
         }

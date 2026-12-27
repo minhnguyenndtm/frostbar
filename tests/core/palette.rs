@@ -1008,3 +1008,30 @@ fn palette_snap_floating_presets_match_en_vi_and_exact_prefix() {
             .any(|e| e.action == PaletteAction::WmCmd(WmCommand::SnapFloating(SnapPreset::Pip))));
     }
 }
+
+#[test]
+fn palette_bar_autohide_matches_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title) in [
+        (Lang::En, ">toggle-bar-autohide", "Bar: Toggle auto-hide"),
+        (Lang::En, ">autohide", "Bar: Toggle auto-hide"),
+        (Lang::En, ">auto-hide", "Bar: Toggle auto-hide"),
+        (Lang::Vi, ">toggle-bar-autohide", "Thanh bar: Bật/tắt tự ẩn"),
+        (Lang::Vi, ">tu an thanh bar", "Thanh bar: Bật/tắt tự ẩn"),
+        (Lang::Vi, ">an thanh bar", "Thanh bar: Bật/tắt tự ẩn"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        let matches: Vec<_> = entries
+            .iter()
+            .filter(|e| {
+                e.action == PaletteAction::WmCmd(WmCommand::ToggleBarAutohide) && e.title == title
+            })
+            .collect();
+        assert_eq!(
+            matches.len(),
+            1,
+            "expected single ToggleBarAutohide ({title}) for {lang:?} {q}"
+        );
+    }
+}

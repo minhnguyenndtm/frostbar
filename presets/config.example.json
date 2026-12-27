@@ -17,6 +17,7 @@
   "wallpaper_slideshow_mins": 0,
   "wallpaper_slideshow_shuffle": false,
   "hide_taskbar": true,
+  "bar_autohide": false,
   "bar_height": 32,
   "bar_offset_y": 6,
   "visualizer_enabled": true,

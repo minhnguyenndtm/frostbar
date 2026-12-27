@@ -68,6 +68,9 @@ fn offscreen_bar_at_dpi(ctx: &D2DContext, dpi: f32) -> BarWindow {
         dock_hover: crate::surface::DockHover::default(),
         last_glass_light: None,
         viz_rect: None,
+        autohide_shown: true,
+        autohide_visible: true,
+        autohide_progress: 1.0,
     }
 }
 

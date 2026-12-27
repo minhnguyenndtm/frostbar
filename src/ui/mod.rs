@@ -148,6 +148,7 @@ impl UiShell {
         let sw_changed = old.software_render != fresh.software_render;
         let font_changed = old.font_family != fresh.font_family;
         let hide_changed = old.hide_taskbar != fresh.hide_taskbar;
+        let autohide_changed = old.bar_autohide != fresh.bar_autohide;
         let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
 
         let sched_changed = old.theme_schedule != fresh.theme_schedule;
@@ -202,7 +203,11 @@ impl UiShell {
             }
             self.rebuild_bars();
         } else {
-            self.render_all_bars();
+            if autohide_changed {
+                self.set_bar_autohide(fresh.bar_autohide);
+            } else {
+                self.render_all_bars();
+            }
             if self.popup.kind.is_some() {
                 self.render_popup();
             }
@@ -277,6 +282,7 @@ impl UiShell {
             }
         }
         let monitors = enum_monitors();
+        let autohide = self.svc.state.config_snapshot().bar_autohide;
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
         let pad_top = bar::bleed_top(bar_offset_y);
         let surf_h = bar_height + pad_top + bar::BAR_BLEED_BOTTOM;
@@ -341,17 +347,29 @@ impl UiShell {
                 dock_hover: DockHover::default(),
                 last_glass_light: None,
                 viz_rect: None,
+                autohide_shown: !autohide,
+                autohide_visible: !autohide,
+                autohide_progress: if autohide { 0.0 } else { 1.0 },
             };
-            bar::render(&self.ctx, &self.svc.state, &mut bw);
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_SHOW);
+            if !autohide {
+                bar::render(&self.ctx, &self.svc.state, &mut bw);
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_SHOW);
+                }
             }
             self.bars.push(bw);
+        }
+        if autohide {
+            self.tick_bar_autohide();
+            self.ensure_bright_timer();
         }
     }
 
     pub fn render_all_bars(&mut self) {
         for bw in &mut self.bars {
+            if !bw.autohide_visible && !bw.autohide_shown {
+                continue;
+            }
             bar::render(&self.ctx, &self.svc.state, bw);
         }
         self.ensure_anim_timer();
@@ -361,6 +379,9 @@ impl UiShell {
     pub fn render_all_bars_viz_only(&mut self) {
         let mut any_full = false;
         for bw in &mut self.bars {
+            if !bw.autohide_visible && !bw.autohide_shown {
+                continue;
+            }
             if !bar::render_viz_only(&self.svc.state, bw) {
                 bar::render(&self.ctx, &self.svc.state, bw);
                 any_full = true;

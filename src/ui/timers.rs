@@ -1,13 +1,68 @@
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, KillTimer, SetTimer, SetWindowPos, ShowWindow, HWND_TOP, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE,
+};
 
-use super::{bar, UiShell};
+use super::{bar, BarWindow, MonitorInfo, UiShell};
 use crate::core::config::ScheduleSlot;
 use crate::core::state::{TIMER_ANIM, TIMER_BRIGHT};
 use crate::services::actions::SysAction;
+
+const AUTOHIDE_ANIM_SECS: f32 = 0.16;
+
+fn bar_base_win_y(bw: &BarWindow, bar_height: i32, bar_offset_y: i32) -> i32 {
+    let extra_h = (bw.surface.height - bar_height).max(0) as f32;
+    let pad_top = bw.bleed_top.clamp(0.0, extra_h);
+    bw.monitor.top + (((bar_offset_y as f32) - pad_top) * bw.monitor.scale()).round() as i32
+}
+
+fn monitors_match(a: &MonitorInfo, b: &MonitorInfo) -> bool {
+    (!a.device_name.is_empty() && a.device_name.eq_ignore_ascii_case(&b.device_name))
+        || (a.left == b.left && a.top == b.top)
+}
+
+fn show_bar_noactivate(hwnd: HWND) {
+    // Keep FrostBar in normal (non-topmost) Z-order while raising it above regular windows.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            HWND_TOP,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}
+
+fn snap_bar_autohide(bw: &mut BarWindow, bar_h: i32, bar_off_y: i32) {
+    if bw.autohide_shown {
+        bw.autohide_progress = 1.0;
+        bw.surface.set_present_transform(0, 255);
+        let win_y = bar_base_win_y(bw, bar_h, bar_off_y);
+        let _ = bw
+            .surface
+            .present_only(bw.hwnd, bw.monitor.left, win_y, 255);
+        if !bw.autohide_visible {
+            show_bar_noactivate(bw.hwnd);
+            bw.autohide_visible = true;
+        }
+    } else {
+        bw.autohide_progress = 0.0;
+        bw.surface.set_present_transform(0, 0);
+        if bw.autohide_visible {
+            unsafe {
+                let _ = ShowWindow(bw.hwnd, SW_HIDE);
+            }
+            bw.autohide_visible = false;
+        }
+    }
+}
 
 impl UiShell {
     pub fn is_anim_timer_active(&self) -> bool {
@@ -18,6 +73,7 @@ impl UiShell {
         if self.popup.pending_brightness.is_some()
             || self.popup.notes_dirty
             || self.osd.is_visible()
+            || self.svc.state.config_snapshot().bar_autohide
         {
             return true;
         }
@@ -68,16 +124,127 @@ impl UiShell {
     pub fn tick_bright_timer(&mut self) {
         self.flush_pending_brightness(false);
         self.flush_pending_notes(false);
+        self.tick_bar_autohide();
         self.tick_media_marquee();
         self.osd.hide_if_expired();
         self.ensure_bright_timer();
+    }
+
+    pub fn set_bar_autohide(&mut self, enabled: bool) {
+        if !enabled {
+            for bw in &mut self.bars {
+                bw.autohide_shown = true;
+                bw.autohide_progress = 1.0;
+                bw.surface.set_present_transform(0, 255);
+                bar::render(&self.ctx, &self.svc.state, bw);
+                if !bw.autohide_visible {
+                    show_bar_noactivate(bw.hwnd);
+                    bw.autohide_visible = true;
+                }
+            }
+            self.ensure_bright_timer();
+            self.ensure_anim_timer();
+            return;
+        }
+        self.tick_bar_autohide();
+        self.ensure_bright_timer();
+        self.ensure_anim_timer();
+    }
+
+    pub fn tick_bar_autohide(&mut self) {
+        if !self.svc.state.config_snapshot().bar_autohide {
+            return;
+        }
+        let mut pt = POINT::default();
+        let cursor = unsafe { GetCursorPos(&mut pt).is_ok() }.then_some((pt.x, pt.y));
+        let (bar_h, bar_off_y) = self.svc.state.bar_metrics();
+        let reduce_motion = crate::surface::system_reduce_motion();
+        let popup_mon = self.popup.kind.and(self.popup.monitor.as_ref()).cloned();
+
+        let mut hide_tip = false;
+        let mut need_anim = false;
+        for bw in &mut self.bars {
+            let popup_on_mon = popup_mon
+                .as_ref()
+                .is_some_and(|pm| monitors_match(pm, &bw.monitor));
+            let want = bar::should_show_autohide_bar_for_monitor(
+                cursor,
+                &bw.monitor,
+                bar_h,
+                bar_off_y,
+                bw.autohide_shown,
+                popup_on_mon,
+            );
+            if want != bw.autohide_shown {
+                bw.autohide_shown = want;
+                if want {
+                    if reduce_motion {
+                        bw.autohide_progress = 1.0;
+                        bw.surface.set_present_transform(0, 255);
+                        bar::render(&self.ctx, &self.svc.state, bw);
+                        if !bw.autohide_visible {
+                            show_bar_noactivate(bw.hwnd);
+                            bw.autohide_visible = true;
+                        }
+                    } else if !bw.autohide_visible {
+                        bw.autohide_progress = bw.autohide_progress.max(0.08);
+                        let (dy, alpha) = bar::autohide_present_params(
+                            bar_h,
+                            bar_off_y,
+                            bw.monitor.scale(),
+                            bw.autohide_progress,
+                        );
+                        bw.surface.set_present_transform(dy, alpha);
+                        bar::render(&self.ctx, &self.svc.state, bw);
+                        show_bar_noactivate(bw.hwnd);
+                        bw.autohide_visible = true;
+                        need_anim = true;
+                    } else {
+                        need_anim = true;
+                    }
+                } else {
+                    if bw.hover_pt.take().is_some() {
+                        hide_tip = true;
+                    }
+                    bw.dock_hover.clear_all();
+                    if reduce_motion {
+                        bw.autohide_progress = 0.0;
+                        bw.surface.set_present_transform(0, 0);
+                        if bw.autohide_visible {
+                            unsafe {
+                                let _ = ShowWindow(bw.hwnd, SW_HIDE);
+                            }
+                            bw.autohide_visible = false;
+                        }
+                    } else {
+                        need_anim = true;
+                    }
+                }
+            } else if bw.autohide_is_animating() {
+                if reduce_motion {
+                    snap_bar_autohide(bw, bar_h, bar_off_y);
+                } else {
+                    need_anim = true;
+                }
+            }
+        }
+        if hide_tip {
+            self.tooltip.hide();
+        }
+        if need_anim {
+            self.ensure_anim_timer();
+        }
     }
 
     pub fn has_active_animations(&self) -> bool {
         if crate::surface::system_reduce_motion() {
             return false;
         }
-        if self.bars.iter().any(|b| b.dock_hover.is_active()) {
+        if self
+            .bars
+            .iter()
+            .any(|b| b.dock_hover.is_active() || b.autohide_is_animating())
+        {
             return true;
         }
         if !crate::core::theme::active().liquid_glass {
@@ -143,6 +310,7 @@ impl UiShell {
         self.last_anim_tick = now;
 
         if crate::surface::system_reduce_motion() {
+            let (bar_h, bar_off_y) = self.svc.state.bar_metrics();
             for bw in &mut self.bars {
                 bw.dock_hover.reset();
                 bw.ws_droplet.clear();
@@ -151,6 +319,9 @@ impl UiShell {
                 bw.hover_island = 0;
                 bw.glass_pointer.reset();
                 bw.press_pulse.clear();
+                if bw.autohide_is_animating() {
+                    snap_bar_autohide(bw, bar_h, bar_off_y);
+                }
             }
             self.popup.glass_pointer.reset();
             self.popup.press_pulse.clear();
@@ -178,8 +349,46 @@ impl UiShell {
             self.popup.list_droplet.clear();
         }
 
+        let (bar_h, bar_off_y) = self.svc.state.bar_metrics();
         let mut redraw_bars = Vec::new();
         for bw in &mut self.bars {
+            if bw.autohide_is_animating() {
+                let step = dt / AUTOHIDE_ANIM_SECS;
+                if bw.autohide_shown {
+                    bw.autohide_progress = (bw.autohide_progress + step).min(1.0);
+                } else {
+                    bw.autohide_progress = (bw.autohide_progress - step).max(0.0);
+                }
+                if bw.autohide_progress <= 0.001 && !bw.autohide_shown {
+                    bw.autohide_progress = 0.0;
+                    bw.surface.set_present_transform(0, 0);
+                    if bw.autohide_visible {
+                        unsafe {
+                            let _ = ShowWindow(bw.hwnd, SW_HIDE);
+                        }
+                        bw.autohide_visible = false;
+                    }
+                } else {
+                    let (dy, alpha) = bar::autohide_present_params(
+                        bar_h,
+                        bar_off_y,
+                        bw.monitor.scale(),
+                        bw.autohide_progress,
+                    );
+                    bw.surface.set_present_transform(dy, alpha);
+                    let win_y = bar_base_win_y(bw, bar_h, bar_off_y);
+                    let _ = bw
+                        .surface
+                        .present_only(bw.hwnd, bw.monitor.left, win_y + dy, alpha);
+                    if !bw.autohide_visible {
+                        show_bar_noactivate(bw.hwnd);
+                        bw.autohide_visible = true;
+                    }
+                }
+            }
+            if !bw.autohide_visible && !bw.autohide_shown {
+                continue;
+            }
             let dock_active = bw.dock_hover.is_active();
             if dock_active {
                 bw.dock_hover.step(dt);

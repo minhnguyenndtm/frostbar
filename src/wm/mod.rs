@@ -103,6 +103,7 @@ pub enum WmCommand {
     RefreshState,
     SwitchWindows,
     OpenConfig,
+    ToggleBarAutohide,
     WmExit,
     Shutdown,
 }
@@ -369,6 +370,7 @@ impl WmCommand {
             "refresh-state" => (tokens.len() == 1).then_some(Self::RefreshState),
             "switch-windows" => (tokens.len() == 1).then_some(Self::SwitchWindows),
             "open-config" => (tokens.len() == 1).then_some(Self::OpenConfig),
+            "toggle-bar-autohide" => (tokens.len() == 1).then_some(Self::ToggleBarAutohide),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

@@ -262,6 +262,9 @@ pub struct BarWindow {
     pub dock_hover: DockHover,
     pub last_glass_light: Option<bool>,
     pub viz_rect: Option<D2D_RECT_F>,
+    pub autohide_shown: bool,
+    pub autohide_visible: bool,
+    pub autohide_progress: f32,
 }
 
 impl BarWindow {
@@ -291,6 +294,11 @@ impl BarWindow {
 
     pub fn prune_app_icon_bmps(&mut self, valid_hwnds: &[isize]) {
         self.app_icon_bmps.retain(|h, _| valid_hwnds.contains(h));
+    }
+
+    pub fn autohide_is_animating(&self) -> bool {
+        let target = if self.autohide_shown { 1.0 } else { 0.0 };
+        (self.autohide_progress - target).abs() > 0.001
     }
 }
 

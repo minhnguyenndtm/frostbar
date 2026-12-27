@@ -309,7 +309,8 @@ impl super::WmRuntime {
             | WmCommand::ClosePopup
             | WmCommand::RefreshState
             | WmCommand::SwitchWindows
-            | WmCommand::OpenConfig => {
+            | WmCommand::OpenConfig
+            | WmCommand::ToggleBarAutohide => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {
                     let code = match cmd {
@@ -336,6 +337,7 @@ impl super::WmRuntime {
                         WmCommand::RefreshState => 20,
                         WmCommand::SwitchWindows => 21,
                         WmCommand::OpenConfig => 22,
+                        WmCommand::ToggleBarAutohide => 23,
                         _ => unreachable!(),
                     };
                     unsafe {

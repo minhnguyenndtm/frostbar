@@ -513,6 +513,7 @@ pub struct Config {
     /// Maximum unpinned clipboard entries kept in memory (clamped `5..=50`).
     pub clipboard_history_limit: usize,
     pub hide_taskbar: bool,
+    pub bar_autohide: bool,
     pub bar_height: i32,
     pub bar_offset_y: i32,
     pub visualizer_enabled: bool,
@@ -545,6 +546,7 @@ impl Default for Config {
             clipboard_history: false,
             clipboard_history_limit: 20,
             hide_taskbar: true,
+            bar_autohide: false,
             bar_height: 32,
             bar_offset_y: 6,
             visualizer_enabled: true,

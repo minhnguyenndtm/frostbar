@@ -1552,6 +1552,43 @@ pub(super) fn push_commands(
         "rename-workspace --clear",
         PaletteAction::RenameWorkspace(None),
     );
+    let autohide_before = out.len();
+    push_command(
+        out,
+        term,
+        lang,
+        "Bar: Toggle auto-hide",
+        "Thanh bar: Bật/tắt tự ẩn",
+        "toggle-bar-autohide · tu an thanh bar",
+        PaletteAction::WmCmd(WmCommand::ToggleBarAutohide),
+    );
+    if out.len() == autohide_before {
+        if let Some((score, _)) = [
+            "toggle-bar-autohide",
+            "auto-hide",
+            "autohide",
+            "tu an thanh bar",
+            "an thanh bar",
+        ]
+        .into_iter()
+        .find_map(|a| fuzzy_score(term, a))
+        {
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: if lang == Lang::Vi {
+                    "Thanh bar: Bật/tắt tự ẩn"
+                } else {
+                    "Bar: Toggle auto-hide"
+                }
+                .into(),
+                subtitle: "toggle-bar-autohide · tu an thanh bar".into(),
+                badge: "CMD".into(),
+                action: PaletteAction::WmCmd(WmCommand::ToggleBarAutohide),
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     if mode == PaletteMode::Commands
         || lower_term.starts_with("snap")
         || lower_term == "pip"
