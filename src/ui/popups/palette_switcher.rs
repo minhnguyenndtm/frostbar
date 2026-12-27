@@ -191,13 +191,36 @@ impl UiShell {
                     crate::core::theme::ThemePreset::Wallpaper => {
                         self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
                     }
-                    crate::core::theme::ThemePreset::LiquidGlass => {
+                    crate::core::theme::ThemePreset::LiquidGlass
+                    | crate::core::theme::ThemePreset::FrostGlass => {
                         self.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
                     }
                     _ => {}
                 }
                 let msg = strings(self.svc.state.lang()).toast_theme_applied;
                 self.svc.state.set_toast(msg, false, 2000);
+                self.sync_borders();
+                self.render_all_bars();
+            }
+            PaletteAction::SetGlassVariant(name) => {
+                let variant = crate::core::theme::GlassVariant::parse(&name);
+                crate::core::theme::set_glass_variant(variant);
+                if let Ok(mut cfg) = self.svc.state.config.write() {
+                    cfg.glass_variant = variant.as_str().to_string();
+                }
+                let msg = strings(self.svc.state.lang()).toast_theme_applied;
+                self.svc.state.set_toast(msg, false, 1800);
+                self.sync_borders();
+                self.render_all_bars();
+            }
+            PaletteAction::SetGlassAppearance(name) => {
+                let appearance = crate::core::theme::GlassAppearance::parse(&name);
+                crate::core::theme::set_glass_appearance(appearance);
+                if let Ok(mut cfg) = self.svc.state.config.write() {
+                    cfg.glass_appearance = appearance.as_str().to_string();
+                }
+                let msg = strings(self.svc.state.lang()).toast_theme_applied;
+                self.svc.state.set_toast(msg, false, 1800);
                 self.sync_borders();
                 self.render_all_bars();
             }

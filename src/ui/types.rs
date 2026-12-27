@@ -245,6 +245,7 @@ pub struct BarWindow {
     pub bleed_top: f32,
     pub island_rects: [D2D_RECT_F; 3],
     pub dock_hover: DockHover,
+    pub last_glass_light: Option<bool>,
 }
 
 impl BarWindow {
@@ -289,6 +290,7 @@ pub struct PopupState {
     pub flow_anim: FlowEntrance,
     pub tab_droplet: LiquidDroplet,
     pub list_droplet: LiquidDroplet,
+    pub last_glass_light: Option<bool>,
     // Calendar
     pub cal_year: i32,
     pub cal_month: u32, // 1..=12
@@ -350,6 +352,7 @@ impl Default for PopupState {
             flow_anim: FlowEntrance::default(),
             tab_droplet: LiquidDroplet::default(),
             list_droplet: LiquidDroplet::default(),
+            last_glass_light: None,
             cal_year: y,
             cal_month: m,
             control_tab: ControlTab::Controls,

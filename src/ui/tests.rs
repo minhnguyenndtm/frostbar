@@ -9,6 +9,8 @@ use crate::core::state::{
     WmState, WmWindow, WmWorkspace,
 };
 
+static THEME_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Builds an offscreen bar window with a fake HWND and a 1920x32 surface at 96 DPI.
 fn offscreen_bar(ctx: &D2DContext) -> BarWindow {
     offscreen_bar_at_dpi(ctx, 96.0)
@@ -54,6 +56,7 @@ fn offscreen_bar_at_dpi(ctx: &D2DContext, dpi: f32) -> BarWindow {
         bleed_top: 0.0,
         island_rects: [D2D_RECT_F::default(); 3],
         dock_hover: crate::surface::DockHover::default(),
+        last_glass_light: None,
     }
 }
 
@@ -218,6 +221,8 @@ fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
             dpi: 192.0,
         },
     ];
+    let _theme_guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::core::theme::apply_preset("frost");
     for mon in &monitors {
         let scale = mon.scale();
         let edge_pad = (8.0 * scale).round() as i32;
@@ -387,6 +392,7 @@ fn render_bar_across_all_theme_presets() {
     use crate::core::theme::{self, ThemePalette};
     use crate::surface::ScreenRegion;
 
+    let _theme_guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
     let state = populated_state(Lang::En);
     for preset in ["frost", "catppuccin", "nord", "gruvbox", "liquid-glass"] {
@@ -410,6 +416,9 @@ fn render_bar_across_all_theme_presets() {
         built.width,
         built.height,
         built.bgra,
+        built.sharp_width,
+        built.sharp_height,
+        built.sharp_bgra,
         built.top_luma,
         built.avg_luma,
     );
@@ -478,6 +487,7 @@ fn render_bar_dock_hover_across_three_islands_and_themes() {
 
     use crate::core::theme;
 
+    let _theme_guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ctx = D2DContext::new("Segoe UI").expect("D2D context");
     let state = populated_state(Lang::En);
     let pad_top = crate::ui::bar::bleed_top(6);
@@ -763,4 +773,220 @@ fn control_popup_mixer_renders_sessions_offscreen() {
         .hits
         .iter()
         .any(|h| matches!(h.action, HitAction::SetControlTab(ControlTab::Mixer))));
+}
+
+#[test]
+fn apple_liquid_glass_renders_all_variants_tones_and_bento_offscreen() {
+    use crate::core::theme::{self, GlassAppearance, GlassVariant};
+    use crate::surface::{CapturedBackdrop, ScreenRegion};
+
+    let _theme_guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    let state = populated_state(Lang::En);
+    if let Ok(mut ctrl) = state.control.write() {
+        ctrl.brightness = Some(72);
+        ctrl.bluetooth = Some(true);
+        ctrl.caffeine = true;
+    }
+    if let Ok(mut audio) = state.audio.write() {
+        audio.playback = vec![
+            AudioDevice {
+                id: "out-1".into(),
+                name: "Speakers".into(),
+                volume: 65,
+                is_muted: false,
+                is_default: true,
+            },
+            AudioDevice {
+                id: "out-2".into(),
+                name: "Headphones".into(),
+                volume: 40,
+                is_muted: false,
+                is_default: false,
+            },
+        ];
+        audio.sessions = vec![AppAudioSession {
+            id: "sess-1".into(),
+            pid: 4242,
+            name: "Spotify".into(),
+            volume: 80,
+            is_muted: false,
+        }];
+    }
+
+    let synth = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(96, 54, |x, y| {
+        image::Rgba([(x * 2) as u8, (y * 4) as u8, 220, 255])
+    }));
+    let built = crate::services::wallpapers::build_blurred_backdrop_from_image(&synth)
+        .expect("backdrop build");
+    theme::set_glass_backdrop(
+        built.width,
+        built.height,
+        built.bgra,
+        built.sharp_width,
+        built.sharp_height,
+        built.sharp_bgra,
+        built.top_luma,
+        built.avg_luma,
+    );
+
+    let mon = MonitorInfo {
+        device_name: r"\\.\DISPLAY1".into(),
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+        is_primary: true,
+        dpi: 96.0,
+    };
+
+    // Control Center dimensions: 356x564 for Apple Liquid Glass vs 344x540 for Frost Glass.
+    theme::apply_preset("liquid-glass");
+    let (_, _, lw_apple, lh_apple, _, _) =
+        UiShell::popup_dims_and_pos(PopupKind::Control, &mon, 6, 32);
+    assert_eq!((lw_apple, lh_apple), (356, 564));
+
+    theme::apply_preset("frost-glass");
+    let (_, _, lw_legacy, lh_legacy, _, _) =
+        UiShell::popup_dims_and_pos(PopupKind::Control, &mon, 6, 32);
+    assert_eq!((lw_legacy, lh_legacy), (344, 540));
+
+    // Exercise Apple Liquid Glass across all 3 variants x Light/Dark tones.
+    theme::apply_preset("liquid-glass");
+    let cap_dark = std::sync::Arc::new(CapturedBackdrop {
+        rev: 9_001,
+        width: 64,
+        height: 64,
+        bgra: vec![24; 64 * 64 * 4]
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| if i % 4 == 3 { 255 } else { v })
+            .collect(),
+        luma: 0.12,
+        suspected_drm_black: false,
+    });
+    let cap_light = std::sync::Arc::new(CapturedBackdrop {
+        rev: 9_002,
+        width: 64,
+        height: 64,
+        bgra: vec![235; 64 * 64 * 4]
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| if i % 4 == 3 { 255 } else { v })
+            .collect(),
+        luma: 0.90,
+        suspected_drm_black: false,
+    });
+
+    for variant in [
+        GlassVariant::Clear,
+        GlassVariant::Regular,
+        GlassVariant::Tinted,
+    ] {
+        theme::set_glass_variant(variant);
+        for (is_light, cap) in [(false, cap_dark.clone()), (true, cap_light.clone())] {
+            theme::set_glass_appearance(if is_light {
+                GlassAppearance::Light
+            } else {
+                GlassAppearance::Dark
+            });
+            theme::with_surface_tone(is_light, || {
+                let mut bw = offscreen_bar(&ctx);
+                crate::ui::bar::render(&ctx, &state, &mut bw);
+                assert!(!bw.hits.is_empty());
+
+                // Control Center Bento (Controls & Mixer)
+                for tab in [ControlTab::Controls, ControlTab::Mixer] {
+                    let mut popup = PopupState {
+                        surface: LayeredSurface::new(&ctx, 356, 564, 96.0).ok(),
+                        control_tab: tab,
+                        show_out_menu: tab == ControlTab::Controls,
+                        ..Default::default()
+                    };
+                    if let Some(s) = popup.surface.as_ref() {
+                        s.set_captured_backdrop(Some(cap.clone()));
+                        s.set_backdrop_region(ScreenRegion::from_phys_rect(
+                            1556, 44, 1912, 608, 0, 0, 1920, 1080,
+                        ));
+                    }
+                    crate::ui::popups::control::render(
+                        &ctx,
+                        HWND::default(),
+                        &state,
+                        &mut popup,
+                        0,
+                        0,
+                    );
+                    assert!(!popup.hits.is_empty());
+                    for hit in &popup.hits {
+                        assert!(hit.rect.left >= 0.0 && hit.rect.right <= 356.0);
+                        assert!(hit.rect.top >= 0.0 && hit.rect.bottom <= 564.0);
+                    }
+                }
+
+                // Palette, Calendar, Media, OSD
+                let mut pal = PopupState {
+                    surface: LayeredSurface::new(&ctx, 560, 400, 96.0).ok(),
+                    ..Default::default()
+                };
+                if let Some(s) = pal.surface.as_ref() {
+                    s.set_captured_backdrop(Some(cap.clone()));
+                }
+                crate::ui::popups::palette::render(&ctx, HWND::default(), &state, &mut pal, 0, 0);
+
+                let mut cal = PopupState {
+                    surface: LayeredSurface::new(&ctx, 300, 316, 96.0).ok(),
+                    ..Default::default()
+                };
+                if let Some(s) = cal.surface.as_ref() {
+                    s.set_captured_backdrop(Some(cap.clone()));
+                }
+                crate::ui::popups::calendar::render(
+                    &ctx,
+                    HWND::default(),
+                    Lang::En,
+                    &mut cal,
+                    0,
+                    0,
+                );
+
+                let mut med = PopupState {
+                    surface: LayeredSurface::new(&ctx, 348, 224, 96.0).ok(),
+                    ..Default::default()
+                };
+                if let Some(s) = med.surface.as_ref() {
+                    s.set_captured_backdrop(Some(cap.clone()));
+                }
+                crate::ui::popups::media::render(&ctx, HWND::default(), &state, &mut med, 0, 0);
+
+                let osd_surf = LayeredSurface::new(&ctx, 228, 46, 96.0).expect("osd surf");
+                osd_surf.set_captured_backdrop(Some(cap));
+                osd_surf.begin();
+                crate::ui::osd::draw_osd(
+                    &ctx,
+                    &osd_surf,
+                    &crate::ui::osd::OsdPayload::Volume {
+                        pct: 64,
+                        muted: false,
+                    },
+                    Lang::En,
+                );
+                let _ = osd_surf.end_and_present(HWND::default(), 0, 0);
+            });
+        }
+    }
+
+    // Legacy frost-glass smoke render
+    theme::apply_preset("frost-glass");
+    let mut legacy_cc = PopupState {
+        surface: LayeredSurface::new(&ctx, 344, 540, 96.0).ok(),
+        ..Default::default()
+    };
+    crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut legacy_cc, 0, 0);
+    assert!(!legacy_cc.hits.is_empty());
+
+    // Restore global state
+    theme::set_glass_variant(GlassVariant::Regular);
+    theme::set_glass_appearance(GlassAppearance::Auto);
+    theme::apply_preset("frost");
 }

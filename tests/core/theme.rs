@@ -1,5 +1,7 @@
 use frostbar::core::theme::{
-    active, apply_preset, icons, process_app_icon, set_active, ThemePalette, ThemePreset, BAR_BG,
+    active, apply_preset, glass_appearance, glass_variant, icons, popup_radius, process_app_icon,
+    resolve_surface_is_light, set_active, set_glass_appearance, set_glass_variant,
+    with_surface_tone, GlassAppearance, GlassMode, GlassVariant, ThemePalette, ThemePreset, BAR_BG,
     FONT_FAMILY, PRESET_NAMES,
 };
 use windows::core::PCWSTR;
@@ -97,6 +99,17 @@ fn theme_preset_parse_is_case_insensitive_with_frost_default() {
         ThemePreset::parse(" Liquid-Glass "),
         ThemePreset::LiquidGlass
     );
+    assert_eq!(ThemePreset::parse("apple-glass"), ThemePreset::LiquidGlass);
+    assert_eq!(ThemePreset::parse("tahoe"), ThemePreset::LiquidGlass);
+    assert_eq!(ThemePreset::parse("tahoe-glass"), ThemePreset::LiquidGlass);
+    assert_eq!(ThemePreset::parse("frost-glass"), ThemePreset::FrostGlass);
+    assert_eq!(
+        ThemePreset::parse("liquid-glass-legacy"),
+        ThemePreset::FrostGlass
+    );
+    assert!(ThemePreset::LiquidGlass.uses_glass());
+    assert!(ThemePreset::FrostGlass.uses_glass());
+    assert!(!ThemePreset::Frost.uses_glass());
     assert_eq!(ThemePreset::parse("unknown"), ThemePreset::Frost);
     assert_eq!(ThemePreset::parse(""), ThemePreset::Frost);
     assert_eq!(
@@ -107,7 +120,8 @@ fn theme_preset_parse_is_case_insensitive_with_frost_default() {
             "nord",
             "gruvbox",
             "wallpaper",
-            "liquid-glass"
+            "liquid-glass",
+            "frost-glass"
         ]
     );
     for name in PRESET_NAMES {
@@ -123,6 +137,7 @@ fn theme_palettes_are_distinct_and_high_contrast() {
         ("nord", ThemePalette::nord()),
         ("gruvbox", ThemePalette::gruvbox()),
         ("liquid-glass", ThemePalette::liquid_glass()),
+        ("frost-glass", ThemePalette::frost_glass()),
         (
             "wallpaper",
             ThemePalette::from_wallpaper_rgb([30, 110, 235], [240, 120, 25], [48, 36, 30]),
@@ -214,4 +229,130 @@ fn apply_preset_updates_active_palette_and_restores_frost() {
         color_tuple(active().bar_bg),
         color_tuple(ThemePalette::frost().bar_bg)
     );
+}
+
+#[test]
+fn glass_variant_appearance_config_compat_and_wcag() {
+    assert_eq!(
+        GlassVariant::parse_strict("CLEAR"),
+        Some(GlassVariant::Clear)
+    );
+    assert_eq!(
+        GlassVariant::parse_strict("regular"),
+        Some(GlassVariant::Regular)
+    );
+    assert_eq!(
+        GlassVariant::parse_strict("tinted"),
+        Some(GlassVariant::Tinted)
+    );
+    assert_eq!(GlassVariant::parse_strict("invalid"), None);
+    assert_eq!(GlassVariant::parse("bad"), GlassVariant::Regular);
+
+    assert_eq!(
+        GlassAppearance::parse_strict("auto"),
+        Some(GlassAppearance::Auto)
+    );
+    assert_eq!(
+        GlassAppearance::parse_strict("LIGHT"),
+        Some(GlassAppearance::Light)
+    );
+    assert_eq!(
+        GlassAppearance::parse_strict("dark"),
+        Some(GlassAppearance::Dark)
+    );
+    assert_eq!(GlassAppearance::parse_strict("sepia"), None);
+    assert_eq!(GlassAppearance::parse("bad"), GlassAppearance::Auto);
+
+    // Backward compatibility: older config.json missing both new fields must default cleanly.
+    let mut cfg: frostbar::core::config::Config =
+        serde_json::from_str(r#"{"theme":"tahoe"}"#).expect("parse legacy config");
+    cfg.normalize();
+    assert_eq!(cfg.theme, "liquid-glass");
+    assert_eq!(cfg.glass_variant, "regular");
+    assert_eq!(cfg.glass_appearance, "auto");
+
+    // Hysteresis thresholds in Auto mode.
+    set_glass_appearance(GlassAppearance::Auto);
+    assert!(resolve_surface_is_light(0.53, None));
+    assert!(!resolve_surface_is_light(0.52, None));
+    assert!(resolve_surface_is_light(0.50, Some(true)));
+    assert!(!resolve_surface_is_light(0.49, Some(true)));
+    assert!(!resolve_surface_is_light(0.56, Some(false)));
+    assert!(resolve_surface_is_light(0.57, Some(false)));
+
+    set_glass_appearance(GlassAppearance::Light);
+    assert!(resolve_surface_is_light(0.05, Some(false)));
+    set_glass_appearance(GlassAppearance::Dark);
+    assert!(!resolve_surface_is_light(0.95, Some(true)));
+    set_glass_appearance(GlassAppearance::Auto);
+
+    // Light/Dark crystal palettes preserve strong text contrast and white prominent labels.
+    let light = ThemePalette::apple_liquid_light();
+    let dark = ThemePalette::apple_liquid_dark();
+    assert!(light.is_light && !dark.is_light);
+    assert_eq!(light.glass_mode, GlassMode::AppleLiquid);
+    assert_eq!(dark.glass_mode, GlassMode::AppleLiquid);
+    assert_eq!(color_tuple(light.prominent_text), (1.0, 1.0, 1.0, 1.0));
+    assert_eq!(color_tuple(dark.prominent_text), (1.0, 1.0, 1.0, 1.0));
+
+    let srgb_to_lin = |v: f32| -> f32 {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let wcag_lum = |c: D2D1_COLOR_F| -> f32 {
+        0.2126 * srgb_to_lin(c.r) + 0.7152 * srgb_to_lin(c.g) + 0.0722 * srgb_to_lin(c.b)
+    };
+    let wcag_ratio = |a: D2D1_COLOR_F, b: D2D1_COLOR_F| -> f32 {
+        let la = wcag_lum(a) + 0.05;
+        let lb = wcag_lum(b) + 0.05;
+        la.max(lb) / la.min(lb)
+    };
+    assert!(wcag_ratio(light.text, light.bar_bg) > 10.0);
+    assert!(wcag_ratio(light.prominent_text, light.ws_focused_a) >= 4.5);
+    assert!(wcag_ratio(dark.text, dark.bar_bg) > 10.0);
+    assert!(wcag_ratio(dark.prominent_text, dark.ws_focused_a) >= 4.5);
+
+    // Popup radii by glass mode.
+    set_glass_variant(GlassVariant::Regular);
+    assert_eq!(glass_variant(), GlassVariant::Regular);
+    assert_eq!(glass_appearance(), GlassAppearance::Auto);
+    let _ = apply_preset("liquid-glass");
+    assert_eq!(popup_radius(), 22.0);
+    let _ = apply_preset("frost-glass");
+    assert_eq!(popup_radius(), 16.0);
+    let _ = apply_preset("frost");
+    assert_eq!(popup_radius(), 12.0);
+}
+
+#[test]
+fn with_surface_tone_restores_on_nested_and_panic_unwind() {
+    let _ = apply_preset("liquid-glass");
+    set_glass_appearance(GlassAppearance::Auto);
+    assert!(!active().is_light);
+
+    with_surface_tone(true, || {
+        assert!(active().is_light);
+        with_surface_tone(false, || {
+            assert!(!active().is_light);
+        });
+        assert!(active().is_light);
+    });
+    assert!(!active().is_light);
+
+    let caught = std::panic::catch_unwind(|| {
+        with_surface_tone(true, || {
+            assert!(active().is_light);
+            panic!("simulated render panic");
+        });
+    });
+    assert!(caught.is_err());
+    assert!(
+        !active().is_light,
+        "RAII guard must restore palette after unwind"
+    );
+
+    let _ = apply_preset("frost");
 }

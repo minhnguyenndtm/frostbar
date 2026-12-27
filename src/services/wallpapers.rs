@@ -313,27 +313,49 @@ pub fn decode_supported_image(path: &Path) -> Option<DynamicImage> {
     }
 }
 
-/// Pre-blurred wallpaper buffer plus band luminance for adaptive Liquid Glass contrast.
+/// Pre-blurred wallpaper buffer plus sharp unblurred slice (<= 480px) and band luminance.
 pub struct BlurredBackdrop {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
+    pub sharp_width: u32,
+    pub sharp_height: u32,
+    pub sharp_bgra: Vec<u8>,
     pub top_luma: f32,
     pub avg_luma: f32,
 }
 
-/// Downscale, blur, and subtly boost vibrancy of a wallpaper for the Liquid Glass backdrop.
-/// Keeps RAM tiny (~230 KB for 320x180 BGRA) while scaling blur sigma cleanly across aspect ratios.
+/// Downscale a wallpaper into both a sharp buffer (<= 480px, for Apple Liquid Glass SDF lensing)
+/// and a pre-blurred buffer (<= 320px, for legacy `frost-glass`), measuring top/avg luminance.
 pub fn build_blurred_backdrop_from_image(img: &DynamicImage) -> Option<BlurredBackdrop> {
     let (src_w, src_h) = (img.width(), img.height());
     if src_w == 0 || src_h == 0 {
         return None;
     }
+    const MAX_SHARP_DIM: u32 = 480;
+    let sharp_scale = (MAX_SHARP_DIM as f32 / src_w.max(src_h) as f32).min(1.0);
+    let sharp_w = ((src_w as f32 * sharp_scale).round() as u32).max(1);
+    let sharp_h = ((src_h as f32 * sharp_scale).round() as u32).max(1);
+    let mut sharp_rgba = img
+        .resize_exact(sharp_w, sharp_h, FilterType::Triangle)
+        .to_rgba8();
+    for px in sharp_rgba.pixels_mut() {
+        px[3] = 255;
+    }
+    let sharp_bgra = rgba_to_premul_bgra(sharp_rgba.as_raw());
+
     const MAX_DIM: u32 = 320;
-    let scale = (MAX_DIM as f32 / src_w.max(src_h) as f32).min(1.0);
-    let w = ((src_w as f32 * scale).round() as u32).max(1);
-    let h = ((src_h as f32 * scale).round() as u32).max(1);
-    let resized = img.resize_exact(w, h, FilterType::Triangle).to_rgba8();
+    let (w, h, resized) = if sharp_w.max(sharp_h) <= MAX_DIM {
+        (sharp_w, sharp_h, sharp_rgba)
+    } else {
+        let scale = (MAX_DIM as f32 / sharp_w.max(sharp_h) as f32).min(1.0);
+        let w = ((sharp_w as f32 * scale).round() as u32).max(1);
+        let h = ((sharp_h as f32 * scale).round() as u32).max(1);
+        let resized = DynamicImage::ImageRgba8(sharp_rgba)
+            .resize_exact(w, h, FilterType::Triangle)
+            .to_rgba8();
+        (w, h, resized)
+    };
     // Normalize blur radius against the shorter axis so ultrawide wallpapers don't over-blur vertically.
     let sigma = (w.min(h) as f32 * 0.055).clamp(4.5, 11.0);
     let mut blurred = image::imageops::fast_blur(&resized, sigma);
@@ -379,6 +401,9 @@ pub fn build_blurred_backdrop_from_image(img: &DynamicImage) -> Option<BlurredBa
         width: w,
         height: h,
         bgra,
+        sharp_width: sharp_w,
+        sharp_height: sharp_h,
+        sharp_bgra,
         top_luma,
         avg_luma,
     })

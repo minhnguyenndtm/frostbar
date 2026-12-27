@@ -131,6 +131,20 @@ pub fn resolve_border_colors(
     palette: &ThemePalette,
 ) -> (Vec<D2D1_COLOR_F>, D2D1_COLOR_F) {
     if cfg.auto_sync_theme {
+        if palette.is_apple_glass() {
+            let active = vec![
+                crate::core::theme::rgba(255, 255, 255, 0.90),
+                palette.accent_sky,
+                palette.accent_cyan,
+                crate::core::theme::rgba(230, 242, 255, 0.84),
+            ];
+            let inactive = if palette.is_light {
+                crate::core::theme::rgba(15, 20, 28, 0.16)
+            } else {
+                crate::core::theme::rgba(255, 255, 255, 0.22)
+            };
+            return (active, inactive);
+        }
         if palette.liquid_glass {
             let active = vec![
                 crate::core::theme::rgba(255, 255, 255, 0.85),

@@ -42,7 +42,7 @@ pub fn render(
     let mem_hist: Vec<u8> = sys.history.iter().map(|&(_, m)| m).collect();
 
     surf.begin();
-    crate::ui::popups::common::draw_panel(surf, w, h);
+    crate::ui::popups::common::draw_panel_kind(surf, w, h, crate::surface::GlassKind::PopupText);
 
     // Header
     surf.draw_text(
@@ -323,6 +323,7 @@ pub fn render(
                         right: row_r.left + 30.0,
                         bottom: row_r.top + 30.5,
                     };
+                    let on_apple_sel = win.has_focus && th.is_apple_glass();
                     draw_app_icon(
                         ctx,
                         surf,
@@ -330,7 +331,9 @@ pub fn render(
                         win.handle,
                         &win.process_name,
                         icon_r,
-                        if win.has_focus {
+                        if on_apple_sel {
+                            th.prominent_text
+                        } else if win.has_focus {
                             th.accent_cyan
                         } else {
                             th.text_muted
@@ -381,7 +384,11 @@ pub fn render(
                             bottom: row_r.top + 22.0,
                         },
                         FontKind::Small11,
-                        th.text_bright,
+                        if on_apple_sel {
+                            th.prominent_text
+                        } else {
+                            th.text_bright
+                        },
                         TextAlign::Left,
                     );
                     surf.draw_text(
@@ -394,7 +401,11 @@ pub fn render(
                             bottom: row_r.bottom - 3.0,
                         },
                         FontKind::Small10,
-                        th.text_muted,
+                        if on_apple_sel {
+                            theme::rgba(255, 255, 255, 0.84)
+                        } else {
+                            th.text_muted
+                        },
                         TextAlign::Left,
                     );
 
@@ -440,7 +451,11 @@ pub fn render(
                         icons::CLOSE,
                         xr,
                         FontKind::Small10,
-                        th.accent_danger,
+                        if (th.liquid_glass && is_hover(xr)) || on_apple_sel {
+                            th.prominent_text
+                        } else {
+                            th.accent_danger
+                        },
                         TextAlign::Center,
                     );
                     let clipped_x = D2D_RECT_F {

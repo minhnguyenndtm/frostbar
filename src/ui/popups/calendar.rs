@@ -325,7 +325,7 @@ pub fn render(
         }
 
         let txt_col = if is_today {
-            th.text_bright
+            th.prominent_text
         } else if other {
             th.text_dim
         } else {

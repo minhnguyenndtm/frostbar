@@ -1,6 +1,8 @@
 {
   "language": "en",
   "theme": "frost",
+  "glass_variant": "regular",
+  "glass_appearance": "auto",
   "font_family": "JetBrainsMono NF",
   "wallpaper_dir": "",
   "hide_taskbar": true,

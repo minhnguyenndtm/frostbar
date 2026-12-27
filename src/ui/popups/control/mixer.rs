@@ -3,7 +3,9 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::AudioState;
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
+use crate::surface::{
+    D2DContext, FontKind, GlassControlStyle, GlassKind, LayeredSurface, TextAlign,
+};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, SliderKind};
 
@@ -24,13 +26,19 @@ pub(super) fn draw_mixer(
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
     let th = theme::active();
+    let is_apple = th.is_apple_glass();
+    let mod_x = if is_apple { 6.0 } else { 12.0 };
+    let inner_x = mod_x + 10.0;
+    let inner_w = cw - 20.0;
     let card = D2D_RECT_F {
-        left: 12.0,
+        left: mod_x,
         top: y,
-        right: 12.0 + cw,
-        bottom: h - 14.0,
+        right: mod_x + cw,
+        bottom: h - (if is_apple { 6.0 } else { 14.0 }),
     };
-    if th.liquid_glass {
+    if is_apple {
+        surf.draw_apple_glass_panel(card, 20.0, GlassKind::Popup, None, true);
+    } else if th.liquid_glass {
         surf.draw_glass_control(card, 12.0, GlassControlStyle::Container);
     } else {
         surf.fill_rounded_rect(card, 9.0, th.card_bg);
@@ -77,15 +85,82 @@ pub(super) fn draw_mixer(
             ctx,
             &sess.name,
             D2D_RECT_F {
-                left: 22.0,
+                left: inner_x,
                 top: row_top + 2.0,
-                right: w - 20.0,
+                right: inner_x + inner_w,
                 bottom: row_top + 18.0,
             },
             FontKind::Small10Semi,
             th.text,
             TextAlign::Left,
         );
+
+        let is_dragging = matches!(
+            dragging_kind,
+            Some(SliderKind::AppSession(id)) if id == &sess.id
+        );
+        if is_apple {
+            let pill_r = D2D_RECT_F {
+                left: inner_x,
+                top: row_top + 20.0,
+                right: inner_x + inner_w,
+                bottom: row_top + 44.0,
+            };
+            let icon = if sess.is_muted {
+                icons::VOL_OFF
+            } else {
+                icons::VOL_HIGH
+            };
+            let val_txt = if sess.is_muted {
+                "Mute".to_string()
+            } else {
+                format!("{}%", sess.volume)
+            };
+            let frac = (sess.volume as f32 / 100.0).clamp(0.0, 1.0);
+            surf.draw_tahoe_slider(
+                ctx,
+                pill_r,
+                frac,
+                icon,
+                &val_txt,
+                th.accent_sky,
+                is_dragging || is_hover(pill_r),
+                sess.is_muted,
+            );
+            let track_r = D2D_RECT_F {
+                left: pill_r.left,
+                top: pill_r.top,
+                right: (pill_r.right - crate::surface::TAHOE_VALUE_W).max(pill_r.left + 24.0),
+                bottom: pill_r.bottom,
+            };
+            let clipped_icon = D2D_RECT_F {
+                left: track_r.left,
+                top: track_r.top.max(card.top),
+                right: track_r.left + 26.0,
+                bottom: track_r.bottom.min(card.bottom),
+            };
+            let clipped_drag = D2D_RECT_F {
+                left: track_r.left + 26.0,
+                top: track_r.top.max(card.top),
+                right: track_r.right,
+                bottom: track_r.bottom.min(card.bottom),
+            };
+            if clipped_drag.bottom > clipped_drag.top {
+                push_hit(
+                    hits,
+                    clipped_drag,
+                    HitAction::Slider(SliderKind::AppSession(sess.id.clone()), track_r),
+                );
+            }
+            if clipped_icon.bottom > clipped_icon.top {
+                push_hit(
+                    hits,
+                    clipped_icon,
+                    HitAction::ToggleAppSessionMute(sess.id.clone()),
+                );
+            }
+            continue;
+        }
 
         let icon_r = D2D_RECT_F {
             left: 22.0,
@@ -162,10 +237,6 @@ pub(super) fn draw_mixer(
             );
         }
         let cy = (track_r.top + track_r.bottom) * 0.5;
-        let is_dragging = matches!(
-            dragging_kind,
-            Some(SliderKind::AppSession(id)) if id == &sess.id
-        );
         surf.draw_glass_slider_thumb(
             thumb_x,
             cy,

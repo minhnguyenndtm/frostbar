@@ -142,5 +142,51 @@ fn ipc_named_pipe_roundtrip_query_and_cmd() {
     let bad_json: serde_json::Value = serde_json::from_str(&bad_raw).expect("valid err json");
     assert_eq!(bad_json["ok"], false);
 
+    let send = |cmd: &str| -> serde_json::Value {
+        let req = IpcRequest::Cmd {
+            command: cmd.into(),
+        };
+        let mut last_err = String::new();
+        for attempt in 0..5 {
+            match send_request_on_pipe(&pipe_name, &req, 1000) {
+                Ok(raw) => return serde_json::from_str(&raw).expect("valid cmd json"),
+                Err(e) => {
+                    last_err = e;
+                    if attempt < 4 {
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
+                }
+            }
+        }
+        panic!("cmd '{cmd}' failed: {last_err}");
+    };
+
+    // Glass IPC commands and query fields
+    let gv_json = send("glass-variant clear");
+    assert_eq!(gv_json["ok"], true);
+    assert_eq!(gv_json["glass_variant"], "clear");
+
+    assert_eq!(send("glass-variant neon")["ok"], false);
+
+    let ga_json = send("glass-appearance light");
+    assert_eq!(ga_json["ok"], true);
+    assert_eq!(ga_json["glass_appearance"], "light");
+
+    assert_eq!(send("theme frost-glass")["theme"], "frost-glass");
+    assert_eq!(send("theme tahoe")["theme"], "liquid-glass");
+
+    std::thread::sleep(Duration::from_millis(15));
+    let q2_raw = send_request_on_pipe(&pipe_name, &IpcRequest::Query { inspect: false }, 1000)
+        .expect("query2");
+    let q2_json: serde_json::Value = serde_json::from_str(&q2_raw).expect("valid query2 json");
+    assert_eq!(q2_json["theme"], "liquid-glass");
+    assert_eq!(q2_json["glass_variant"], "clear");
+    assert_eq!(q2_json["glass_appearance"], "light");
+
+    // Reset global theme state so parallel tests remain isolated.
+    frostbar::core::theme::set_glass_variant(frostbar::core::theme::GlassVariant::Regular);
+    frostbar::core::theme::set_glass_appearance(frostbar::core::theme::GlassAppearance::Auto);
+    frostbar::core::theme::apply_preset("frost");
+
     server.stop();
 }

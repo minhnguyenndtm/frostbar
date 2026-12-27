@@ -37,7 +37,13 @@ impl UiShell {
         let max_lh = (mon.logical_height() - (bar_offset_y + bar_height + 16)).max(180);
         let (lw, lh) = match kind {
             PopupKind::Calendar => (300.min(max_lw), 316.min(max_lh)),
-            PopupKind::Control => (344.min(max_lw), 540.min(max_lh)),
+            PopupKind::Control => {
+                if crate::core::theme::active().is_apple_glass() {
+                    (356.min(max_lw), 564.min(max_lh))
+                } else {
+                    (344.min(max_lw), 540.min(max_lh))
+                }
+            }
             PopupKind::System => (420.min(max_lw), 460.min(max_lh)),
             PopupKind::Wallpapers => (
                 780.min((mon.logical_width() - 24).max(200)),
@@ -105,6 +111,12 @@ impl UiShell {
             self.close_popup();
             return;
         }
+        let was_open = self.popup.kind.is_some();
+        let last_closed_ms = self
+            .popup
+            .last_closed
+            .map(|(_, at)| at.elapsed().as_millis() as u64);
+        let allow_live_capture = crate::surface::should_capture_live(was_open, last_closed_ms);
         if self.popup.kind.is_some() {
             self.close_popup();
         }
@@ -200,7 +212,18 @@ impl UiShell {
             }
         }
 
-        self.popup.surface = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
+        let surf_opt = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
+        if let Some(surf) = surf_opt.as_ref() {
+            if crate::core::theme::active().is_apple_glass() && allow_live_capture {
+                if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
+                    if !cap.suspected_drm_black {
+                        surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
+                    }
+                }
+            }
+        }
+        self.popup.surface = surf_opt;
+        self.popup.last_glass_light = None;
         self.popup.kind = Some(kind);
         let mon_scale = mon.scale();
         self.popup.monitor = Some(mon);
@@ -314,6 +337,7 @@ impl UiShell {
         self.popup.cheatsheet_scroll_y = 0.0;
         self.popup.cheatsheet_max_scroll_y = 0.0;
         // Release popup DIB & wallpaper RAM immediately when hidden
+        self.popup.last_glass_light = None;
         self.popup.surface = None;
         self.svc.wallpapers.clear_memory_cache();
         unsafe {
@@ -380,6 +404,26 @@ impl UiShell {
             self.popup.press_pulse.clear();
             None
         };
+        let is_apple = crate::core::theme::active().is_apple_glass();
+        let popup_is_light = if is_apple {
+            let live_luma = self
+                .popup
+                .surface
+                .as_ref()
+                .and_then(|s| s.captured_backdrop())
+                .filter(|c| !c.suspected_drm_black)
+                .map(|c| c.luma);
+            let luma = live_luma.unwrap_or_else(|| {
+                crate::core::theme::glass_backdrop().map_or(0.25, |b| b.avg_luma)
+            });
+            let next =
+                crate::core::theme::resolve_surface_is_light(luma, self.popup.last_glass_light);
+            self.popup.last_glass_light = Some(next);
+            next
+        } else {
+            self.popup.last_glass_light = None;
+            false
+        };
         let Some(surf) = self.popup.surface.as_ref() else {
             return;
         };
@@ -392,7 +436,7 @@ impl UiShell {
         surf.set_glass_press(press);
         surf.set_present_transform(dy, alpha);
         self.popup.hits.clear();
-        match kind {
+        crate::core::theme::with_surface_tone(popup_is_light, || match kind {
             PopupKind::Calendar => {
                 calendar::render(
                     &self.ctx,
@@ -474,7 +518,7 @@ impl UiShell {
                     y,
                 );
             }
-        }
+        });
         self.ensure_anim_timer();
     }
 }

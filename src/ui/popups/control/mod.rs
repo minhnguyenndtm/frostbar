@@ -11,8 +11,10 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::strings;
 use crate::core::state::AppState;
 use crate::core::theme::{self, icons};
-use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
-use crate::ui::popups::common::{draw_close_btn, draw_panel, draw_toast, push_hit};
+use crate::surface::{
+    rect_contains, D2DContext, FontKind, GlassControlStyle, GlassKind, TextAlign,
+};
+use crate::ui::popups::common::{draw_close_btn, draw_icon_btn, draw_panel, draw_toast, push_hit};
 use crate::ui::{ControlTab, HitAction, PopupState};
 
 pub fn render(
@@ -25,6 +27,7 @@ pub fn render(
 ) {
     let s = strings(state.lang());
     let th = theme::active();
+    let is_apple = th.is_apple_glass();
     let Some(surf) = popup.surface.as_ref() else {
         return;
     };
@@ -58,18 +61,45 @@ pub fn render(
     }
     let confirm_op = popup.confirm_power.map(|(op, _)| op);
 
+    let mod_x = if is_apple { 6.0 } else { 12.0 };
+    let mod_w = w - mod_x * 2.0;
+
     surf.begin();
-    draw_panel(surf, w, h);
+    if is_apple {
+        // Method A: nearly invisible hit-catcher inside the Bento frame (not spilling into outer
+        // shadow bleed) prevents accidental click-through closes in the 8px inter-module gaps.
+        let bento_bounds = D2D_RECT_F {
+            left: mod_x,
+            top: 6.0,
+            right: w - mod_x,
+            bottom: h - 6.0,
+        };
+        surf.fill_rounded_rect(bento_bounds, 22.0, theme::rgba(0, 0, 0, 1.0 / 255.0));
+
+        // Module 1: floating Header Capsule
+        let hdr_rect = D2D_RECT_F {
+            left: mod_x,
+            top: 6.0,
+            right: w - mod_x,
+            bottom: 50.0,
+        };
+        surf.draw_apple_glass_panel(hdr_rect, 22.0, GlassKind::Popup, None, true);
+    } else {
+        draw_panel(surf, w, h);
+    }
 
     // Header
+    let hdr_top = if is_apple { 16.0 } else { 12.0 };
+    let hdr_bot = hdr_top + 24.0;
+    let icon_left = if is_apple { 20.0 } else { 12.0 };
     surf.draw_text(
         ctx,
         icons::TUNE,
         D2D_RECT_F {
-            left: 12.0,
-            top: 12.0,
-            right: 28.0,
-            bottom: 36.0,
+            left: icon_left,
+            top: hdr_top,
+            right: icon_left + 16.0,
+            bottom: hdr_bot,
         },
         FontKind::Icon15,
         th.accent_cyan,
@@ -82,35 +112,56 @@ pub fn render(
         .clamp(66.0, 74.0);
     let tab_gap = 2.0;
     let tab_pad = 2.0;
-    let tabs_right = w - 44.0;
+    let close_r = if is_apple {
+        D2D_RECT_F {
+            left: w - 42.0,
+            top: 15.0,
+            right: w - 16.0,
+            bottom: 41.0,
+        }
+    } else {
+        D2D_RECT_F {
+            left: w - 38.0,
+            top: 11.0,
+            right: w - 12.0,
+            bottom: 37.0,
+        }
+    };
+    let tabs_right = close_r.left - 6.0;
     let tabs_left = tabs_right - (tab_w * 2.0 + tab_gap + tab_pad * 2.0);
     let tabs_rect = D2D_RECT_F {
         left: tabs_left,
-        top: 10.0,
+        top: if is_apple { 15.0 } else { 10.0 },
         right: tabs_right,
-        bottom: 36.0,
+        bottom: if is_apple { 41.0 } else { 36.0 },
     };
 
     surf.draw_text(
         ctx,
         s.control_title,
         D2D_RECT_F {
-            left: 32.0,
-            top: 12.0,
-            right: (tabs_left - 6.0).max(110.0),
-            bottom: 36.0,
+            left: icon_left + 20.0,
+            top: hdr_top,
+            right: (tabs_left - 6.0).max(icon_left + 90.0),
+            bottom: hdr_bot,
         },
         FontKind::Title13,
         th.text_bright,
         TextAlign::Left,
     );
-    let close_r = D2D_RECT_F {
-        left: w - 38.0,
-        top: 11.0,
-        right: w - 12.0,
-        bottom: 37.0,
-    };
-    draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
+    if is_apple {
+        draw_icon_btn(
+            ctx,
+            surf,
+            &mut popup.hits,
+            close_r,
+            icons::CLOSE,
+            is_hover(close_r),
+            HitAction::ClosePopup,
+        );
+    } else {
+        draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
+    }
     if th.liquid_glass {
         surf.draw_glass_control(tabs_rect, 13.0, GlassControlStyle::Container);
         let active_idx = if popup.control_tab == ControlTab::Controls {
@@ -166,7 +217,7 @@ pub fn render(
             r,
             FontKind::Small10Semi,
             if active {
-                th.text_bright
+                th.prominent_text
             } else {
                 th.text_muted
             },
@@ -174,18 +225,20 @@ pub fn render(
         );
         push_hit(&mut popup.hits, r, HitAction::SetControlTab(tab));
     }
-    surf.fill_rect(
-        D2D_RECT_F {
-            left: 12.0,
-            top: 43.0,
-            right: w - 12.0,
-            bottom: 44.0,
-        },
-        th.border_subtle,
-    );
+    if !is_apple {
+        surf.fill_rect(
+            D2D_RECT_F {
+                left: 12.0,
+                top: 43.0,
+                right: w - 12.0,
+                bottom: 44.0,
+            },
+            th.border_subtle,
+        );
+    }
 
-    let mut y = 52.0f32;
-    let cw = w - 24.0;
+    let mut y = if is_apple { 58.0f32 } else { 52.0f32 };
+    let cw = mod_w;
 
     let dragging_kind = popup.dragging_slider.as_ref().map(|(k, _)| k);
     if popup.control_tab == ControlTab::Mixer {
@@ -226,7 +279,7 @@ pub fn render(
         );
         y += card2_h + 8.0;
 
-        y += power::draw_power_plans(ctx, surf, &mut popup.hits, s, &ctrl, y, cw, is_hover);
+        y += power::draw_power_plans(ctx, surf, &mut popup.hits, s, &ctrl, y, h, cw, is_hover);
         power::draw_power_buttons(ctx, surf, &mut popup.hits, s, confirm_op, y, cw, is_hover);
         power::draw_device_menus(
             ctx,

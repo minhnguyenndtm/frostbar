@@ -120,13 +120,18 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 with_shell(|sh| {
                     if wp_changed {
                         match ThemePreset::parse(&sh.svc.state.config_snapshot().theme) {
-                            ThemePreset::LiquidGlass => {
+                            ThemePreset::LiquidGlass | ThemePreset::FrostGlass => {
                                 sh.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
                             }
                             ThemePreset::Wallpaper => {
                                 sh.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
                             }
                             _ => {}
+                        }
+                    }
+                    if wp_changed || param_str.eq_ignore_ascii_case("ImmersiveColorSet") {
+                        if let Some(s) = sh.popup.surface.as_ref() {
+                            s.invalidate_captured_backdrop();
                         }
                     }
                     sh.sync_borders();

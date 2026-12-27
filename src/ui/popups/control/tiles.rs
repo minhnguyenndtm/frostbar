@@ -3,7 +3,9 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::ControlState;
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
+use crate::surface::{
+    D2DContext, FontKind, GlassControlStyle, GlassKind, LayeredSurface, TextAlign,
+};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect};
 
@@ -19,14 +21,20 @@ pub(super) fn draw_quick_tiles(
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> f32 {
     let th = theme::active();
-    let card1_h = 158.0;
+    let is_apple = th.is_apple_glass();
+    let mod_x = if is_apple { 6.0 } else { 12.0 };
+    let inner_x = mod_x + 10.0;
+    let inner_w = cw - 20.0;
+    let card1_h = if is_apple { 122.0 } else { 158.0 };
     let card1 = D2D_RECT_F {
-        left: 12.0,
+        left: mod_x,
         top: y,
-        right: 12.0 + cw,
+        right: mod_x + cw,
         bottom: y + card1_h,
     };
-    if th.liquid_glass {
+    if is_apple {
+        surf.draw_apple_glass_panel(card1, 20.0, GlassKind::Popup, None, true);
+    } else if th.liquid_glass {
         surf.draw_glass_control(card1, 12.0, GlassControlStyle::Container);
     } else {
         surf.fill_rounded_rect(card1, 9.0, th.card_bg);
@@ -36,9 +44,9 @@ pub(super) fn draw_quick_tiles(
         ctx,
         s.quick_controls,
         D2D_RECT_F {
-            left: 22.0,
+            left: inner_x,
             top: y + 7.0,
-            right: 22.0 + cw - 20.0,
+            right: inner_x + inner_w,
             bottom: y + 21.0,
         },
         FontKind::Small10Semi,
@@ -47,8 +55,8 @@ pub(super) fn draw_quick_tiles(
     );
 
     let tile_gap = 6.0;
-    let tile_w = (cw - 20.0 - tile_gap * 2.0) / 3.0;
-    let tile_h = 44.0;
+    let tile_w = (inner_w - tile_gap * 2.0) / 3.0;
+    let tile_h = if is_apple { 41.0 } else { 44.0 };
     let tiles = [
         (
             if ctrl.dnd {
@@ -84,8 +92,8 @@ pub(super) fn draw_quick_tiles(
     for (idx, (icon, label, active, action)) in tiles.into_iter().enumerate() {
         let row = idx / 3;
         let col = idx % 3;
-        let tx = 22.0 + (col as f32) * (tile_w + tile_gap);
-        let ty = y + 24.0 + (row as f32) * (tile_h + tile_gap);
+        let tx = inner_x + (col as f32) * (tile_w + tile_gap);
+        let ty = y + (if is_apple { 22.0 } else { 24.0 }) + (row as f32) * (tile_h + tile_gap);
         let tr = D2D_RECT_F {
             left: tx,
             top: ty,
@@ -131,13 +139,13 @@ pub(super) fn draw_quick_tiles(
             icon,
             D2D_RECT_F {
                 left: tr.left,
-                top: tr.top + 5.0,
+                top: tr.top + (if is_apple { 4.0 } else { 5.0 }),
                 right: tr.right,
-                bottom: tr.top + 25.0,
+                bottom: tr.top + (if is_apple { 22.0 } else { 25.0 }),
             },
             FontKind::Icon15,
             if active {
-                th.text_bright
+                th.prominent_text
             } else {
                 th.accent_cyan
             },
@@ -148,58 +156,57 @@ pub(super) fn draw_quick_tiles(
             label,
             D2D_RECT_F {
                 left: tr.left,
-                top: tr.top + 24.0,
+                top: tr.top + (if is_apple { 22.0 } else { 24.0 }),
                 right: tr.right,
-                bottom: tr.bottom - 4.0,
+                bottom: tr.bottom - 3.0,
             },
             FontKind::Small10,
-            if active { th.text_bright } else { th.text },
+            if active { th.prominent_text } else { th.text },
             TextAlign::Center,
         );
         push_hit(hits, tr, action);
     }
 
-    // Bluetooth and Caffeine split row
-    let row_top = y + 24.0 + 2.0 * (tile_h + tile_gap);
-    let row_w = cw - 20.0;
-    let row_half_w = (row_w - 6.0) / 2.0;
-    let bt_r = D2D_RECT_F {
-        left: 22.0,
-        top: row_top,
-        right: 22.0 + row_half_w,
-        bottom: row_top + 28.0,
-    };
-    let cf_r = D2D_RECT_F {
-        left: 22.0 + row_half_w + 6.0,
-        top: row_top,
-        right: 22.0 + row_w,
-        bottom: row_top + 28.0,
-    };
-    let bt_active = ctrl.bluetooth == Some(true);
-    if th.liquid_glass {
-        let st = if bt_active {
-            GlassControlStyle::Prominent
-        } else if is_hover(bt_r) {
-            GlassControlStyle::Hover
-        } else {
-            GlassControlStyle::Regular
-        };
-        surf.draw_glass_control(bt_r, 14.0, st);
-    } else if bt_active {
-        surf.fill_gradient_rounded_rect(bt_r, 8.0, th.ws_focused_a, th.ws_focused_b, false);
-        surf.stroke_rounded_rect(bt_r, 8.0, th.ws_focused_border, 1.0, None);
-    } else {
-        surf.fill_rounded_rect(
-            bt_r,
-            8.0,
-            if is_hover(bt_r) {
-                th.card_hover
-            } else {
-                th.card_bg
+    // Bluetooth and Caffeine split row: detached floating glass pills in macOS Tahoe Bento mode.
+    let (bt_r, cf_r, total_h) = if is_apple {
+        let row_top = card1.bottom + 8.0;
+        let half_w = (cw - 8.0) * 0.5;
+        (
+            D2D_RECT_F {
+                left: mod_x,
+                top: row_top,
+                right: mod_x + half_w,
+                bottom: row_top + 34.0,
             },
-        );
-        surf.stroke_rounded_rect(bt_r, 8.0, th.border_subtle, 1.0, None);
-    }
+            D2D_RECT_F {
+                left: mod_x + half_w + 8.0,
+                top: row_top,
+                right: mod_x + cw,
+                bottom: row_top + 34.0,
+            },
+            card1_h + 8.0 + 34.0,
+        )
+    } else {
+        let row_top = y + 24.0 + 2.0 * (tile_h + tile_gap);
+        let row_half_w = (inner_w - 6.0) * 0.5;
+        (
+            D2D_RECT_F {
+                left: inner_x,
+                top: row_top,
+                right: inner_x + row_half_w,
+                bottom: row_top + 28.0,
+            },
+            D2D_RECT_F {
+                left: inner_x + row_half_w + 6.0,
+                top: row_top,
+                right: inner_x + inner_w,
+                bottom: row_top + 28.0,
+            },
+            card1_h,
+        )
+    };
+
+    let bt_active = ctrl.bluetooth == Some(true);
     let bt_label = match ctrl.bluetooth {
         Some(true) => s.bt_status_on,
         Some(false) => s.bt_status_off,
@@ -210,59 +217,81 @@ pub(super) fn draw_quick_tiles(
     } else {
         icons::BT
     };
-    surf.draw_text(
+    draw_split_pill(
         ctx,
+        surf,
+        hits,
+        bt_r,
         &format!("{bt_icon}  {bt_label}"),
-        D2D_RECT_F {
-            left: bt_r.left + 8.0,
-            top: bt_r.top,
-            right: bt_r.right - 8.0,
-            bottom: bt_r.bottom,
-        },
-        FontKind::Small11,
-        if bt_active { th.text_bright } else { th.text },
-        TextAlign::Center,
+        bt_active,
+        is_hover(bt_r),
+        is_apple,
+        HitAction::ToggleBluetooth,
     );
-    push_hit(hits, bt_r, HitAction::ToggleBluetooth);
 
-    let cf_active = ctrl.caffeine;
-    if th.liquid_glass {
-        let st = if cf_active {
+    draw_split_pill(
+        ctx,
+        surf,
+        hits,
+        cf_r,
+        &format!("{}  {}", icons::COFFEE, s.caffeine),
+        ctrl.caffeine,
+        is_hover(cf_r),
+        is_apple,
+        HitAction::ToggleCaffeine,
+    );
+    total_h
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_split_pill(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    hits: &mut Vec<HitRect>,
+    rect: D2D_RECT_F,
+    label: &str,
+    active: bool,
+    hovered: bool,
+    is_apple: bool,
+    action: HitAction,
+) {
+    let th = theme::active();
+    let r = if is_apple { 17.0 } else { 14.0 };
+    if is_apple {
+        surf.draw_apple_glass_panel(rect, r, GlassKind::Popup, None, true);
+        if active {
+            surf.draw_glass_control(rect, r, GlassControlStyle::Prominent);
+        } else if hovered {
+            surf.draw_glass_control(rect, r, GlassControlStyle::Hover);
+        }
+    } else if th.liquid_glass {
+        let st = if active {
             GlassControlStyle::Prominent
-        } else if is_hover(cf_r) {
+        } else if hovered {
             GlassControlStyle::Hover
         } else {
             GlassControlStyle::Regular
         };
-        surf.draw_glass_control(cf_r, 14.0, st);
-    } else if cf_active {
-        surf.fill_gradient_rounded_rect(cf_r, 8.0, th.ws_focused_a, th.ws_focused_b, false);
-        surf.stroke_rounded_rect(cf_r, 8.0, th.ws_focused_border, 1.0, None);
+        surf.draw_glass_control(rect, r, st);
+    } else if active {
+        surf.fill_gradient_rounded_rect(rect, 8.0, th.ws_focused_a, th.ws_focused_b, false);
+        surf.stroke_rounded_rect(rect, 8.0, th.ws_focused_border, 1.0, None);
     } else {
-        surf.fill_rounded_rect(
-            cf_r,
-            8.0,
-            if is_hover(cf_r) {
-                th.card_hover
-            } else {
-                th.card_bg
-            },
-        );
-        surf.stroke_rounded_rect(cf_r, 8.0, th.border_subtle, 1.0, None);
+        surf.fill_rounded_rect(rect, 8.0, if hovered { th.card_hover } else { th.card_bg });
+        surf.stroke_rounded_rect(rect, 8.0, th.border_subtle, 1.0, None);
     }
     surf.draw_text(
         ctx,
-        &format!("{}  {}", icons::COFFEE, s.caffeine),
+        label,
         D2D_RECT_F {
-            left: cf_r.left + 8.0,
-            top: cf_r.top,
-            right: cf_r.right - 8.0,
-            bottom: cf_r.bottom,
+            left: rect.left + 8.0,
+            top: rect.top,
+            right: rect.right - 8.0,
+            bottom: rect.bottom,
         },
         FontKind::Small11,
-        if cf_active { th.text_bright } else { th.text },
+        if active { th.prominent_text } else { th.text },
         TextAlign::Center,
     );
-    push_hit(hits, cf_r, HitAction::ToggleCaffeine);
-    card1_h
+    push_hit(hits, rect, action);
 }

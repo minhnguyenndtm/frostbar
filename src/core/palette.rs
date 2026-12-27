@@ -29,6 +29,8 @@ pub enum PaletteAction {
     CopyText(String),
     LaunchApp(std::path::PathBuf),
     SetTheme(String),
+    SetGlassVariant(String),
+    SetGlassAppearance(String),
     SetAudioOutput(String),
     SetPowerPlan(String),
     SysPower(PowerOp),
@@ -708,10 +710,73 @@ pub fn build_entries_full(
                     &mut out,
                     term,
                     lang,
-                    "Theme: Liquid Glass",
-                    "Giao diện: Liquid Glass",
-                    "theme",
+                    "Theme: Liquid Glass (Apple)",
+                    "Giao diện: Liquid Glass (Apple)",
+                    "theme liquid-glass",
                     PaletteAction::SetTheme("liquid-glass".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Theme: Frost Glass (Legacy)",
+                    "Giao diện: Frost Glass (Bản cũ)",
+                    "theme frost-glass",
+                    PaletteAction::SetTheme("frost-glass".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Glass: Regular",
+                    "Kính: Regular (Tiêu chuẩn)",
+                    "glass-variant regular",
+                    PaletteAction::SetGlassVariant("regular".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Glass: Clear",
+                    "Kính: Clear (Trong vắt)",
+                    "glass-variant clear",
+                    PaletteAction::SetGlassVariant("clear".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Glass: Tinted",
+                    "Kính: Tinted (Tương phản cao)",
+                    "glass-variant tinted",
+                    PaletteAction::SetGlassVariant("tinted".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Glass Tone: Auto",
+                    "Tông kính: Tự động (Auto)",
+                    "glass-appearance auto",
+                    PaletteAction::SetGlassAppearance("auto".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Glass Tone: Light",
+                    "Tông kính: Sáng (Light)",
+                    "glass-appearance light",
+                    PaletteAction::SetGlassAppearance("light".into()),
+                );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Glass Tone: Dark",
+                    "Tông kính: Tối (Dark)",
+                    "glass-appearance dark",
+                    PaletteAction::SetGlassAppearance("dark".into()),
                 );
                 let lower_term = term.to_ascii_lowercase();
                 if mode == PaletteMode::Commands

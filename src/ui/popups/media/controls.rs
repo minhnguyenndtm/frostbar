@@ -37,32 +37,51 @@ pub(super) fn draw_seek_bar(
     } else {
         0.0
     };
-    surf.fill_rounded_rect(track_r, 2.5, th.slider_track);
-    let thumb_x = track_r.left + frac * (track_r.right - track_r.left);
-    if thumb_x > track_r.left {
-        surf.fill_rounded_rect(
-            D2D_RECT_F {
-                left: track_r.left,
-                top: track_r.top,
-                right: thumb_x,
-                bottom: track_r.bottom,
-            },
-            2.5,
-            if media.can_seek {
-                th.accent_sky
-            } else {
-                th.text_dim
-            },
-        );
-    }
-    if media.duration_ms > 0 && media.can_seek {
-        let cy = (track_r.top + track_r.bottom) * 0.5;
-        surf.draw_glass_slider_thumb(
-            thumb_x,
-            cy,
-            th.accent_cyan,
+    if th.is_apple_glass() {
+        let pill_r = D2D_RECT_F {
+            left: 14.0,
+            top: seek_top + 1.0,
+            right: w - 14.0,
+            bottom: seek_top + 17.0,
+        };
+        surf.draw_tahoe_slider(
+            ctx,
+            pill_r,
+            frac,
+            "",
+            "",
+            th.accent_sky,
             dragging_seek || is_hover(seek_hit_r),
+            !media.can_seek,
         );
+    } else {
+        surf.fill_rounded_rect(track_r, 2.5, th.slider_track);
+        let thumb_x = track_r.left + frac * (track_r.right - track_r.left);
+        if thumb_x > track_r.left {
+            surf.fill_rounded_rect(
+                D2D_RECT_F {
+                    left: track_r.left,
+                    top: track_r.top,
+                    right: thumb_x,
+                    bottom: track_r.bottom,
+                },
+                2.5,
+                if media.can_seek {
+                    th.accent_sky
+                } else {
+                    th.text_dim
+                },
+            );
+        }
+        if media.duration_ms > 0 && media.can_seek {
+            let cy = (track_r.top + track_r.bottom) * 0.5;
+            surf.draw_glass_slider_thumb(
+                thumb_x,
+                cy,
+                th.accent_cyan,
+                dragging_seek || is_hover(seek_hit_r),
+            );
+        }
     }
     if media.can_seek && media.duration_ms > 0 {
         hits.push(HitRect {
@@ -211,7 +230,7 @@ pub(super) fn draw_transport(
         let icon_color = if !enabled {
             th.text_dim
         } else if active {
-            th.text_bright
+            th.prominent_text
         } else {
             th.text
         };
@@ -237,7 +256,11 @@ pub(super) fn draw_transport(
                     bottom: badge_cy + 7.0,
                 },
                 FontKind::Small10Semi,
-                th.dark_text,
+                if th.is_apple_glass() {
+                    th.prominent_text
+                } else {
+                    th.dark_text
+                },
                 TextAlign::Center,
             );
         }
@@ -276,7 +299,7 @@ pub(super) fn draw_transport(
             },
             play_r,
             FontKind::Icon15,
-            th.text_bright,
+            th.prominent_text,
             TextAlign::Center,
         );
     } else {
@@ -420,7 +443,7 @@ pub(super) fn draw_sessions(
                 bottom: chip_r.bottom,
             },
             FontKind::Small10,
-            if active { th.text_bright } else { th.text },
+            if active { th.prominent_text } else { th.text },
             TextAlign::Center,
         );
         push_hit(hits, chip_r, HitAction::MediaSelectSession(sess.id.clone()));

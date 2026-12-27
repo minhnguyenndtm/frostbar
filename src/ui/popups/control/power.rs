@@ -3,7 +3,9 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::{AudioDevice, AudioState, ControlState};
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
+use crate::surface::{
+    D2DContext, FontKind, GlassControlStyle, GlassKind, LayeredSurface, TextAlign,
+};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, PowerOp};
 
@@ -15,6 +17,7 @@ pub(super) fn draw_power_plans(
     s: &Strings,
     ctrl: &ControlState,
     y: f32,
+    h: f32,
     cw: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> f32 {
@@ -22,15 +25,33 @@ pub(super) fn draw_power_plans(
     if ctrl.power_plans.is_empty() {
         return 0.0;
     }
-    let shown_plans: Vec<_> = ctrl.power_plans.iter().take(4).collect();
-    let card3_h = 26.0 + (shown_plans.len() as f32) * 30.0;
+    let is_apple = th.is_apple_glass();
+    let mod_x = if is_apple { 6.0 } else { 12.0 };
+    let inner_x = mod_x + 10.0;
+    let inner_w = cw - 20.0;
+    let row_step = if is_apple { 26.0 } else { 30.0 };
+    let row_h = if is_apple { 23.0 } else { 26.0 };
+    let max_plans = if is_apple {
+        ((h - 6.0 - 62.0 - y - 24.0) / row_step)
+            .floor()
+            .clamp(0.0, 4.0) as usize
+    } else {
+        4
+    };
+    if max_plans == 0 {
+        return 0.0;
+    }
+    let shown_plans: Vec<_> = ctrl.power_plans.iter().take(max_plans).collect();
+    let card3_h = 24.0 + (shown_plans.len() as f32) * row_step;
     let card3 = D2D_RECT_F {
-        left: 12.0,
+        left: mod_x,
         top: y,
-        right: 12.0 + cw,
+        right: mod_x + cw,
         bottom: y + card3_h,
     };
-    if th.liquid_glass {
+    if is_apple {
+        surf.draw_apple_glass_panel(card3, 20.0, GlassKind::Popup, None, true);
+    } else if th.liquid_glass {
         surf.draw_glass_control(card3, 12.0, GlassControlStyle::Container);
     } else {
         surf.fill_rounded_rect(card3, 9.0, th.card_bg);
@@ -40,10 +61,10 @@ pub(super) fn draw_power_plans(
         ctx,
         s.power_plan_label,
         D2D_RECT_F {
-            left: 22.0,
-            top: y + 7.0,
-            right: 22.0 + cw - 20.0,
-            bottom: y + 21.0,
+            left: inner_x,
+            top: y + 6.0,
+            right: inner_x + inner_w,
+            bottom: y + 20.0,
         },
         FontKind::Small10Semi,
         th.text_muted,
@@ -51,10 +72,10 @@ pub(super) fn draw_power_plans(
     );
     for (i, plan) in shown_plans.iter().enumerate() {
         let pr = D2D_RECT_F {
-            left: 22.0,
-            top: y + 24.0 + (i as f32) * 30.0,
-            right: 22.0 + cw - 20.0,
-            bottom: y + 24.0 + (i as f32) * 30.0 + 26.0,
+            left: inner_x,
+            top: y + 22.0 + (i as f32) * row_step,
+            right: inner_x + inner_w,
+            bottom: y + 22.0 + (i as f32) * row_step + row_h,
         };
         if th.liquid_glass {
             let st = if plan.active {
@@ -95,7 +116,11 @@ pub(super) fn draw_power_plans(
                 bottom: pr.bottom,
             },
             FontKind::Small11,
-            if plan.active { th.text_bright } else { th.text },
+            if plan.active {
+                th.prominent_text
+            } else {
+                th.text
+            },
             TextAlign::Left,
         );
         push_hit(hits, pr, HitAction::SetPowerPlan(plan.guid.clone()));
@@ -115,14 +140,20 @@ pub(super) fn draw_power_buttons(
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
     let th = theme::active();
-    let card4_h = 60.0;
+    let is_apple = th.is_apple_glass();
+    let mod_x = if is_apple { 6.0 } else { 12.0 };
+    let inner_x = mod_x + 10.0;
+    let inner_w = cw - 20.0;
+    let card4_h = if is_apple { 54.0 } else { 60.0 };
     let card4 = D2D_RECT_F {
-        left: 12.0,
+        left: mod_x,
         top: y,
-        right: 12.0 + cw,
+        right: mod_x + cw,
         bottom: y + card4_h,
     };
-    if th.liquid_glass {
+    if is_apple {
+        surf.draw_apple_glass_panel(card4, 20.0, GlassKind::Popup, None, true);
+    } else if th.liquid_glass {
         surf.draw_glass_control(card4, 12.0, GlassControlStyle::Container);
     } else {
         surf.fill_rounded_rect(card4, 9.0, th.card_bg);
@@ -132,10 +163,10 @@ pub(super) fn draw_power_buttons(
         ctx,
         s.power_section,
         D2D_RECT_F {
-            left: 22.0,
-            top: y + 7.0,
-            right: 22.0 + cw - 20.0,
-            bottom: y + 21.0,
+            left: inner_x,
+            top: y + 6.0,
+            right: inner_x + inner_w,
+            bottom: y + 19.0,
         },
         FontKind::Small10Semi,
         th.text_muted,
@@ -143,7 +174,7 @@ pub(super) fn draw_power_buttons(
     );
 
     let pgap = 6.0;
-    let pw = (cw - 20.0 - pgap * 3.0) / 4.0;
+    let pw = (inner_w - pgap * 3.0) / 4.0;
     let pspecs = [
         (PowerOp::Lock, icons::LOCK, s.lock, false),
         (PowerOp::Sleep, icons::SLEEP, s.sleep, false),
@@ -151,12 +182,12 @@ pub(super) fn draw_power_buttons(
         (PowerOp::Shutdown, icons::POWER, s.shutdown, true),
     ];
     for (i, (op, icon, label, base_danger)) in pspecs.into_iter().enumerate() {
-        let px = 22.0 + (i as f32) * (pw + pgap);
+        let px = inner_x + (i as f32) * (pw + pgap);
         let pr = D2D_RECT_F {
             left: px,
-            top: y + 24.0,
+            top: y + (if is_apple { 21.0 } else { 24.0 }),
             right: px + pw,
-            bottom: y + 51.0,
+            bottom: y + (if is_apple { 47.0 } else { 51.0 }),
         };
         let is_conf = confirm_op == Some(op);
         let bg = if is_conf {
@@ -173,8 +204,9 @@ pub(super) fn draw_power_buttons(
         } else {
             th.border_subtle
         };
-        let col = if is_conf {
-            th.white
+        let danger_hov = is_apple && base_danger && is_hover(pr);
+        let col = if is_conf || danger_hov {
+            th.prominent_text
         } else if base_danger {
             th.accent_danger
         } else {
@@ -230,14 +262,24 @@ fn draw_device_dropdown(
         right: anchor.right,
         bottom: (anchor.bottom + 2.0 + list_h).min(h - 12.0),
     };
-    surf.draw_themed_panel(
-        mr,
-        if th.liquid_glass { 10.0 } else { 7.0 },
-        th.popup_bg,
-        th.popup_border,
-        crate::surface::GlassKind::Tooltip,
-        surf.sub_backdrop_region(mr),
-    );
+    if th.is_apple_glass() {
+        surf.draw_apple_glass_panel(
+            mr,
+            14.0,
+            GlassKind::Popup,
+            surf.sub_backdrop_region(mr),
+            true,
+        );
+    } else {
+        surf.draw_themed_panel(
+            mr,
+            if th.liquid_glass { 10.0 } else { 7.0 },
+            th.popup_bg,
+            th.popup_border,
+            GlassKind::Tooltip,
+            surf.sub_backdrop_region(mr),
+        );
+    }
     for (i, d) in devices.iter().enumerate() {
         let ir = D2D_RECT_F {
             left: mr.left + 2.0,

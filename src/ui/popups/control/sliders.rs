@@ -3,24 +3,28 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::{AudioDevice, AudioState, ControlState};
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
+use crate::surface::{
+    D2DContext, FontKind, GlassControlStyle, GlassKind, LayeredSurface, TextAlign,
+};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, SliderKind};
 
+#[allow(clippy::too_many_arguments)]
 fn draw_device_selector(
     ctx: &D2DContext,
     surf: &LayeredSurface,
     hits: &mut Vec<HitRect>,
     dev: &AudioDevice,
+    left: f32,
     sy: f32,
-    cw: f32,
+    inner_w: f32,
     action: HitAction,
 ) -> D2D_RECT_F {
     let th = theme::active();
     let sr = D2D_RECT_F {
-        left: 22.0,
+        left,
         top: sy,
-        right: 22.0 + cw - 20.0,
+        right: left + inner_w,
         bottom: sy + 22.0,
     };
     if th.liquid_glass {
@@ -79,6 +83,13 @@ pub(super) fn draw_sliders(
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> (f32, Option<D2D_RECT_F>, Option<D2D_RECT_F>) {
     let th = theme::active();
+    let is_apple = th.is_apple_glass();
+    let mod_x = if is_apple { 6.0 } else { 12.0 };
+    let inner_x = mod_x + 10.0;
+    let inner_w = cw - 20.0;
+    let row_step = if is_apple { 40.0 } else { 44.0 };
+    let sel_step = if is_apple { 24.0 } else { 26.0 };
+
     let out_dev = audio
         .playback
         .iter()
@@ -92,21 +103,33 @@ pub(super) fn draw_sliders(
 
     let mut card2_h = 16.0;
     if ctrl.brightness.is_some() {
-        card2_h += 44.0;
+        card2_h += row_step;
     }
     if out_dev.is_some() {
-        card2_h += 44.0 + if audio.playback.len() > 1 { 26.0 } else { 0.0 };
+        card2_h += row_step
+            + if audio.playback.len() > 1 {
+                sel_step
+            } else {
+                0.0
+            };
     }
     if in_dev.is_some() {
-        card2_h += 44.0 + if audio.recording.len() > 1 { 26.0 } else { 0.0 };
+        card2_h += row_step
+            + if audio.recording.len() > 1 {
+                sel_step
+            } else {
+                0.0
+            };
     }
     let card2 = D2D_RECT_F {
-        left: 12.0,
+        left: mod_x,
         top: y,
-        right: 12.0 + cw,
+        right: mod_x + cw,
         bottom: y + card2_h,
     };
-    if th.liquid_glass {
+    if is_apple {
+        surf.draw_apple_glass_panel(card2, 20.0, GlassKind::Popup, None, true);
+    } else if th.liquid_glass {
         surf.draw_glass_control(card2, 12.0, GlassControlStyle::Container);
     } else {
         surf.fill_rounded_rect(card2, 9.0, th.card_bg);
@@ -120,22 +143,76 @@ pub(super) fn draw_sliders(
                        icon: &str,
                        val: u8,
                        val_text: &str,
+                       muted: bool,
                        mute_action: Option<HitAction>,
                        kind: SliderKind| {
         surf.draw_text(
             ctx,
             label,
             D2D_RECT_F {
-                left: 22.0,
+                left: inner_x,
                 top: y_top,
-                right: 22.0 + cw - 20.0,
+                right: inner_x + inner_w,
                 bottom: y_top + 14.0,
             },
             FontKind::Small10Semi,
             th.text_muted,
             TextAlign::Left,
         );
-        let row_y = y_top + 16.0;
+        let row_y = y_top + (if is_apple { 14.0 } else { 16.0 });
+        let is_dragging = matches!(
+            (dragging_kind, &kind),
+            (Some(SliderKind::Brightness), SliderKind::Brightness)
+                | (Some(SliderKind::PlaybackVol), SliderKind::PlaybackVol)
+                | (Some(SliderKind::RecordingVol), SliderKind::RecordingVol)
+        );
+
+        if is_apple {
+            let pill_r = D2D_RECT_F {
+                left: inner_x,
+                top: row_y,
+                right: inner_x + inner_w,
+                bottom: row_y + 24.0,
+            };
+            let active = is_dragging || is_hover(pill_r);
+            let frac = (val as f32 / 100.0).clamp(0.0, 1.0);
+            surf.draw_tahoe_slider(
+                ctx,
+                pill_r,
+                frac,
+                icon,
+                val_text,
+                th.accent_sky,
+                active,
+                muted,
+            );
+            let track_r = D2D_RECT_F {
+                left: pill_r.left,
+                top: pill_r.top,
+                right: (pill_r.right - crate::surface::TAHOE_VALUE_W).max(pill_r.left + 24.0),
+                bottom: pill_r.bottom,
+            };
+            if let Some(mact) = mute_action {
+                let icon_hit = D2D_RECT_F {
+                    left: track_r.left,
+                    top: track_r.top,
+                    right: track_r.left + 26.0,
+                    bottom: track_r.bottom,
+                };
+                let drag_hit = D2D_RECT_F {
+                    left: track_r.left + 26.0,
+                    top: track_r.top,
+                    right: track_r.right,
+                    bottom: track_r.bottom,
+                };
+                push_hit(hits, drag_hit, HitAction::Slider(kind, track_r));
+                push_hit(hits, icon_hit, mact);
+            } else {
+                push_hit(hits, track_r, HitAction::Slider(kind, track_r));
+            }
+            return;
+        }
+
         let icon_r = D2D_RECT_F {
             left: 22.0,
             top: row_y,
@@ -204,12 +281,6 @@ pub(super) fn draw_sliders(
             );
         }
         let cy = (track_r.top + track_r.bottom) * 0.5;
-        let is_dragging = matches!(
-            (dragging_kind, &kind),
-            (Some(SliderKind::Brightness), SliderKind::Brightness)
-                | (Some(SliderKind::PlaybackVol), SliderKind::PlaybackVol)
-                | (Some(SliderKind::RecordingVol), SliderKind::RecordingVol)
-        );
         surf.draw_glass_slider_thumb(
             thumb_x,
             cy,
@@ -241,10 +312,11 @@ pub(super) fn draw_sliders(
             icons::BRIGHT,
             b,
             &format!("{b}%"),
+            false,
             None,
             SliderKind::Brightness,
         );
-        sy += 44.0;
+        sy += row_step;
     }
 
     let mut out_menu_rect = None;
@@ -266,17 +338,26 @@ pub(super) fn draw_sliders(
             icon,
             d.volume,
             &vt,
+            d.is_muted,
             Some(HitAction::TogglePlaybackMute),
             SliderKind::PlaybackVol,
         );
-        sy += 44.0;
+        sy += row_step;
         if audio.playback.len() > 1 {
-            let sr =
-                draw_device_selector(ctx, surf, hits, d, sy, cw, HitAction::ToggleOutDeviceMenu);
+            let sr = draw_device_selector(
+                ctx,
+                surf,
+                hits,
+                d,
+                inner_x,
+                sy,
+                inner_w,
+                HitAction::ToggleOutDeviceMenu,
+            );
             if show_out_menu {
                 out_menu_rect = Some(sr);
             }
-            sy += 26.0;
+            sy += sel_step;
         }
     }
 
@@ -299,13 +380,22 @@ pub(super) fn draw_sliders(
             icon,
             d.volume,
             &vt,
+            d.is_muted,
             Some(HitAction::ToggleRecordingMute),
             SliderKind::RecordingVol,
         );
-        sy += 44.0;
+        sy += row_step;
         if audio.recording.len() > 1 {
-            let sr =
-                draw_device_selector(ctx, surf, hits, d, sy, cw, HitAction::ToggleInDeviceMenu);
+            let sr = draw_device_selector(
+                ctx,
+                surf,
+                hits,
+                d,
+                inner_x,
+                sy,
+                inner_w,
+                HitAction::ToggleInDeviceMenu,
+            );
             if show_in_menu {
                 in_menu_rect = Some(sr);
             }

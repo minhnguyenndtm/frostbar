@@ -72,6 +72,7 @@ pub(super) fn with_dock_lift(
     let dy = -max_lift * weight;
 
     if draw_shadow && weight > 0.06 {
+        let is_light = theme::active().is_light;
         let spread = 1.3 * weight;
         let outer = D2D_RECT_F {
             left: rect.left - spread,
@@ -92,7 +93,7 @@ pub(super) fn with_dock_lift(
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
-                a: 0.14 * weight,
+                a: (if is_light { 0.08 } else { 0.14 }) * weight,
             },
         );
         surf.fill_rounded_rect(
@@ -102,7 +103,7 @@ pub(super) fn with_dock_lift(
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
-                a: 0.18 * weight,
+                a: (if is_light { 0.11 } else { 0.18 }) * weight,
             },
         );
     }
@@ -468,237 +469,251 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     };
 
     // ================= DRAW =================
-    let surf = &bw.surface;
-    surf.set_glass_pointer(if th.liquid_glass {
-        bw.glass_pointer.glass_pointer()
+    let bar_is_light = if th.is_apple_glass() {
+        let top_luma = theme::glass_backdrop().map_or(0.25, |b| b.top_luma);
+        let next = theme::resolve_surface_is_light(top_luma, bw.last_glass_light);
+        bw.last_glass_light = Some(next);
+        next
     } else {
-        None
-    });
-    surf.set_glass_press(if th.liquid_glass && !reduce_motion {
-        bw.press_pulse.sample(std::time::Instant::now())
-    } else {
-        bw.press_pulse.clear();
-        None
-    });
-    surf.begin();
-    if pad_top > 0.0 {
-        surf.set_transform(Matrix3x2::translation(0.0, pad_top));
-    }
-
-    // Draw 3 floating islands (with subtle ambient under-shadow when hovered)
-    let bar_r = theme::bar_radius(h);
-    let scale = bw.monitor.scale();
-    for (isl_idx, island) in [left_rect, center_rect, right_rect].into_iter().enumerate() {
-        let isl_int = dock.island_intensity(isl_idx);
-        if isl_int > 0.01 && pad_bottom >= 2.0 {
-            let sh_outer = D2D_RECT_F {
-                left: island.left + 1.5,
-                top: island.top + 1.4 * isl_int,
-                right: island.right - 1.5,
-                bottom: island.bottom + 3.4 * isl_int,
-            };
-            let sh_inner = D2D_RECT_F {
-                left: island.left + 3.0,
-                top: island.top + 0.7 * isl_int,
-                right: island.right - 3.0,
-                bottom: island.bottom + 1.7 * isl_int,
-            };
-            surf.fill_rounded_rect(
-                sh_outer,
-                bar_r + 1.5,
-                D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.13 * isl_int,
-                },
-            );
-            surf.fill_rounded_rect(
-                sh_inner,
-                bar_r + 0.5,
-                D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.16 * isl_int,
-                },
-            );
-        }
-        let region = if th.liquid_glass {
-            ScreenRegion::from_phys_rect(
-                bar_x + (island.left * scale).round() as i32,
-                bar_y + (island.top * scale).round() as i32,
-                bar_x + (island.right * scale).round() as i32,
-                bar_y + (island.bottom * scale).round() as i32,
-                bw.monitor.left,
-                bw.monitor.top,
-                bw.monitor.right,
-                bw.monitor.bottom,
-            )
+        bw.last_glass_light = None;
+        false
+    };
+    theme::with_surface_tone(bar_is_light, || {
+        let th = theme::active();
+        let surf = &bw.surface;
+        surf.set_glass_pointer(if th.liquid_glass {
+            bw.glass_pointer.glass_pointer()
         } else {
             None
-        };
-        surf.draw_themed_panel(
-            island,
-            bar_r,
-            th.bar_bg,
-            th.bar_border,
-            GlassKind::Bar,
-            region,
-        );
-    }
+        });
+        surf.set_glass_press(if th.liquid_glass && !reduce_motion {
+            bw.press_pulse.sample(std::time::Instant::now())
+        } else {
+            bw.press_pulse.clear();
+            None
+        });
+        surf.begin();
+        if pad_top > 0.0 {
+            surf.set_transform(Matrix3x2::translation(0.0, pad_top));
+        }
 
-    // Smooth liquid hover droplet gliding between controls inside the same island.
-    if th.liquid_glass {
-        let hovered_hit = hover
-            .and_then(|(hx, hy)| crate::ui::hit_test(&prev_hits, hx, hy))
-            .filter(|hit| {
-                // Skip controls that already draw dedicated prominent/status glass capsules.
-                match hit.action {
-                    crate::ui::HitAction::FocusWorkspace(ref name) => !gl_mon.is_some_and(|m| {
-                        m.workspaces
-                            .iter()
-                            .any(|ws| ws.has_focus && ws.name == *name)
-                    }),
-                    crate::ui::HitAction::TogglePause
-                    | crate::ui::HitAction::DisableBindingMode(_) => false,
-                    _ => true,
-                }
-            });
-        if let Some(hit) = hovered_hit {
-            let hr = hit.rect;
-            let cx = (hr.left + hr.right) * 0.5;
-            let island_id = if cx <= left_rect.right + 2.0 {
-                1
-            } else if cx >= right_rect.left - 2.0 {
-                3
-            } else {
-                2
-            };
-            if bw.hover_island != island_id {
-                bw.hover_droplet.clear();
-                bw.hover_island = island_id;
+        // Draw 3 floating islands (with subtle ambient under-shadow when hovered)
+        let bar_r = theme::bar_radius(h);
+        let scale = bw.monitor.scale();
+        for (isl_idx, island) in [left_rect, center_rect, right_rect].into_iter().enumerate() {
+            let isl_int = dock.island_intensity(isl_idx);
+            if isl_int > 0.01 && pad_bottom >= 2.0 {
+                let sh_outer = D2D_RECT_F {
+                    left: island.left + 1.5,
+                    top: island.top + 1.4 * isl_int,
+                    right: island.right - 1.5,
+                    bottom: island.bottom + 3.4 * isl_int,
+                };
+                let sh_inner = D2D_RECT_F {
+                    left: island.left + 3.0,
+                    top: island.top + 0.7 * isl_int,
+                    right: island.right - 3.0,
+                    bottom: island.bottom + 1.7 * isl_int,
+                };
+                surf.fill_rounded_rect(
+                    sh_outer,
+                    bar_r + 1.5,
+                    D2D1_COLOR_F {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: (if th.is_light { 0.07 } else { 0.13 }) * isl_int,
+                    },
+                );
+                surf.fill_rounded_rect(
+                    sh_inner,
+                    bar_r + 0.5,
+                    D2D1_COLOR_F {
+                        r: 0.0,
+                        g: 0.0,
+                        b: 0.0,
+                        a: (if th.is_light { 0.09 } else { 0.16 }) * isl_int,
+                    },
+                );
             }
-            bw.hover_vband = (hr.top, hr.bottom);
-            if reduce_motion {
-                bw.hover_droplet.snap_to(hr.left, hr.right - hr.left);
+            let region = if th.liquid_glass {
+                ScreenRegion::from_phys_rect(
+                    bar_x + (island.left * scale).round() as i32,
+                    bar_y + (island.top * scale).round() as i32,
+                    bar_x + (island.right * scale).round() as i32,
+                    bar_y + (island.bottom * scale).round() as i32,
+                    bw.monitor.left,
+                    bw.monitor.top,
+                    bw.monitor.right,
+                    bw.monitor.bottom,
+                )
             } else {
-                bw.hover_droplet.set_target(hr.left, hr.right - hr.left);
+                None
+            };
+            surf.draw_themed_panel(
+                island,
+                bar_r,
+                th.bar_bg,
+                th.bar_border,
+                GlassKind::Bar,
+                region,
+            );
+        }
+
+        // Smooth liquid hover droplet gliding between controls inside the same island.
+        if th.liquid_glass {
+            let hovered_hit = hover
+                .and_then(|(hx, hy)| crate::ui::hit_test(&prev_hits, hx, hy))
+                .filter(|hit| {
+                    // Skip controls that already draw dedicated prominent/status glass capsules.
+                    match hit.action {
+                        crate::ui::HitAction::FocusWorkspace(ref name) => {
+                            !gl_mon.is_some_and(|m| {
+                                m.workspaces
+                                    .iter()
+                                    .any(|ws| ws.has_focus && ws.name == *name)
+                            })
+                        }
+                        crate::ui::HitAction::TogglePause
+                        | crate::ui::HitAction::DisableBindingMode(_) => false,
+                        _ => true,
+                    }
+                });
+            if let Some(hit) = hovered_hit {
+                let hr = hit.rect;
+                let cx = (hr.left + hr.right) * 0.5;
+                let island_id = if cx <= left_rect.right + 2.0 {
+                    1
+                } else if cx >= right_rect.left - 2.0 {
+                    3
+                } else {
+                    2
+                };
+                if bw.hover_island != island_id {
+                    bw.hover_droplet.clear();
+                    bw.hover_island = island_id;
+                }
+                bw.hover_vband = (hr.top, hr.bottom);
+                if reduce_motion {
+                    bw.hover_droplet.snap_to(hr.left, hr.right - hr.left);
+                } else {
+                    bw.hover_droplet.set_target(hr.left, hr.right - hr.left);
+                }
+            } else {
+                bw.hover_droplet.clear();
+                bw.hover_island = 0;
+            }
+            if let Some(dr) = bw
+                .hover_droplet
+                .render_rect(bw.hover_vband.0, bw.hover_vband.1)
+            {
+                let isl_idx = (bw.hover_island as usize).saturating_sub(1).min(2);
+                let clip_island = match bw.hover_island {
+                    1 => left_rect,
+                    2 => center_rect,
+                    _ => right_rect,
+                };
+                surf.push_clip(D2D_RECT_F {
+                    left: clip_island.left + 3.0,
+                    top: clip_top,
+                    right: clip_island.right - 3.0,
+                    bottom: clip_bottom,
+                });
+                make_dock(isl_idx).lift(surf, dr, 12.0, true, || {
+                    surf.draw_glass_control(dr, 12.0, GlassControlStyle::Hover);
+                });
+                surf.pop_clip();
             }
         } else {
             bw.hover_droplet.clear();
             bw.hover_island = 0;
         }
-        if let Some(dr) = bw
-            .hover_droplet
-            .render_rect(bw.hover_vband.0, bw.hover_vband.1)
-        {
-            let isl_idx = (bw.hover_island as usize).saturating_sub(1).min(2);
-            let clip_island = match bw.hover_island {
-                1 => left_rect,
-                2 => center_rect,
-                _ => right_rect,
-            };
-            surf.push_clip(D2D_RECT_F {
-                left: clip_island.left + 3.0,
-                top: clip_top,
-                right: clip_island.right - 3.0,
-                bottom: clip_bottom,
-            });
-            make_dock(isl_idx).lift(surf, dr, 12.0, true, || {
-                surf.draw_glass_control(dr, 12.0, GlassControlStyle::Hover);
-            });
-            surf.pop_clip();
-        }
-    } else {
-        bw.hover_droplet.clear();
-        bw.hover_island = 0;
-    }
 
-    // ---- LEFT ISLAND ----
-    left::draw_left(left::LeftParams {
-        ctx,
-        surf,
-        s,
-        wm: &wm,
-        gl_mon,
-        show_ws_count,
-        show_app_icons,
-        left_rect,
-        ws_widths: &ws_widths,
-        displayed_wins: &displayed_wins,
-        visible_count,
-        pill_widths: &pill_widths,
-        extra_count,
-        pad_x,
-        gap,
-        h,
-        hover,
-        dock: make_dock(0),
-        hits: &mut bw.hits,
-        ws_scroll_rect: &mut bw.ws_scroll_rect,
-        ws_droplet: &mut bw.ws_droplet,
-    });
-
-    // ---- CENTER ISLAND ----
-    center::draw_center(center::CenterParams {
-        ctx,
-        surf,
-        s,
-        media: &media,
-        center_rect,
-        date_str: &date_str,
-        date_w,
-        viz_bars: &viz_bars,
-        viz_w,
-        has_media,
-        media_label: &media_label,
-        media_title_w,
-        media_full_w,
-        media_marquee_overflows,
-        media_marquee_px: bw.media_marquee_px,
-        pad_x,
-        gap,
-        h,
-        hover,
-        dock: make_dock(1),
-        hits: &mut bw.hits,
-    });
-
-    // ---- RIGHT ISLAND ----
-    right::draw_right(
-        bw,
-        right::RightParams {
+        // ---- LEFT ISLAND ----
+        left::draw_left(left::LeftParams {
             ctx,
-            lang,
+            surf,
             s,
-            sys: &sys,
-            audio_def: audio_def.as_ref(),
-            bt_on,
-            caffeine_on,
-            tray_items: &tray_items,
-            tray_bmps: &tray_bmps,
-            tray_count,
-            tray_strip_w,
-            vol_text: &vol_text,
-            vol_w,
-            net_w,
-            cpu_txt: &cpu_txt,
-            ram_txt: &ram_txt,
-            bat_txt: &bat_txt,
-            cpu_w,
-            ram_w,
-            bat_w,
-            right_rect,
+            wm: &wm,
+            gl_mon,
+            show_ws_count,
+            show_app_icons,
+            left_rect,
+            ws_widths: &ws_widths,
+            displayed_wins: &displayed_wins,
+            visible_count,
+            pill_widths: &pill_widths,
+            extra_count,
             pad_x,
             gap,
             h,
             hover,
-            dock: make_dock(2),
-        },
-    );
+            dock: make_dock(0),
+            hits: &mut bw.hits,
+            ws_scroll_rect: &mut bw.ws_scroll_rect,
+            ws_droplet: &mut bw.ws_droplet,
+        });
 
-    bw.surface.set_transform(Matrix3x2::identity());
-    let win_y = bw.monitor.top + (((bar_offset_y as f32) - pad_top) * scale).round() as i32;
-    let _ = bw.surface.end_and_present(bw.hwnd, bar_x, win_y);
+        // ---- CENTER ISLAND ----
+        center::draw_center(center::CenterParams {
+            ctx,
+            surf,
+            s,
+            media: &media,
+            center_rect,
+            date_str: &date_str,
+            date_w,
+            viz_bars: &viz_bars,
+            viz_w,
+            has_media,
+            media_label: &media_label,
+            media_title_w,
+            media_full_w,
+            media_marquee_overflows,
+            media_marquee_px: bw.media_marquee_px,
+            pad_x,
+            gap,
+            h,
+            hover,
+            dock: make_dock(1),
+            hits: &mut bw.hits,
+        });
+
+        // ---- RIGHT ISLAND ----
+        right::draw_right(
+            bw,
+            right::RightParams {
+                ctx,
+                lang,
+                s,
+                sys: &sys,
+                audio_def: audio_def.as_ref(),
+                bt_on,
+                caffeine_on,
+                tray_items: &tray_items,
+                tray_bmps: &tray_bmps,
+                tray_count,
+                tray_strip_w,
+                vol_text: &vol_text,
+                vol_w,
+                net_w,
+                cpu_txt: &cpu_txt,
+                ram_txt: &ram_txt,
+                bat_txt: &bat_txt,
+                cpu_w,
+                ram_w,
+                bat_w,
+                right_rect,
+                pad_x,
+                gap,
+                h,
+                hover,
+                dock: make_dock(2),
+            },
+        );
+
+        bw.surface.set_transform(Matrix3x2::identity());
+        let win_y = bw.monitor.top + (((bar_offset_y as f32) - pad_top) * scale).round() as i32;
+        let _ = bw.surface.end_and_present(bw.hwnd, bar_x, win_y);
+    });
 }

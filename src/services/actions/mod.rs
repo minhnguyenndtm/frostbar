@@ -83,12 +83,19 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
 
             // Initial state load
             refresh_control_state(&state, &wmi);
-            let t = state.config_snapshot().theme;
+            let cfg_snap = state.config_snapshot();
+            crate::core::theme::set_glass_variant(crate::core::theme::GlassVariant::parse(
+                &cfg_snap.glass_variant,
+            ));
+            crate::core::theme::set_glass_appearance(crate::core::theme::GlassAppearance::parse(
+                &cfg_snap.glass_appearance,
+            ));
+            let t = cfg_snap.theme;
             if t == "wallpaper" {
                 apply_wallpaper_palette(&state, None);
             } else {
                 let preset = crate::core::theme::apply_preset(&t);
-                if preset == crate::core::theme::ThemePreset::LiquidGlass {
+                if preset.uses_glass() {
                     refresh_glass_backdrop(&state, None);
                 }
             }
@@ -220,11 +227,13 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         match wallpaper::apply_wallpaper(&path, lang) {
                             Ok(name) => {
                                 state.set_toast(format_wp_applied(lang, &name), false, 2200);
-                                match state.config_snapshot().theme.as_str() {
-                                    "wallpaper" => {
+                                match crate::core::theme::ThemePreset::parse(
+                                    &state.config_snapshot().theme,
+                                ) {
+                                    crate::core::theme::ThemePreset::Wallpaper => {
                                         apply_wallpaper_palette(&state, Some(&path));
                                     }
-                                    "liquid-glass" => {
+                                    p if p.uses_glass() => {
                                         refresh_glass_backdrop(&state, Some(&path));
                                     }
                                     _ => {}
@@ -297,7 +306,14 @@ fn refresh_glass_backdrop(state: &AppState, path: Option<&Path>) {
     match built {
         Some(b) => {
             crate::core::theme::set_glass_backdrop(
-                b.width, b.height, b.bgra, b.top_luma, b.avg_luma,
+                b.width,
+                b.height,
+                b.bgra,
+                b.sharp_width,
+                b.sharp_height,
+                b.sharp_bgra,
+                b.top_luma,
+                b.avg_luma,
             );
         }
         None => {

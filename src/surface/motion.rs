@@ -152,9 +152,14 @@ impl PressPulse {
             let p = (t - 0.32) / 0.68;
             (1.0 - p).powi(3)
         };
+        let inflate_max = if crate::core::theme::active().is_apple_glass() {
+            1.75
+        } else {
+            1.45
+        };
         Some(GlassPress {
             rect,
-            inflate_px: 1.45 * envelope,
+            inflate_px: inflate_max * envelope,
             glow: 0.32 * envelope,
         })
     }
@@ -217,9 +222,13 @@ impl LiquidDroplet {
             return false;
         }
         let dt = dt.clamp(0.001, 0.05);
-        // Slow viscous liquid curve (~420ms settle, critically damped without harsh bounce).
-        let omega = 9.2f32;
-        let zeta = 0.96f32;
+        let (omega, zeta) = if crate::core::theme::active().is_apple_glass() {
+            // Apple elastic fluid curve: brisker, gently buoyant droplet settle.
+            (12.5f32, 0.80f32)
+        } else {
+            // Slow viscous liquid curve (~420ms settle, critically damped without harsh bounce).
+            (9.2f32, 0.96f32)
+        };
         let k = omega * omega;
         let c = 2.0 * zeta * omega;
 

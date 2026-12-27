@@ -26,6 +26,11 @@ pub fn handle_dirty(flags: usize) {
             sh.render_all_bars();
         }
         if let Some(kind) = sh.popup.kind {
+            if flags & DIRTY_THEME != 0 {
+                if let Some(s) = sh.popup.surface.as_ref() {
+                    s.invalidate_captured_backdrop();
+                }
+            }
             let need_popup = (flags & DIRTY_THEME) != 0
                 || match kind {
                     PopupKind::Calendar => false,

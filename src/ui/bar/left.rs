@@ -184,7 +184,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 let rendered_label = workspace_label(ws, show_ws_count, show_app_icons);
                 let rendered_label = rendered_label.as_str();
                 let col = if ws.has_focus {
-                    th.text_bright
+                    th.prominent_text
                 } else if ws.is_displayed || is_prev || hovered {
                     th.text
                 } else {
@@ -388,7 +388,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                         },
                         FontKind::Small10,
                         if win.has_focus {
-                            th.text_bright
+                            th.prominent_text
                         } else {
                             th.text_muted
                         },

@@ -151,9 +151,13 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         .map(|(k, &(hwnd, visible))| (k.clone(), json!({ "hwnd": hwnd, "visible": visible })))
         .collect();
 
+    let cfg = state.config_snapshot();
     let mut out = json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
+        "theme": cfg.theme,
+        "glass_variant": cfg.glass_variant,
+        "glass_appearance": cfg.glass_appearance,
         "focused_monitor": focused_mon,
         "focused_workspace": focused_ws,
         "focused_hwnd": focused_hwnd,
@@ -201,7 +205,8 @@ pub fn dispatch_cmd_text(
             crate::core::theme::ThemePreset::Wallpaper => {
                 actions.send(SysAction::ApplyWallpaperTheme(None));
             }
-            crate::core::theme::ThemePreset::LiquidGlass => {
+            crate::core::theme::ThemePreset::LiquidGlass
+            | crate::core::theme::ThemePreset::FrostGlass => {
                 actions.send(SysAction::RefreshGlassBackdrop(None));
                 state.notify(
                     DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | crate::core::state::DIRTY_THEME,
@@ -214,6 +219,28 @@ pub fn dispatch_cmd_text(
             }
         }
         return json!({ "ok": true, "theme": preset });
+    }
+    if tokens[0].eq_ignore_ascii_case("glass-variant") && tokens.len() == 2 {
+        let Some(variant) = crate::core::theme::GlassVariant::parse_strict(tokens[1]) else {
+            return json!({ "ok": false, "error": "invalid glass-variant (expected regular|clear|tinted)" });
+        };
+        crate::core::theme::set_glass_variant(variant);
+        if let Ok(mut cfg) = state.config.write() {
+            cfg.glass_variant = variant.as_str().to_string();
+        }
+        state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | crate::core::state::DIRTY_THEME);
+        return json!({ "ok": true, "glass_variant": variant.as_str() });
+    }
+    if tokens[0].eq_ignore_ascii_case("glass-appearance") && tokens.len() == 2 {
+        let Some(appearance) = crate::core::theme::GlassAppearance::parse_strict(tokens[1]) else {
+            return json!({ "ok": false, "error": "invalid glass-appearance (expected auto|light|dark)" });
+        };
+        crate::core::theme::set_glass_appearance(appearance);
+        if let Ok(mut cfg) = state.config.write() {
+            cfg.glass_appearance = appearance.as_str().to_string();
+        }
+        state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | crate::core::state::DIRTY_THEME);
+        return json!({ "ok": true, "glass_appearance": appearance.as_str() });
     }
     if tokens[0].eq_ignore_ascii_case("volume") && tokens.len() == 2 {
         let target = state.audio.read().ok().and_then(|a| {

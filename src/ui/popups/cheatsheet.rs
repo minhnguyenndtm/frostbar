@@ -27,7 +27,7 @@ pub fn draw_content(
     let hover = popup.hover_pt;
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
-    crate::ui::popups::common::draw_panel(surf, w, h);
+    crate::ui::popups::common::draw_panel_kind(surf, w, h, crate::surface::GlassKind::PopupText);
 
     // Header
     surf.draw_text(

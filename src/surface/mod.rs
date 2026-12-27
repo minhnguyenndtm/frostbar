@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::sync::Arc;
 
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
@@ -24,16 +25,23 @@ use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
 use crate::core::theme;
 
+pub mod capture;
 mod draw;
 mod effects;
 pub mod font;
+pub mod lens;
 mod motion;
 pub mod tooltip;
+pub use capture::{capture_screen_rect, should_capture_live, CapturedBackdrop};
 pub use effects::{
     adaptive_glass_scrim, compute_backdrop_transform, GlassControlStyle, GlassKind, GlassPointer,
-    ScreenRegion,
+    ScreenRegion, TAHOE_VALUE_W,
 };
 pub use font::*;
+pub use lens::{
+    adaptive_apple_veil, compute_bevel_params, render_refracted_lens_bgra,
+    rounded_rect_sdf_and_normal, PreparedGlassSource,
+};
 pub use motion::*;
 pub use tooltip::*;
 
@@ -58,6 +66,9 @@ pub struct LayeredSurface {
     pub phys_height: i32,
     pub dpi: f32,
     pub(crate) glass_bmp: RefCell<Option<(u64, ID2D1Bitmap, f32, f32)>>,
+    pub(crate) captured_backdrop: RefCell<Option<Arc<CapturedBackdrop>>>,
+    pub(crate) prepared_glass: RefCell<Option<(u64, PreparedGlassSource)>>,
+    pub(crate) lens_cache: RefCell<HashMap<u64, ID2D1Bitmap>>,
     pub(crate) grad_stops_cache: RefCell<HashMap<u64, ID2D1GradientStopCollection>>,
     pub(crate) backdrop_region: Cell<Option<ScreenRegion>>,
     pub(crate) glass_pointer: Cell<Option<GlassPointer>>,
@@ -128,6 +139,9 @@ impl LayeredSurface {
                 phys_height: ph,
                 dpi: safe_dpi,
                 glass_bmp: RefCell::new(None),
+                captured_backdrop: RefCell::new(None),
+                prepared_glass: RefCell::new(None),
+                lens_cache: RefCell::new(HashMap::new()),
                 grad_stops_cache: RefCell::new(HashMap::new()),
                 backdrop_region: Cell::new(None),
                 glass_pointer: Cell::new(None),
@@ -189,6 +203,32 @@ impl LayeredSurface {
 
     pub fn set_backdrop_region(&self, region: Option<ScreenRegion>) {
         self.backdrop_region.set(region);
+    }
+
+    pub fn set_captured_backdrop(&self, cap: Option<Arc<CapturedBackdrop>>) {
+        let changed = match (self.captured_backdrop.borrow().as_ref(), cap.as_ref()) {
+            (Some(a), Some(b)) => a.rev != b.rev,
+            (None, None) => false,
+            _ => true,
+        };
+        *self.captured_backdrop.borrow_mut() = cap;
+        if changed {
+            self.clear_lens_cache();
+        }
+    }
+
+    pub fn captured_backdrop(&self) -> Option<Arc<CapturedBackdrop>> {
+        self.captured_backdrop.borrow().clone()
+    }
+
+    pub fn invalidate_captured_backdrop(&self) {
+        self.captured_backdrop.borrow_mut().take();
+        self.clear_lens_cache();
+    }
+
+    pub fn clear_lens_cache(&self) {
+        self.prepared_glass.borrow_mut().take();
+        self.lens_cache.borrow_mut().clear();
     }
 
     /// Maps a child rect in logical surface coordinates to its exact sub-slice of `backdrop_region`.
@@ -328,8 +368,13 @@ impl LayeredSurface {
     }
 
     pub fn begin(&self) {
-        if !theme::active().liquid_glass {
+        let th = theme::active();
+        if !th.liquid_glass {
             self.glass_bmp.borrow_mut().take();
+            self.captured_backdrop.borrow_mut().take();
+            self.clear_lens_cache();
+        } else if !th.is_apple_glass() {
+            self.clear_lens_cache();
         }
         let id = Matrix3x2::identity();
         self.transform.set(id);
@@ -358,6 +403,9 @@ impl LayeredSurface {
 impl Drop for LayeredSurface {
     fn drop(&mut self) {
         // Release render-target-bound COM resources before dropping target.
+        self.captured_backdrop.borrow_mut().take();
+        self.prepared_glass.borrow_mut().take();
+        self.lens_cache.borrow_mut().clear();
         self.glass_bmp.borrow_mut().take();
         self.grad_stops_cache.borrow_mut().clear();
         unsafe {

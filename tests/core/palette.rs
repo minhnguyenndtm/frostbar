@@ -302,3 +302,63 @@ fn vi_palette_matches_english_command_aliases() {
         .iter()
         .any(|e| e.action == PaletteAction::SetTheme("nord".into())));
 }
+
+#[test]
+fn glass_presets_variants_and_tones_discoverable_en_and_vi() {
+    let st = sample_state();
+    for (en_q, vi_q, expected) in [
+        (
+            ">Liquid Glass (Apple)",
+            ">Liquid Glass (Apple)",
+            PaletteAction::SetTheme("liquid-glass".into()),
+        ),
+        (
+            ">Frost Glass (Legacy)",
+            ">Frost Glass (Bản cũ)",
+            PaletteAction::SetTheme("frost-glass".into()),
+        ),
+        (
+            ">Glass: Clear",
+            ">Kính: Clear",
+            PaletteAction::SetGlassVariant("clear".into()),
+        ),
+        (
+            ">Glass: Regular",
+            ">Kính: Regular",
+            PaletteAction::SetGlassVariant("regular".into()),
+        ),
+        (
+            ">Glass: Tinted",
+            ">Kính: Tinted",
+            PaletteAction::SetGlassVariant("tinted".into()),
+        ),
+        (
+            ">Glass Tone: Auto",
+            ">Tông kính: Tự động",
+            PaletteAction::SetGlassAppearance("auto".into()),
+        ),
+        (
+            ">Glass Tone: Light",
+            ">Tông kính: Sáng",
+            PaletteAction::SetGlassAppearance("light".into()),
+        ),
+        (
+            ">Glass Tone: Dark",
+            ">Tông kính: Tối",
+            PaletteAction::SetGlassAppearance("dark".into()),
+        ),
+    ] {
+        assert!(
+            build_entries(en_q, &st, Lang::En)
+                .iter()
+                .any(|e| e.action == expected),
+            "missing EN palette item for {en_q}"
+        );
+        assert!(
+            build_entries(vi_q, &st, Lang::Vi)
+                .iter()
+                .any(|e| e.action == expected),
+            "missing VI palette item for {vi_q}"
+        );
+    }
+}

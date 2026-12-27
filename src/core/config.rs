@@ -343,6 +343,8 @@ impl OsdConfig {
 pub struct Config {
     pub language: String,
     pub theme: String,
+    pub glass_variant: String,
+    pub glass_appearance: String,
     pub font_family: String,
     pub wallpaper_dir: String,
     pub hide_taskbar: bool,
@@ -364,6 +366,8 @@ impl Default for Config {
         Self {
             language: "en".into(),
             theme: "frost".into(),
+            glass_variant: "regular".into(),
+            glass_appearance: "auto".into(),
             font_family: theme::FONT_FAMILY.into(),
             wallpaper_dir: String::new(),
             hide_taskbar: true,
@@ -413,6 +417,12 @@ impl Config {
 
     pub fn normalize(&mut self) {
         self.theme = theme::ThemePreset::parse(&self.theme).as_str().to_string();
+        self.glass_variant = theme::GlassVariant::parse(&self.glass_variant)
+            .as_str()
+            .to_string();
+        self.glass_appearance = theme::GlassAppearance::parse(&self.glass_appearance)
+            .as_str()
+            .to_string();
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
         if self.font_family.trim().is_empty() {

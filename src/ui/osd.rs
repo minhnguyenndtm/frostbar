@@ -239,7 +239,8 @@ fn draw_meter_osd(
 
     let bar_left = 40.0;
     let bar_right = (val_r.left - 8.0).max(bar_left + 16.0);
-    let bar_h = 6.0;
+    let bar_h = if th.is_apple_glass() { 8.0 } else { 6.0 };
+    let bar_r = bar_h * 0.5;
     let bar_top = (h - bar_h) * 0.5;
     let track = D2D_RECT_F {
         left: bar_left,
@@ -247,9 +248,9 @@ fn draw_meter_osd(
         right: bar_right,
         bottom: bar_top + bar_h,
     };
-    surf.fill_rounded_rect(track, 3.0, th.slider_track);
+    surf.fill_rounded_rect(track, bar_r, th.slider_track);
     if th.liquid_glass {
-        surf.stroke_rounded_rect(track, 3.0, th.border_subtle, 0.75, None);
+        surf.stroke_rounded_rect(track, bar_r, th.border_subtle, 0.75, None);
     }
     let fill_w = (bar_right - bar_left) * (pct.min(100) as f32 / 100.0);
     if fill_w > 1.0 {
@@ -259,10 +260,12 @@ fn draw_meter_osd(
             right: bar_left + fill_w,
             bottom: bar_top + bar_h,
         };
-        if th.liquid_glass {
-            surf.fill_gradient_rounded_rect(fill_r, 3.0, th.text_bright, accent, true);
+        if th.is_apple_glass() {
+            surf.fill_gradient_rounded_rect(fill_r, bar_r, accent, th.accent_sky, false);
+        } else if th.liquid_glass {
+            surf.fill_gradient_rounded_rect(fill_r, bar_r, th.text_bright, accent, true);
         } else {
-            surf.fill_rounded_rect(fill_r, 3.0, accent);
+            surf.fill_rounded_rect(fill_r, bar_r, accent);
         }
     }
 }
@@ -274,6 +277,7 @@ pub struct OsdWindow {
     expires_at: Instant,
     flow_anim: FlowEntrance,
     last_pos: (i32, i32),
+    last_glass_light: Option<bool>,
 }
 
 impl OsdWindow {
@@ -313,6 +317,7 @@ impl OsdWindow {
                 expires_at: Instant::now(),
                 flow_anim: FlowEntrance::default(),
                 last_pos: (0, 0),
+                last_glass_light: None,
             })
         }
     }
@@ -348,6 +353,30 @@ impl OsdWindow {
         let pw = surf.phys_width;
         let ph = surf.phys_height;
         let is_glass = theme::active().liquid_glass;
+        let is_apple = theme::active().is_apple_glass();
+        if is_apple && !self.visible {
+            if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
+                if !cap.suspected_drm_black {
+                    surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
+                } else {
+                    surf.invalidate_captured_backdrop();
+                }
+            }
+        }
+        let osd_is_light = if is_apple {
+            let live_luma = surf
+                .captured_backdrop()
+                .filter(|c| !c.suspected_drm_black)
+                .map(|c| c.luma);
+            let luma =
+                live_luma.unwrap_or_else(|| theme::glass_backdrop().map_or(0.25, |b| b.avg_luma));
+            let next = theme::resolve_surface_is_light(luma, self.last_glass_light);
+            self.last_glass_light = Some(next);
+            next
+        } else {
+            self.last_glass_light = None;
+            false
+        };
         let region = if is_glass {
             ScreenRegion::from_phys_rect(
                 x,
@@ -378,9 +407,11 @@ impl OsdWindow {
             0
         };
 
-        surf.begin();
-        draw_osd(ctx, surf, payload, lang);
-        let _ = surf.end_and_present(self.hwnd, x, y);
+        theme::with_surface_tone(osd_is_light, || {
+            surf.begin();
+            draw_osd(ctx, surf, payload, lang);
+            let _ = surf.end_and_present(self.hwnd, x, y);
+        });
 
         unsafe {
             let _ = SetWindowPos(
@@ -427,6 +458,7 @@ impl OsdWindow {
             }
             self.visible = false;
             self.flow_anim.clear();
+            self.last_glass_light = None;
             // Release DIBSection RAM immediately when hidden.
             self.surface = None;
         }

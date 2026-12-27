@@ -15,7 +15,7 @@ pub(crate) fn push_hit(hits: &mut Vec<HitRect>, rect: D2D_RECT_F, action: HitAct
     });
 }
 
-pub(crate) fn draw_panel(surf: &LayeredSurface, w: f32, h: f32) {
+pub(crate) fn draw_panel_kind(surf: &LayeredSurface, w: f32, h: f32, kind: GlassKind) {
     let th = theme::active();
     let panel = D2D_RECT_F {
         left: 0.0,
@@ -28,9 +28,13 @@ pub(crate) fn draw_panel(surf: &LayeredSurface, w: f32, h: f32) {
         theme::popup_radius(),
         th.popup_bg,
         th.popup_border,
-        GlassKind::Popup,
+        kind,
         None,
     );
+}
+
+pub(crate) fn draw_panel(surf: &LayeredSurface, w: f32, h: f32) {
+    draw_panel_kind(surf, w, h, GlassKind::Popup);
 }
 
 pub(crate) fn draw_icon_btn(
@@ -107,7 +111,29 @@ pub(crate) fn draw_toast(
         right: w - 12.0,
         bottom: h - 12.0,
     };
-    if th.liquid_glass {
+    if th.is_apple_glass() {
+        let base = if th.is_light {
+            theme::rgba(248, 250, 252, 0.90)
+        } else {
+            theme::rgba(22, 24, 30, 0.88)
+        };
+        let border = if toast.is_error {
+            th.danger_border
+        } else {
+            th.toast_ok_border
+        };
+        surf.fill_rounded_rect(tr, 13.0, base);
+        surf.fill_rounded_rect(
+            tr,
+            13.0,
+            if toast.is_error {
+                th.toast_err_bg
+            } else {
+                th.toast_ok_bg
+            },
+        );
+        surf.stroke_rounded_rect(tr, 13.0, border, 1.0, None);
+    } else if th.liquid_glass {
         surf.fill_rounded_rect(tr, 13.0, theme::rgba(8, 12, 22, 0.78));
         surf.draw_glass_control(
             tr,

@@ -29,7 +29,7 @@ pub fn render(
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
     surf.begin();
-    crate::ui::popups::common::draw_panel(surf, w, h);
+    crate::ui::popups::common::draw_panel_kind(surf, w, h, crate::surface::GlassKind::PopupText);
 
     let title = if state.lang() == Lang::Vi {
         "Chuyển cửa sổ"
@@ -142,6 +142,7 @@ pub fn render(
             right: rr.left + 31.0,
             bottom: rr.top + 29.0,
         };
+        let on_apple_sel = is_selected && th.is_apple_glass();
         draw_app_icon(
             ctx,
             surf,
@@ -149,7 +150,9 @@ pub fn render(
             entry.hwnd,
             &entry.process_name,
             icon_r,
-            if is_selected {
+            if on_apple_sel {
+                th.prominent_text
+            } else if is_selected {
                 th.accent_cyan
             } else {
                 th.text_muted
@@ -167,7 +170,9 @@ pub fn render(
         surf.fill_rounded_rect(
             badge_r,
             4.0,
-            if is_selected {
+            if on_apple_sel {
+                theme::rgba(255, 255, 255, 0.22)
+            } else if is_selected {
                 th.pill_focused_bg
             } else {
                 th.pill_bg
@@ -176,7 +181,9 @@ pub fn render(
         surf.stroke_rounded_rect(
             badge_r,
             4.0,
-            if is_selected {
+            if on_apple_sel {
+                theme::rgba(255, 255, 255, 0.42)
+            } else if is_selected {
                 th.pill_focused_border
             } else {
                 th.border_subtle
@@ -189,7 +196,9 @@ pub fn render(
             &entry.workspace_label,
             badge_r,
             FontKind::Small10Semi,
-            if is_selected {
+            if on_apple_sel {
+                th.prominent_text
+            } else if is_selected {
                 th.accent_cyan
             } else {
                 th.text_muted
@@ -235,7 +244,9 @@ pub fn render(
                 bottom: rr.top + 19.0,
             },
             FontKind::Small10Semi,
-            if is_selected {
+            if on_apple_sel {
+                theme::rgba(255, 255, 255, 0.84)
+            } else if is_selected {
                 th.accent_cyan
             } else {
                 th.text_muted
@@ -252,7 +263,11 @@ pub fn render(
                 bottom: rr.bottom - 2.0,
             },
             FontKind::Regular12,
-            if is_selected { th.text_bright } else { th.text },
+            if is_selected {
+                th.prominent_text
+            } else {
+                th.text
+            },
             TextAlign::Left,
         );
 

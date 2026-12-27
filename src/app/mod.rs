@@ -41,12 +41,14 @@ thread_local! {
 pub fn init_shell(mut shell: UiShell, init_mtime: Option<SystemTime>) {
     frostbar::surface::refresh_system_accessibility();
     let cfg = shell.svc.state.config_snapshot();
+    theme::set_glass_variant(theme::GlassVariant::parse(&cfg.glass_variant));
+    theme::set_glass_appearance(theme::GlassAppearance::parse(&cfg.glass_appearance));
     let preset = theme::apply_preset(&cfg.theme);
     match preset {
         theme::ThemePreset::Wallpaper => {
             shell.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
         }
-        theme::ThemePreset::LiquidGlass => {
+        theme::ThemePreset::LiquidGlass | theme::ThemePreset::FrostGlass => {
             shell
                 .svc
                 .actions

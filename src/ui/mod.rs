@@ -133,14 +133,24 @@ impl UiShell {
         let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
 
         self.svc.state.update_config(fresh.clone());
+        crate::core::theme::set_glass_variant(crate::core::theme::GlassVariant::parse(
+            &fresh.glass_variant,
+        ));
+        crate::core::theme::set_glass_appearance(crate::core::theme::GlassAppearance::parse(
+            &fresh.glass_appearance,
+        ));
         match crate::core::theme::apply_preset(&fresh.theme) {
             crate::core::theme::ThemePreset::Wallpaper => {
                 self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
             }
-            crate::core::theme::ThemePreset::LiquidGlass => {
+            crate::core::theme::ThemePreset::LiquidGlass
+            | crate::core::theme::ThemePreset::FrostGlass => {
                 self.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
             }
             _ => {}
+        }
+        if let Some(surf) = self.popup.surface.as_ref() {
+            surf.invalidate_captured_backdrop();
         }
 
         if font_changed {
@@ -252,6 +262,7 @@ impl UiShell {
                 bleed_top: pad_top as f32,
                 island_rects: [D2D_RECT_F::default(); 3],
                 dock_hover: DockHover::default(),
+                last_glass_light: None,
             };
             bar::render(&self.ctx, &self.svc.state, &mut bw);
             unsafe {

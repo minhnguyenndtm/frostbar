@@ -44,7 +44,7 @@ pub fn render(
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
     surf.begin();
-    crate::ui::popups::common::draw_panel(surf, w, h);
+    crate::ui::popups::common::draw_panel_kind(surf, w, h, crate::surface::GlassKind::PopupText);
 
     // Search bar with active mode pill on the left
     let search_r = D2D_RECT_F {
@@ -247,15 +247,30 @@ pub fn render(
                 "APP" | "OUT" | "PWR" => Some(th.accent_sky),
                 _ => None,
             };
-            surf.fill_rounded_rect(badge_r, 4.0, if is_min { th.paused_bg } else { th.pill_bg });
+            let on_apple_sel = selected && th.is_apple_glass();
+            surf.fill_rounded_rect(
+                badge_r,
+                4.0,
+                if is_min {
+                    th.paused_bg
+                } else if on_apple_sel {
+                    theme::rgba(255, 255, 255, 0.22)
+                } else {
+                    th.pill_bg
+                },
+            );
             surf.stroke_rounded_rect(
                 badge_r,
                 4.0,
-                badge_accent.unwrap_or(if is_min {
-                    th.paused_border
+                if on_apple_sel {
+                    theme::rgba(255, 255, 255, 0.42)
                 } else {
-                    th.border_subtle
-                }),
+                    badge_accent.unwrap_or(if is_min {
+                        th.paused_border
+                    } else {
+                        th.border_subtle
+                    })
+                },
                 1.0,
                 None,
             );
@@ -264,13 +279,17 @@ pub fn render(
                 &entry.badge,
                 badge_r,
                 FontKind::Small10Semi,
-                badge_accent.unwrap_or(if is_min {
-                    th.accent_warn
-                } else if selected {
-                    th.accent_cyan
+                if on_apple_sel {
+                    th.prominent_text
                 } else {
-                    th.text_muted
-                }),
+                    badge_accent.unwrap_or(if is_min {
+                        th.accent_warn
+                    } else if selected {
+                        th.accent_cyan
+                    } else {
+                        th.text_muted
+                    })
+                },
                 TextAlign::Center,
             );
 
@@ -364,7 +383,13 @@ pub fn render(
                     dr,
                     FontKind::Icon13,
                     if is_hover(dr) {
-                        th.accent_danger
+                        if th.liquid_glass {
+                            th.prominent_text
+                        } else {
+                            th.accent_danger
+                        }
+                    } else if on_apple_sel {
+                        th.prominent_text
                     } else {
                         th.text_muted
                     },
@@ -376,7 +401,12 @@ pub fn render(
 
             let t_left = rr.left + 10.0;
             let t_right = right_edge.max(t_left);
-            let title_col = if selected { th.text_bright } else { th.text };
+            let title_col = if selected { th.prominent_text } else { th.text };
+            let sub_col = if on_apple_sel {
+                crate::core::theme::rgba(255, 255, 255, 0.84)
+            } else {
+                th.text_muted
+            };
             if entry.subtitle.is_empty() {
                 surf.draw_text(
                     ctx,
@@ -415,7 +445,7 @@ pub fn render(
                         bottom: rr.bottom - 2.0,
                     },
                     FontKind::Small10,
-                    th.text_muted,
+                    sub_col,
                     TextAlign::Left,
                 );
             }

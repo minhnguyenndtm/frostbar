@@ -279,7 +279,7 @@ pub fn render(
                 label,
                 fr,
                 FontKind::Small11,
-                if active { th.text_bright } else { th.text },
+                if active { th.prominent_text } else { th.text },
                 TextAlign::Center,
             );
             let clipped = D2D_RECT_F {
