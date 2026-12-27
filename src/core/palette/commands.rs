@@ -490,6 +490,66 @@ pub(super) fn push_commands(
         "focus --urgent-workspace",
         PaletteAction::WmCmd(WmCommand::FocusUrgentWorkspace),
     );
+    for (en, vi, sub, alias, cmd) in [
+        (
+            "Monitor: Focus next",
+            "Màn hình: Tới màn kế",
+            "focus-monitor next · man hinh",
+            "man hinh ke",
+            WmCommand::FocusMonitor { next: true },
+        ),
+        (
+            "Monitor: Focus prev",
+            "Màn hình: Tới màn trước",
+            "focus-monitor prev · man hinh",
+            "man hinh truoc",
+            WmCommand::FocusMonitor { next: false },
+        ),
+        (
+            "Monitor: Move window next",
+            "Màn hình: Chuyển cửa sổ kế",
+            "move-to-monitor next · man hinh",
+            "man hinh ke",
+            WmCommand::MoveToMonitor {
+                next: true,
+                follow: true,
+            },
+        ),
+        (
+            "Monitor: Move window prev",
+            "Màn hình: Chuyển cửa sổ trước",
+            "move-to-monitor prev · man hinh",
+            "man hinh truoc",
+            WmCommand::MoveToMonitor {
+                next: false,
+                follow: true,
+            },
+        ),
+    ] {
+        let before = out.len();
+        push_command(
+            out,
+            term,
+            lang,
+            en,
+            vi,
+            sub,
+            PaletteAction::WmCmd(cmd.clone()),
+        );
+        if out.len() == before {
+            if let Some((score, _)) = fuzzy_score(term, alias) {
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Commands,
+                    title: if lang == Lang::Vi { vi } else { en }.to_string(),
+                    subtitle: sub.to_string(),
+                    badge: "CMD".into(),
+                    action: PaletteAction::WmCmd(cmd),
+                    score,
+                    match_indices: Vec::new(),
+                });
+            }
+        }
+    }
     push_command(
         out,
         term,

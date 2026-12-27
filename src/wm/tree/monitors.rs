@@ -161,6 +161,94 @@ impl WmTree {
         self.displayed_ws.get(mid).cloned()
     }
 
+    fn real_workspace_for_monitor(&self, mon_id: &str) -> Option<String> {
+        if let Some(ws) = self.displayed_ws.get(mon_id) {
+            if !is_desk_name(ws) {
+                return Some(ws.clone());
+            }
+        }
+        self.desktop_toggle
+            .workspaces
+            .get(mon_id)
+            .filter(|n| {
+                !is_desk_name(n)
+                    && self.workspaces.contains_key(*n)
+                    && !self.displayed_ws.values().any(|d| d == *n)
+            })
+            .cloned()
+            .or_else(|| {
+                self.workspaces
+                    .values()
+                    .filter(|w| w.monitor_id == mon_id && !is_desk_name(&w.name))
+                    .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
+                    .map(|w| w.name.clone())
+            })
+    }
+
+    /// Focuses the monitor at `focused_monitor_idx + delta` (wrapping around),
+    /// exiting `0 Desk` safely if the target monitor is currently showing a desk.
+    pub fn focus_relative_monitor(&mut self, delta: i32) -> bool {
+        let len = self.monitors.len();
+        if len < 2 || delta == 0 {
+            return false;
+        }
+        let target_idx =
+            (self.focused_monitor_idx as i64 + delta as i64).rem_euclid(len as i64) as usize;
+        if target_idx == self.focused_monitor_idx {
+            return false;
+        }
+        let target_mon_id = self.monitors[target_idx].id.clone();
+        let target_on_desk = self
+            .displayed_ws
+            .get(&target_mon_id)
+            .is_some_and(|wn| is_desk_name(wn));
+        if target_on_desk {
+            self.exit_desktop_all();
+        }
+        let Some(target_ws) = self.real_workspace_for_monitor(&target_mon_id) else {
+            return false;
+        };
+        if self.displayed_ws.get(&target_mon_id).map(String::as_str) != Some(target_ws.as_str()) {
+            self.focus_workspace(&target_ws)
+        } else {
+            self.focused_monitor_idx = target_idx;
+            self.focused_hwnd = self
+                .workspaces
+                .get(&target_ws)
+                .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+            true
+        }
+    }
+
+    /// Moves the focused window to a real workspace on the monitor at
+    /// `focused_monitor_idx + delta` (wrapping around), never placing windows on `0 Desk`.
+    pub fn move_focused_to_relative_monitor(&mut self, delta: i32, follow: bool) -> bool {
+        let len = self.monitors.len();
+        if len < 2 || delta == 0 {
+            return false;
+        }
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        let target_idx =
+            (self.focused_monitor_idx as i64 + delta as i64).rem_euclid(len as i64) as usize;
+        if target_idx == self.focused_monitor_idx {
+            return false;
+        }
+        let target_mon_id = self.monitors[target_idx].id.clone();
+        let target_on_desk = self
+            .displayed_ws
+            .get(&target_mon_id)
+            .is_some_and(|wn| is_desk_name(wn));
+        let Some(target_ws) = self.real_workspace_for_monitor(&target_mon_id) else {
+            return false;
+        };
+        if target_on_desk && follow {
+            self.exit_desktop_all();
+        }
+        self.move_window_to_workspace(hwnd, &target_ws, follow)
+    }
+
     pub fn monitor_idx_for_rect(&self, rect: Rect) -> usize {
         let (cx, cy) = rect.center();
         if let Some(i) = self

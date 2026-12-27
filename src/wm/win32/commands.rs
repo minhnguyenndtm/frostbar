@@ -332,6 +332,22 @@ impl super::WmRuntime {
                     self.apply_layout(true, true);
                 }
             }
+            WmCommand::FocusMonitor { next } => {
+                let delta = if next { 1 } else { -1 };
+                if self.tree.focus_relative_monitor(delta) {
+                    self.apply_layout(true, true);
+                }
+            }
+            WmCommand::MoveToMonitor { next, follow } => {
+                let delta = if next { 1 } else { -1 };
+                let effective_follow = follow && self.cfg.follow_on_move;
+                if self
+                    .tree
+                    .move_focused_to_relative_monitor(delta, effective_follow)
+                {
+                    self.apply_layout(true, true);
+                }
+            }
             WmCommand::FocusContainerId(raw) => {
                 let iconic = unsafe { IsIconic(HWND(raw as _)).as_bool() };
                 if let Some(was_min) = self.tree.focus_or_restore(raw) {

@@ -17,6 +17,8 @@ pub enum WmCommand {
     ResizeEdge { dx_pct: f32, dy_pct: f32 },
     FocusWorkspace(String),
     MoveToWorkspace { name: String, follow: bool },
+    FocusMonitor { next: bool },
+    MoveToMonitor { next: bool, follow: bool },
     FocusNextActiveWorkspace,
     FocusPrevActiveWorkspace,
     FocusRecentWorkspace,
@@ -120,6 +122,27 @@ impl WmCommand {
                 } else {
                     None
                 }
+            }
+            "focus-monitor" => match (tokens.len(), tokens.get(1).copied()) {
+                (2, Some("next")) => Some(Self::FocusMonitor { next: true }),
+                (2, Some("prev")) => Some(Self::FocusMonitor { next: false }),
+                _ => None,
+            },
+            "move-to-monitor" => {
+                let next = match tokens.get(1).copied() {
+                    Some("next") => true,
+                    Some("prev") => false,
+                    _ => return None,
+                };
+                let mut follow = true;
+                for tok in &tokens[2..] {
+                    if *tok == "--no-follow" {
+                        follow = false;
+                    } else {
+                        return None;
+                    }
+                }
+                Some(Self::MoveToMonitor { next, follow })
             }
             "resize" => {
                 let mut dw = 0.0f32;

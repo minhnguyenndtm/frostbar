@@ -389,3 +389,36 @@ fn palette_pick_color_entries_match_en_and_vi_aliases() {
         "Đã chép màu: #123456"
     );
 }
+
+#[test]
+fn palette_monitor_commands_match_en_and_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    let expected = [
+        WmCommand::FocusMonitor { next: true },
+        WmCommand::FocusMonitor { next: false },
+        WmCommand::MoveToMonitor {
+            next: true,
+            follow: true,
+        },
+        WmCommand::MoveToMonitor {
+            next: false,
+            follow: true,
+        },
+    ];
+    for (lang, q) in [
+        (Lang::En, ">monitor"),
+        (Lang::Vi, ">monitor"),
+        (Lang::Vi, ">man hinh"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        for cmd in &expected {
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.action == PaletteAction::WmCmd(cmd.clone())),
+                "missing {cmd:?} for {lang:?} {q}"
+            );
+        }
+    }
+}
