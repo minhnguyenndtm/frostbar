@@ -27,15 +27,118 @@ impl super::WmRuntime {
         }
     }
 
+    fn is_frostbar_window(hwnd: HWND) -> bool {
+        let cls = get_window_class(hwnd);
+        cls.len() >= 8 && cls[..8].eq_ignore_ascii_case("frostbar")
+    }
+
+    pub(super) fn apply_window_opacity(&mut self, raw: isize, pct: u8) {
+        if raw == 0 || self.ignored_uipi.contains(&raw) {
+            return;
+        }
+        let hwnd = HWND(raw as _);
+        if !unsafe { IsWindow(hwnd).as_bool() } || Self::is_frostbar_window(hwnd) {
+            self.opacity_modified.remove(&raw);
+            return;
+        }
+        let clamped = pct.clamp(
+            crate::wm::tree::MIN_OPACITY_PCT,
+            crate::wm::tree::MAX_OPACITY_PCT,
+        );
+        if clamped >= crate::wm::tree::MAX_OPACITY_PCT {
+            if let Some(added_layered) = self.opacity_modified.remove(&raw) {
+                unsafe {
+                    if added_layered {
+                        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                        let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex & !WS_EX_LAYERED.0) as i32);
+                    } else {
+                        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA);
+                    }
+                }
+            }
+            return;
+        }
+        let alpha = crate::wm::tree::opacity_pct_to_alpha(clamped);
+        let added_layered = match self.opacity_modified.get(&raw).copied() {
+            Some(prev) => prev,
+            None => unsafe {
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                if (ex & WS_EX_LAYERED.0) == 0 {
+                    let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex | WS_EX_LAYERED.0) as i32);
+                    true
+                } else {
+                    false
+                }
+            },
+        };
+        let res = unsafe { SetLayeredWindowAttributes(hwnd, COLORREF(0), alpha, LWA_ALPHA) };
+        if res.is_ok() {
+            self.opacity_modified.insert(raw, added_layered);
+        } else if !self.opacity_modified.contains_key(&raw) && added_layered {
+            // Roll back WS_EX_LAYERED if setting alpha failed (e.g. UIPI).
+            unsafe {
+                let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, (ex & !WS_EX_LAYERED.0) as i32);
+            }
+        }
+    }
+
+    pub(super) fn apply_window_topmost(&mut self, raw: isize, topmost: bool) {
+        if raw == 0 || self.ignored_uipi.contains(&raw) {
+            return;
+        }
+        let hwnd = HWND(raw as _);
+        if !unsafe { IsWindow(hwnd).as_bool() } || Self::is_frostbar_window(hwnd) {
+            self.topmost_by_us.remove(&raw);
+            return;
+        }
+        let insert_after = if topmost {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
+        let res = unsafe {
+            SetWindowPos(
+                hwnd,
+                insert_after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        };
+        if res.is_ok() {
+            if topmost {
+                self.topmost_by_us.insert(raw);
+            } else {
+                self.topmost_by_us.remove(&raw);
+            }
+        }
+    }
+
+    pub(super) fn restore_window_effects(&mut self) {
+        let opacity_hwnds: Vec<isize> = self.opacity_modified.keys().copied().collect();
+        for raw in opacity_hwnds {
+            self.apply_window_opacity(raw, crate::wm::tree::MAX_OPACITY_PCT);
+        }
+        let topmost_hwnds: Vec<isize> = self.topmost_by_us.iter().copied().collect();
+        for raw in topmost_hwnds {
+            self.apply_window_topmost(raw, false);
+        }
+    }
+
     pub(super) fn handle_command(&mut self, cmd: WmCommand) -> bool {
         match cmd {
             WmCommand::Shutdown => {
                 self.persist_session();
+                self.restore_window_effects();
                 unhide_all_tracked();
                 return true;
             }
             WmCommand::WmExit => {
                 self.persist_session();
+                self.restore_window_effects();
                 unhide_all_tracked();
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {
@@ -254,6 +357,31 @@ impl super::WmRuntime {
             WmCommand::ToggleSticky => {
                 if self.tree.toggle_sticky(&self.cfg) {
                     self.apply_layout(false, true);
+                }
+            }
+            WmCommand::SetOpacity(pct) => {
+                if let Some((raw, next)) = self.tree.set_opacity_focused(pct) {
+                    self.apply_window_opacity(raw, next);
+                    self.publish_state();
+                }
+            }
+            WmCommand::AdjustOpacity(delta) => {
+                if let Some((raw, next)) = self.tree.adjust_opacity_focused(delta) {
+                    self.apply_window_opacity(raw, next);
+                    self.publish_state();
+                }
+            }
+            WmCommand::ToggleOpacity => {
+                if let Some((raw, next)) = self.tree.toggle_opacity_focused() {
+                    self.apply_window_opacity(raw, next);
+                    self.publish_state();
+                }
+            }
+            WmCommand::ToggleTopmost => {
+                if let Some((raw, topmost)) = self.tree.toggle_topmost_focused() {
+                    self.apply_window_topmost(raw, topmost);
+                    self.publish_state();
+                    self.publish_borders(true);
                 }
             }
             WmCommand::CloseFocused => {

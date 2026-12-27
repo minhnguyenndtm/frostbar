@@ -126,6 +126,27 @@ pub(super) fn push_commands(
             });
         }
     }
+    let mut op_chars = term.chars();
+    let op_prefix: String = op_chars.by_ref().take(8).collect();
+    if op_prefix.eq_ignore_ascii_case("opacity ") {
+        let arg = op_chars.as_str().trim();
+        if let Some(cmd) = WmCommand::parse(&format!("opacity {arg}")) {
+            let title = if lang == Lang::Vi {
+                format!("Đặt độ mờ cửa sổ: {arg}")
+            } else {
+                format!("Set window opacity: {arg}")
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title,
+                subtitle: format!("opacity {arg}"),
+                badge: "CMD".into(),
+                action: PaletteAction::WmCmd(cmd),
+                score: i32::MAX,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     push_command(
         out,
         term,
@@ -179,6 +200,60 @@ pub(super) fn push_commands(
         "Ghim cửa sổ xuyên Workspace",
         "Alt+Shift+Y",
         PaletteAction::WmCmd(WmCommand::ToggleSticky),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Toggle window opacity (85% / 100%)",
+        "Đổi độ mờ cửa sổ (85% / 100%)",
+        "Alt+Shift+O · opacity toggle",
+        PaletteAction::WmCmd(WmCommand::ToggleOpacity),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Opacity +10%",
+        "Tăng độ rõ (+10%)",
+        "opacity +10",
+        PaletteAction::WmCmd(WmCommand::AdjustOpacity(10)),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Opacity -10%",
+        "Giảm độ rõ (-10%)",
+        "opacity -10",
+        PaletteAction::WmCmd(WmCommand::AdjustOpacity(-10)),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Opacity 75%",
+        "Độ mờ 75%",
+        "opacity 75",
+        PaletteAction::WmCmd(WmCommand::SetOpacity(75)),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Opacity 100%",
+        "Độ mờ 100% (rõ hoàn toàn)",
+        "opacity 100",
+        PaletteAction::WmCmd(WmCommand::SetOpacity(100)),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Toggle topmost",
+        "Bật/tắt luôn ở trên cùng (topmost)",
+        "Alt+Shift+I · always-on-top · toggle-topmost",
+        PaletteAction::WmCmd(WmCommand::ToggleTopmost),
     );
     push_command(
         out,

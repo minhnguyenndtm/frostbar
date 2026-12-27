@@ -337,6 +337,8 @@ impl super::WmRuntime {
                     }
                 }
                 self.last_placed_rects.remove(&raw);
+                self.opacity_modified.remove(&raw);
+                self.topmost_by_us.remove(&raw);
                 let removed_from_tree = self.tree.remove_window(raw);
                 if unmarked || removed_from_tree {
                     persist_hidden_windows();
@@ -422,6 +424,10 @@ impl super::WmRuntime {
             companions_changed |= before != comps.len();
             !comps.is_empty()
         });
+        self.opacity_modified
+            .retain(|&raw, _| unsafe { IsWindow(HWND(raw as _)).as_bool() });
+        self.topmost_by_us
+            .retain(|&raw| unsafe { IsWindow(HWND(raw as _)).as_bool() });
         let hidden_managed_owners: Vec<isize> = self
             .tree
             .windows

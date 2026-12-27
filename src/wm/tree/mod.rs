@@ -228,6 +228,8 @@ impl WmTree {
                 prev_non_min_mode: None,
                 min_size: (0, 0),
                 sticky: false,
+                opacity_pct: 100,
+                topmost: false,
                 has_notification: false,
             },
         );
@@ -323,6 +325,8 @@ impl WmTree {
                 prev_non_min_mode: None,
                 min_size: (0, 0),
                 sticky: false,
+                opacity_pct: 100,
+                topmost: false,
                 has_notification: false,
             },
         );

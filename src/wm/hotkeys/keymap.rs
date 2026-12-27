@@ -309,6 +309,8 @@ pub fn match_hotkey_ext(
             0x4A | 0x28 => Some(WmCommand::MoveDirection(Direction::Down)),
             0x50 => Some(WmCommand::TogglePause),
             0x59 => Some(WmCommand::ToggleSticky), // Alt+Shift+Y
+            0x4F => Some(WmCommand::ToggleOpacity), // Alt+Shift+O
+            0x49 => Some(WmCommand::ToggleTopmost), // Alt+Shift+I
             x if x == VK_SPACE.0 as u32 || x == 0x54 => {
                 Some(WmCommand::ToggleFloating { centered: true })
             }

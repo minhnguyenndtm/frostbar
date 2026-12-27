@@ -1,6 +1,7 @@
 mod bsp;
 mod min_size;
 mod monitors;
+mod opacity_topmost;
 mod rules_sticky;
 
 use frostbar::core::config::WmConfig;

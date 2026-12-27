@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, BOOL, ERROR_ACCESS_DENIED, HWND, LPARAM, LRESULT, POINT, RECT,
-    WPARAM,
+    CloseHandle, GetLastError, BOOL, COLORREF, ERROR_ACCESS_DENIED, HWND, LPARAM, LRESULT, POINT,
+    RECT, WPARAM,
 };
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -45,11 +45,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowLongW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
     IsWindowVisible, IsZoomed, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW,
     RegisterShellHookWindow, RegisterWindowMessageW, SendMessageTimeoutW, SetCursorPos,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, GWL_EXSTYLE,
-    GWL_STYLE, GW_OWNER, MINMAXINFO, MSG, SMTO_ABORTIFHUNG, SWP_FRAMECHANGED, SWP_HIDEWINDOW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE,
-    SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_DESTROY, WM_GETMINMAXINFO, WM_TIMER, WNDCLASSW, WS_CHILD,
-    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
+    SetForegroundWindow, SetLayeredWindowAttributes, SetTimer, SetWindowLongW, SetWindowPos,
+    ShowWindow, TranslateMessage, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, HWND_NOTOPMOST, HWND_TOPMOST,
+    LWA_ALPHA, MINMAXINFO, MSG, SMTO_ABORTIFHUNG, SWP_FRAMECHANGED, SWP_HIDEWINDOW, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_GETMINMAXINFO, WM_TIMER, WNDCLASSW, WS_CHILD, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_THICKFRAME,
 };
 
 use crate::core::config::WmConfig;
@@ -154,6 +155,10 @@ struct WmRuntime {
     empty_ws_guard_until: Option<Instant>,
     overlay_over_empty_ws: bool,
     pending_scratchpad_spawn: Option<(String, Instant)>,
+    /// HWNDs whose opacity was modified by FrostBar (`true` if we added `WS_EX_LAYERED`).
+    opacity_modified: HashMap<isize, bool>,
+    /// HWNDs pinned topmost by FrostBar so we restore `HWND_NOTOPMOST` on exit.
+    topmost_by_us: HashSet<isize>,
 }
 
 thread_local! {
@@ -266,6 +271,9 @@ impl Drop for WmThreadGuard {
             }
             WM_RT.with(|cell| {
                 if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(rt) = b.as_mut() {
+                        rt.restore_window_effects();
+                    }
                     *b = None;
                 }
             });
@@ -368,6 +376,8 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 empty_ws_guard_until: None,
                 overlay_over_empty_ws: false,
                 pending_scratchpad_spawn: None,
+                opacity_modified: HashMap::new(),
+                topmost_by_us: HashSet::new(),
             };
             rt.sync_flags();
             // Recover windows left hidden in the persisted ledger by a crashed or killed

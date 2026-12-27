@@ -88,6 +88,14 @@ pub enum WindowClickOutcome {
     Minimized,
 }
 
+pub const MIN_OPACITY_PCT: u8 = 30;
+pub const MAX_OPACITY_PCT: u8 = 100;
+pub const TOGGLE_OPACITY_PCT: u8 = 85;
+
+pub fn opacity_pct_to_alpha(pct: u8) -> u8 {
+    ((pct.clamp(MIN_OPACITY_PCT, MAX_OPACITY_PCT) as u32 * 255 + 50) / 100) as u8
+}
+
 #[derive(Clone, Debug)]
 pub struct ManagedWindow {
     pub hwnd: isize,
@@ -100,5 +108,7 @@ pub struct ManagedWindow {
     /// Minimum visible frame size `(width, height)` derived from `WM_GETMINMAXINFO`.
     pub min_size: (i32, i32),
     pub sticky: bool,
+    pub opacity_pct: u8,
+    pub topmost: bool,
     pub has_notification: bool,
 }

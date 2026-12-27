@@ -135,6 +135,18 @@ pub fn effective_keybindings(cfg: &WmConfig, lang: Lang) -> Vec<KeybindDisplayIt
         ),
         (
             cat_win,
+            "Alt+Shift+O",
+            "Toggle opacity (85% / 100%)",
+            "Đổi độ mờ cửa sổ (85% / 100%)",
+        ),
+        (
+            cat_win,
+            "Alt+Shift+I",
+            "Toggle always-on-top",
+            "Ghim cửa sổ lên trên cùng",
+        ),
+        (
+            cat_win,
             "Alt+Shift+Q",
             "Close focused window",
             "Đóng cửa sổ đang focus",

@@ -217,6 +217,56 @@ impl WmTree {
         self.set_window_sticky(hwnd, !sticky, cfg)
     }
 
+    pub fn set_window_opacity(&mut self, hwnd: isize, pct: u8) -> Option<u8> {
+        let clamped = pct.clamp(MIN_OPACITY_PCT, MAX_OPACITY_PCT);
+        let w = self.windows.get_mut(&hwnd)?;
+        if w.opacity_pct == clamped {
+            return None;
+        }
+        w.opacity_pct = clamped;
+        Some(clamped)
+    }
+
+    pub fn set_opacity_focused(&mut self, pct: u8) -> Option<(isize, u8)> {
+        let hwnd = self.focused_hwnd?;
+        self.set_window_opacity(hwnd, pct).map(|v| (hwnd, v))
+    }
+
+    pub fn adjust_opacity_focused(&mut self, delta: i16) -> Option<(isize, u8)> {
+        let hwnd = self.focused_hwnd?;
+        let cur = self.windows.get(&hwnd)?.opacity_pct as i16;
+        let next = (cur + delta).clamp(MIN_OPACITY_PCT as i16, MAX_OPACITY_PCT as i16) as u8;
+        self.set_window_opacity(hwnd, next).map(|v| (hwnd, v))
+    }
+
+    pub fn toggle_opacity_focused(&mut self) -> Option<(isize, u8)> {
+        let hwnd = self.focused_hwnd?;
+        let cur = self.windows.get(&hwnd)?.opacity_pct;
+        let target = if cur >= MAX_OPACITY_PCT {
+            TOGGLE_OPACITY_PCT
+        } else {
+            MAX_OPACITY_PCT
+        };
+        self.set_window_opacity(hwnd, target).map(|v| (hwnd, v))
+    }
+
+    pub fn set_window_topmost(&mut self, hwnd: isize, topmost: bool) -> bool {
+        let Some(w) = self.windows.get_mut(&hwnd) else {
+            return false;
+        };
+        if w.topmost == topmost {
+            return false;
+        }
+        w.topmost = topmost;
+        true
+    }
+
+    pub fn toggle_topmost_focused(&mut self) -> Option<(isize, bool)> {
+        let hwnd = self.focused_hwnd?;
+        let next = !self.windows.get(&hwnd)?.topmost;
+        self.set_window_topmost(hwnd, next).then_some((hwnd, next))
+    }
+
     pub fn toggle_fullscreen(&mut self) -> bool {
         let Some(hwnd) = self.focused_hwnd else {
             return false;

@@ -30,6 +30,10 @@ pub enum WmCommand {
     ToggleFullscreen,
     ToggleMinimized,
     ToggleSticky,
+    SetOpacity(u8),
+    AdjustOpacity(i16),
+    ToggleOpacity,
+    ToggleTopmost,
     CloseFocused,
     CycleFocus,
     TogglePause,
@@ -167,6 +171,8 @@ impl WmCommand {
             "toggle-fullscreen" => Some(Self::ToggleFullscreen),
             "toggle-minimized" => Some(Self::ToggleMinimized),
             "toggle-sticky" => Some(Self::ToggleSticky),
+            "opacity" => parse_opacity_cmd(tokens.get(1).copied(), tokens.len()),
+            "toggle-topmost" => Some(Self::ToggleTopmost),
             "close" => Some(Self::CloseFocused),
             "wm-cycle-focus" => Some(Self::CycleFocus),
             "wm-toggle-pause" => Some(Self::TogglePause),
@@ -249,6 +255,28 @@ impl WmCommand {
             _ => None,
         }
     }
+}
+
+fn parse_opacity_cmd(arg: Option<&str>, token_count: usize) -> Option<WmCommand> {
+    if token_count != 2 {
+        return None;
+    }
+    let raw = arg?.trim();
+    if raw.eq_ignore_ascii_case("toggle") {
+        return Some(WmCommand::ToggleOpacity);
+    }
+    let cleaned = raw.strip_suffix('%').unwrap_or(raw);
+    if cleaned.starts_with('+') || cleaned.starts_with('-') {
+        let delta = cleaned.parse::<i16>().ok()?;
+        if delta == 0 {
+            return None;
+        }
+        return Some(WmCommand::AdjustOpacity(delta.clamp(-70, 70)));
+    }
+    let pct = cleaned.parse::<u16>().ok()?;
+    (30..=100)
+        .contains(&pct)
+        .then_some(WmCommand::SetOpacity(pct as u8))
 }
 
 fn parse_mark_char(s: &str) -> Option<char> {
