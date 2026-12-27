@@ -17,6 +17,7 @@ fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
         PopupKind::Switcher,
         PopupKind::Media,
         PopupKind::Cheatsheet,
+        PopupKind::Notes,
     ];
     let monitors = [
         MonitorInfo {
@@ -163,4 +164,67 @@ fn control_popup_mixer_renders_sessions_offscreen() {
         .hits
         .iter()
         .any(|h| matches!(h.action, HitAction::SetControlTab(ControlTab::Mixer))));
+}
+
+#[test]
+fn notes_popup_renders_offscreen_en_vi_frost_and_liquid_glass() {
+    let _theme_guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    let state = populated_state(Lang::En);
+
+    for preset in ["frost", "liquid-glass"] {
+        crate::core::theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            state.set_lang(lang);
+            let surf = LayeredSurface::new(&ctx, 480, 420, 96.0).expect("notes surface");
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Notes),
+                notes_text: "Ghi chú F7\n- Hỗ trợ Tiếng Việt ă â đ ê ô ơ ư\n- Dòng thứ 3 ".into(),
+                notes_ime_comp: "tiếng".into(),
+                notes_dirty: true,
+                notes_saved_ok: Some(true),
+                notes_follow_caret: true,
+                ..Default::default()
+            };
+            surf.begin();
+            crate::ui::popups::notes::draw_content(&ctx, &surf, &state, &mut popup);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("notes EndDraw should succeed");
+            }
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::ClosePopup)),
+                "notes popup ({preset}, {lang:?}) should register close hit rect"
+            );
+        }
+    }
+    crate::core::theme::apply_preset("frost");
+}
+
+#[test]
+fn palette_matches_notes_command_in_en_and_vi() {
+    let wm = crate::core::state::WmState::default();
+    for lang in [Lang::En, Lang::Vi] {
+        for q in ["> notes", "> ghi chu"] {
+            let entries = crate::core::palette::build_entries(q, &wm, lang);
+            assert!(
+                entries.iter().any(|e| e.action
+                    == crate::core::palette::PaletteAction::OpenPopup(PopupKind::Notes)),
+                "palette query `{q}` ({lang:?}) should include OpenPopup(Notes)"
+            );
+        }
+        // Empty command list should contain Quick Notes exactly once.
+        let all_cmds = crate::core::palette::build_entries(">", &wm, lang);
+        let count = all_cmds
+            .iter()
+            .filter(|e| {
+                e.action == crate::core::palette::PaletteAction::OpenPopup(PopupKind::Notes)
+            })
+            .count();
+        assert_eq!(count, 1, "notes command should not duplicate in {lang:?}");
+    }
 }

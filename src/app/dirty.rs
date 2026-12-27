@@ -53,6 +53,7 @@ pub fn handle_dirty(flags: usize) {
                     PopupKind::Switcher => false,
                     PopupKind::Media => (flags & DIRTY_MEDIA) != 0,
                     PopupKind::Cheatsheet => false,
+                    PopupKind::Notes => false,
                 };
             if need_popup {
                 sh.render_popup();

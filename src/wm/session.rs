@@ -92,7 +92,7 @@ pub fn capture_session(tree: &WmTree) -> WmSessionSnapshot {
     }
 }
 
-fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

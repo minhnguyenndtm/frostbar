@@ -15,7 +15,10 @@ impl UiShell {
     }
 
     pub fn needs_bright_timer(&self) -> bool {
-        if self.popup.pending_brightness.is_some() || self.osd.is_visible() {
+        if self.popup.pending_brightness.is_some()
+            || self.popup.notes_dirty
+            || self.osd.is_visible()
+        {
             return true;
         }
         self.bars.iter().any(|b| b.media_marquee_overflows)
@@ -64,6 +67,7 @@ impl UiShell {
 
     pub fn tick_bright_timer(&mut self) {
         self.flush_pending_brightness(false);
+        self.flush_pending_notes(false);
         self.tick_media_marquee();
         self.osd.hide_if_expired();
         self.ensure_bright_timer();

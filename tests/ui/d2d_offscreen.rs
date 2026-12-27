@@ -225,6 +225,7 @@ fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
         PopupKind::Switcher => (520, 420),
         PopupKind::Media => (380, 480),
         PopupKind::Cheatsheet => (680, 480),
+        PopupKind::Notes => (480, 420),
     };
     let mut popup = PopupState {
         kind: Some(kind),
@@ -351,8 +352,9 @@ fn popup_cheatsheet_renders_offscreen_en_vi_at_100_and_125_dpi() {
         .iter()
         .any(|i| i.combo == "Alt+T" && i.custom && i.label.contains("scratchpad-toggle")));
     assert!(items_en.iter().any(|i| i.combo == "Alt+/"));
+    assert!(items_en.iter().any(|i| i.combo == "Alt+N"));
 
-    // Verify Alt+/ hotkey match and unbind override
+    // Verify Alt+/ and Alt+N hotkey match and unbind override
     let alt = Modifiers {
         alt: true,
         ..Default::default()
@@ -361,6 +363,11 @@ fn popup_cheatsheet_renders_offscreen_en_vi_at_100_and_125_dpi() {
         match_hotkey_with_map(0xBF, alt, false, false, "wt", None),
         Some(WmCommand::OpenCheatsheet)
     );
+    assert_eq!(
+        match_hotkey_with_map(0x4E, alt, false, false, "wt", None),
+        Some(WmCommand::OpenNotes)
+    );
+    assert_eq!(WmCommand::parse("open-notes"), Some(WmCommand::OpenNotes));
     let mut unbind_map = std::collections::BTreeMap::new();
     unbind_map.insert("alt+/".into(), String::new());
     let (km, bad) = compile_keybindings(&unbind_map);

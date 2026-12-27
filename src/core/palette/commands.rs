@@ -471,6 +471,34 @@ pub(super) fn push_commands(
         "Alt+/ · open-cheatsheet",
         PaletteAction::OpenPopup(PopupKind::Cheatsheet),
     );
+    let before_notes = out.len();
+    push_command(
+        out,
+        term,
+        lang,
+        "Quick Notes",
+        "Ghi chú nhanh",
+        "Alt+N · open-notes · ghi chu",
+        PaletteAction::OpenPopup(PopupKind::Notes),
+    );
+    if out.len() == before_notes {
+        if let Some((score, _)) = fuzzy_score(term, "ghi chu") {
+            let title = if lang == Lang::Vi {
+                "Ghi chú nhanh"
+            } else {
+                "Quick Notes"
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: title.to_string(),
+                subtitle: "Alt+N · open-notes · ghi chu".to_string(),
+                badge: "CMD".into(),
+                action: PaletteAction::OpenPopup(PopupKind::Notes),
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     push_command(
         out,
         term,

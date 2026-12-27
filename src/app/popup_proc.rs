@@ -3,6 +3,7 @@ use frostbar::ui::ime::{
     self, GCS_COMPSTR, GCS_RESULTSTR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_STARTCOMPOSITION,
 };
+use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
 use frostbar::ui::{ControlTab, HitAction, PopupKind, UiShell};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -31,12 +32,13 @@ fn is_own_process_window(hwnd: HWND) -> bool {
 }
 
 use super::input::{
-    append_sanitized_query, decode_utf16_unit, read_clipboard_text, MAX_WP_QUERY_CHARS,
+    append_sanitized_query, decode_utf16_unit, read_clipboard_text, read_clipboard_text_capped,
+    MAX_WP_QUERY_CHARS,
 };
 use super::{hi_i16, lo_i16, popup_scale, track_leave, wheel_delta, with_shell, WM_MOUSELEAVE};
 
 fn is_text_input_active(sh: &UiShell) -> bool {
-    sh.popup.kind == Some(PopupKind::Palette)
+    matches!(sh.popup.kind, Some(PopupKind::Palette | PopupKind::Notes))
         || (sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused)
 }
 
@@ -236,6 +238,12 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             .clamp(0.0, sh.popup.cheatsheet_max_scroll_y);
                         sh.render_popup();
                     }
+                    Some(PopupKind::Notes) => {
+                        sh.popup.notes_follow_caret = false;
+                        sh.popup.notes_scroll_y = (sh.popup.notes_scroll_y - delta * 0.45)
+                            .clamp(0.0, sh.popup.notes_max_scroll_y);
+                        sh.render_popup();
+                    }
                     Some(PopupKind::Switcher) => {
                         let len = sh.popup.switcher_entries.len();
                         if len > 1 {
@@ -287,6 +295,50 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.popup.wp_ime_comp.clear();
                         ime::cancel_composition(hwnd);
                         sh.render_popup();
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Notes) {
+                    if vk == b'S' as u16 && ctrl_down {
+                        sh.save_notes_now();
+                        sh.render_popup();
+                    } else if vk == b'V' as u16 && ctrl_down {
+                        if let Some(text) = read_clipboard_text_capped(hwnd, MAX_NOTES_BYTES / 2) {
+                            sh.popup.notes_high_surrogate = None;
+                            sh.popup.notes_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
+                            if notes::append_notes_str(
+                                &mut sh.popup.notes_text,
+                                &text,
+                                MAX_NOTES_BYTES,
+                            ) {
+                                sh.mark_notes_dirty();
+                            }
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 && ctrl_down {
+                        sh.popup.notes_high_surrogate = None;
+                        let had_comp = !sh.popup.notes_ime_comp.is_empty();
+                        sh.popup.notes_ime_comp.clear();
+                        ime::cancel_composition(hwnd);
+                        if notes::backspace_word(&mut sh.popup.notes_text) {
+                            sh.mark_notes_dirty();
+                            sh.render_popup();
+                        } else if had_comp {
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 {
+                        sh.popup.notes_high_surrogate = None;
+                        if sh.popup.notes_text.pop().is_some() {
+                            sh.mark_notes_dirty();
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_RETURN.0 {
+                        sh.popup.notes_high_surrogate = None;
+                        sh.popup.notes_ime_comp.clear();
+                        if notes::append_notes_char(&mut sh.popup.notes_text, '\n', MAX_NOTES_BYTES)
+                        {
+                            sh.mark_notes_dirty();
+                            sh.render_popup();
+                        }
                     }
                 } else if sh.popup.kind == Some(PopupKind::Palette) {
                     if vk == VK_UP.0 || (vk == b'P' as u16 && ctrl_down) {
@@ -417,6 +469,22 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     if vis {
                         sh.render_popup();
                     }
+                } else if sh.popup.kind == Some(PopupKind::Notes) {
+                    let (vis, eff) = notes::apply_notes_ime_update(
+                        &mut sh.popup.notes_text,
+                        &mut sh.popup.notes_ime_comp,
+                        res_str.as_deref(),
+                        comp_str.as_deref(),
+                        MAX_NOTES_BYTES,
+                    );
+                    if eff && res_str.is_some() {
+                        sh.mark_notes_dirty();
+                    } else if eff {
+                        sh.popup.notes_follow_caret = true;
+                    }
+                    if vis {
+                        sh.render_popup();
+                    }
                 }
                 true
             })
@@ -448,6 +516,11 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     sh.popup.wp_limit = 24;
                     sh.popup.wp_scroll_y = 0.0;
                     sh.render_popup();
+                } else if sh.popup.kind == Some(PopupKind::Notes)
+                    && !sh.popup.notes_ime_comp.is_empty()
+                {
+                    sh.popup.notes_ime_comp.clear();
+                    sh.render_popup();
                 }
                 true
             })
@@ -472,6 +545,22 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.popup.wp_limit = 24;
                             sh.popup.wp_scroll_y = 0.0;
                             sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Notes) {
+                    if let Some(ch) =
+                        decode_utf16_unit(&mut sh.popup.notes_high_surrogate, wp.0 as u32)
+                    {
+                        if !ch.is_control() || ch == '\t' {
+                            sh.popup.notes_ime_comp.clear();
+                            if notes::append_notes_char(
+                                &mut sh.popup.notes_text,
+                                ch,
+                                MAX_NOTES_BYTES,
+                            ) {
+                                sh.mark_notes_dirty();
+                                sh.render_popup();
+                            }
                         }
                     }
                 } else if sh.popup.kind == Some(PopupKind::Palette) {

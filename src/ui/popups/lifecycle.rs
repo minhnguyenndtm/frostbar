@@ -8,7 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::surface::ScreenRegion;
 use crate::ui::popups::{
-    calendar, cheatsheet, control, media, palette, switcher, system, wallpapers,
+    calendar, cheatsheet, control, media, notes, palette, switcher, system, wallpapers,
 };
 use crate::ui::*;
 
@@ -66,6 +66,10 @@ impl UiShell {
                 680.min((mon.logical_width() - 24).max(240)),
                 480.min((mon.logical_height() - 60).max(200)),
             ),
+            PopupKind::Notes => (
+                480.min((mon.logical_width() - 24).max(200)),
+                420.min((mon.logical_height() - 60).max(200)),
+            ),
         };
         let pw = scale_px(lw, mon.dpi);
         let ph = scale_px(lh, mon.dpi);
@@ -76,7 +80,10 @@ impl UiShell {
             PopupKind::Control | PopupKind::System => {
                 (mon.right - pw - edge_pad, mon.top + top_gap)
             }
-            PopupKind::Wallpapers | PopupKind::Switcher | PopupKind::Cheatsheet => (
+            PopupKind::Wallpapers
+            | PopupKind::Switcher
+            | PopupKind::Cheatsheet
+            | PopupKind::Notes => (
                 mon.left + (mon.width() - pw) / 2,
                 mon.top + (mon.height() - ph) / 2,
             ),
@@ -221,6 +228,17 @@ impl UiShell {
                 self.popup.cheatsheet_scroll_y = 0.0;
                 self.popup.cheatsheet_max_scroll_y = 0.0;
             }
+            PopupKind::Notes => {
+                self.popup.notes_text = notes::load_notes_from(&notes::notes_path());
+                self.popup.notes_ime_comp.clear();
+                self.popup.notes_high_surrogate = None;
+                self.popup.notes_scroll_y = 0.0;
+                self.popup.notes_max_scroll_y = 0.0;
+                self.popup.notes_dirty = false;
+                self.popup.notes_saved_ok = Some(true);
+                self.popup.notes_last_edit = None;
+                self.popup.notes_follow_caret = true;
+            }
         }
 
         let surf_opt = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
@@ -279,7 +297,10 @@ impl UiShell {
         }
         self.ensure_anim_timer();
         crate::wm::win32::focus_window_reliable(self.popup_hwnd);
-        if matches!(kind, PopupKind::Palette | PopupKind::Wallpapers) {
+        if matches!(
+            kind,
+            PopupKind::Palette | PopupKind::Wallpapers | PopupKind::Notes
+        ) {
             unsafe {
                 let _ = SetFocus(self.popup_hwnd);
             }
@@ -350,6 +371,18 @@ impl UiShell {
         self.popup.switcher_selected = 0;
         self.popup.cheatsheet_scroll_y = 0.0;
         self.popup.cheatsheet_max_scroll_y = 0.0;
+        if self.popup.notes_dirty {
+            self.save_notes_now();
+        }
+        self.popup.notes_text.clear();
+        self.popup.notes_ime_comp.clear();
+        self.popup.notes_high_surrogate = None;
+        self.popup.notes_scroll_y = 0.0;
+        self.popup.notes_max_scroll_y = 0.0;
+        self.popup.notes_dirty = false;
+        self.popup.notes_saved_ok = None;
+        self.popup.notes_last_edit = None;
+        self.popup.notes_follow_caret = false;
         // Release popup DIB & wallpaper RAM immediately when hidden
         self.popup.last_glass_light = None;
         self.popup.surface = None;
@@ -523,6 +556,16 @@ impl UiShell {
             }
             PopupKind::Cheatsheet => {
                 cheatsheet::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
+            }
+            PopupKind::Notes => {
+                notes::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,

@@ -5,6 +5,7 @@ pub(crate) mod common;
 pub mod control;
 mod lifecycle;
 pub mod media;
+pub mod notes;
 pub mod palette;
 mod palette_switcher;
 pub use palette_switcher::next_switcher_index;

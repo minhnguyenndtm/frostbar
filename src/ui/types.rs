@@ -33,6 +33,7 @@ pub enum PopupKind {
     Switcher,
     Media,
     Cheatsheet,
+    Notes,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -342,6 +343,16 @@ pub struct PopupState {
     // Cheatsheet
     pub cheatsheet_scroll_y: f32,
     pub cheatsheet_max_scroll_y: f32,
+    // Notes
+    pub notes_text: String,
+    pub notes_ime_comp: String,
+    pub notes_high_surrogate: Option<u16>,
+    pub notes_scroll_y: f32,
+    pub notes_max_scroll_y: f32,
+    pub notes_dirty: bool,
+    pub notes_saved_ok: Option<bool>,
+    pub notes_last_edit: Option<Instant>,
+    pub notes_follow_caret: bool,
 }
 
 impl Default for PopupState {
@@ -400,6 +411,15 @@ impl Default for PopupState {
             switcher_selected: 0,
             cheatsheet_scroll_y: 0.0,
             cheatsheet_max_scroll_y: 0.0,
+            notes_text: String::new(),
+            notes_ime_comp: String::new(),
+            notes_high_surrogate: None,
+            notes_scroll_y: 0.0,
+            notes_max_scroll_y: 0.0,
+            notes_dirty: false,
+            notes_saved_ok: None,
+            notes_last_edit: None,
+            notes_follow_caret: false,
         }
     }
 }

@@ -62,6 +62,7 @@ pub enum WmCommand {
     OpenWallpapers,
     OpenPalette,
     OpenCheatsheet,
+    OpenNotes,
     WmExit,
     Shutdown,
 }
@@ -243,6 +244,7 @@ impl WmCommand {
             "open-wallpapers" => Some(Self::OpenWallpapers),
             "open-palette" => Some(Self::OpenPalette),
             "open-cheatsheet" => Some(Self::OpenCheatsheet),
+            "open-notes" => Some(Self::OpenNotes),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

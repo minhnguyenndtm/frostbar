@@ -373,6 +373,7 @@ pub fn match_hotkey_ext(
         0xBD => Some(WmCommand::ToggleScratchpad), // Alt+Minus
         0xDE => Some(WmCommand::EnterMarkMode { jump: true }), // Alt+'
         0xBF => Some(WmCommand::OpenCheatsheet),   // Alt+/
+        0x4E => Some(WmCommand::OpenNotes),        // Alt+N
         x if x == VK_SPACE.0 as u32 => Some(WmCommand::OpenPalette), // Alt+Space (overridable/unbindable)
         _ => None,
     }
