@@ -5,6 +5,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::{bar, UiShell};
+use crate::core::config::ScheduleSlot;
 use crate::core::state::{TIMER_ANIM, TIMER_BRIGHT};
 use crate::services::actions::SysAction;
 
@@ -287,6 +288,50 @@ impl UiShell {
         for hwnd in redraw {
             self.render_bar_for_hwnd(hwnd);
         }
+    }
+
+    pub fn set_last_schedule_slot(&mut self, slot: Option<ScheduleSlot>) {
+        self.last_schedule_slot = slot;
+    }
+
+    /// Applies the scheduled Day/Night theme only when the active slot changes,
+    /// preserving manual theme switches until the next boundary.
+    pub fn apply_theme_schedule_at(&mut self, now_mins: u16) -> Option<ScheduleSlot> {
+        let sched = self.svc.state.config_snapshot().theme_schedule;
+        let Some(slot) = sched.current_slot(now_mins) else {
+            self.last_schedule_slot = None;
+            return None;
+        };
+        if self.last_schedule_slot == Some(slot) {
+            return None;
+        }
+        self.last_schedule_slot = Some(slot);
+        let (theme_name, appearance_name) = sched.slot_target(slot);
+        let appearance = crate::core::theme::GlassAppearance::parse(appearance_name);
+        crate::core::theme::set_glass_appearance(appearance);
+        let preset = crate::core::theme::apply_preset(theme_name);
+        if let Ok(mut cfg) = self.svc.state.config.write() {
+            cfg.theme = preset.as_str().to_string();
+            cfg.glass_appearance = appearance.as_str().to_string();
+        }
+        match preset {
+            crate::core::theme::ThemePreset::Wallpaper => {
+                self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+            }
+            crate::core::theme::ThemePreset::LiquidGlass => {
+                self.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
+            }
+            _ => {}
+        }
+        if let Some(surf) = self.popup.surface.as_ref() {
+            surf.invalidate_captured_backdrop();
+        }
+        self.sync_borders();
+        self.render_all_bars();
+        if self.popup.kind.is_some() {
+            self.render_popup();
+        }
+        Some(slot)
     }
 
     pub fn flush_pending_brightness(&mut self, force: bool) {

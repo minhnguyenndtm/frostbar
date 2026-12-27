@@ -19,6 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
+use crate::core::config::ScheduleSlot;
 use crate::core::i18n::strings;
 use crate::services::actions::SysAction;
 use crate::surface::{
@@ -42,6 +43,7 @@ pub struct UiShell {
     last_osd_audio: Option<(String, u8, bool)>,
     last_osd_brightness: Option<u8>,
     last_osd_media: Option<(String, String, bool)>,
+    last_schedule_slot: Option<ScheduleSlot>,
     anim_timer_active: bool,
     bright_timer_active: bool,
     last_anim_tick: Instant,
@@ -89,6 +91,7 @@ impl UiShell {
             last_osd_audio: None,
             last_osd_brightness: None,
             last_osd_media: None,
+            last_schedule_slot: None,
             anim_timer_active: false,
             bright_timer_active: false,
             last_anim_tick: Instant::now(),
@@ -135,15 +138,36 @@ impl UiShell {
         let hide_changed = old.hide_taskbar != fresh.hide_taskbar;
         let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
 
-        self.svc.state.update_config(fresh.clone());
+        let sched_changed = old.theme_schedule != fresh.theme_schedule;
+        let sched_slot = if !fresh.theme_schedule.enabled {
+            self.last_schedule_slot = None;
+            None
+        } else if sched_changed {
+            let slot = fresh.theme_schedule.current_slot(local_minutes());
+            self.last_schedule_slot = slot;
+            slot
+        } else {
+            None
+        };
+        let (eff_theme, eff_appearance) = match sched_slot {
+            Some(slot) => {
+                let (t, a) = fresh.theme_schedule.slot_target(slot);
+                (t.to_string(), a.to_string())
+            }
+            None => (fresh.theme.clone(), fresh.glass_appearance.clone()),
+        };
+        let mut stored = fresh.clone();
+        stored.theme = eff_theme.clone();
+        stored.glass_appearance = eff_appearance.clone();
+        self.svc.state.update_config(stored);
         crate::surface::set_software_render(fresh.software_render);
         crate::core::theme::set_glass_variant(crate::core::theme::GlassVariant::parse(
             &fresh.glass_variant,
         ));
         crate::core::theme::set_glass_appearance(crate::core::theme::GlassAppearance::parse(
-            &fresh.glass_appearance,
+            &eff_appearance,
         ));
-        match crate::core::theme::apply_preset(&fresh.theme) {
+        match crate::core::theme::apply_preset(&eff_theme) {
             crate::core::theme::ThemePreset::Wallpaper => {
                 self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
             }

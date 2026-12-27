@@ -426,3 +426,8 @@ pub fn local_ymd() -> (i32, u32, u32) {
     let st = local_systemtime();
     (st.wYear as i32, st.wMonth as u32, st.wDay as u32)
 }
+
+pub fn local_minutes() -> u16 {
+    let st = local_systemtime();
+    st.wHour * 60 + st.wMinute
+}

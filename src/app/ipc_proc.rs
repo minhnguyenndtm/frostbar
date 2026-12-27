@@ -209,7 +209,12 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                         sh.apply_config_reload();
                     }
                     if minute_changed {
-                        sh.render_all_bars();
+                        let switched = sh
+                            .apply_theme_schedule_at(st.wHour * 60 + st.wMinute)
+                            .is_some();
+                        if !switched {
+                            sh.render_all_bars();
+                        }
                     }
                     if sh.popup.kind == Some(PopupKind::Calendar) {
                         sh.render_popup();

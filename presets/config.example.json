@@ -3,6 +3,15 @@
   "theme": "frost",
   "glass_variant": "regular",
   "glass_appearance": "auto",
+  "theme_schedule": {
+    "enabled": false,
+    "day_start": "06:30",
+    "night_start": "18:30",
+    "day_theme": "liquid-glass",
+    "day_appearance": "light",
+    "night_theme": "liquid-glass",
+    "night_appearance": "dark"
+  },
   "font_family": "JetBrainsMono NF",
   "wallpaper_dir": "",
   "hide_taskbar": true,

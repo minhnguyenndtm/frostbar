@@ -1,4 +1,6 @@
-use frostbar::core::config::{expand_path, Config};
+use frostbar::core::config::{
+    expand_path, parse_hhmm, resolve_schedule_slot, Config, ScheduleSlot, ThemeScheduleConfig,
+};
 use frostbar::core::i18n::Lang;
 
 #[test]
@@ -42,4 +44,112 @@ fn parses_partial_json_and_expands_paths() {
         assert!(expanded.starts_with(&profile));
         assert!(expand_path("%userprofile%\\Walls").starts_with(&profile));
     }
+}
+
+#[test]
+fn theme_schedule_parse_hhmm_valid_and_invalid() {
+    assert_eq!(parse_hhmm("00:00"), Some(0));
+    assert_eq!(parse_hhmm("6:30"), Some(390));
+    assert_eq!(parse_hhmm(" 06:30 "), Some(390));
+    assert_eq!(parse_hhmm("18:30"), Some(1110));
+    assert_eq!(parse_hhmm("23:59"), Some(1439));
+
+    for bad in [
+        "", "24:00", "12:60", "12:5", "ab:cd", "-1:00", "12:30:00", "0830",
+    ] {
+        assert_eq!(parse_hhmm(bad), None, "expected None for {bad:?}");
+    }
+}
+
+#[test]
+fn theme_schedule_resolve_slot_normal_and_wrap_around() {
+    let day = parse_hhmm("06:30").unwrap();
+    let night = parse_hhmm("18:30").unwrap();
+    assert_eq!(resolve_schedule_slot(0, day, night), ScheduleSlot::Night);
+    assert_eq!(
+        resolve_schedule_slot(day - 1, day, night),
+        ScheduleSlot::Night
+    );
+    assert_eq!(resolve_schedule_slot(day, day, night), ScheduleSlot::Day);
+    assert_eq!(resolve_schedule_slot(720, day, night), ScheduleSlot::Day);
+    assert_eq!(
+        resolve_schedule_slot(night - 1, day, night),
+        ScheduleSlot::Day
+    );
+    assert_eq!(
+        resolve_schedule_slot(night, day, night),
+        ScheduleSlot::Night
+    );
+    assert_eq!(resolve_schedule_slot(1439, day, night), ScheduleSlot::Night);
+    // Wraps safely past midnight.
+    assert_eq!(
+        resolve_schedule_slot(1440 + day, day, night),
+        ScheduleSlot::Day
+    );
+
+    // Wrap-around case: night_start < day_start (e.g. night 02:00..10:00).
+    let late_day = parse_hhmm("10:00").unwrap();
+    let early_night = parse_hhmm("02:00").unwrap();
+    assert_eq!(
+        resolve_schedule_slot(parse_hhmm("01:59").unwrap(), late_day, early_night),
+        ScheduleSlot::Day
+    );
+    assert_eq!(
+        resolve_schedule_slot(parse_hhmm("02:00").unwrap(), late_day, early_night),
+        ScheduleSlot::Night
+    );
+    assert_eq!(
+        resolve_schedule_slot(parse_hhmm("09:59").unwrap(), late_day, early_night),
+        ScheduleSlot::Night
+    );
+    assert_eq!(
+        resolve_schedule_slot(parse_hhmm("10:00").unwrap(), late_day, early_night),
+        ScheduleSlot::Day
+    );
+    assert_eq!(
+        resolve_schedule_slot(parse_hhmm("23:30").unwrap(), late_day, early_night),
+        ScheduleSlot::Day
+    );
+
+    // Degenerate equal timestamps stay deterministic.
+    assert_eq!(resolve_schedule_slot(0, 480, 480), ScheduleSlot::Day);
+    assert_eq!(resolve_schedule_slot(720, 480, 480), ScheduleSlot::Day);
+}
+
+#[test]
+fn theme_schedule_defaults_serde_and_normalize() {
+    let def = Config::default();
+    assert_eq!(def.theme_schedule, ThemeScheduleConfig::default());
+    assert!(!def.theme_schedule.enabled);
+    assert_eq!(def.theme_schedule.day_start, "06:30");
+    assert_eq!(def.theme_schedule.night_start, "18:30");
+    assert_eq!(def.theme_schedule.day_theme, "liquid-glass");
+    assert_eq!(def.theme_schedule.day_appearance, "light");
+    assert_eq!(def.theme_schedule.night_theme, "liquid-glass");
+    assert_eq!(def.theme_schedule.night_appearance, "dark");
+    assert_eq!(def.theme_schedule.current_slot(720), None);
+
+    let mut cfg: Config = serde_json::from_str(
+        r#"{"theme_schedule":{"enabled":true,"day_start":"7:05","night_start":"99:99","day_theme":"Nord","day_appearance":"INVALID","night_theme":"unknown","night_appearance":"DARK"}}"#,
+    )
+    .expect("parse partial theme_schedule");
+    cfg.normalize();
+    let s = &cfg.theme_schedule;
+    assert!(s.enabled);
+    assert_eq!(s.day_start, "07:05");
+    assert_eq!(s.night_start, "18:30");
+    assert_eq!(s.day_theme, "nord");
+    assert_eq!(s.day_appearance, "auto");
+    assert_eq!(s.night_theme, "frost");
+    assert_eq!(s.night_appearance, "dark");
+    assert_eq!(
+        s.current_slot(parse_hhmm("07:04").unwrap()),
+        Some(ScheduleSlot::Night)
+    );
+    assert_eq!(
+        s.current_slot(parse_hhmm("07:05").unwrap()),
+        Some(ScheduleSlot::Day)
+    );
+    assert_eq!(s.slot_target(ScheduleSlot::Day), ("nord", "auto"));
+    assert_eq!(s.slot_target(ScheduleSlot::Night), ("frost", "dark"));
 }

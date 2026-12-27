@@ -376,6 +376,120 @@ impl OsdConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleSlot {
+    Day,
+    Night,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeScheduleConfig {
+    pub enabled: bool,
+    pub day_start: String,
+    pub night_start: String,
+    pub day_theme: String,
+    pub day_appearance: String,
+    pub night_theme: String,
+    pub night_appearance: String,
+}
+
+impl Default for ThemeScheduleConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            day_start: "06:30".into(),
+            night_start: "18:30".into(),
+            day_theme: "liquid-glass".into(),
+            day_appearance: "light".into(),
+            night_theme: "liquid-glass".into(),
+            night_appearance: "dark".into(),
+        }
+    }
+}
+
+/// Parses `"HH:MM"` (24-hour clock) into minutes since midnight (`0..=1439`).
+pub fn parse_hhmm(raw: &str) -> Option<u16> {
+    let s = raw.trim();
+    let (h_str, m_str) = s.split_once(':')?;
+    if !(1..=2).contains(&h_str.len())
+        || m_str.len() != 2
+        || !h_str.bytes().all(|b| b.is_ascii_digit())
+        || !m_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let h: u16 = h_str.parse().ok()?;
+    let m: u16 = m_str.parse().ok()?;
+    if h >= 24 || m >= 60 {
+        return None;
+    }
+    Some(h * 60 + m)
+}
+
+/// Resolves whether `now_mins` falls in the `Day` or `Night` window.
+/// Supports wrap-around schedules where `night_start < day_start`.
+pub fn resolve_schedule_slot(now_mins: u16, day_start: u16, night_start: u16) -> ScheduleSlot {
+    let now = now_mins % 1440;
+    let day = day_start % 1440;
+    let night = night_start % 1440;
+    if day == night {
+        return ScheduleSlot::Day;
+    }
+    if day < night {
+        if now >= day && now < night {
+            ScheduleSlot::Day
+        } else {
+            ScheduleSlot::Night
+        }
+    } else if now >= night && now < day {
+        ScheduleSlot::Night
+    } else {
+        ScheduleSlot::Day
+    }
+}
+
+impl ThemeScheduleConfig {
+    pub fn normalize(&mut self) {
+        self.day_start = match parse_hhmm(&self.day_start) {
+            Some(m) => format!("{:02}:{:02}", m / 60, m % 60),
+            None => "06:30".into(),
+        };
+        self.night_start = match parse_hhmm(&self.night_start) {
+            Some(m) => format!("{:02}:{:02}", m / 60, m % 60),
+            None => "18:30".into(),
+        };
+        self.day_theme = theme::ThemePreset::parse(&self.day_theme)
+            .as_str()
+            .to_string();
+        self.day_appearance = theme::GlassAppearance::parse(&self.day_appearance)
+            .as_str()
+            .to_string();
+        self.night_theme = theme::ThemePreset::parse(&self.night_theme)
+            .as_str()
+            .to_string();
+        self.night_appearance = theme::GlassAppearance::parse(&self.night_appearance)
+            .as_str()
+            .to_string();
+    }
+
+    pub fn current_slot(&self, now_mins: u16) -> Option<ScheduleSlot> {
+        if !self.enabled {
+            return None;
+        }
+        let day = parse_hhmm(&self.day_start).unwrap_or(6 * 60 + 30);
+        let night = parse_hhmm(&self.night_start).unwrap_or(18 * 60 + 30);
+        Some(resolve_schedule_slot(now_mins, day, night))
+    }
+
+    pub fn slot_target(&self, slot: ScheduleSlot) -> (&str, &str) {
+        match slot {
+            ScheduleSlot::Day => (&self.day_theme, &self.day_appearance),
+            ScheduleSlot::Night => (&self.night_theme, &self.night_appearance),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -383,6 +497,7 @@ pub struct Config {
     pub theme: String,
     pub glass_variant: String,
     pub glass_appearance: String,
+    pub theme_schedule: ThemeScheduleConfig,
     pub font_family: String,
     pub wallpaper_dir: String,
     pub hide_taskbar: bool,
@@ -410,6 +525,7 @@ impl Default for Config {
             theme: "frost".into(),
             glass_variant: "regular".into(),
             glass_appearance: "auto".into(),
+            theme_schedule: ThemeScheduleConfig::default(),
             font_family: theme::FONT_FAMILY.into(),
             wallpaper_dir: String::new(),
             hide_taskbar: true,
@@ -467,6 +583,7 @@ impl Config {
         self.glass_appearance = theme::GlassAppearance::parse(&self.glass_appearance)
             .as_str()
             .to_string();
+        self.theme_schedule.normalize();
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
         if self.font_family.trim().is_empty() {

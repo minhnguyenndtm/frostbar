@@ -40,8 +40,23 @@ pub fn init_shell(mut shell: UiShell, init_mtime: Option<SystemTime>) {
     frostbar::surface::refresh_system_accessibility();
     let cfg = shell.svc.state.config_snapshot();
     theme::set_glass_variant(theme::GlassVariant::parse(&cfg.glass_variant));
-    theme::set_glass_appearance(theme::GlassAppearance::parse(&cfg.glass_appearance));
-    let preset = theme::apply_preset(&cfg.theme);
+    let sched_slot = cfg
+        .theme_schedule
+        .current_slot(frostbar::ui::local_minutes());
+    let (init_theme, init_appearance) = match sched_slot {
+        Some(slot) => cfg.theme_schedule.slot_target(slot),
+        None => (cfg.theme.as_str(), cfg.glass_appearance.as_str()),
+    };
+    let appearance = theme::GlassAppearance::parse(init_appearance);
+    theme::set_glass_appearance(appearance);
+    let preset = theme::apply_preset(init_theme);
+    if sched_slot.is_some() {
+        shell.set_last_schedule_slot(sched_slot);
+        if let Ok(mut c) = shell.svc.state.config.write() {
+            c.theme = preset.as_str().to_string();
+            c.glass_appearance = appearance.as_str().to_string();
+        }
+    }
     match preset {
         theme::ThemePreset::Wallpaper => {
             shell.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
