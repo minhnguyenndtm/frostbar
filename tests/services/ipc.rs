@@ -58,6 +58,7 @@ fn ipc_query_snapshot_excludes_heavy_art_and_serializes_state() {
                         WmWindow {
                             id: "77".into(),
                             handle: 77,
+                            pid: 0,
                             title: "Editor".into(),
                             process_name: "code.exe".into(),
                             has_focus: true,
@@ -67,6 +68,7 @@ fn ipc_query_snapshot_excludes_heavy_art_and_serializes_state() {
                         WmWindow {
                             id: "88".into(),
                             handle: 88,
+                            pid: 0,
                             title: "Chat".into(),
                             process_name: "chat.exe".into(),
                             has_focus: false,

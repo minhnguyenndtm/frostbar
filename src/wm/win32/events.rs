@@ -161,7 +161,7 @@ impl super::WmRuntime {
                         return;
                     }
                     let mut added = false;
-                    if let Some((rule, title, proc_name, rect)) =
+                    if let Some((rule, pid, title, proc_name, rect)) =
                         evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
                     {
                         if !self.in_movesize {
@@ -175,6 +175,7 @@ impl super::WmRuntime {
                                 floating,
                                 rule.workspace.as_deref(),
                             ) {
+                                self.tree.set_window_pid(raw, pid);
                                 self.apply_rule_match(raw, &rule);
                                 let cls = get_window_class(hwnd);
                                 let _ = self
@@ -207,7 +208,7 @@ impl super::WmRuntime {
                     return;
                 }
                 if !self.tree.windows.contains_key(&raw) {
-                    if let Some((rule, title, proc_name, rect)) =
+                    if let Some((rule, pid, title, proc_name, rect)) =
                         evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
                     {
                         let floating = rule.action == RuleAction::Floating;
@@ -234,6 +235,7 @@ impl super::WmRuntime {
                             )
                         };
                         if added {
+                            self.tree.set_window_pid(raw, pid);
                             self.apply_rule_match(raw, &rule);
                             let cls = get_window_class(hwnd);
                             let claimed =

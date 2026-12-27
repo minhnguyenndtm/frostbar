@@ -7,7 +7,9 @@ use super::measure::{APP_EXTRA_W, APP_ICON_GAP, APP_ICON_W};
 use super::DockCtx;
 use crate::core::config::BarModulesConfig;
 use crate::core::i18n::Strings;
-use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+use crate::core::state::{
+    window_has_audio, AppAudioSession, WmMonitor, WmState, WmWindow, WmWorkspace,
+};
 use crate::core::theme::{self, icons};
 use crate::surface::{
     rect_contains, D2DContext, FontKind, GlassControlStyle, LayeredSurface, LiquidDroplet,
@@ -27,6 +29,7 @@ pub(super) struct LeftParams<'a> {
     pub left_rect: D2D_RECT_F,
     pub ws_widths: &'a [f32],
     pub displayed_wins: &'a [WmWindow],
+    pub audio_sessions: &'a [AppAudioSession],
     pub visible_count: usize,
     pub extra_count: usize,
     pub reduce_motion: bool,
@@ -130,6 +133,64 @@ fn draw_ws_prev_indicator(
     surf.fill_rounded_rect(bar, 1.0, color);
 }
 
+pub(crate) fn app_audio_badge_rect(pr: D2D_RECT_F) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: (pr.right - 9.5).round(),
+        top: (pr.bottom - 9.5).round(),
+        right: (pr.right - 1.5).round(),
+        bottom: (pr.bottom - 3.5).round(),
+    }
+}
+
+pub(crate) fn format_bar_window_tooltip(
+    title: &str,
+    process_name: &str,
+    is_minimized: bool,
+    has_audio: bool,
+    s: &Strings,
+) -> String {
+    let base = if !title.is_empty() {
+        title
+    } else {
+        process_name
+    };
+    match (is_minimized, has_audio) {
+        (false, false) => base.to_string(),
+        (true, false) => format!("{base} ({})", s.minimized_tag),
+        (false, true) => format!("{base} · {}", s.audio_playing_tag),
+        (true, true) => format!("{base} ({}) · {}", s.minimized_tag, s.audio_playing_tag),
+    }
+}
+
+fn draw_app_audio_badge(
+    surf: &LayeredSurface,
+    pr: D2D_RECT_F,
+    th: &theme::ThemePalette,
+    high_contrast: bool,
+) {
+    let badge = app_audio_badge_rect(pr);
+    let mut bg = th.popup_bg;
+    bg.a = if high_contrast { 1.0 } else { 0.92 };
+    surf.fill_rounded_rect(badge, 3.0, bg);
+
+    let mut fg = th.accent_teal;
+    fg.a = 1.0;
+    let cy = (badge.top + badge.bottom) * 0.5;
+    for (dx, bh) in [(1.5f32, 2.4f32), (3.4, 4.0), (5.3, 3.0)] {
+        let half = bh * 0.5;
+        surf.fill_rounded_rect(
+            D2D_RECT_F {
+                left: badge.left + dx,
+                top: cy - half,
+                right: badge.left + dx + 1.2,
+                bottom: cy + half,
+            },
+            0.6,
+            fg,
+        );
+    }
+}
+
 pub(super) fn draw_left(p: LeftParams<'_>) {
     let LeftParams {
         ctx,
@@ -143,6 +204,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         left_rect,
         ws_widths,
         displayed_wins,
+        audio_sessions,
         visible_count,
         extra_count,
         reduce_motion,
@@ -445,6 +507,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 };
                 let is_focused = win.has_focus && !win.is_minimized;
                 let is_minimized = win.is_minimized;
+                let has_audio = window_has_audio(win.pid, audio_sessions);
                 let icon_hov = is_hover(pr);
                 let base_lift = if is_focused && !reduce_motion {
                     0.52
@@ -559,17 +622,18 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                         }
                         surf.fill_circle(nx, ny, 2.0, th.ws_prev_dot);
                     }
+
+                    if has_audio {
+                        draw_app_audio_badge(surf, pr, &th, high_contrast);
+                    }
                 });
-                let base_tip = if !win.title.is_empty() {
-                    win.title.as_str()
-                } else {
-                    win.process_name.as_str()
-                };
-                let tip = if is_minimized {
-                    format!("{base_tip} ({})", s.minimized_tag)
-                } else {
-                    base_tip.to_string()
-                };
+                let tip = format_bar_window_tooltip(
+                    &win.title,
+                    &win.process_name,
+                    is_minimized,
+                    has_audio,
+                    s,
+                );
                 hits.push(HitRect {
                     rect: pr,
                     action: HitAction::ToggleBarWindow(win.handle),
@@ -688,5 +752,50 @@ mod tests {
     fn workspace_label_app_icons_skip_desk() {
         let desk = ws_with("0", &["msedge.exe"]);
         assert_eq!(workspace_label(&desk, false, true), "0");
+    }
+
+    #[test]
+    fn format_bar_window_tooltip_covers_minimized_audio_and_fallback_en_vi() {
+        use crate::core::i18n::{strings, Lang};
+
+        let en = strings(Lang::En);
+        assert_eq!(
+            format_bar_window_tooltip("Spotify", "spotify.exe", false, false, en),
+            "Spotify"
+        );
+        assert_eq!(
+            format_bar_window_tooltip("", "spotify.exe", false, true, en),
+            "spotify.exe · Playing audio"
+        );
+        assert_eq!(
+            format_bar_window_tooltip("Spotify", "spotify.exe", true, true, en),
+            "Spotify (Minimized) · Playing audio"
+        );
+
+        let vi = strings(Lang::Vi);
+        assert_eq!(
+            format_bar_window_tooltip("Spotify", "spotify.exe", false, true, vi),
+            "Spotify · Đang phát âm thanh"
+        );
+        assert_eq!(
+            format_bar_window_tooltip("Spotify", "spotify.exe", true, true, vi),
+            "Spotify (Đang thu nhỏ) · Đang phát âm thanh"
+        );
+    }
+
+    #[test]
+    fn app_audio_badge_rect_stays_clear_of_notification_dot_and_focus_bar() {
+        let pr = D2D_RECT_F {
+            left: 100.0,
+            top: 5.0,
+            right: 126.0,
+            bottom: 27.0,
+        };
+        let badge = app_audio_badge_rect(pr);
+        assert!(badge.right > badge.left && badge.bottom > badge.top);
+        // Notification dot sits at (pr.right - 4, pr.top + 4) with r=2 (halo 3.2 -> bottom 12.2).
+        assert!(badge.top > pr.top + 8.0);
+        // Focus underline occupies pr.bottom - 3.0 .. pr.bottom - 1.0.
+        assert!(badge.bottom <= pr.bottom - 3.0);
     }
 }

@@ -37,6 +37,7 @@ fn bar_render_app_icons_fit_dynamically_cache_prune_and_state_tooltips() {
                 .map(|i| WmWindow {
                     id: format!("w{i}"),
                     handle: 1000 + i,
+                    pid: 0,
                     title: format!("App {i}"),
                     process_name: if i % 2 == 0 {
                         "code.exe".into()
@@ -89,6 +90,7 @@ fn bar_render_app_icons_fit_dynamically_cache_prune_and_state_tooltips() {
                 .map(|i| WmWindow {
                     id: format!("o{i}"),
                     handle: 2000 + i,
+                    pid: 0,
                     title: format!("Overflow {i}"),
                     process_name: "notepad.exe".into(),
                     has_focus: i == 1,
@@ -587,6 +589,7 @@ fn bar_minimized_focused_window_keeps_notification_dot() {
             g.monitors[0].workspaces[1].windows = vec![WmWindow {
                 id: "w_min".into(),
                 handle: 4242,
+                pid: 0,
                 title: "Min Focused".into(),
                 process_name: "notepad.exe".into(),
                 has_focus: true,
@@ -612,4 +615,168 @@ fn bar_minimized_focused_window_keeps_notification_dot() {
         with_dot, without_dot,
         "minimized window with stale has_focus=true should still render notification dot"
     );
+}
+
+#[test]
+fn bar_render_app_audio_indicator_en_vi_and_themes() {
+    use crate::core::state::{AppAudioSession, WmWindow};
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+
+    let build_state = |lang: Lang, sessions: Vec<AppAudioSession>| {
+        let state = populated_state(lang);
+        if let Ok(mut g) = state.wm.write() {
+            g.monitors[0].workspaces[1].windows = vec![
+                WmWindow {
+                    id: "w_play".into(),
+                    handle: 5001,
+                    pid: 7001,
+                    title: "Spotify".into(),
+                    process_name: "spotify.exe".into(),
+                    has_focus: true,
+                    is_minimized: false,
+                    has_notification: false,
+                },
+                WmWindow {
+                    id: "w_muted".into(),
+                    handle: 5002,
+                    pid: 7002,
+                    title: "Browser".into(),
+                    process_name: "msedge.exe".into(),
+                    has_focus: false,
+                    is_minimized: false,
+                    has_notification: false,
+                },
+                WmWindow {
+                    id: "w_min_combo".into(),
+                    handle: 5003,
+                    pid: 7003,
+                    title: "Discord".into(),
+                    process_name: "discord.exe".into(),
+                    has_focus: false,
+                    is_minimized: true,
+                    has_notification: true,
+                },
+            ];
+        }
+        if let Ok(mut a) = state.audio.write() {
+            a.sessions = sessions;
+        }
+        state
+    };
+
+    let sample_patch = |bw: &crate::ui::BarWindow, r: D2D_RECT_F| -> Vec<[u8; 4]> {
+        let mut out = Vec::new();
+        let x0 = r.left.round() as i32;
+        let x1 = r.right.round() as i32;
+        let y0 = (r.top + bw.bleed_top).round() as i32;
+        let y1 = (r.bottom + bw.bleed_top).round() as i32;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                out.push(bw.surface.pixel_bgra(x, y));
+            }
+        }
+        out
+    };
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for (lang, audio_tag, min_tag) in [
+            (Lang::En, "Playing audio", "(Minimized)"),
+            (Lang::Vi, "Đang phát âm thanh", "(Đang thu nhỏ)"),
+        ] {
+            let silent_state = build_state(lang, Vec::new());
+            let mut bw_silent = offscreen_bar(&ctx);
+            bar::render(&ctx, &silent_state, &mut bw_silent);
+
+            let active_sessions = vec![
+                AppAudioSession {
+                    id: "s1".into(),
+                    pid: 7001,
+                    name: "Spotify".into(),
+                    volume: 80,
+                    is_muted: false,
+                    is_active: true,
+                },
+                AppAudioSession {
+                    id: "s2".into(),
+                    pid: 7002,
+                    name: "msedge".into(),
+                    volume: 80,
+                    is_muted: true,
+                    is_active: true,
+                },
+                AppAudioSession {
+                    id: "s3".into(),
+                    pid: 7003,
+                    name: "Discord".into(),
+                    volume: 60,
+                    is_muted: false,
+                    is_active: true,
+                },
+            ];
+            let active_state = build_state(lang, active_sessions);
+            let mut bw_active = offscreen_bar(&ctx);
+            bar::render(&ctx, &active_state, &mut bw_active);
+
+            fn hit_for(bw: &crate::ui::BarWindow, hwnd: isize) -> &crate::ui::HitRect {
+                bw.hits
+                    .iter()
+                    .find(|h| matches!(h.action, HitAction::ToggleBarWindow(h_id) if h_id == hwnd))
+                    .expect("bar window hit rect")
+            }
+
+            // Active unmuted window: badge visibly renders and tooltip includes audio tag.
+            let play_hit_silent = hit_for(&bw_silent, 5001);
+            let play_hit_active = hit_for(&bw_active, 5001);
+            let play_badge = bar::app_audio_badge_rect(play_hit_active.rect);
+            assert_ne!(
+                sample_patch(&bw_silent, play_badge),
+                sample_patch(&bw_active, play_badge),
+                "{preset}/{lang:?}: active audio app must draw badge pixels"
+            );
+            assert!(play_hit_active
+                .tooltip
+                .as_deref()
+                .unwrap_or("")
+                .contains(audio_tag));
+            assert!(!play_hit_silent
+                .tooltip
+                .as_deref()
+                .unwrap_or("")
+                .contains(audio_tag));
+
+            // Muted session: no badge pixels drawn and no audio tooltip tag.
+            let muted_hit_silent = hit_for(&bw_silent, 5002);
+            let muted_hit_active = hit_for(&bw_active, 5002);
+            let muted_badge = bar::app_audio_badge_rect(muted_hit_active.rect);
+            assert_eq!(
+                sample_patch(&bw_silent, muted_badge),
+                sample_patch(&bw_active, muted_badge),
+                "{preset}/{lang:?}: muted audio app must not draw badge"
+            );
+            assert!(!muted_hit_active
+                .tooltip
+                .as_deref()
+                .unwrap_or("")
+                .contains(audio_tag));
+            assert_eq!(muted_hit_silent.tooltip, muted_hit_active.tooltip);
+
+            // Minimized + notification + active audio: both badge and tooltip tags present.
+            let combo_hit = hit_for(&bw_active, 5003);
+            let combo_badge = bar::app_audio_badge_rect(combo_hit.rect);
+            assert_ne!(
+                sample_patch(&bw_silent, combo_badge),
+                sample_patch(&bw_active, combo_badge),
+                "{preset}/{lang:?}: minimized + notif + audio app must still draw audio badge"
+            );
+            let combo_tip = combo_hit.tooltip.as_deref().unwrap_or("");
+            assert!(
+                combo_tip.contains(min_tag) && combo_tip.contains(audio_tag),
+                "unexpected combo tooltip ({lang:?}): {combo_tip}"
+            );
+        }
+    }
+    theme::apply_preset("frost");
 }

@@ -16,6 +16,7 @@ pub struct BorderTarget {
 pub struct WmWindow {
     pub id: String,
     pub handle: isize,
+    pub pid: u32,
     pub title: String,
     pub process_name: String,
     pub has_focus: bool,
@@ -217,6 +218,15 @@ pub struct AppAudioSession {
     pub name: String,
     pub volume: u8,
     pub is_muted: bool,
+    pub is_active: bool,
+}
+
+/// Returns `true` when `pid` has at least one active, unmuted audio session with non-zero volume.
+pub fn window_has_audio(pid: u32, sessions: &[AppAudioSession]) -> bool {
+    pid != 0
+        && sessions
+            .iter()
+            .any(|s| s.pid == pid && s.is_active && !s.is_muted && s.volume > 0)
 }
 
 #[derive(Clone, Debug, Default)]

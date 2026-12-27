@@ -289,6 +289,7 @@ fn apple_liquid_glass_renders_all_variants_tones_and_bento_offscreen() {
             name: "Spotify".into(),
             volume: 80,
             is_muted: false,
+            is_active: true,
         }];
     }
 

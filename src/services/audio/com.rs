@@ -3,9 +3,10 @@ use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::Foundation::{CloseHandle, S_OK};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
-    eCapture, eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateExpired, EDataFlow,
-    ERole, IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionManager2, IMMDevice,
-    IMMDeviceEnumerator, ISimpleAudioVolume, DEVICE_STATE_ACTIVE,
+    eCapture, eCommunications, eConsole, eMultimedia, eRender, AudioSessionStateActive,
+    AudioSessionStateExpired, EDataFlow, ERole, IAudioSessionControl, IAudioSessionControl2,
+    IAudioSessionEnumerator, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
+    ISimpleAudioVolume, DEVICE_STATE_ACTIVE,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
 use windows::Win32::System::Threading::{
@@ -169,25 +170,41 @@ unsafe fn process_friendly_name(pid: u32) -> String {
     friendly_process_name(&path)
 }
 
-unsafe fn default_render_sessions(en: &IMMDeviceEnumerator) -> Option<IAudioSessionEnumerator> {
-    let dev = en.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+pub(super) unsafe fn default_render_session_manager(
+    en: &IMMDeviceEnumerator,
+) -> Option<(String, IAudioSessionManager2)> {
+    let dev = en
+        .GetDefaultAudioEndpoint(eRender, eConsole)
+        .or_else(|_| en.GetDefaultAudioEndpoint(eRender, eMultimedia))
+        .ok()?;
+    let id = device_id(&dev);
     let mgr: IAudioSessionManager2 = dev.Activate(CLSCTX_ALL, None).ok()?;
+    Some((id, mgr))
+}
+
+unsafe fn default_render_sessions(en: &IMMDeviceEnumerator) -> Option<IAudioSessionEnumerator> {
+    let (_, mgr) = default_render_session_manager(en)?;
     mgr.GetSessionEnumerator().ok()
 }
 
-unsafe fn enum_app_sessions(en: &IMMDeviceEnumerator) -> Vec<AppAudioSession> {
+pub(super) unsafe fn enum_app_sessions_with_ctrls(
+    en: &IMMDeviceEnumerator,
+) -> (Vec<AppAudioSession>, Vec<IAudioSessionControl>) {
     let Some(sessions) = default_render_sessions(en) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let count = sessions.GetCount().unwrap_or(0);
     let mut out = Vec::new();
+    let mut ctrls = Vec::new();
     for i in 0..count {
         let Ok(ctrl) = sessions.GetSession(i) else {
             continue;
         };
-        if ctrl.GetState().ok() == Some(AudioSessionStateExpired) {
+        let session_state = ctrl.GetState().ok();
+        if session_state == Some(AudioSessionStateExpired) {
             continue;
         }
+        let is_active = session_state == Some(AudioSessionStateActive);
         let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
             continue;
         };
@@ -228,12 +245,14 @@ unsafe fn enum_app_sessions(en: &IMMDeviceEnumerator) -> Vec<AppAudioSession> {
             .round()
             .clamp(0.0, 100.0) as u8;
         let is_muted = sav.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+        ctrls.push(ctrl);
         out.push(AppAudioSession {
             id,
             pid,
             name,
             volume: vol,
             is_muted,
+            is_active,
         });
     }
     out.sort_by(|a, b| {
@@ -242,7 +261,7 @@ unsafe fn enum_app_sessions(en: &IMMDeviceEnumerator) -> Vec<AppAudioSession> {
             .cmp(&b.name.to_lowercase())
             .then_with(|| a.id.cmp(&b.id))
     });
-    out
+    (out, ctrls)
 }
 
 pub(super) unsafe fn set_session_volume(en: &IMMDeviceEnumerator, id: &str, vol: u8) {
@@ -300,20 +319,22 @@ pub(super) unsafe fn set_session_mute(en: &IMMDeviceEnumerator, id: &str, mute: 
     }
 }
 
-pub(super) unsafe fn snapshot(en: &IMMDeviceEnumerator, include_sessions: bool) -> AudioState {
+pub(super) unsafe fn snapshot_with_ctrls(
+    en: &IMMDeviceEnumerator,
+) -> (AudioState, Vec<IAudioSessionControl>) {
     let (default_playback_id, playback) = enum_flow(en, eRender);
     let (default_recording_id, recording) = enum_flow(en, eCapture);
-    AudioState {
-        playback,
-        recording,
-        default_playback_id,
-        default_recording_id,
-        sessions: if include_sessions {
-            enum_app_sessions(en)
-        } else {
-            Vec::new()
+    let (sessions, ctrls) = enum_app_sessions_with_ctrls(en);
+    (
+        AudioState {
+            playback,
+            recording,
+            default_playback_id,
+            default_recording_id,
+            sessions,
         },
-    }
+        ctrls,
+    )
 }
 
 pub(super) unsafe fn set_device_volume(en: &IMMDeviceEnumerator, id: &str, vol: u8) {

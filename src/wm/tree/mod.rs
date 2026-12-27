@@ -220,6 +220,7 @@ impl WmTree {
             hwnd,
             ManagedWindow {
                 hwnd,
+                pid: 0,
                 title,
                 process_name,
                 workspace_id: ws_name,
@@ -234,6 +235,12 @@ impl WmTree {
             },
         );
         true
+    }
+
+    pub fn set_window_pid(&mut self, hwnd: isize, pid: u32) {
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            w.pid = pid;
+        }
     }
 
     pub fn add_window(
@@ -317,6 +324,7 @@ impl WmTree {
             hwnd,
             ManagedWindow {
                 hwnd,
+                pid: 0,
                 title,
                 process_name,
                 workspace_id: ws_name.clone(),

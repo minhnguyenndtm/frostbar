@@ -27,6 +27,7 @@ fn sample_wm_state() -> WmState {
                     WmWindow {
                         id: "101".into(),
                         handle: 101,
+                        pid: 0,
                         title: "Notes".into(),
                         process_name: "notepad.exe".into(),
                         has_focus: true,
@@ -36,6 +37,7 @@ fn sample_wm_state() -> WmState {
                     WmWindow {
                         id: "202".into(),
                         handle: 202,
+                        pid: 0,
                         title: "Browser".into(),
                         process_name: "msedge.exe".into(),
                         has_focus: false,

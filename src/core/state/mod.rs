@@ -411,4 +411,33 @@ mod tests {
         assert!(!state.record_clipboard_entry("ệ".repeat(3000)));
         assert!(state.record_clipboard_entry("ệ".repeat(2700))); // 8100 bytes <= 8192
     }
+
+    #[test]
+    fn window_has_audio_checks_pid_active_mute_and_volume() {
+        let sess = |pid: u32, is_active: bool, is_muted: bool, volume: u8| AppAudioSession {
+            id: format!("s-{pid}-{is_active}-{is_muted}-{volume}"),
+            pid,
+            name: "app".into(),
+            volume,
+            is_muted,
+            is_active,
+        };
+        let sessions = vec![
+            sess(100, true, false, 80),
+            sess(200, true, true, 80),
+            sess(300, false, false, 80),
+            sess(400, true, false, 0),
+            sess(500, true, true, 50),
+            sess(500, true, false, 40),
+        ];
+
+        assert!(!window_has_audio(0, &sessions));
+        assert!(!window_has_audio(100, &[]));
+        assert!(window_has_audio(100, &sessions));
+        assert!(!window_has_audio(200, &sessions));
+        assert!(!window_has_audio(300, &sessions));
+        assert!(!window_has_audio(400, &sessions));
+        assert!(window_has_audio(500, &sessions));
+        assert!(!window_has_audio(999, &sessions));
+    }
 }

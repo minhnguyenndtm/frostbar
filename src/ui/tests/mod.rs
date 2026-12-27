@@ -109,6 +109,7 @@ fn populated_state(lang: Lang) -> Arc<AppState> {
                         windows: vec![WmWindow {
                             id: "w1".into(),
                             handle: 1234,
+                            pid: 0,
                             title: "Frostbar — Docs".into(),
                             process_name: "firefox".into(),
                             has_focus: true,

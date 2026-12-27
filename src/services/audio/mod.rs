@@ -5,21 +5,25 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use windows::core::{implement, PCWSTR};
+use windows::core::{implement, GUID, PCWSTR};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::BOOL;
 use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
 use windows::Win32::Media::Audio::{
-    eConsole, eMultimedia, eRender, EDataFlow, ERole, IMMDeviceEnumerator, IMMNotificationClient,
-    IMMNotificationClient_Impl, MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE,
+    eConsole, eMultimedia, eRender, AudioSessionDisconnectReason, AudioSessionState, EDataFlow,
+    ERole, IAudioSessionControl, IAudioSessionEvents, IAudioSessionEvents_Impl,
+    IAudioSessionManager2, IAudioSessionNotification, IAudioSessionNotification_Impl,
+    IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
+    AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::UI::Shell::PropertiesSystem::PROPERTYKEY;
 
-use crate::core::state::{AppState, AudioDevice, AudioState, DIRTY_AUDIO};
+use crate::core::state::{AppAudioSession, AppState, AudioDevice, AudioState, DIRTY_AUDIO};
 
 pub enum AudioCmd {
     SetVolume(String, u8),
@@ -29,6 +33,7 @@ pub enum AudioCmd {
     SetSessionMute(String, bool),
     Refresh,
     TopologyChanged,
+    SessionsChanged,
     EndpointVolumeChanged(u8, bool),
 }
 
@@ -138,6 +143,141 @@ impl Drop for BoundEndpoint {
     }
 }
 
+#[implement(IAudioSessionNotification)]
+struct SessionNotifyClient {
+    tx: mpsc::Sender<AudioCmd>,
+}
+
+impl IAudioSessionNotification_Impl for SessionNotifyClient_Impl {
+    fn OnSessionCreated(&self, _: Option<&IAudioSessionControl>) -> windows::core::Result<()> {
+        let _ = self.tx.send(AudioCmd::SessionsChanged);
+        Ok(())
+    }
+}
+
+#[implement(IAudioSessionEvents)]
+struct SessionEventsClient {
+    tx: mpsc::Sender<AudioCmd>,
+}
+
+impl IAudioSessionEvents_Impl for SessionEventsClient_Impl {
+    fn OnDisplayNameChanged(&self, _: &PCWSTR, _: *const GUID) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnIconPathChanged(&self, _: &PCWSTR, _: *const GUID) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnSimpleVolumeChanged(&self, _: f32, _: BOOL, _: *const GUID) -> windows::core::Result<()> {
+        let _ = self.tx.send(AudioCmd::SessionsChanged);
+        Ok(())
+    }
+
+    fn OnChannelVolumeChanged(
+        &self,
+        _: u32,
+        _: *const f32,
+        _: u32,
+        _: *const GUID,
+    ) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnGroupingParamChanged(&self, _: *const GUID, _: *const GUID) -> windows::core::Result<()> {
+        Ok(())
+    }
+
+    fn OnStateChanged(&self, _: AudioSessionState) -> windows::core::Result<()> {
+        let _ = self.tx.send(AudioCmd::SessionsChanged);
+        Ok(())
+    }
+
+    fn OnSessionDisconnected(&self, _: AudioSessionDisconnectReason) -> windows::core::Result<()> {
+        let _ = self.tx.send(AudioCmd::SessionsChanged);
+        Ok(())
+    }
+}
+
+struct BoundSessionManager {
+    id: String,
+    mgr: IAudioSessionManager2,
+    cb: IAudioSessionNotification,
+}
+
+impl Drop for BoundSessionManager {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.mgr.UnregisterSessionNotification(&self.cb);
+        }
+    }
+}
+
+struct BoundSession {
+    ctrl: IAudioSessionControl,
+    cb: IAudioSessionEvents,
+}
+
+impl Drop for BoundSession {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.ctrl.UnregisterAudioSessionNotification(&self.cb);
+        }
+    }
+}
+
+unsafe fn bind_session_manager(
+    en: &IMMDeviceEnumerator,
+    tx: &mpsc::Sender<AudioCmd>,
+    current: &mut Option<BoundSessionManager>,
+) {
+    let Some((id, mgr)) = com::default_render_session_manager(en) else {
+        *current = None;
+        return;
+    };
+    if current
+        .as_ref()
+        .is_some_and(|b| !id.is_empty() && b.id == id)
+    {
+        return;
+    }
+    *current = None;
+    let cb: IAudioSessionNotification = SessionNotifyClient { tx: tx.clone() }.into();
+    if mgr.RegisterSessionNotification(&cb).is_ok() {
+        *current = Some(BoundSessionManager { id, mgr, cb });
+    }
+}
+
+unsafe fn rebind_session_events(
+    ctrls: Vec<IAudioSessionControl>,
+    tx: &mpsc::Sender<AudioCmd>,
+    bound: &mut Vec<BoundSession>,
+) {
+    bound.clear();
+    for ctrl in ctrls {
+        let cb: IAudioSessionEvents = SessionEventsClient { tx: tx.clone() }.into();
+        if ctrl.RegisterAudioSessionNotification(&cb).is_ok() {
+            bound.push(BoundSession { ctrl, cb });
+        }
+    }
+}
+
+fn publish_sessions(state: &AppState, sessions: Vec<AppAudioSession>) {
+    let changed = if let Ok(mut guard) = state.audio.write() {
+        if guard.sessions != sessions {
+            guard.sessions = sessions;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if changed {
+        state.notify(DIRTY_AUDIO);
+    }
+}
+
 unsafe fn bind_default_playback_callback(
     en: &IMMDeviceEnumerator,
     tx: &mpsc::Sender<AudioCmd>,
@@ -191,11 +331,8 @@ fn apply_fast_volume_update(state: &AppState, vol: u8, muted: bool) -> bool {
     false
 }
 
-fn publish_snapshot(state: &AppState, mut next: AudioState, preserve_sessions: bool) {
+fn publish_snapshot(state: &AppState, next: AudioState) {
     let changed = if let Ok(mut guard) = state.audio.write() {
-        if preserve_sessions {
-            next.sessions = guard.sessions.clone();
-        }
         let same = guard.default_playback_id == next.default_playback_id
             && guard.default_recording_id == next.default_recording_id
             && devices_eq(&guard.playback, &next.playback)
@@ -229,10 +366,15 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                 let dev_cb_ok = en.RegisterEndpointNotificationCallback(&dev_cb).is_ok();
                 let mut bound_ep: Option<BoundEndpoint> = None;
                 let mut ep_cb_ok = bind_default_playback_callback(&en, &cb_tx, &mut bound_ep);
+                let mut bound_mgr: Option<BoundSessionManager> = None;
+                let mut bound_sessions: Vec<BoundSession> = Vec::new();
+                bind_session_manager(&en, &cb_tx, &mut bound_mgr);
 
-                // Initial snapshot (devices only unless Control Center is already open).
-                let init_sessions = state.is_control_popup_open();
-                publish_snapshot(&state, com::snapshot(&en, init_sessions), !init_sessions);
+                // Initial snapshot + bind session event callbacks (GetSessionEnumerator activates
+                // RegisterSessionNotification per WASAPI docs).
+                let (init_snap, init_ctrls) = com::snapshot_with_ctrls(&en);
+                rebind_session_events(init_ctrls, &cb_tx, &mut bound_sessions);
+                publish_snapshot(&state, init_snap);
 
                 loop {
                     let control_open = state.is_control_popup_open();
@@ -252,6 +394,7 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
 
                     let mut need_full = first.is_none();
                     let mut need_rebind = first.is_none() && (!ep_cb_ok || !dev_cb_ok);
+                    let mut need_sessions = false;
                     let mut fast_vol: Option<(u8, bool)> = None;
 
                     let mut handle_cmd = |cmd: AudioCmd| match cmd {
@@ -270,11 +413,11 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                         }
                         AudioCmd::SetSessionVolume(id, vol) => {
                             com::set_session_volume(&en, &id, vol);
-                            need_full = true;
+                            need_sessions = true;
                         }
                         AudioCmd::SetSessionMute(id, mute) => {
                             com::set_session_mute(&en, &id, mute);
-                            need_full = true;
+                            need_sessions = true;
                         }
                         AudioCmd::Refresh => {
                             need_full = true;
@@ -283,6 +426,9 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                         AudioCmd::TopologyChanged => {
                             need_full = true;
                             need_rebind = true;
+                        }
+                        AudioCmd::SessionsChanged => {
+                            need_sessions = true;
                         }
                         AudioCmd::EndpointVolumeChanged(vol, muted) => {
                             fast_vol = Some((vol, muted));
@@ -298,19 +444,29 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
 
                     if need_rebind {
                         ep_cb_ok = bind_default_playback_callback(&en, &cb_tx, &mut bound_ep);
+                        bind_session_manager(&en, &cb_tx, &mut bound_mgr);
                     }
 
                     if need_full {
-                        let include_sessions = state.is_control_popup_open();
-                        let next = com::snapshot(&en, include_sessions);
-                        publish_snapshot(&state, next, !include_sessions);
-                    } else if let Some((vol, muted)) = fast_vol {
-                        if apply_fast_volume_update(&state, vol, muted) {
-                            state.notify(DIRTY_AUDIO);
+                        let (next, ctrls) = com::snapshot_with_ctrls(&en);
+                        rebind_session_events(ctrls, &cb_tx, &mut bound_sessions);
+                        publish_snapshot(&state, next);
+                    } else {
+                        if let Some((vol, muted)) = fast_vol {
+                            if apply_fast_volume_update(&state, vol, muted) {
+                                state.notify(DIRTY_AUDIO);
+                            }
+                        }
+                        if need_sessions {
+                            let (sessions, ctrls) = com::enum_app_sessions_with_ctrls(&en);
+                            rebind_session_events(ctrls, &cb_tx, &mut bound_sessions);
+                            publish_sessions(&state, sessions);
                         }
                     }
                 }
 
+                drop(bound_sessions);
+                drop(bound_mgr);
                 drop(bound_ep);
                 if dev_cb_ok {
                     let _ = en.UnregisterEndpointNotificationCallback(&dev_cb);

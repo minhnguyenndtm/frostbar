@@ -17,7 +17,7 @@ use crate::ui::{local_systemtime, BarWindow};
 use dock::DockCtx;
 pub use dock::{bleed_top, vband, BAR_BLEED_BOTTOM, BAR_BLEED_TOP};
 #[cfg(test)]
-pub(crate) use left::ws_prev_indicator_rect;
+pub(crate) use left::{app_audio_badge_rect, ws_prev_indicator_rect};
 
 pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let th = theme::active();
@@ -45,11 +45,12 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         .ok()
         .map(|s| s.clone())
         .unwrap_or_default();
-    let audio_def = state
+    let (audio_def, audio_sessions) = state
         .audio
         .read()
         .ok()
-        .and_then(|a| a.default_playback().cloned());
+        .map(|a| (a.default_playback().cloned(), a.sessions.clone()))
+        .unwrap_or_default();
     let media = state
         .media
         .read()
@@ -349,6 +350,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             left_rect,
             ws_widths: &lm.ws_widths,
             displayed_wins: &lm.displayed_wins,
+            audio_sessions: &audio_sessions,
             visible_count: lm.visible_count,
             extra_count: lm.extra_count,
             reduce_motion,

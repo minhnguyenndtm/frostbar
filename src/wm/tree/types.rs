@@ -209,6 +209,7 @@ pub fn opacity_pct_to_alpha(pct: u8) -> u8 {
 #[derive(Clone, Debug)]
 pub struct ManagedWindow {
     pub hwnd: isize,
+    pub pid: u32,
     pub title: String,
     pub process_name: String,
     pub workspace_id: String,

@@ -55,6 +55,7 @@ impl WmTree {
                         .map(|w| WmWindow {
                             id: w.hwnd.to_string(),
                             handle: w.hwnd,
+                            pid: w.pid,
                             title: w.title.clone(),
                             process_name: w.process_name.clone(),
                             has_focus: self.focused_hwnd == Some(w.hwnd),
@@ -110,5 +111,47 @@ impl WmTree {
             marks: self.marks.clone(),
             named_scratchpads,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_wm_state_exports_window_pid() {
+        let mut tree = WmTree::new(
+            vec![MonitorRect {
+                id: "m1".into(),
+                device_name: r"\\.\DISPLAY1".into(),
+                rect: Rect {
+                    left: 0,
+                    top: 0,
+                    right: 1920,
+                    bottom: 1080,
+                },
+                dpi: 96.0,
+                is_primary: true,
+            }],
+            &WmConfig::default(),
+        );
+        assert!(tree.add_window(
+            101,
+            "Spotify".into(),
+            "spotify.exe".into(),
+            Rect {
+                left: 0,
+                top: 0,
+                right: 800,
+                bottom: 600,
+            },
+            false,
+            None,
+        ));
+        tree.set_window_pid(101, 4321);
+        let exported = tree.to_wm_state();
+        let win = &exported.monitors[0].workspaces[0].windows[0];
+        assert_eq!(win.handle, 101);
+        assert_eq!(win.pid, 4321);
     }
 }

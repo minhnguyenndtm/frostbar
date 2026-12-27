@@ -533,6 +533,7 @@ fn popup_system_renders_app_icons_minimized_badge_and_caches_handles() {
                     WmWindow {
                         id: "101".into(),
                         handle: 101,
+                        pid: 0,
                         title: "Editor".into(),
                         process_name: "code.exe".into(),
                         has_focus: true,
@@ -542,6 +543,7 @@ fn popup_system_renders_app_icons_minimized_badge_and_caches_handles() {
                     WmWindow {
                         id: "102".into(),
                         handle: 102,
+                        pid: 0,
                         title: "Minimized App".into(),
                         process_name: "notepad.exe".into(),
                         has_focus: false,
@@ -579,6 +581,7 @@ fn mixer_scroll_clips_hit_rects_inside_card_bounds() {
                 name: format!("App {i}"),
                 volume: 50,
                 is_muted: false,
+                is_active: true,
             })
             .collect();
     }

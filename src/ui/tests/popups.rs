@@ -131,6 +131,7 @@ fn control_popup_mixer_renders_sessions_offscreen() {
                 name: "Spotify".into(),
                 volume: 70,
                 is_muted: false,
+                is_active: true,
             },
             AppAudioSession {
                 id: "app-chrome".into(),
@@ -138,6 +139,7 @@ fn control_popup_mixer_renders_sessions_offscreen() {
                 name: "Chrome".into(),
                 volume: 25,
                 is_muted: true,
+                is_active: false,
             },
         ];
     }
@@ -382,6 +384,7 @@ fn overview_popup_renders_offscreen_en_vi_frost_and_liquid_glass() {
                             .map(|w| WmWindow {
                                 id: format!("{idx}0{w}"),
                                 handle: (idx * 100 + w) as isize,
+                                pid: 0,
                                 title: format!("Window {idx}-{w}"),
                                 process_name: if w == 0 {
                                     "code.exe".into()

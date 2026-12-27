@@ -106,6 +106,7 @@ fn app_audio_session_equality() {
         name: "Spotify".into(),
         volume: 75,
         is_muted: false,
+        is_active: true,
     };
     assert_eq!(a, a.clone());
     let mut b = a.clone();
@@ -123,6 +124,9 @@ fn app_audio_session_equality() {
     let mut f = a.clone();
     f.pid = 43;
     assert_ne!(a, f);
+    let mut g = a.clone();
+    g.is_active = false;
+    assert_ne!(a, g);
 }
 
 #[test]

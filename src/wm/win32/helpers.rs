@@ -48,7 +48,7 @@ pub(super) fn evaluate_window_eligibility(
     hwnd: HWND,
     cfg: &WmConfig,
     ignored_uipi: &HashSet<isize>,
-) -> Option<(RuleMatch, String, String, Rect)> {
+) -> Option<(RuleMatch, u32, String, String, Rect)> {
     let raw = hwnd.0 as isize;
     if raw == 0 || ignored_uipi.contains(&raw) {
         return None;
@@ -136,7 +136,7 @@ pub(super) fn evaluate_window_eligibility(
         return None;
     }
 
-    Some((rule, title, proc_name, rect))
+    Some((rule, pid, title, proc_name, rect))
 }
 
 pub(super) fn spawn_shell_exec(command: String) {
