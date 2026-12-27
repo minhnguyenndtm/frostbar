@@ -517,6 +517,29 @@ pub fn format_color_picked(lang: Lang, color: &str) -> String {
     }
 }
 
+pub fn format_audio_switched(lang: Lang, name: &str) -> String {
+    match lang {
+        Lang::En => format!("Audio output: {name}"),
+        Lang::Vi => format!("Đã chuyển loa: {name}"),
+    }
+}
+
+pub fn audio_mute_msg(lang: Lang, muted: bool) -> &'static str {
+    match (lang, muted) {
+        (Lang::En, true) => "Audio muted",
+        (Lang::En, false) => "Audio unmuted",
+        (Lang::Vi, true) => "Đã tắt tiếng",
+        (Lang::Vi, false) => "Đã bật tiếng",
+    }
+}
+
+pub fn audio_single_output_msg(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => "No other audio output",
+        Lang::Vi => "Không có thiết bị âm thanh khác",
+    }
+}
+
 pub fn format_layout_saved(lang: Lang, name: &str) -> String {
     match lang {
         Lang::En => format!("Layout saved: {name}"),

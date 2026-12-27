@@ -422,3 +422,43 @@ fn palette_monitor_commands_match_en_and_vi_aliases() {
         }
     }
 }
+
+#[test]
+fn palette_audio_cycle_and_mute_match_en_and_vi_aliases() {
+    use frostbar::core::i18n::{audio_mute_msg, audio_single_output_msg, format_audio_switched};
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, expected) in [
+        (Lang::En, ">audio next", WmCommand::CycleAudioOutput),
+        (Lang::Vi, ">audio next", WmCommand::CycleAudioOutput),
+        (Lang::Vi, ">doi loa", WmCommand::CycleAudioOutput),
+        (Lang::En, ">mute", WmCommand::ToggleMute),
+        (Lang::Vi, ">mute", WmCommand::ToggleMute),
+        (Lang::Vi, ">tat tieng", WmCommand::ToggleMute),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone())),
+            "missing {expected:?} for {lang:?} {q}"
+        );
+    }
+    assert_eq!(
+        format_audio_switched(Lang::En, "Headset"),
+        "Audio output: Headset"
+    );
+    assert_eq!(
+        format_audio_switched(Lang::Vi, "Headset"),
+        "Đã chuyển loa: Headset"
+    );
+    assert_eq!(audio_mute_msg(Lang::En, true), "Audio muted");
+    assert_eq!(audio_mute_msg(Lang::En, false), "Audio unmuted");
+    assert_eq!(audio_mute_msg(Lang::Vi, true), "Đã tắt tiếng");
+    assert_eq!(audio_mute_msg(Lang::Vi, false), "Đã bật tiếng");
+    assert_eq!(audio_single_output_msg(Lang::En), "No other audio output");
+    assert_eq!(
+        audio_single_output_msg(Lang::Vi),
+        "Không có thiết bị âm thanh khác"
+    );
+}

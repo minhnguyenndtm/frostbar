@@ -578,3 +578,17 @@ fn pick_color_command_hotkey_and_cheatsheet_wired() {
     assert!(en.iter().any(|i| i.combo == "Alt+Shift+C"));
     assert!(vi.iter().any(|i| i.combo == "Alt+Shift+C"));
 }
+
+#[test]
+fn audio_quick_commands_parse_strictly() {
+    assert_eq!(
+        WmCommand::parse("audio-next-output"),
+        Some(WmCommand::CycleAudioOutput)
+    );
+    assert_eq!(
+        WmCommand::parse("audio-toggle-mute"),
+        Some(WmCommand::ToggleMute)
+    );
+    assert_eq!(WmCommand::parse("audio-next-output extra"), None);
+    assert_eq!(WmCommand::parse("audio-toggle-mute extra"), None);
+}

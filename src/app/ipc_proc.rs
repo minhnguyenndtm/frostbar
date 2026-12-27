@@ -3,9 +3,10 @@ use std::time::Instant;
 
 use frostbar::core::config::Config;
 use frostbar::core::state::{
-    TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES,
-    WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG,
-    WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+    TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_AUDIO_NEXT_OUTPUT, WM_AUDIO_TOGGLE_MUTE,
+    WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES, WM_OPEN_OVERVIEW, WM_OPEN_PALETTE,
+    WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT,
+    WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
@@ -79,6 +80,14 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                     .actions
                     .send(SysAction::PickColorAtCursor { rgb_format });
             });
+            LRESULT(0)
+        }
+        WM_AUDIO_NEXT_OUTPUT => {
+            with_shell(|sh| sh.cycle_audio_output());
+            LRESULT(0)
+        }
+        WM_AUDIO_TOGGLE_MUTE => {
+            with_shell(|sh| sh.toggle_default_playback_mute());
             LRESULT(0)
         }
         WM_TOGGLE_DESKTOP => {

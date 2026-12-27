@@ -322,6 +322,21 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
     AudioSender { tx }
 }
 
+/// Returns the next playback/output device ID in round-robin order.
+/// Returns `None` when fewer than 2 devices exist; falls back to the first device
+/// if none is currently marked default.
+pub fn next_audio_output_id(devices: &[AudioDevice]) -> Option<String> {
+    if devices.len() < 2 {
+        return None;
+    }
+    let next_idx = devices
+        .iter()
+        .position(|d| d.is_default)
+        .map(|i| (i + 1) % devices.len())
+        .unwrap_or(0);
+    Some(devices[next_idx].id.clone())
+}
+
 fn devices_eq(a: &[AudioDevice], b: &[AudioDevice]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b.iter()).all(|(x, y)| {

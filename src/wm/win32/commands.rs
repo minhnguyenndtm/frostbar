@@ -215,6 +215,32 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::CycleAudioOutput => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(ipc as _),
+                            WM_AUDIO_NEXT_OUTPUT,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
+            WmCommand::ToggleMute => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(ipc as _),
+                            WM_AUDIO_TOGGLE_MUTE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
             WmCommand::ShellExec(command) => {
                 let resolved = if command == "__TERMINAL__" {
                     self.cfg.terminal.clone()

@@ -138,3 +138,42 @@ fn fast_volume_update_mutates_only_on_change() {
     assert_eq!(g.default_playback().unwrap().volume, 62);
     assert!(g.default_playback().unwrap().is_muted);
 }
+
+#[test]
+fn next_audio_output_id_cycles_and_handles_edges() {
+    assert_eq!(next_audio_output_id(&[]), None);
+    assert_eq!(next_audio_output_id(&[base()]), None);
+
+    let two = vec![
+        device("{id-1}", "Speakers", 50, false, true),
+        device("{id-2}", "Headset", 60, false, false),
+    ];
+    assert_eq!(next_audio_output_id(&two), Some("{id-2}".into()));
+
+    let two_wrap = vec![
+        device("{id-1}", "Speakers", 50, false, false),
+        device("{id-2}", "Headset", 60, false, true),
+    ];
+    assert_eq!(next_audio_output_id(&two_wrap), Some("{id-1}".into()));
+
+    let three_mid = vec![
+        device("{id-1}", "Speakers", 50, false, false),
+        device("{id-2}", "Headset", 60, false, true),
+        device("{id-3}", "Monitor", 70, false, false),
+    ];
+    assert_eq!(next_audio_output_id(&three_mid), Some("{id-3}".into()));
+
+    let three_wrap = vec![
+        device("{id-1}", "Speakers", 50, false, false),
+        device("{id-2}", "Headset", 60, false, false),
+        device("{id-3}", "Monitor", 70, false, true),
+    ];
+    assert_eq!(next_audio_output_id(&three_wrap), Some("{id-1}".into()));
+
+    let no_default = vec![
+        device("{id-1}", "Speakers", 50, false, false),
+        device("{id-2}", "Headset", 60, false, false),
+        device("{id-3}", "Monitor", 70, false, false),
+    ];
+    assert_eq!(next_audio_output_id(&no_default), Some("{id-1}".into()));
+}

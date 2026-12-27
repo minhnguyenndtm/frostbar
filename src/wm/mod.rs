@@ -70,6 +70,8 @@ pub enum WmCommand {
     OpenOverview,
     OpenClipboard,
     PickColor { rgb: bool },
+    CycleAudioOutput,
+    ToggleMute,
     WmExit,
     Shutdown,
 }
@@ -288,6 +290,8 @@ impl WmCommand {
                 2 if tokens[1] == "--rgb" => Some(Self::PickColor { rgb: true }),
                 _ => None,
             },
+            "audio-next-output" => (tokens.len() == 1).then_some(Self::CycleAudioOutput),
+            "audio-toggle-mute" => (tokens.len() == 1).then_some(Self::ToggleMute),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

@@ -6,6 +6,47 @@ use systray_util::SystrayIconAction;
 use crate::services::actions::SysAction;
 
 impl UiShell {
+    pub fn cycle_audio_output(&mut self) {
+        let next = self.svc.state.audio.read().ok().and_then(|a| {
+            let id = crate::services::audio::next_audio_output_id(&a.playback)?;
+            let name = a
+                .playback
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| d.name.clone())
+                .unwrap_or_default();
+            Some((id, name))
+        });
+        let lang = self.svc.state.lang();
+        if let Some((id, name)) = next {
+            self.svc.audio.set_default(id);
+            let msg = if name.is_empty() {
+                strings(lang).toast_audio_switched.to_string()
+            } else {
+                crate::core::i18n::format_audio_switched(lang, &name)
+            };
+            self.svc.state.set_toast(msg, false, 1800);
+        } else {
+            let msg = crate::core::i18n::audio_single_output_msg(lang);
+            self.svc.state.set_toast(msg, false, 1800);
+        }
+    }
+
+    pub fn toggle_default_playback_mute(&mut self) {
+        let target = self
+            .svc
+            .state
+            .audio
+            .read()
+            .ok()
+            .and_then(|a| a.default_playback().map(|d| (d.id.clone(), !d.is_muted)));
+        if let Some((id, mute)) = target {
+            self.svc.audio.set_mute(id, mute);
+            let msg = crate::core::i18n::audio_mute_msg(self.svc.state.lang(), mute);
+            self.svc.state.set_toast(msg, false, 1500);
+        }
+    }
+
     pub fn handle_action(
         &mut self,
         action: HitAction,
