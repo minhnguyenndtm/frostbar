@@ -3,9 +3,9 @@ use std::time::Instant;
 
 use frostbar::core::config::Config;
 use frostbar::core::state::{
-    TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_NOTES, WM_OPEN_PALETTE,
-    WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP,
-    WM_TOGGLE_DESKTOP,
+    TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_NOTES, WM_OPEN_OVERVIEW,
+    WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT,
+    WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
@@ -62,6 +62,10 @@ pub unsafe extern "system" fn ipc_wnd_proc(
         }
         WM_OPEN_NOTES => {
             with_shell(|sh| sh.open_notes_on_focused_monitor());
+            LRESULT(0)
+        }
+        WM_OPEN_OVERVIEW => {
+            with_shell(|sh| sh.open_overview_on_focused_monitor());
             LRESULT(0)
         }
         WM_TOGGLE_DESKTOP => {

@@ -16,6 +16,9 @@ impl UiShell {
         match action {
             HitAction::FocusWorkspace(name) => {
                 self.svc.wm.send(format!("focus --workspace {name}"));
+                if self.popup.kind == Some(PopupKind::Overview) {
+                    self.close_popup();
+                }
             }
             HitAction::ToggleTilingDir => {
                 self.svc.wm.send("toggle-tiling-direction");
@@ -41,6 +44,16 @@ impl UiShell {
                 self.svc
                     .wm
                     .send_cmd(crate::wm::WmCommand::FocusOrToggleContainerId(hwnd));
+            }
+            HitAction::OverviewWindow { hwnd } => {
+                if is_middle {
+                    self.svc.actions.send(SysAction::CloseWindow(hwnd));
+                } else {
+                    self.svc
+                        .wm
+                        .send_cmd(crate::wm::WmCommand::FocusContainerId(hwnd));
+                    self.close_popup();
+                }
             }
             HitAction::CloseWindow(hwnd) => {
                 self.svc.actions.send(SysAction::CloseWindow(hwnd));

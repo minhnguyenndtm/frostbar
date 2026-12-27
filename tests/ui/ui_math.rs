@@ -128,6 +128,7 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
         PopupKind::Media,
         PopupKind::Cheatsheet,
         PopupKind::Notes,
+        PopupKind::Overview,
     ];
 
     for mon in [&primary, &negative, &hidpi, &small] {
@@ -155,7 +156,10 @@ fn popup_positions_cover_all_kinds_and_monitor_geometries() {
                         .max(mon.top + top_gap)
                         .min((mon.bottom - ph - edge_pad).max(mon.top)),
                 ),
-                PopupKind::Switcher | PopupKind::Cheatsheet | PopupKind::Notes => (
+                PopupKind::Switcher
+                | PopupKind::Cheatsheet
+                | PopupKind::Notes
+                | PopupKind::Overview => (
                     mon.left + (mon.width() - pw) / 2,
                     mon.top + (mon.height() - ph) / 2,
                 ),

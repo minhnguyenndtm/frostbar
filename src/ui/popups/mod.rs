@@ -6,6 +6,7 @@ pub mod control;
 mod lifecycle;
 pub mod media;
 pub mod notes;
+pub mod overview;
 pub mod palette;
 mod palette_switcher;
 pub use palette_switcher::next_switcher_index;

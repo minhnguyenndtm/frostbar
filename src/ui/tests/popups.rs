@@ -18,6 +18,7 @@ fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
         PopupKind::Media,
         PopupKind::Cheatsheet,
         PopupKind::Notes,
+        PopupKind::Overview,
     ];
     let monitors = [
         MonitorInfo {
@@ -227,4 +228,285 @@ fn palette_matches_notes_command_in_en_and_vi() {
             .count();
         assert_eq!(count, 1, "notes command should not duplicate in {lang:?}");
     }
+}
+
+#[test]
+fn overview_collects_workspaces_skips_empty_desk_and_computes_grid() {
+    use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+    use crate::ui::popups::overview::{collect_overview_workspaces, compute_grid_layout};
+
+    let wm = WmState {
+        monitors: vec![
+            WmMonitor {
+                id: "m1".into(),
+                device_name: "DISPLAY1".into(),
+                has_focus: true,
+                workspaces: vec![
+                    WmWorkspace {
+                        name: "0".into(),
+                        ..Default::default()
+                    },
+                    WmWorkspace {
+                        name: "1".into(),
+                        display_name: Some("Code".into()),
+                        has_focus: true,
+                        is_displayed: true,
+                        layout_mode: "master-stack".into(),
+                        windows: vec![WmWindow {
+                            id: "101".into(),
+                            handle: 101,
+                            title: "editor".into(),
+                            process_name: "code.exe".into(),
+                            has_focus: true,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+            WmMonitor {
+                id: "m2".into(),
+                device_name: "DISPLAY2".into(),
+                workspaces: vec![
+                    WmWorkspace {
+                        name: "0-2".into(),
+                        ..Default::default()
+                    },
+                    WmWorkspace {
+                        name: "2".into(),
+                        is_displayed: true,
+                        has_notification: true,
+                        layout_mode: "monocle".into(),
+                        windows: vec![WmWindow {
+                            id: "202".into(),
+                            handle: 202,
+                            title: "chat".into(),
+                            process_name: "discord.exe".into(),
+                            is_minimized: true,
+                            has_notification: true,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+
+    let items = collect_overview_workspaces(&wm);
+    assert_eq!(
+        items.len(),
+        2,
+        "empty desk workspaces 0 and 0-2 should be skipped"
+    );
+    assert_eq!(items[0].name, "1");
+    assert_eq!(items[0].label, "Code");
+    assert_eq!(items[0].monitor_tag.as_deref(), Some("M1"));
+    assert_eq!(items[0].layout_tag, "MST");
+    assert_eq!(items[0].windows.len(), 1);
+    assert_eq!(items[1].name, "2");
+    assert_eq!(items[1].monitor_tag.as_deref(), Some("M2"));
+    assert_eq!(items[1].layout_tag, "MON");
+    assert!(items[1].has_notification);
+    assert!(items[1].windows[0].is_minimized);
+    assert!(items[1].windows[0].has_notification);
+
+    assert_eq!(compute_grid_layout(696.0, 1).0, 1);
+    assert_eq!(compute_grid_layout(696.0, 2).0, 2);
+    assert_eq!(compute_grid_layout(696.0, 4).0, 2);
+    assert_eq!(compute_grid_layout(696.0, 5).0, 3);
+    assert_eq!(compute_grid_layout(500.0, 6).0, 2);
+}
+
+#[test]
+fn overview_popup_renders_offscreen_en_vi_frost_and_liquid_glass() {
+    use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+
+    let _theme_guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    let state = populated_state(Lang::En);
+
+    // First verify empty state renders cleanly without panicking.
+    for preset in ["frost", "liquid-glass"] {
+        crate::core::theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            state.set_lang(lang);
+            if let Ok(mut wm) = state.wm.write() {
+                *wm = WmState::default();
+            }
+            let surf = LayeredSurface::new(&ctx, 720, 480, 96.0).expect("overview surface");
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Overview),
+                ..Default::default()
+            };
+            surf.begin();
+            crate::ui::popups::overview::draw_content(&ctx, &surf, &state, &mut popup);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("overview empty EndDraw should succeed");
+            }
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+        }
+    }
+
+    // Now verify populated multi-workspace, multi-monitor overview.
+    let rich_wm = WmState {
+        monitors: vec![
+            WmMonitor {
+                id: "m1".into(),
+                device_name: "DISPLAY1".into(),
+                has_focus: true,
+                workspaces: (1..=6)
+                    .map(|idx| WmWorkspace {
+                        name: idx.to_string(),
+                        display_name: (idx == 1).then(|| "Dev".into()),
+                        has_focus: idx == 1,
+                        is_displayed: idx == 1,
+                        has_notification: idx == 3,
+                        layout_mode: match idx % 4 {
+                            0 => "grid",
+                            1 => "bsp",
+                            2 => "master-stack",
+                            _ => "monocle",
+                        }
+                        .into(),
+                        windows: (0..(idx % 3 + 1))
+                            .map(|w| WmWindow {
+                                id: format!("{idx}0{w}"),
+                                handle: (idx * 100 + w) as isize,
+                                title: format!("Window {idx}-{w}"),
+                                process_name: if w == 0 {
+                                    "code.exe".into()
+                                } else {
+                                    "firefox.exe".into()
+                                },
+                                has_focus: idx == 1 && w == 0,
+                                is_minimized: idx == 2 && w == 0,
+                                has_notification: idx == 3 && w == 0,
+                            })
+                            .collect(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            WmMonitor {
+                id: "m2".into(),
+                device_name: "DISPLAY2".into(),
+                workspaces: vec![WmWorkspace {
+                    name: "0-2".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    if let Ok(mut wm) = state.wm.write() {
+        *wm = rich_wm;
+    }
+
+    for preset in ["frost", "liquid-glass"] {
+        crate::core::theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            state.set_lang(lang);
+            let surf = LayeredSurface::new(&ctx, 720, 480, 96.0).expect("overview surface");
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Overview),
+                ..Default::default()
+            };
+            surf.begin();
+            crate::ui::popups::overview::draw_content(&ctx, &surf, &state, &mut popup);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("overview populated EndDraw should succeed");
+            }
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(&h.action, HitAction::FocusWorkspace(n) if n == "1")),
+                "overview ({preset}, {lang:?}) should expose FocusWorkspace(1)"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::OverviewWindow { hwnd: 100 })),
+                "overview ({preset}, {lang:?}) should expose OverviewWindow(100)"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::ClosePopup)),
+                "overview ({preset}, {lang:?}) should expose ClosePopup"
+            );
+        }
+    }
+    crate::core::theme::apply_preset("frost");
+}
+
+#[test]
+fn palette_matches_overview_command_and_hotkey_in_en_and_vi() {
+    use crate::wm::hotkeys::{effective_keybindings, match_hotkey_with_map, Modifiers};
+    use crate::wm::WmCommand;
+
+    let wm = crate::core::state::WmState::default();
+    for lang in [Lang::En, Lang::Vi] {
+        for q in ["> overview", "> tong quan"] {
+            let entries = crate::core::palette::build_entries(q, &wm, lang);
+            assert!(
+                entries.iter().any(|e| e.action
+                    == crate::core::palette::PaletteAction::OpenPopup(PopupKind::Overview)),
+                "palette query `{q}` ({lang:?}) should include OpenPopup(Overview)"
+            );
+        }
+        let all_cmds = crate::core::palette::build_entries(">", &wm, lang);
+        let count = all_cmds
+            .iter()
+            .filter(|e| {
+                e.action == crate::core::palette::PaletteAction::OpenPopup(PopupKind::Overview)
+            })
+            .count();
+        assert_eq!(
+            count, 1,
+            "overview command should not duplicate in {lang:?}"
+        );
+        let items = effective_keybindings(&crate::core::config::WmConfig::default(), lang);
+        assert!(
+            items.iter().any(|i| i.combo == "Alt+Shift+Tab"),
+            "cheatsheet ({lang:?}) should list Alt+Shift+Tab"
+        );
+    }
+
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let alt_shift = Modifiers {
+        alt: true,
+        shift: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        match_hotkey_with_map(0x09, alt, false, false, "wt", None),
+        None
+    );
+    assert_eq!(
+        match_hotkey_with_map(0x09, alt_shift, false, false, "wt", None),
+        Some(WmCommand::OpenOverview)
+    );
+    assert_eq!(
+        WmCommand::parse("open-overview"),
+        Some(WmCommand::OpenOverview)
+    );
 }

@@ -644,6 +644,34 @@ pub(super) fn push_commands(
             });
         }
     }
+    let before_overview = out.len();
+    push_command(
+        out,
+        term,
+        lang,
+        "Workspace Overview",
+        "Tổng quan workspace",
+        "Alt+Shift+Tab · open-overview · tong quan",
+        PaletteAction::OpenPopup(PopupKind::Overview),
+    );
+    if out.len() == before_overview {
+        if let Some((score, _)) = fuzzy_score(term, "tong quan") {
+            let title = if lang == Lang::Vi {
+                "Tổng quan workspace"
+            } else {
+                "Workspace Overview"
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: title.to_string(),
+                subtitle: "Alt+Shift+Tab · open-overview · tong quan".to_string(),
+                badge: "CMD".into(),
+                action: PaletteAction::OpenPopup(PopupKind::Overview),
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     push_command(
         out,
         term,

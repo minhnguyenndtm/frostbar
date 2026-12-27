@@ -184,6 +184,15 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::OpenOverview => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ =
+                            PostMessageW(HWND(ipc as _), WM_OPEN_OVERVIEW, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
             WmCommand::ShellExec(command) => {
                 let resolved = if command == "__TERMINAL__" {
                     self.cfg.terminal.clone()

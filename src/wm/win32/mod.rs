@@ -57,7 +57,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::core::config::WmConfig;
 use crate::core::state::{
     AppState, BorderTarget, DIRTY_BORDERS, DIRTY_WM, POPUP_NONE, WM_OPEN_CHEATSHEET, WM_OPEN_NOTES,
-    WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG,
+    WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG,
 };
 use crate::services::taskbar;
 use crate::ui::enum_monitors;

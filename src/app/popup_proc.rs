@@ -14,8 +14,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetForegroundWindow, GetWindowThreadProcessId, KillTimer, SetTimer,
-    WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_TIMER,
+    WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
 };
 
 const POPUP_FOCUS_RECHECK_TIMER: usize = 0xF0C5;
@@ -177,6 +177,22 @@ pub unsafe extern "system" fn popup_wnd_proc(
             });
             LRESULT(0)
         }
+        WM_MBUTTONDOWN => {
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
+            with_shell(|sh| {
+                let scale = popup_scale(sh);
+                let x = raw_x / scale;
+                let y = raw_y / scale;
+                if let Some(action) = UiShell::hit_test(&sh.popup.hits, x, y)
+                    .map(|h| h.action.clone())
+                    .filter(|a| matches!(a, HitAction::OverviewWindow { .. }))
+                {
+                    sh.handle_action(action, None, false, true);
+                }
+            });
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
             with_shell(|sh| {
                 if sh.popup.dragging_slider.take().is_some() {
@@ -242,6 +258,11 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.popup.notes_follow_caret = false;
                         sh.popup.notes_scroll_y = (sh.popup.notes_scroll_y - delta * 0.45)
                             .clamp(0.0, sh.popup.notes_max_scroll_y);
+                        sh.render_popup();
+                    }
+                    Some(PopupKind::Overview) => {
+                        sh.popup.overview_scroll_y = (sh.popup.overview_scroll_y - delta * 0.45)
+                            .clamp(0.0, sh.popup.overview_max_scroll_y);
                         sh.render_popup();
                     }
                     Some(PopupKind::Switcher) => {

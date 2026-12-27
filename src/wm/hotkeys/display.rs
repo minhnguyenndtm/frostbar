@@ -219,6 +219,12 @@ pub fn effective_keybindings(cfg: &WmConfig, lang: Lang) -> Vec<KeybindDisplayIt
         ),
         (cat_shell, "Alt+/", "Keybind Cheatsheet", "Mở bảng phím tắt"),
         (cat_shell, "Alt+N", "Quick Notes", "Ghi chú nhanh"),
+        (
+            cat_shell,
+            "Alt+Shift+Tab",
+            "Workspace Overview",
+            "Tổng quan workspace",
+        ),
         (cat_shell, "Alt+W", "Wallpapers popup", "Mở chọn hình nền"),
         (cat_shell, "Alt+Enter", "Launch terminal", "Mở Terminal"),
         (

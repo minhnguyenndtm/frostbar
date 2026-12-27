@@ -34,6 +34,7 @@ pub enum PopupKind {
     Media,
     Cheatsheet,
     Notes,
+    Overview,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,9 +60,10 @@ pub enum HitAction {
     ToggleTilingDir,
     TogglePause,
     DisableBindingMode(String),
-    FocusWindow(String),    // container id
-    ToggleBarWindow(isize), // hwnd (bar icon click: restore / focus / minimize)
-    CloseWindow(isize),     // hwnd
+    FocusWindow(String),            // container id
+    ToggleBarWindow(isize),         // hwnd (bar icon click: restore / focus / minimize)
+    OverviewWindow { hwnd: isize }, // left-click focus/restore, middle-click close
+    CloseWindow(isize),             // hwnd
     // Status tooltips (read-only)
     NetworkInfo,
     BatteryInfo,
@@ -356,6 +358,9 @@ pub struct PopupState {
     pub notes_saved_ok: Option<bool>,
     pub notes_last_edit: Option<Instant>,
     pub notes_follow_caret: bool,
+    // Overview
+    pub overview_scroll_y: f32,
+    pub overview_max_scroll_y: f32,
 }
 
 impl Default for PopupState {
@@ -423,6 +428,8 @@ impl Default for PopupState {
             notes_saved_ok: None,
             notes_last_edit: None,
             notes_follow_caret: false,
+            overview_scroll_y: 0.0,
+            overview_max_scroll_y: 0.0,
         }
     }
 }
