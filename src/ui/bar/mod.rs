@@ -105,10 +105,11 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let reduce_motion = crate::surface::system_reduce_motion();
     let tray_count = tray_items.len();
     let cfg = state.config_snapshot();
+    let mods = cfg.bar_modules;
     let show_ws_count = cfg.show_workspace_window_count;
     let show_app_icons = cfg.workspace_app_icons;
 
-    let cm = measure::measure_center(ctx, bw, &media, &date_str, w, h, pad_x, gap);
+    let cm = measure::measure_center(ctx, bw, &media, &date_str, &mods, w, h, pad_x, gap);
     let rm = measure::measure_right(
         ctx,
         bw,
@@ -116,6 +117,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         audio_def.as_ref(),
         tray_count,
         caffeine_on,
+        &mods,
         th.liquid_glass,
         reduce_motion,
         cm.rect.right,
@@ -128,6 +130,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         ctx,
         &wm,
         gl_mon,
+        &mods,
         show_ws_count,
         show_app_icons,
         cm.rect.left,
@@ -193,6 +196,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         let bar_r = theme::bar_radius(h);
         let scale = bw.monitor.scale();
         for (isl_idx, island) in [left_rect, center_rect, right_rect].into_iter().enumerate() {
+            if island.right - island.left <= 0.5 {
+                continue;
+            }
             let isl_int = dock.island_intensity(isl_idx);
             if isl_int > 0.01 && pad_bottom >= 2.0 {
                 let sh_outer = D2D_RECT_F {
@@ -337,6 +343,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             s,
             wm: &wm,
             gl_mon,
+            mods: &mods,
             show_ws_count,
             show_app_icons,
             left_rect,
@@ -364,6 +371,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             s,
             media: &media,
             center_rect,
+            show_clock: cm.show_clock,
+            show_viz: cm.show_viz,
             date_str: &date_str,
             date_w: cm.date_w,
             viz_bars: &viz_bars,
@@ -398,6 +407,9 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                 tray_bmps: &tray_bmps,
                 tray_count,
                 tray_strip_w: rm.tray_strip_w,
+                show_tray: rm.show_tray,
+                show_actions: rm.show_actions,
+                status_w: rm.status_w,
                 vol_text: &rm.vol_text,
                 vol_w: rm.vol_w,
                 net_w: rm.net_w,

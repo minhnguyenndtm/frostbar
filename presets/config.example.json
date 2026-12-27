@@ -11,6 +11,21 @@
   "visualizer_enabled": true,
   "show_workspace_window_count": false,
   "workspace_app_icons": false,
+  "bar_modules": {
+    "workspaces": true,
+    "tiling_dir": true,
+    "window_icons": true,
+    "clock": true,
+    "visualizer": true,
+    "media": true,
+    "volume": true,
+    "network": true,
+    "cpu": true,
+    "ram": true,
+    "battery": true,
+    "tray": true,
+    "quick_actions": true
+  },
   "palette": {
     "snippets": []
   },

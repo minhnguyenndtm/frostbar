@@ -5,6 +5,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
 use super::measure::{APP_EXTRA_W, APP_ICON_GAP, APP_ICON_W};
 use super::DockCtx;
+use crate::core::config::BarModulesConfig;
 use crate::core::i18n::Strings;
 use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
 use crate::core::theme::{self, icons};
@@ -20,6 +21,7 @@ pub(super) struct LeftParams<'a> {
     pub s: &'static Strings,
     pub wm: &'a WmState,
     pub gl_mon: Option<&'a WmMonitor>,
+    pub mods: &'a BarModulesConfig,
     pub show_ws_count: bool,
     pub show_app_icons: bool,
     pub left_rect: D2D_RECT_F,
@@ -135,6 +137,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         s,
         wm,
         gl_mon,
+        mods,
         show_ws_count,
         show_app_icons,
         left_rect,
@@ -155,6 +158,10 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         ws_droplet,
     } = p;
     let th = theme::active();
+    if left_rect.right <= left_rect.left {
+        ws_droplet.clear();
+        return;
+    }
     let ws_r = if th.liquid_glass { 11.0 } else { 6.0 };
     let icon_r = if th.liquid_glass { 11.0 } else { 6.0 };
     let (v22_t, v22_b) = super::vband(h, 22.0);
@@ -170,120 +177,128 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
     });
     let mut lx = left_rect.left + pad_x;
     if let Some(m) = gl_mon {
-        let ws_start = lx;
-        if th.liquid_glass {
-            let mut probe_x = lx;
-            let mut focused_span = None;
-            for (i, ws) in m.workspaces.iter().enumerate() {
-                let ww = ws_widths[i];
-                if ws.has_focus {
-                    focused_span = Some((probe_x, ww));
-                    break;
+        let mut has_prev = false;
+        if mods.workspaces {
+            let ws_start = lx;
+            if th.liquid_glass {
+                let mut probe_x = lx;
+                let mut focused_span = None;
+                for (i, ws) in m.workspaces.iter().enumerate() {
+                    let ww = ws_widths[i];
+                    if ws.has_focus {
+                        focused_span = Some((probe_x, ww));
+                        break;
+                    }
+                    probe_x += ww + 4.0;
                 }
-                probe_x += ww + 4.0;
-            }
-            if let Some((fx, fw)) = focused_span {
-                if crate::surface::system_reduce_motion() {
-                    ws_droplet.snap_to(fx, fw);
+                if let Some((fx, fw)) = focused_span {
+                    if crate::surface::system_reduce_motion() {
+                        ws_droplet.snap_to(fx, fw);
+                    } else {
+                        ws_droplet.set_target(fx, fw);
+                    }
                 } else {
-                    ws_droplet.set_target(fx, fw);
+                    ws_droplet.clear();
+                }
+                if let Some(dr) = ws_droplet.render_rect(v22_t, v22_b) {
+                    dock.lift(surf, dr, ws_r, true, || {
+                        surf.draw_liquid_droplet(dr);
+                    });
                 }
             } else {
                 ws_droplet.clear();
             }
-            if let Some(dr) = ws_droplet.render_rect(v22_t, v22_b) {
-                dock.lift(surf, dr, ws_r, true, || {
-                    surf.draw_liquid_droplet(dr);
+            for (i, ws) in m.workspaces.iter().enumerate() {
+                let ww = ws_widths[i];
+                let r = D2D_RECT_F {
+                    left: lx,
+                    top: v22_t,
+                    right: lx + ww,
+                    bottom: v22_b,
+                };
+                let is_prev =
+                    !ws.has_focus && wm.prev_workspace.as_deref().is_some_and(|p| p == ws.name);
+                let hovered = is_hover(r);
+                let ws_shadow = (!th.liquid_glass && (ws.has_focus || hovered || ws.is_displayed))
+                    || (th.liquid_glass && ws.is_displayed && !ws.has_focus && !hovered);
+
+                dock.lift(surf, r, ws_r, ws_shadow, || {
+                    if ws.has_focus {
+                        if !th.liquid_glass {
+                            surf.fill_gradient_rounded_rect(
+                                r,
+                                ws_r,
+                                th.ws_focused_a,
+                                th.ws_focused_b,
+                                false,
+                            );
+                            surf.stroke_rounded_rect(r, ws_r, th.ws_focused_border, 1.0, None);
+                        }
+                    } else if hovered {
+                        if !th.liquid_glass {
+                            surf.fill_rounded_rect(r, ws_r, th.ws_hover_bg);
+                        }
+                    } else if ws.is_displayed {
+                        if th.liquid_glass {
+                            surf.draw_glass_control(r, ws_r, GlassControlStyle::Regular);
+                        } else {
+                            surf.fill_rounded_rect(r, ws_r, th.ws_displayed_bg);
+                        }
+                    }
+                    if is_prev {
+                        draw_ws_prev_indicator(surf, r, &th, hovered);
+                    }
+                    if ws.has_notification && !ws.has_focus {
+                        surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, th.ws_prev_dot);
+                    }
+
+                    let rendered_label = workspace_label(ws, show_ws_count, show_app_icons);
+                    let rendered_label = rendered_label.as_str();
+                    let col = if ws.has_focus {
+                        th.prominent_text
+                    } else if ws.is_displayed || is_prev || hovered {
+                        th.text
+                    } else {
+                        th.text_muted
+                    };
+                    surf.draw_text(
+                        ctx,
+                        rendered_label,
+                        r,
+                        if ws.has_focus {
+                            FontKind::Semi12
+                        } else {
+                            FontKind::Regular12
+                        },
+                        col,
+                        TextAlign::Center,
+                    );
                 });
+                hits.push(HitRect {
+                    rect: r,
+                    action: HitAction::FocusWorkspace(ws.name.clone()),
+                    tooltip: is_prev.then(|| s.ws_prev_tip.into()),
+                });
+                lx += ww + 4.0;
+            }
+            if !m.workspaces.is_empty() {
+                lx -= 4.0;
+                *ws_scroll_rect = Some(D2D_RECT_F {
+                    left: ws_start,
+                    top: 0.0,
+                    right: lx,
+                    bottom: h,
+                });
+                has_prev = true;
             }
         } else {
             ws_droplet.clear();
         }
-        for (i, ws) in m.workspaces.iter().enumerate() {
-            let ww = ws_widths[i];
-            let r = D2D_RECT_F {
-                left: lx,
-                top: v22_t,
-                right: lx + ww,
-                bottom: v22_b,
-            };
-            let is_prev =
-                !ws.has_focus && wm.prev_workspace.as_deref().is_some_and(|p| p == ws.name);
-            let hovered = is_hover(r);
-            let ws_shadow = (!th.liquid_glass && (ws.has_focus || hovered || ws.is_displayed))
-                || (th.liquid_glass && ws.is_displayed && !ws.has_focus && !hovered);
-
-            dock.lift(surf, r, ws_r, ws_shadow, || {
-                if ws.has_focus {
-                    if !th.liquid_glass {
-                        surf.fill_gradient_rounded_rect(
-                            r,
-                            ws_r,
-                            th.ws_focused_a,
-                            th.ws_focused_b,
-                            false,
-                        );
-                        surf.stroke_rounded_rect(r, ws_r, th.ws_focused_border, 1.0, None);
-                    }
-                } else if hovered {
-                    if !th.liquid_glass {
-                        surf.fill_rounded_rect(r, ws_r, th.ws_hover_bg);
-                    }
-                } else if ws.is_displayed {
-                    if th.liquid_glass {
-                        surf.draw_glass_control(r, ws_r, GlassControlStyle::Regular);
-                    } else {
-                        surf.fill_rounded_rect(r, ws_r, th.ws_displayed_bg);
-                    }
-                }
-                if is_prev {
-                    draw_ws_prev_indicator(surf, r, &th, hovered);
-                }
-                if ws.has_notification && !ws.has_focus {
-                    surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, th.ws_prev_dot);
-                }
-
-                let rendered_label = workspace_label(ws, show_ws_count, show_app_icons);
-                let rendered_label = rendered_label.as_str();
-                let col = if ws.has_focus {
-                    th.prominent_text
-                } else if ws.is_displayed || is_prev || hovered {
-                    th.text
-                } else {
-                    th.text_muted
-                };
-                surf.draw_text(
-                    ctx,
-                    rendered_label,
-                    r,
-                    if ws.has_focus {
-                        FontKind::Semi12
-                    } else {
-                        FontKind::Regular12
-                    },
-                    col,
-                    TextAlign::Center,
-                );
-            });
-            hits.push(HitRect {
-                rect: r,
-                action: HitAction::FocusWorkspace(ws.name.clone()),
-                tooltip: is_prev.then(|| s.ws_prev_tip.into()),
-            });
-            lx += ww + 4.0;
-        }
-        if !m.workspaces.is_empty() {
-            lx -= 4.0;
-            *ws_scroll_rect = Some(D2D_RECT_F {
-                left: ws_start,
-                top: 0.0,
-                right: lx,
-                bottom: h,
-            });
-        }
 
         if wm.paused {
-            lx += gap;
+            if has_prev {
+                lx += gap;
+            }
             let pr = D2D_RECT_F {
                 left: lx,
                 top: v22_t,
@@ -312,10 +327,13 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 tooltip: Some(s.wm_resume_tip.into()),
             });
             lx += 56.0;
+            has_prev = true;
         }
 
         for (name, disp) in &wm.binding_modes {
-            lx += gap;
+            if has_prev {
+                lx += gap;
+            }
             let label = disp.as_deref().unwrap_or(name.as_str());
             let bw_w = ctx.measure_text(label, FontKind::Small11) + 14.0;
             let br = D2D_RECT_F {
@@ -346,66 +364,74 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 tooltip: Some(s.mode_exit_tip.into()),
             });
             lx += bw_w;
+            has_prev = true;
         }
 
-        lx += gap;
-        let dr = D2D_RECT_F {
-            left: lx,
-            top: v22_t,
-            right: lx + 24.0,
-            bottom: v22_b,
-        };
-        let dir_hov = is_hover(dr);
-        dock.lift(surf, dr, ws_r, !(th.liquid_glass && dir_hov), || {
-            if th.liquid_glass {
-                if !dir_hov {
-                    surf.draw_glass_control(dr, ws_r, GlassControlStyle::Regular);
-                }
-            } else {
-                surf.fill_rounded_rect(
-                    dr,
-                    ws_r,
-                    if dir_hov {
-                        theme::rgba(125, 207, 255, 0.22)
-                    } else {
-                        th.btn_icon_bg
-                    },
-                );
-                surf.stroke_rounded_rect(dr, ws_r, th.btn_icon_border, 1.0, None);
+        if mods.tiling_dir {
+            if has_prev {
+                lx += gap;
             }
-            let dir_icon = if wm.tiling_direction == "horizontal" {
-                icons::SWAP_H
-            } else {
-                icons::SWAP_V
+            let dr = D2D_RECT_F {
+                left: lx,
+                top: v22_t,
+                right: lx + 24.0,
+                bottom: v22_b,
             };
-            surf.draw_text(
-                ctx,
-                dir_icon,
-                dr,
-                FontKind::Icon13,
-                th.accent_cyan,
-                TextAlign::Center,
-            );
-        });
-        hits.push(HitRect {
-            rect: dr,
-            action: HitAction::ToggleTilingDir,
-            tooltip: Some(s.tiling_toggle_tip.into()),
-        });
-        lx += 24.0;
+            let dir_hov = is_hover(dr);
+            dock.lift(surf, dr, ws_r, !(th.liquid_glass && dir_hov), || {
+                if th.liquid_glass {
+                    if !dir_hov {
+                        surf.draw_glass_control(dr, ws_r, GlassControlStyle::Regular);
+                    }
+                } else {
+                    surf.fill_rounded_rect(
+                        dr,
+                        ws_r,
+                        if dir_hov {
+                            theme::rgba(125, 207, 255, 0.22)
+                        } else {
+                            th.btn_icon_bg
+                        },
+                    );
+                    surf.stroke_rounded_rect(dr, ws_r, th.btn_icon_border, 1.0, None);
+                }
+                let dir_icon = if wm.tiling_direction == "horizontal" {
+                    icons::SWAP_H
+                } else {
+                    icons::SWAP_V
+                };
+                surf.draw_text(
+                    ctx,
+                    dir_icon,
+                    dr,
+                    FontKind::Icon13,
+                    th.accent_cyan,
+                    TextAlign::Center,
+                );
+            });
+            hits.push(HitRect {
+                rect: dr,
+                action: HitAction::ToggleTilingDir,
+                tooltip: Some(s.tiling_toggle_tip.into()),
+            });
+            lx += 24.0;
+            has_prev = true;
+        }
 
         if visible_count > 0 || extra_count > 0 {
-            lx += gap;
-            surf.fill_rect(
-                D2D_RECT_F {
-                    left: lx,
-                    top: v14_t,
-                    right: lx + 1.0,
-                    bottom: v14_b,
-                },
-                th.divider,
-            );
-            lx += 1.0 + gap;
+            if has_prev {
+                lx += gap;
+                surf.fill_rect(
+                    D2D_RECT_F {
+                        left: lx,
+                        top: v14_t,
+                        right: lx + 1.0,
+                        bottom: v14_b,
+                    },
+                    th.divider,
+                );
+                lx += 1.0 + gap;
+            }
 
             let icons_start = lx;
             let high_contrast = crate::surface::system_high_contrast();

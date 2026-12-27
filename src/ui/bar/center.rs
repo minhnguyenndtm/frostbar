@@ -13,6 +13,8 @@ pub(super) struct CenterParams<'a> {
     pub s: &'static Strings,
     pub media: &'a MediaState,
     pub center_rect: D2D_RECT_F,
+    pub show_clock: bool,
+    pub show_viz: bool,
     pub date_str: &'a str,
     pub date_w: f32,
     pub viz_bars: &'a [u8; 8],
@@ -65,6 +67,8 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         s,
         media,
         center_rect,
+        show_clock,
+        show_viz,
         date_str,
         date_w,
         viz_bars,
@@ -84,95 +88,111 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         viz_rect_out,
     } = p;
     let th = theme::active();
+    if center_rect.right <= center_rect.left {
+        *viz_rect_out = None;
+        return;
+    }
     let (v24_t, v24_b) = super::vband(h, 24.0);
     let (v20_t, v20_b) = super::vband(h, 20.0);
     let (v14_t, v14_b) = super::vband(h, 14.0);
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
     let mut cx = center_rect.left + pad_x;
-    let date_r = D2D_RECT_F {
-        left: cx,
-        top: v24_t,
-        right: cx + date_w,
-        bottom: v24_b,
-    };
-    let date_hov = is_hover(date_r);
-    dock.lift(surf, date_r, 6.0, !th.liquid_glass && date_hov, || {
-        if !th.liquid_glass && date_hov {
-            surf.fill_rounded_rect(date_r, 6.0, th.ws_hover_bg);
-        }
-        surf.draw_text(
-            ctx,
-            icons::CLOCK,
-            D2D_RECT_F {
-                left: date_r.left + 3.0,
-                top: date_r.top,
-                right: date_r.left + 17.0,
-                bottom: date_r.bottom,
-            },
-            FontKind::Icon13,
-            th.accent_cyan,
-            TextAlign::Center,
-        );
-        surf.draw_text(
-            ctx,
-            date_str,
-            D2D_RECT_F {
-                left: date_r.left + 21.0,
-                top: date_r.top,
-                right: date_r.right - 3.0,
-                bottom: date_r.bottom,
-            },
-            FontKind::Regular12,
-            th.text_bright,
-            TextAlign::Left,
-        );
-    });
-    hits.push(HitRect {
-        rect: date_r,
-        action: HitAction::OpenPopup(PopupKind::Calendar),
-        tooltip: Some(s.open_calendar_tip.into()),
-    });
-    cx += date_w + gap;
+    let mut need_div = false;
 
-    surf.fill_rect(
-        D2D_RECT_F {
+    if show_clock {
+        let date_r = D2D_RECT_F {
             left: cx,
-            top: v14_t,
-            right: cx + 1.0,
-            bottom: v14_b,
-        },
-        th.divider,
-    );
-    cx += 1.0 + gap;
-
-    // 8 Cava-style visualizer bars
-    let viz_r = D2D_RECT_F {
-        left: cx,
-        top: v20_t,
-        right: cx + viz_w,
-        bottom: v20_b,
-    };
-    if viz_r.top >= 2.0 && viz_r.bottom <= h - 2.0 {
-        *viz_rect_out = Some(viz_r);
+            top: v24_t,
+            right: cx + date_w,
+            bottom: v24_b,
+        };
+        let date_hov = is_hover(date_r);
+        dock.lift(surf, date_r, 6.0, !th.liquid_glass && date_hov, || {
+            if !th.liquid_glass && date_hov {
+                surf.fill_rounded_rect(date_r, 6.0, th.ws_hover_bg);
+            }
+            surf.draw_text(
+                ctx,
+                icons::CLOCK,
+                D2D_RECT_F {
+                    left: date_r.left + 3.0,
+                    top: date_r.top,
+                    right: date_r.left + 17.0,
+                    bottom: date_r.bottom,
+                },
+                FontKind::Icon13,
+                th.accent_cyan,
+                TextAlign::Center,
+            );
+            surf.draw_text(
+                ctx,
+                date_str,
+                D2D_RECT_F {
+                    left: date_r.left + 21.0,
+                    top: date_r.top,
+                    right: date_r.right - 3.0,
+                    bottom: date_r.bottom,
+                },
+                FontKind::Regular12,
+                th.text_bright,
+                TextAlign::Left,
+            );
+        });
+        hits.push(HitRect {
+            rect: date_r,
+            action: HitAction::OpenPopup(PopupKind::Calendar),
+            tooltip: Some(s.open_calendar_tip.into()),
+        });
+        cx += date_w;
+        need_div = true;
     }
-    dock.lift(surf, viz_r, 4.0, false, || {
-        draw_viz_bars(surf, viz_bars, cx, h);
-    });
-    cx += viz_w;
+
+    if show_viz {
+        if need_div {
+            cx += gap;
+            surf.fill_rect(
+                D2D_RECT_F {
+                    left: cx,
+                    top: v14_t,
+                    right: cx + 1.0,
+                    bottom: v14_b,
+                },
+                th.divider,
+            );
+            cx += 1.0 + gap;
+        }
+        // 8 Cava-style visualizer bars
+        let viz_r = D2D_RECT_F {
+            left: cx,
+            top: v20_t,
+            right: cx + viz_w,
+            bottom: v20_b,
+        };
+        if viz_r.top >= 2.0 && viz_r.bottom <= h - 2.0 {
+            *viz_rect_out = Some(viz_r);
+        }
+        dock.lift(surf, viz_r, 4.0, false, || {
+            draw_viz_bars(surf, viz_bars, cx, h);
+        });
+        cx += viz_w;
+        need_div = true;
+    }
 
     if has_media {
-        cx += gap;
-        surf.fill_rect(
-            D2D_RECT_F {
-                left: cx,
-                top: v14_t,
-                right: cx + 1.0,
-                bottom: v14_b,
-            },
-            th.divider,
-        );
-        cx += 1.0 + gap;
+        if need_div {
+            cx += gap;
+            surf.fill_rect(
+                D2D_RECT_F {
+                    left: cx,
+                    top: v14_t,
+                    right: cx + 1.0,
+                    bottom: v14_b,
+                },
+                th.divider,
+            );
+            cx += 1.0 + gap;
+        }
 
         if media.can_prev {
             let pr = D2D_RECT_F {

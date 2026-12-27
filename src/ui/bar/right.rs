@@ -20,6 +20,9 @@ pub(super) struct RightParams<'a> {
     pub tray_bmps: &'a [Option<ID2D1Bitmap>],
     pub tray_count: usize,
     pub tray_strip_w: f32,
+    pub show_tray: bool,
+    pub show_actions: bool,
+    pub status_w: f32,
     pub vol_text: &'a str,
     pub vol_w: f32,
     pub net_w: f32,
@@ -50,6 +53,9 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         tray_bmps,
         tray_count,
         tray_strip_w,
+        show_tray,
+        show_actions,
+        status_w,
         vol_text,
         vol_w,
         net_w,
@@ -67,6 +73,9 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         dock,
     } = p;
     let th = theme::active();
+    if right_rect.right <= right_rect.left {
+        return;
+    }
     let surf = &bw.surface;
     let (v26_t, v26_b) = super::vband(h, 26.0);
     let (v24_t, v24_b) = super::vband(h, 24.0);
@@ -83,99 +92,106 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
     });
     // Lay out right-to-left from right edge so action buttons are always visible
     let mut rx = right_rect.right - pad_x;
+    let mut has_prev_group = false;
 
     // Action buttons: Bell, Control, Wallpapers, Bluetooth, and Caffeine when active
-    let mut action_specs = vec![
-        (
-            icons::BELL,
-            HitAction::Notifications,
-            th.text,
-            s.notif_tip.to_string(),
-        ),
-        (
-            icons::TUNE,
-            HitAction::OpenPopup(PopupKind::Control),
-            th.text,
-            s.control_tip.to_string(),
-        ),
-        (
-            icons::IMG,
-            HitAction::OpenPopup(PopupKind::Wallpapers),
-            th.text,
-            s.wallpapers_tip.to_string(),
-        ),
-        (
-            if bt_on == Some(false) {
-                icons::BT_OFF
-            } else {
-                icons::BT
-            },
-            HitAction::ToggleBluetooth,
-            match bt_on {
-                Some(true) => th.accent_cyan,
-                Some(false) => th.text_muted,
-                None => th.text,
-            },
-            match bt_on {
-                Some(true) => s.bt_on_tip.to_string(),
-                Some(false) => s.bt_off_tip.to_string(),
-                None => s.bt_toggle_tip.to_string(),
-            },
-        ),
-    ];
-    if caffeine_on {
-        action_specs.push((
-            icons::COFFEE,
-            HitAction::ToggleCaffeine,
-            th.accent_cyan,
-            s.caffeine_tip.to_string(),
-        ));
-    }
+    if show_actions {
+        let mut action_specs = vec![
+            (
+                icons::BELL,
+                HitAction::Notifications,
+                th.text,
+                s.notif_tip.to_string(),
+            ),
+            (
+                icons::TUNE,
+                HitAction::OpenPopup(PopupKind::Control),
+                th.text,
+                s.control_tip.to_string(),
+            ),
+            (
+                icons::IMG,
+                HitAction::OpenPopup(PopupKind::Wallpapers),
+                th.text,
+                s.wallpapers_tip.to_string(),
+            ),
+            (
+                if bt_on == Some(false) {
+                    icons::BT_OFF
+                } else {
+                    icons::BT
+                },
+                HitAction::ToggleBluetooth,
+                match bt_on {
+                    Some(true) => th.accent_cyan,
+                    Some(false) => th.text_muted,
+                    None => th.text,
+                },
+                match bt_on {
+                    Some(true) => s.bt_on_tip.to_string(),
+                    Some(false) => s.bt_off_tip.to_string(),
+                    None => s.bt_toggle_tip.to_string(),
+                },
+            ),
+        ];
+        if caffeine_on {
+            action_specs.push((
+                icons::COFFEE,
+                HitAction::ToggleCaffeine,
+                th.accent_cyan,
+                s.caffeine_tip.to_string(),
+            ));
+        }
 
-    for (icon, action, col, tip) in action_specs {
-        rx -= 22.0;
-        let ar = D2D_RECT_F {
-            left: rx,
-            top: v22_t,
-            right: rx + 22.0,
-            bottom: v22_b,
-        };
-        let hov = is_hover(ar);
-        dock.lift(surf, ar, 6.0, !th.liquid_glass && hov, || {
-            if !th.liquid_glass && hov {
-                surf.fill_rounded_rect(ar, 6.0, th.ws_hover_bg);
-                surf.stroke_rounded_rect(ar, 6.0, th.ws_hover_border, 1.0, None);
-            }
-            surf.draw_text(
-                ctx,
-                icon,
-                ar,
-                FontKind::Icon13,
-                if hov { th.accent_cyan } else { col },
-                TextAlign::Center,
-            );
-        });
-        bw.hits.push(HitRect {
-            rect: ar,
-            action,
-            tooltip: Some(tip),
-        });
-        rx -= 3.0;
+        for (icon, action, col, tip) in action_specs {
+            rx -= 22.0;
+            let ar = D2D_RECT_F {
+                left: rx,
+                top: v22_t,
+                right: rx + 22.0,
+                bottom: v22_b,
+            };
+            let hov = is_hover(ar);
+            dock.lift(surf, ar, 6.0, !th.liquid_glass && hov, || {
+                if !th.liquid_glass && hov {
+                    surf.fill_rounded_rect(ar, 6.0, th.ws_hover_bg);
+                    surf.stroke_rounded_rect(ar, 6.0, th.ws_hover_border, 1.0, None);
+                }
+                surf.draw_text(
+                    ctx,
+                    icon,
+                    ar,
+                    FontKind::Icon13,
+                    if hov { th.accent_cyan } else { col },
+                    TextAlign::Center,
+                );
+            });
+            bw.hits.push(HitRect {
+                rect: ar,
+                action,
+                tooltip: Some(tip),
+            });
+            rx -= 3.0;
+        }
+        rx += 3.0;
+        has_prev_group = true;
     }
-    rx += 3.0 - gap;
-    surf.fill_rect(
-        D2D_RECT_F {
-            left: rx - 1.0,
-            top: v14_t,
-            right: rx,
-            bottom: v14_b,
-        },
-        th.divider,
-    );
-    rx -= 1.0 + gap;
 
     // Systray toggle + expanded scrollable strip
-    if tray_count > 0 {
+    if show_tray {
+        if has_prev_group {
+            rx -= gap;
+            surf.fill_rect(
+                D2D_RECT_F {
+                    left: rx - 1.0,
+                    top: v14_t,
+                    right: rx,
+                    bottom: v14_b,
+                },
+                th.divider,
+            );
+            rx -= 1.0 + gap;
+        }
         rx -= 22.0;
         let tr = D2D_RECT_F {
             left: rx,
@@ -278,32 +294,65 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             surf.pop_clip();
             rx = strip_left;
         }
-
-        rx -= gap;
-        surf.fill_rect(
-            D2D_RECT_F {
-                left: rx - 1.0,
-                top: v14_t,
-                right: rx,
-                bottom: v14_b,
-            },
-            th.divider,
-        );
-        rx -= 1.0 + gap;
+        has_prev_group = true;
     }
 
-    rx = right_widgets::draw_battery(ctx, surf, sys, bat_txt, bat_w, rx, v24_t, v24_b, dock);
-    rx = right_widgets::draw_ram(
-        bw, ctx, sys, ram_txt, ram_w, rx, v24_t, v24_b, &is_hover, dock,
-    );
-    rx = right_widgets::draw_cpu(
-        bw, ctx, s, sys, cpu_txt, cpu_w, rx, v24_t, v24_b, &is_hover, dock,
-    );
-    rx = right_widgets::draw_network(ctx, &bw.surface, sys, net_w, rx, v24_t, v24_b, dock);
-    if let Some(dev) = audio_def {
-        right_widgets::draw_volume(
-            bw, ctx, s, dev, vol_text, vol_w, rx, v24_t, v24_b, &is_hover, dock,
-        );
+    if status_w > 0.0 {
+        if has_prev_group {
+            rx -= gap;
+            surf.fill_rect(
+                D2D_RECT_F {
+                    left: rx - 1.0,
+                    top: v14_t,
+                    right: rx,
+                    bottom: v14_b,
+                },
+                th.divider,
+            );
+            rx -= 1.0 + gap;
+        }
+
+        let mut drew_status = false;
+        if bat_w > 0.0 {
+            rx =
+                right_widgets::draw_battery(ctx, surf, sys, bat_txt, bat_w, rx, v24_t, v24_b, dock);
+            drew_status = true;
+        }
+        if ram_w > 0.0 {
+            if drew_status {
+                rx -= 4.0;
+            }
+            rx = right_widgets::draw_ram(
+                bw, ctx, sys, ram_txt, ram_w, rx, v24_t, v24_b, &is_hover, dock,
+            );
+            drew_status = true;
+        }
+        if cpu_w > 0.0 {
+            if drew_status {
+                rx -= 4.0;
+            }
+            rx = right_widgets::draw_cpu(
+                bw, ctx, s, sys, cpu_txt, cpu_w, rx, v24_t, v24_b, &is_hover, dock,
+            );
+            drew_status = true;
+        }
+        if net_w > 0.0 {
+            if drew_status {
+                rx -= 4.0;
+            }
+            rx = right_widgets::draw_network(ctx, &bw.surface, sys, net_w, rx, v24_t, v24_b, dock);
+            drew_status = true;
+        }
+        if vol_w > 0.0 {
+            if let Some(dev) = audio_def {
+                if drew_status {
+                    rx -= 4.0;
+                }
+                right_widgets::draw_volume(
+                    bw, ctx, s, dev, vol_text, vol_w, rx, v24_t, v24_b, &is_hover, dock,
+                );
+            }
+        }
     }
 
     bw.surface.pop_clip();

@@ -379,3 +379,161 @@ fn bar_ws_prev_uses_bottom_bar_instead_of_dashed_border_across_themes() {
     theme::set_glass_appearance(GlassAppearance::Auto);
     theme::apply_preset("frost");
 }
+
+#[test]
+fn bar_modules_hide_sections_and_empty_islands_cleanly() {
+    use crate::core::config::BarModulesConfig;
+    use crate::ui::PopupKind;
+
+    let _g = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(ctx) = D2DContext::new("Segoe UI") else {
+        return;
+    };
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+            let mut bw = offscreen_bar(&ctx);
+
+            // Minimal mode: only workspaces + clock; right island completely hidden.
+            state.update_config(Config {
+                bar_modules: BarModulesConfig {
+                    workspaces: true,
+                    tiling_dir: false,
+                    window_icons: false,
+                    clock: true,
+                    visualizer: false,
+                    media: false,
+                    volume: false,
+                    network: false,
+                    cpu: false,
+                    ram: false,
+                    battery: false,
+                    tray: false,
+                    quick_actions: false,
+                },
+                ..Config::default()
+            });
+            bar::render(&ctx, &state, &mut bw);
+            assert!(bw.island_rects[0].right > bw.island_rects[0].left);
+            assert!(bw.island_rects[1].right > bw.island_rects[1].left);
+            assert_eq!(bw.island_rects[2].right, bw.island_rects[2].left);
+            assert!(bw.island_rects[0].right < bw.island_rects[1].left);
+            assert!(bw.ws_scroll_rect.is_some());
+            assert!(bw.win_scroll_rect.is_none());
+            assert!(bw.vol_scroll_rect.is_none());
+            assert!(bw.tray_scroll_rect.is_none());
+            assert!(bw.viz_rect.is_none());
+            assert!(!bar::render_viz_only(&state, &mut bw));
+            assert!(bw
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::FocusWorkspace(_))));
+            assert!(bw
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::OpenPopup(PopupKind::Calendar))));
+            assert!(!bw
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ToggleTilingDir)));
+            assert!(!bw
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ToggleBarWindow(_))));
+            assert!(!bw
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::MediaToggle)));
+            assert!(!bw
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::TogglePlaybackMute)));
+            assert!(!bw
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::OpenPopup(PopupKind::Control))));
+
+            // All modules disabled: all 3 islands empty, no hits, no panics, transparent pixels.
+            state.update_config(Config {
+                bar_modules: BarModulesConfig {
+                    workspaces: false,
+                    tiling_dir: false,
+                    window_icons: false,
+                    clock: false,
+                    visualizer: false,
+                    media: false,
+                    volume: false,
+                    network: false,
+                    cpu: false,
+                    ram: false,
+                    battery: false,
+                    tray: false,
+                    quick_actions: false,
+                },
+                ..Config::default()
+            });
+            bar::render(&ctx, &state, &mut bw);
+            for isl in bw.island_rects {
+                assert_eq!(isl.right, isl.left);
+            }
+            assert!(bw.hits.is_empty());
+            assert_eq!(bw.surface.pixel_bgra(960, 16)[3], 0);
+        }
+    }
+
+    // Center-only / right-only subsets keep correct ordering and no overlap.
+    theme::apply_preset("frost");
+    let state = populated_state(Lang::En);
+    let mut bw = offscreen_bar(&ctx);
+    state.update_config(Config {
+        bar_modules: BarModulesConfig {
+            workspaces: false,
+            tiling_dir: false,
+            window_icons: true,
+            clock: false,
+            visualizer: false,
+            media: true,
+            volume: true,
+            network: false,
+            cpu: false,
+            ram: true,
+            battery: false,
+            tray: false,
+            quick_actions: false,
+        },
+        ..Config::default()
+    });
+    bar::render(&ctx, &state, &mut bw);
+    assert!(bw.island_rects[0].right > bw.island_rects[0].left);
+    assert!(bw.island_rects[1].right > bw.island_rects[1].left);
+    assert!(bw.island_rects[2].right > bw.island_rects[2].left);
+    assert!(bw.island_rects[0].right < bw.island_rects[1].left);
+    assert!(bw.island_rects[1].right < bw.island_rects[2].left);
+    assert!(bw.viz_rect.is_none());
+    assert!(bw
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::ToggleBarWindow(_))));
+    assert!(bw
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::MediaToggle)));
+    assert!(bw
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::TogglePlaybackMute)));
+    assert!(bw
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::OpenPopup(PopupKind::System))));
+    assert!(!bw
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::OpenPopup(PopupKind::Calendar))));
+    assert!(!bw
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::OpenPopup(PopupKind::Control))));
+}

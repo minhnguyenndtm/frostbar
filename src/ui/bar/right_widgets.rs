@@ -93,7 +93,7 @@ pub(super) fn draw_battery(
             TextAlign::Left,
         );
     });
-    rx - 4.0
+    rx
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -167,7 +167,7 @@ pub(super) fn draw_ram(
             sys.mem_used_gb, sys.mem_total_gb
         )),
     });
-    rx - 4.0
+    rx
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -239,7 +239,7 @@ pub(super) fn draw_cpu(
         action: HitAction::OpenPopup(PopupKind::System),
         tooltip: Some(s.cpu_tip.into()),
     });
-    rx - 4.0
+    rx
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -307,7 +307,7 @@ pub(super) fn draw_network(
             );
         }
     });
-    rx - 4.0
+    rx
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -308,6 +308,44 @@ impl BorderConfig {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct BarModulesConfig {
+    pub workspaces: bool,
+    pub tiling_dir: bool,
+    pub window_icons: bool,
+    pub clock: bool,
+    pub visualizer: bool,
+    pub media: bool,
+    pub volume: bool,
+    pub network: bool,
+    pub cpu: bool,
+    pub ram: bool,
+    pub battery: bool,
+    pub tray: bool,
+    pub quick_actions: bool,
+}
+
+impl Default for BarModulesConfig {
+    fn default() -> Self {
+        Self {
+            workspaces: true,
+            tiling_dir: true,
+            window_icons: true,
+            clock: true,
+            visualizer: true,
+            media: true,
+            volume: true,
+            network: true,
+            cpu: true,
+            ram: true,
+            battery: true,
+            tray: true,
+            quick_actions: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct OsdConfig {
     pub enabled: bool,
     /// `"bottom_center"` (default) or `"top_center"`.
@@ -358,6 +396,7 @@ pub struct Config {
     /// Opt-in Direct2D software (WARP) rendering for GPUs with broken drivers or very low VRAM.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub software_render: bool,
+    pub bar_modules: BarModulesConfig,
     pub palette: PaletteConfig,
     pub osd: OsdConfig,
     pub wm: WmConfig,
@@ -380,6 +419,7 @@ impl Default for Config {
             show_workspace_window_count: false,
             workspace_app_icons: false,
             software_render: false,
+            bar_modules: BarModulesConfig::default(),
             palette: PaletteConfig::default(),
             osd: OsdConfig::default(),
             wm: WmConfig::default(),
@@ -503,5 +543,31 @@ mod tests {
         assert!(!serialized.contains("software_render"));
         let opted: Config = serde_json::from_str(r#"{"software_render": true}"#).unwrap();
         assert!(opted.software_render);
+    }
+
+    #[test]
+    fn bar_modules_defaults_all_true_and_supports_partial_override() {
+        let def = Config::default();
+        assert_eq!(def.bar_modules, BarModulesConfig::default());
+        let empty: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty.bar_modules, BarModulesConfig::default());
+
+        let partial: Config = serde_json::from_str(
+            r#"{"bar_modules": {"visualizer": false, "media": false, "cpu": false, "ram": false, "tray": false}}"#,
+        )
+        .unwrap();
+        assert!(partial.bar_modules.workspaces);
+        assert!(partial.bar_modules.tiling_dir);
+        assert!(partial.bar_modules.window_icons);
+        assert!(partial.bar_modules.clock);
+        assert!(!partial.bar_modules.visualizer);
+        assert!(!partial.bar_modules.media);
+        assert!(partial.bar_modules.volume);
+        assert!(partial.bar_modules.network);
+        assert!(!partial.bar_modules.cpu);
+        assert!(!partial.bar_modules.ram);
+        assert!(partial.bar_modules.battery);
+        assert!(!partial.bar_modules.tray);
+        assert!(partial.bar_modules.quick_actions);
     }
 }

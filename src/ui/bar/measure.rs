@@ -1,12 +1,15 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::left;
+use crate::core::config::BarModulesConfig;
 use crate::core::state::{AudioDevice, MediaState, SysInfoState, WmMonitor, WmState, WmWindow};
 use crate::core::theme;
 use crate::surface::{D2DContext, FontKind};
 use crate::ui::BarWindow;
 
 pub(super) struct CenterMeasure {
+    pub show_clock: bool,
+    pub show_viz: bool,
     pub date_w: f32,
     pub viz_w: f32,
     pub media_label: String,
@@ -28,6 +31,9 @@ pub(super) struct RightMeasure {
     pub ram_w: f32,
     pub bat_w: f32,
     pub tray_strip_w: f32,
+    pub show_tray: bool,
+    pub show_actions: bool,
+    pub status_w: f32,
     pub rect: D2D_RECT_F,
 }
 
@@ -72,15 +78,22 @@ pub(super) fn measure_center(
     bw: &mut BarWindow,
     media: &MediaState,
     date_str: &str,
+    mods: &BarModulesConfig,
     w: f32,
     h: f32,
     pad_x: f32,
     gap: f32,
 ) -> CenterMeasure {
-    let date_w = 14.0 + 5.0 + ctx.measure_text(date_str, FontKind::Regular12) + 8.0;
-    let viz_w = 8.0 * 3.0 + 7.0 * 2.0;
+    let show_clock = mods.clock;
+    let show_viz = mods.visualizer;
+    let date_w = if show_clock {
+        14.0 + 5.0 + ctx.measure_text(date_str, FontKind::Regular12) + 8.0
+    } else {
+        0.0
+    };
+    let viz_w = if show_viz { 8.0 * 3.0 + 7.0 * 2.0 } else { 0.0 };
     let media_label = media.display_label();
-    let has_media = !media_label.is_empty();
+    let has_media = mods.media && !media_label.is_empty();
     let media_title_max = if w <= 1440.0 { 140.0 } else { 190.0 };
     let media_full_w = if has_media {
         ctx.measure_text(&media_label, FontKind::Small11)
@@ -107,19 +120,27 @@ pub(super) fn measure_center(
     } else {
         0.0
     };
-    let center_w = pad_x * 2.0
-        + date_w
-        + gap
-        + 1.0
-        + gap
-        + viz_w
-        + if has_media {
-            gap + 1.0 + gap + media_w
-        } else {
-            0.0
-        };
+    let mut seg_count = 0usize;
+    let mut seg_sum = 0.0f32;
+    for (present, sw) in [
+        (show_clock, date_w),
+        (show_viz, viz_w),
+        (has_media, media_w),
+    ] {
+        if present {
+            seg_sum += sw;
+            seg_count += 1;
+        }
+    }
+    let center_w = if seg_count == 0 {
+        0.0
+    } else {
+        pad_x * 2.0 + seg_sum + (seg_count - 1) as f32 * (gap + 1.0 + gap)
+    };
     let center_x = ((w - center_w) * 0.5).round();
     CenterMeasure {
+        show_clock,
+        show_viz,
         date_w,
         viz_w,
         media_label,
@@ -144,6 +165,7 @@ pub(super) fn measure_right(
     audio_def: Option<&AudioDevice>,
     tray_count: usize,
     caffeine_on: bool,
+    mods: &BarModulesConfig,
     liquid_glass: bool,
     reduce_motion: bool,
     center_right: f32,
@@ -162,26 +184,38 @@ pub(super) fn measure_right(
             }
         })
         .unwrap_or_default();
-    let vol_w = if audio_def.is_some() {
+    let vol_w = if mods.volume && audio_def.is_some() {
         16.0 + 4.0 + ctx.measure_text(&vol_text, FontKind::Regular12) + 6.0
     } else {
         0.0
     };
-    let ssid_max = if w <= 1440.0 { 72.0 } else { 105.0 };
-    let ssid_w = if !sys.net_ssid.is_empty() {
-        4.0 + ctx
-            .measure_text(&sys.net_ssid, FontKind::Small11)
-            .min(ssid_max)
+    let net_w = if mods.network {
+        let ssid_max = if w <= 1440.0 { 72.0 } else { 105.0 };
+        let ssid_w = if !sys.net_ssid.is_empty() {
+            4.0 + ctx
+                .measure_text(&sys.net_ssid, FontKind::Small11)
+                .min(ssid_max)
+        } else {
+            0.0
+        };
+        16.0 + ssid_w + 4.0
     } else {
         0.0
     };
-    let net_w = 16.0 + ssid_w + 4.0;
     let cpu_txt = format!("{}%", sys.cpu_usage.round() as u32);
     let ram_txt = format!("{}%", sys.mem_usage.round() as u32);
-    let cpu_w = 14.0 + 4.0 + ctx.measure_text(&cpu_txt, FontKind::Regular12) + 6.0;
-    let ram_w = 14.0 + 4.0 + ctx.measure_text(&ram_txt, FontKind::Regular12) + 6.0;
+    let cpu_w = if mods.cpu {
+        14.0 + 4.0 + ctx.measure_text(&cpu_txt, FontKind::Regular12) + 6.0
+    } else {
+        0.0
+    };
+    let ram_w = if mods.ram {
+        14.0 + 4.0 + ctx.measure_text(&ram_txt, FontKind::Regular12) + 6.0
+    } else {
+        0.0
+    };
     let bat_txt = format!("{}%", sys.battery_pct);
-    let bat_w = if sys.has_battery {
+    let bat_w = if mods.battery && sys.has_battery {
         (if sys.is_charging { 12.0 } else { 0.0 })
             + 16.0
             + 4.0
@@ -191,18 +225,19 @@ pub(super) fn measure_right(
         0.0
     };
 
+    let show_tray = mods.tray && tray_count > 0;
     let tray_content_w = (tray_count as f32) * 24.0;
-    let full_tray_strip_w = if tray_count > 0 {
+    let full_tray_strip_w = if show_tray {
         tray_content_w.min(max_tray_strip)
     } else {
         0.0
     };
-    let tray_target_w = if bw.tray_expanded {
+    let tray_target_w = if show_tray && bw.tray_expanded {
         full_tray_strip_w
     } else {
         0.0
     };
-    let tray_strip_w = if liquid_glass && !reduce_motion {
+    let tray_strip_w = if show_tray && liquid_glass && !reduce_motion {
         bw.tray_anim.set_target(0.0, tray_target_w);
         bw.tray_anim.w.clamp(0.0, full_tray_strip_w)
     } else {
@@ -221,19 +256,52 @@ pub(super) fn measure_right(
     } else {
         0.0
     };
-    let tray_block_w = if tray_count > 0 {
-        gap + 1.0 + gap + tray_strip_w + tray_gap_extra + 22.0
+    let tray_w = if show_tray {
+        tray_strip_w + tray_gap_extra + 22.0
     } else {
         0.0
     };
-    let action_count = if caffeine_on { 5.0 } else { 4.0 };
-    let actions_w = gap + 1.0 + gap + action_count * 22.0 + (action_count - 1.0) * 3.0;
 
-    let mut right_w =
-        pad_x * 2.0 + vol_w + net_w + cpu_w + ram_w + bat_w + tray_block_w + actions_w + 20.0;
-    let max_right_w = (w - center_right - theme::BAR_PAD_X * 2.0 - 4.0).max(200.0);
-    if right_w > max_right_w {
-        right_w = max_right_w;
+    let show_actions = mods.quick_actions;
+    let action_count = if caffeine_on { 5.0 } else { 4.0 };
+    let actions_w = if show_actions {
+        action_count * 22.0 + (action_count - 1.0) * 3.0
+    } else {
+        0.0
+    };
+
+    let mut status_count = 0usize;
+    let mut status_sum = 0.0f32;
+    for sw in [vol_w, net_w, cpu_w, ram_w, bat_w] {
+        if sw > 0.0 {
+            status_sum += sw;
+            status_count += 1;
+        }
+    }
+    let status_w = if status_count == 0 {
+        0.0
+    } else {
+        status_sum + (status_count - 1) as f32 * 4.0
+    };
+
+    let mut group_count = 0usize;
+    let mut group_sum = 0.0f32;
+    for gw in [status_w, tray_w, actions_w] {
+        if gw > 0.0 {
+            group_sum += gw;
+            group_count += 1;
+        }
+    }
+    let mut right_w = if group_count == 0 {
+        0.0
+    } else {
+        pad_x * 2.0 + group_sum + (group_count - 1) as f32 * (gap + 1.0 + gap)
+    };
+    if right_w > 0.0 {
+        let max_right_w = (w - center_right - theme::BAR_PAD_X * 2.0 - 4.0).max(200.0);
+        if right_w > max_right_w {
+            right_w = max_right_w;
+        }
     }
     let right_x = w - theme::BAR_PAD_X - right_w;
     RightMeasure {
@@ -247,6 +315,9 @@ pub(super) fn measure_right(
         ram_w,
         bat_w,
         tray_strip_w,
+        show_tray,
+        show_actions,
+        status_w,
         rect: D2D_RECT_F {
             left: right_x,
             top: 0.0,
@@ -261,6 +332,7 @@ pub(super) fn measure_left(
     ctx: &D2DContext,
     wm: &WmState,
     gl_mon: Option<&WmMonitor>,
+    mods: &BarModulesConfig,
     show_ws_count: bool,
     show_app_icons: bool,
     center_left: f32,
@@ -273,46 +345,65 @@ pub(super) fn measure_left(
     let mut ws_widths: Vec<f32> = Vec::new();
     let mut displayed_wins = Vec::new();
     if let Some(m) = gl_mon {
-        for ws in &m.workspaces {
-            let label = ws.display_name.as_deref().unwrap_or(&ws.name);
-            let ww = if ws.monocle_indicator.is_some() {
-                (ctx.measure_text(label, FontKind::Semi12)
-                    + ws.monocle_indicator
-                        .as_deref()
-                        .map_or(0.0, |ind| ctx.measure_text(ind, FontKind::Small10) + 4.0)
-                    + 14.0)
-                    .max(24.0)
-            } else {
-                (ctx.measure_text(
-                    &left::workspace_label(ws, show_ws_count, show_app_icons),
-                    FontKind::Semi12,
-                ) + 14.0)
-                    .max(24.0)
-            };
-            ws_widths.push(ww);
-            left_content_w += ww;
-        }
-        if !ws_widths.is_empty() {
-            left_content_w += (ws_widths.len() - 1) as f32 * 4.0;
+        if mods.workspaces {
+            for ws in &m.workspaces {
+                let label = ws.display_name.as_deref().unwrap_or(&ws.name);
+                let ww = if ws.monocle_indicator.is_some() {
+                    (ctx.measure_text(label, FontKind::Semi12)
+                        + ws.monocle_indicator
+                            .as_deref()
+                            .map_or(0.0, |ind| ctx.measure_text(ind, FontKind::Small10) + 4.0)
+                        + 14.0)
+                        .max(24.0)
+                } else {
+                    (ctx.measure_text(
+                        &left::workspace_label(ws, show_ws_count, show_app_icons),
+                        FontKind::Semi12,
+                    ) + 14.0)
+                        .max(24.0)
+                };
+                ws_widths.push(ww);
+                left_content_w += ww;
+            }
+            if !ws_widths.is_empty() {
+                left_content_w += (ws_widths.len() - 1) as f32 * 4.0;
+            }
         }
         if wm.paused {
-            left_content_w += gap + 56.0;
+            if left_content_w > 0.0 {
+                left_content_w += gap;
+            }
+            left_content_w += 56.0;
         }
         for (_, disp) in &wm.binding_modes {
+            if left_content_w > 0.0 {
+                left_content_w += gap;
+            }
             left_content_w +=
-                gap + ctx.measure_text(disp.as_deref().unwrap_or("mode"), FontKind::Small11) + 16.0;
+                ctx.measure_text(disp.as_deref().unwrap_or("mode"), FontKind::Small11) + 16.0;
         }
-        left_content_w += gap + 24.0; // tiling dir button
+        if mods.tiling_dir {
+            if left_content_w > 0.0 {
+                left_content_w += gap;
+            }
+            left_content_w += 24.0; // tiling dir button
+        }
 
-        if let Some(dws) = m.workspaces.iter().find(|ws| ws.is_displayed) {
-            displayed_wins = dws.windows.clone();
+        if mods.window_icons {
+            if let Some(dws) = m.workspaces.iter().find(|ws| ws.is_displayed) {
+                displayed_wins = dws.windows.clone();
+            }
         }
-    } else {
+    } else if mods.workspaces || mods.tiling_dir || mods.window_icons {
         let label = "FrostWM...";
         left_content_w = ctx.measure_text(label, FontKind::Small11) + 8.0;
     }
 
-    let divider_w = gap + 1.0 + gap;
+    let divider_w = if left_content_w > 0.0 {
+        gap + 1.0 + gap
+    } else {
+        0.0
+    };
     let avail_icons_w = (max_left_w - pad_x * 2.0 - left_content_w - divider_w).max(0.0);
     let (visible_count, extra_count) = fit_app_icon_count(displayed_wins.len(), avail_icons_w);
     if visible_count > 0 || extra_count > 0 {
@@ -327,7 +418,11 @@ pub(super) fn measure_left(
             left_content_w += APP_EXTRA_W;
         }
     }
-    let left_w = (pad_x * 2.0 + left_content_w).min(max_left_w);
+    let left_w = if left_content_w <= 0.0 {
+        0.0
+    } else {
+        (pad_x * 2.0 + left_content_w).min(max_left_w)
+    };
     LeftMeasure {
         ws_widths,
         displayed_wins,
