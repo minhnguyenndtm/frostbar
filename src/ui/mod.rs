@@ -44,6 +44,7 @@ pub struct UiShell {
     last_osd_brightness: Option<u8>,
     last_osd_media: Option<(String, String, bool)>,
     last_schedule_slot: Option<ScheduleSlot>,
+    pending_reload_toast: Option<String>,
     anim_timer_active: bool,
     bright_timer_active: bool,
     last_anim_tick: Instant,
@@ -92,6 +93,7 @@ impl UiShell {
             last_osd_brightness: None,
             last_osd_media: None,
             last_schedule_slot: None,
+            pending_reload_toast: None,
             anim_timer_active: false,
             bright_timer_active: false,
             last_anim_tick: Instant::now(),
@@ -216,10 +218,13 @@ impl UiShell {
             .send_cmd(crate::wm::WmCommand::ApplyReloadedConfig);
 
         let s = strings(self.svc.state.lang());
+        let custom_toast = self.pending_reload_toast.take();
         if viz_changed {
             self.svc.state.set_toast(s.toast_cfg_restart, false, 3500);
         } else if !bad_keys.is_empty() {
             self.svc.state.set_toast(s.toast_cfg_bad_keys, true, 3500);
+        } else if let Some(msg) = custom_toast {
+            self.svc.state.set_toast(msg, false, 2400);
         } else {
             self.svc.state.set_toast(s.toast_cfg_reloaded, false, 2000);
         }

@@ -621,6 +621,158 @@ impl Config {
         }
         PathBuf::from(expand_path(trimmed))
     }
+
+    pub fn upsert_window_rule_file(path: &Path, rule: &WindowRule) -> Result<bool, String> {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_string(),
+            Err(e) => return Err(format!("read failed: {e}")),
+        };
+        let (updated_json, replaced) = upsert_window_rule_json(&raw, rule)?;
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
+        }
+        crate::wm::session::write_file_atomic(path, updated_json.as_bytes())
+            .map_err(|e| format!("write failed: {e}"))?;
+        Ok(replaced)
+    }
+}
+
+fn rule_field_trimmed(val: &Option<String>) -> Option<&str> {
+    val.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn json_str_trimmed<'a>(obj: &'a serde_json::Map<String, serde_json::Value>, key: &str) -> &'a str {
+    obj.get(key)
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("")
+}
+
+fn strip_exe_lower(s: &str) -> String {
+    let trimmed = s.trim();
+    let base = trimmed
+        .strip_suffix(".exe")
+        .or_else(|| trimmed.strip_suffix(".EXE"))
+        .unwrap_or(trimmed);
+    base.to_lowercase()
+}
+
+fn rule_match_key(process: &str, class: &str, title: &str) -> (String, String, String) {
+    (
+        strip_exe_lower(process),
+        class.trim().to_lowercase(),
+        title.trim().to_lowercase(),
+    )
+}
+
+fn write_rule_fields(
+    obj: &mut serde_json::Map<String, serde_json::Value>,
+    rule: &WindowRule,
+    include_match: bool,
+) {
+    if include_match {
+        if let Some(p) = rule_field_trimmed(&rule.process) {
+            obj.insert("process".into(), serde_json::Value::String(p.into()));
+        }
+        if let Some(c) = rule_field_trimmed(&rule.class) {
+            obj.insert("class".into(), serde_json::Value::String(c.into()));
+        }
+        if let Some(t) = rule_field_trimmed(&rule.title) {
+            obj.insert("title".into(), serde_json::Value::String(t.into()));
+        }
+    }
+    if let Some(a) = rule_field_trimmed(&rule.action) {
+        obj.insert("action".into(), serde_json::Value::String(a.into()));
+    }
+    if let Some(ws) = rule_field_trimmed(&rule.workspace) {
+        obj.insert("workspace".into(), serde_json::Value::String(ws.into()));
+    }
+    if let Some(v) = rule.centered {
+        obj.insert("centered".into(), serde_json::Value::Bool(v));
+    }
+    if let Some(v) = rule.width {
+        obj.insert("width".into(), serde_json::Value::Number(v.into()));
+    }
+    if let Some(v) = rule.height {
+        obj.insert("height".into(), serde_json::Value::Number(v.into()));
+    }
+    if let Some(v) = rule.border {
+        obj.insert("border".into(), serde_json::Value::Bool(v));
+    }
+    if let Some(v) = rule.sticky {
+        obj.insert("sticky".into(), serde_json::Value::Bool(v));
+    }
+}
+
+/// Inserts or updates a window rule inside a raw `config.json` string without dropping
+/// unrelated keys. Returns `(pretty_json, was_updated)`.
+pub fn upsert_window_rule_json(raw: &str, rule: &WindowRule) -> Result<(String, bool), String> {
+    let process = rule_field_trimmed(&rule.process).unwrap_or("");
+    let class = rule_field_trimmed(&rule.class).unwrap_or("");
+    let title = rule_field_trimmed(&rule.title).unwrap_or("");
+    if process.is_empty() && class.is_empty() && title.is_empty() {
+        return Err("rule needs process, class, or title".into());
+    }
+    let has_effect = rule_field_trimmed(&rule.action).is_some()
+        || rule_field_trimmed(&rule.workspace).is_some()
+        || rule.centered.is_some()
+        || rule.width.is_some()
+        || rule.height.is_some()
+        || rule.border.is_some()
+        || rule.sticky.is_some();
+    if !has_effect {
+        return Err("rule needs an action or workspace".into());
+    }
+
+    let mut root: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(raw).map_err(|e| format!("invalid json: {e}"))?
+    };
+    let root_obj = root
+        .as_object_mut()
+        .ok_or_else(|| "config root must be an object".to_string())?;
+    let wm_val = root_obj
+        .entry("wm".to_string())
+        .or_insert_with(|| serde_json::json!({}));
+    let wm_obj = wm_val
+        .as_object_mut()
+        .ok_or_else(|| "wm must be an object".to_string())?;
+    let rules_val = wm_obj
+        .entry("rules".to_string())
+        .or_insert_with(|| serde_json::json!([]));
+    let rules = rules_val
+        .as_array_mut()
+        .ok_or_else(|| "wm.rules must be an array".to_string())?;
+
+    let target_key = rule_match_key(process, class, title);
+    let mut updated = false;
+    for entry in rules.iter_mut() {
+        let Some(obj) = entry.as_object_mut() else {
+            continue;
+        };
+        let key = rule_match_key(
+            json_str_trimmed(obj, "process"),
+            json_str_trimmed(obj, "class"),
+            json_str_trimmed(obj, "title"),
+        );
+        if key == target_key {
+            write_rule_fields(obj, rule, false);
+            updated = true;
+            break;
+        }
+    }
+    if !updated {
+        let mut obj = serde_json::Map::new();
+        write_rule_fields(&mut obj, rule, true);
+        rules.push(serde_json::Value::Object(obj));
+    }
+
+    let mut out =
+        serde_json::to_string_pretty(&root).map_err(|e| format!("serialize failed: {e}"))?;
+    out.push('\n');
+    Ok((out, updated))
 }
 
 pub fn expand_path(raw: &str) -> String {

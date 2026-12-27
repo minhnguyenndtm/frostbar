@@ -126,22 +126,213 @@ fn palette_inspect_command_shows_rows_and_copy_rule_json() {
     };
     let ctx = PaletteContext {
         inspect: Some(&info),
+        focused_workspace: Some("2"),
         ..Default::default()
     };
     let entries = build_entries_full("> inspect", &wm, Lang::En, &ctx);
-    assert_eq!(entries.len(), 4);
+    assert_eq!(entries.len(), 7);
     assert_eq!(entries[0].badge, "RULE");
     assert_eq!(
         entries[0].action,
         PaletteAction::CopyText(info.rule_json.clone())
     );
-    assert!(entries[1].title.contains("notepad.exe"));
-    assert!(entries[1].subtitle.contains("Notepad"));
+    assert_eq!(entries[1].badge, "ADD");
+    assert!(entries[1].title.contains("Floating"));
+    assert_eq!(entries[2].badge, "ADD");
+    assert!(entries[2].title.contains("Ignore"));
+    assert_eq!(entries[3].badge, "ADD");
+    assert!(entries[3].title.contains("Workspace 2"));
+    assert!(entries[4].title.contains("notepad.exe"));
+    assert!(entries[4].subtitle.contains("Notepad"));
+
+    let vi_entries = build_entries_full("> inspect", &wm, Lang::Vi, &ctx);
+    assert_eq!(vi_entries[1].title, "Thêm rule: Floating");
+    assert_eq!(vi_entries[2].title, "Thêm rule: Ignore");
+    assert_eq!(vi_entries[3].title, "Thêm rule: Gán workspace 2");
+
+    // Desk workspace must not emit a workspace rule action.
+    let desk_ctx = PaletteContext {
+        inspect: Some(&info),
+        focused_workspace: Some("0-1"),
+        ..Default::default()
+    };
+    let desk_entries = build_entries_full("> inspect", &wm, Lang::En, &desk_ctx);
+    assert_eq!(desk_entries.len(), 6);
+    assert!(desk_entries
+        .iter()
+        .all(|e| !e.title.contains("Workspace 0")));
+
+    // Empty process & class omits ADD actions.
+    let blank_info = WindowInspectInfo {
+        process: "   ".into(),
+        class: "".into(),
+        ..info.clone()
+    };
+    let blank_ctx = PaletteContext {
+        inspect: Some(&blank_info),
+        focused_workspace: Some("2"),
+        ..Default::default()
+    };
+    let blank_entries = build_entries_full("> inspect", &wm, Lang::En, &blank_ctx);
+    assert_eq!(blank_entries.len(), 4);
+    assert!(blank_entries.iter().all(|e| e.badge != "ADD"));
 
     // Empty inspect state should not panic.
     let empty_entries = build_entries_full("> inspect", &wm, Lang::Vi, &PaletteContext::default());
     assert_eq!(empty_entries.len(), 1);
     assert_eq!(empty_entries[0].badge, "INFO");
+}
+
+#[test]
+fn upsert_window_rule_json_preserves_keys_dedups_and_validates() {
+    use frostbar::core::config::{upsert_window_rule_json, WindowRule};
+
+    let base = r#"{
+        "language": "vi",
+        "custom_flag": 42,
+        "wm": {
+            "inner_gap": 10,
+            "rules": [
+                { "process": "calc.exe", "action": "floating", "centered": true }
+            ]
+        }
+    }"#;
+
+    // Adding a new rule preserves unrelated keys and existing rules.
+    let add_notepad = WindowRule {
+        process: Some("notepad.exe".into()),
+        class: Some("Notepad".into()),
+        action: Some("floating".into()),
+        ..Default::default()
+    };
+    let (after_add, updated) = upsert_window_rule_json(base, &add_notepad).expect("add rule");
+    assert!(!updated);
+    let v: serde_json::Value = serde_json::from_str(&after_add).unwrap();
+    assert_eq!(v["language"], "vi");
+    assert_eq!(v["custom_flag"], 42);
+    assert_eq!(v["wm"]["inner_gap"], 10);
+    assert_eq!(v["wm"]["rules"].as_array().unwrap().len(), 2);
+
+    // Updating the same process (case-insensitive, .exe stripped) preserves centered: true.
+    let update_calc = WindowRule {
+        process: Some("CALC".into()),
+        workspace: Some("3".into()),
+        ..Default::default()
+    };
+    let (after_upd, updated2) =
+        upsert_window_rule_json(&after_add, &update_calc).expect("update rule");
+    assert!(updated2);
+    let v2: serde_json::Value = serde_json::from_str(&after_upd).unwrap();
+    assert_eq!(v2["wm"]["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(v2["wm"]["rules"][0]["action"], "floating");
+    assert_eq!(v2["wm"]["rules"][0]["workspace"], "3");
+    assert_eq!(v2["wm"]["rules"][0]["centered"], true);
+
+    // Switching action overwrites action without dropping workspace.
+    let ignore_calc = WindowRule {
+        process: Some("calc.exe".into()),
+        action: Some("ignore".into()),
+        ..Default::default()
+    };
+    let (after_ign, updated3) =
+        upsert_window_rule_json(&after_upd, &ignore_calc).expect("ignore calc");
+    assert!(updated3);
+    let v3: serde_json::Value = serde_json::from_str(&after_ign).unwrap();
+    assert_eq!(v3["wm"]["rules"].as_array().unwrap().len(), 2);
+    assert_eq!(v3["wm"]["rules"][0]["action"], "ignore");
+    assert_eq!(v3["wm"]["rules"][0]["workspace"], "3");
+
+    // Empty config creates wm.rules cleanly.
+    let (from_empty, u_empty) = upsert_window_rule_json("", &add_notepad).expect("empty json");
+    assert!(!u_empty);
+    let ve: serde_json::Value = serde_json::from_str(&from_empty).unwrap();
+    assert_eq!(ve["wm"]["rules"].as_array().unwrap().len(), 1);
+
+    // Rejects blank matchers, blank effects, and malformed schema.
+    let empty_matcher = WindowRule {
+        process: Some("  ".into()),
+        action: Some("floating".into()),
+        ..Default::default()
+    };
+    assert!(upsert_window_rule_json("{}", &empty_matcher).is_err());
+
+    let empty_effect = WindowRule {
+        process: Some("foo.exe".into()),
+        ..Default::default()
+    };
+    assert!(upsert_window_rule_json("{}", &empty_effect).is_err());
+    assert!(upsert_window_rule_json("[]", &add_notepad).is_err());
+    assert!(upsert_window_rule_json(r#"{"wm": 123}"#, &add_notepad).is_err());
+    assert!(upsert_window_rule_json(r#"{"wm": {"rules": "bad"}}"#, &add_notepad).is_err());
+    assert!(upsert_window_rule_json("{bad json", &add_notepad).is_err());
+}
+
+#[test]
+fn upsert_window_rule_file_writes_atomically_and_formats_toasts() {
+    use frostbar::core::config::WindowRule;
+    use frostbar::core::i18n::{format_rule_save_err, format_rule_saved};
+
+    let dir = std::env::temp_dir().join(format!("frostbar-f10-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cfg_path = dir.join("config.json");
+
+    let rule = WindowRule {
+        process: Some("code.exe".into()),
+        action: Some("floating".into()),
+        ..Default::default()
+    };
+    assert!(!Config::upsert_window_rule_file(&cfg_path, &rule).expect("create rule"));
+    assert!(Config::upsert_window_rule_file(&cfg_path, &rule).expect("dedup rule"));
+
+    let loaded = Config::try_load_from(&cfg_path).expect("reload config");
+    assert_eq!(loaded.wm.rules.len(), 1);
+    assert_eq!(loaded.wm.rules[0].process.as_deref(), Some("code.exe"));
+    assert_eq!(loaded.wm.rules[0].action.as_deref(), Some("floating"));
+
+    assert_eq!(
+        format_rule_saved(Lang::En, "code.exe → floating", false),
+        "Rule added: code.exe → floating"
+    );
+    assert_eq!(
+        format_rule_saved(Lang::En, "code.exe → floating", true),
+        "Rule updated: code.exe → floating"
+    );
+    assert_eq!(
+        format_rule_saved(Lang::Vi, "code.exe → floating", false),
+        "Đã thêm rule: code.exe → floating"
+    );
+    assert_eq!(
+        format_rule_saved(Lang::Vi, "code.exe → floating", true),
+        "Đã cập nhật rule: code.exe → floating"
+    );
+    assert!(format_rule_save_err(Lang::En, "bad").contains("bad"));
+    assert!(format_rule_save_err(Lang::Vi, "bad").contains("bad"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn focused_workspace_name_skips_desk_workspaces() {
+    use frostbar::core::state::{WmMonitor, WmWorkspace};
+
+    let wm = sample_wm_state();
+    assert_eq!(wm.focused_workspace_name().as_deref(), Some("1"));
+
+    let desk_wm = WmState {
+        monitors: vec![WmMonitor {
+            id: "m1".into(),
+            has_focus: true,
+            workspaces: vec![WmWorkspace {
+                name: "0-1".into(),
+                has_focus: true,
+                is_displayed: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert_eq!(desk_wm.focused_workspace_name(), None);
 }
 
 #[test]

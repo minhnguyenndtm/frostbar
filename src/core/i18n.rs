@@ -514,6 +514,22 @@ pub fn format_layout_save_err(lang: Lang, name: &str) -> String {
     }
 }
 
+pub fn format_rule_saved(lang: Lang, target: &str, updated: bool) -> String {
+    match (lang, updated) {
+        (Lang::En, false) => format!("Rule added: {target}"),
+        (Lang::En, true) => format!("Rule updated: {target}"),
+        (Lang::Vi, false) => format!("Đã thêm rule: {target}"),
+        (Lang::Vi, true) => format!("Đã cập nhật rule: {target}"),
+    }
+}
+
+pub fn format_rule_save_err(lang: Lang, reason: &str) -> String {
+    match lang {
+        Lang::En => format!("Failed to save rule: {reason}"),
+        Lang::Vi => format!("Lỗi lưu rule: {reason}"),
+    }
+}
+
 pub fn format_net_speed(bps: u64) -> String {
     const KIB: f64 = 1024.0;
     const MIB: f64 = 1024.0 * 1024.0;

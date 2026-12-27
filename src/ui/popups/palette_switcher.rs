@@ -76,6 +76,13 @@ impl UiShell {
             &self.popup.palette_query,
             &self.popup.palette_ime_comp,
         );
+        let focused_ws = self
+            .svc
+            .state
+            .wm
+            .read()
+            .ok()
+            .and_then(|g| g.focused_workspace_name());
         let ctx = PaletteContext {
             apps: &apps,
             clipboard: &clips,
@@ -83,6 +90,7 @@ impl UiShell {
             audio_outputs: &audio_outputs,
             power_plans: &power_plans,
             inspect: self.popup.palette_inspect.as_ref(),
+            focused_workspace: focused_ws.as_deref(),
         };
         let entries = self
             .svc
@@ -177,6 +185,22 @@ impl UiShell {
             PaletteAction::CopyText(text) => {
                 if !text.is_empty() {
                     self.svc.actions.send(SysAction::CopyText(text));
+                }
+            }
+            PaletteAction::SaveWindowRule { rule, label } => {
+                let lang = self.svc.state.lang();
+                let path = crate::core::config::Config::config_path();
+                match crate::core::config::Config::upsert_window_rule_file(&path, &rule) {
+                    Ok(updated) => {
+                        let msg = crate::core::i18n::format_rule_saved(lang, &label, updated);
+                        self.pending_reload_toast = Some(msg.clone());
+                        self.svc.state.set_toast(msg, false, 2400);
+                        self.svc.wm.send_cmd(WmCommand::ReloadConfig);
+                    }
+                    Err(err) => {
+                        let msg = crate::core::i18n::format_rule_save_err(lang, &err);
+                        self.svc.state.set_toast(msg, true, 3200);
+                    }
                 }
             }
             PaletteAction::LaunchApp(path) => {

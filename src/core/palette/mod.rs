@@ -29,6 +29,10 @@ pub enum PaletteAction {
     ShellExec(String),
     RenameWorkspace(Option<String>),
     CopyText(String),
+    SaveWindowRule {
+        rule: crate::core::config::WindowRule,
+        label: String,
+    },
     LaunchApp(std::path::PathBuf),
     SetTheme(String),
     SetGlassVariant(String),
@@ -37,7 +41,9 @@ pub enum PaletteAction {
     SetPowerPlan(String),
     SysPower(PowerOp),
     OpenConfig,
-    ClearClipboard { include_pinned: bool },
+    ClearClipboard {
+        include_pinned: bool,
+    },
 }
 
 #[derive(Default)]
@@ -48,6 +54,7 @@ pub struct PaletteContext<'a> {
     pub audio_outputs: &'a [AudioDevice],
     pub power_plans: &'a [PowerPlan],
     pub inspect: Option<&'a WindowInspectInfo>,
+    pub focused_workspace: Option<&'a str>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

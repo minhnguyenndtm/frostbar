@@ -243,7 +243,7 @@ pub fn render(
                 "CALC" | "RULE" | "PROC" | "TITLE" | "GEOM" => Some(th.accent_teal),
                 "CLIP" => Some(th.accent_indigo),
                 "PIN" => Some(th.accent_warn),
-                "SNIP" => Some(th.accent_cyan),
+                "SNIP" | "ADD" => Some(th.accent_cyan),
                 "APP" | "OUT" | "PWR" => Some(th.accent_sky),
                 _ => None,
             };

@@ -157,6 +157,21 @@ impl WmState {
         }
         self.mru_hwnds.first().copied()
     }
+
+    pub fn focused_workspace_name(&self) -> Option<String> {
+        let mon = self.focused_monitor()?;
+        let ws = mon
+            .workspaces
+            .iter()
+            .find(|w| w.has_focus)
+            .or_else(|| mon.workspaces.iter().find(|w| w.is_displayed))?;
+        let name = ws.name.trim();
+        if name.is_empty() || crate::wm::tree::is_desk_name(name) {
+            None
+        } else {
+            Some(name.to_string())
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

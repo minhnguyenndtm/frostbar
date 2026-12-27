@@ -35,7 +35,12 @@ fn push_command(
     }
 }
 
-fn push_inspect_entries(out: &mut Vec<PaletteEntry>, info: &WindowInspectInfo, lang: Lang) {
+fn push_inspect_entries(
+    out: &mut Vec<PaletteEntry>,
+    info: &WindowInspectInfo,
+    lang: Lang,
+    focused_ws: Option<&str>,
+) {
     let copy_title = if lang == Lang::Vi {
         "Sao chép JSON wm.rules"
     } else {
@@ -55,13 +60,95 @@ fn push_inspect_entries(out: &mut Vec<PaletteEntry>, info: &WindowInspectInfo, l
         score: i32::MAX,
         match_indices: Vec::new(),
     });
+    let proc_opt = (!info.process.trim().is_empty()).then(|| info.process.trim().to_string());
+    let class_opt = (!info.class.trim().is_empty()).then(|| info.class.trim().to_string());
+    let mut next_score = i32::MAX - 1;
+    if proc_opt.is_some() || class_opt.is_some() {
+        let matcher = match (proc_opt.as_deref(), class_opt.as_deref()) {
+            (Some(p), Some(c)) => format!("{p} · {c}"),
+            (Some(p), None) => p.to_string(),
+            (None, Some(c)) => c.to_string(),
+            (None, None) => unreachable!(),
+        };
+        let target_base = proc_opt
+            .as_deref()
+            .or(class_opt.as_deref())
+            .unwrap_or_default();
+        let subtitle = format!("{matcher} → config.json");
+        let base_rule =
+            |action: Option<&str>, workspace: Option<&str>| crate::core::config::WindowRule {
+                process: proc_opt.clone(),
+                class: class_opt.clone(),
+                action: action.map(str::to_string),
+                workspace: workspace.map(str::to_string),
+                ..Default::default()
+            };
+        out.push(PaletteEntry {
+            mode: PaletteMode::Commands,
+            title: if lang == Lang::Vi {
+                "Thêm rule: Floating"
+            } else {
+                "Add rule: Floating"
+            }
+            .into(),
+            subtitle: subtitle.clone(),
+            badge: "ADD".into(),
+            action: PaletteAction::SaveWindowRule {
+                rule: base_rule(Some("floating"), None),
+                label: format!("{target_base} → floating"),
+            },
+            score: next_score,
+            match_indices: Vec::new(),
+        });
+        next_score -= 1;
+        out.push(PaletteEntry {
+            mode: PaletteMode::Commands,
+            title: if lang == Lang::Vi {
+                "Thêm rule: Ignore"
+            } else {
+                "Add rule: Ignore"
+            }
+            .into(),
+            subtitle: subtitle.clone(),
+            badge: "ADD".into(),
+            action: PaletteAction::SaveWindowRule {
+                rule: base_rule(Some("ignore"), None),
+                label: format!("{target_base} → ignore"),
+            },
+            score: next_score,
+            match_indices: Vec::new(),
+        });
+        next_score -= 1;
+        if let Some(ws) = focused_ws
+            .map(str::trim)
+            .filter(|w| !w.is_empty() && !crate::wm::tree::is_desk_name(w))
+        {
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: if lang == Lang::Vi {
+                    format!("Thêm rule: Gán workspace {ws}")
+                } else {
+                    format!("Add rule: Workspace {ws}")
+                },
+                subtitle,
+                badge: "ADD".into(),
+                action: PaletteAction::SaveWindowRule {
+                    rule: base_rule(None, Some(ws)),
+                    label: format!("{target_base} → ws {ws}"),
+                },
+                score: next_score,
+                match_indices: Vec::new(),
+            });
+            next_score -= 1;
+        }
+    }
     out.push(PaletteEntry {
         mode: PaletteMode::Commands,
         title: format!("Process: {} (PID {})", info.process, info.pid),
         subtitle: format!("Class: {}", info.class),
         badge: "PROC".into(),
         action: PaletteAction::CopyText(info.process.clone()),
-        score: i32::MAX - 1,
+        score: next_score,
         match_indices: Vec::new(),
     });
     let title_text = if info.title.is_empty() {
@@ -75,7 +162,7 @@ fn push_inspect_entries(out: &mut Vec<PaletteEntry>, info: &WindowInspectInfo, l
         subtitle: format!("HWND: 0x{:X} · Owner: 0x{:X}", info.hwnd, info.owner_hwnd),
         badge: "TITLE".into(),
         action: PaletteAction::CopyText(info.title.clone()),
-        score: i32::MAX - 2,
+        score: next_score - 1,
         match_indices: Vec::new(),
     });
     let min_str = match info.min_size {
@@ -95,7 +182,7 @@ fn push_inspect_entries(out: &mut Vec<PaletteEntry>, info: &WindowInspectInfo, l
         ),
         badge: "GEOM".into(),
         action: PaletteAction::CopyText(geom),
-        score: i32::MAX - 3,
+        score: next_score - 2,
         match_indices: Vec::new(),
     });
 }
@@ -672,7 +759,7 @@ pub(super) fn push_commands(
             || lower_term == "kiểm tra")
     {
         if let Some(info) = ctx.inspect {
-            push_inspect_entries(out, info, lang);
+            push_inspect_entries(out, info, lang, ctx.focused_workspace);
         } else {
             out.push(PaletteEntry {
                 mode: PaletteMode::Commands,
