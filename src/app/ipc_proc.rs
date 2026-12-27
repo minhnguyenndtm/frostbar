@@ -4,8 +4,8 @@ use std::time::Instant;
 use frostbar::core::config::Config;
 use frostbar::core::state::{
     TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES,
-    WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL,
-    WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+    WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG,
+    WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
@@ -70,6 +70,15 @@ pub unsafe extern "system" fn ipc_wnd_proc(
         }
         WM_OPEN_CLIPBOARD => {
             with_shell(|sh| sh.open_clipboard_on_focused_monitor());
+            LRESULT(0)
+        }
+        WM_PICK_COLOR => {
+            let rgb_format = wp.0 != 0;
+            with_shell(|sh| {
+                sh.svc
+                    .actions
+                    .send(SysAction::PickColorAtCursor { rgb_format });
+            });
             LRESULT(0)
         }
         WM_TOGGLE_DESKTOP => {

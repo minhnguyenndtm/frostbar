@@ -550,3 +550,31 @@ fn alt_space_opens_palette_and_respects_override_unbind() {
         Some(WmCommand::FocusDirection(Direction::Left))
     );
 }
+
+#[test]
+fn pick_color_command_hotkey_and_cheatsheet_wired() {
+    assert_eq!(
+        WmCommand::parse("pick-color"),
+        Some(WmCommand::PickColor { rgb: false })
+    );
+    assert_eq!(
+        WmCommand::parse("pick-color --rgb"),
+        Some(WmCommand::PickColor { rgb: true })
+    );
+    assert_eq!(WmCommand::parse("pick-color --hsl"), None);
+    assert_eq!(WmCommand::parse("pick-color --rgb extra"), None);
+    assert_eq!(
+        match_hotkey(b'C' as u32, alt_shift(), false, false, "wt"),
+        Some(WmCommand::PickColor { rgb: false })
+    );
+    // Ensure Alt+C stays mapped to CycleFocus.
+    assert_eq!(
+        match_hotkey(b'C' as u32, alt(), false, false, "wt"),
+        Some(WmCommand::CycleFocus)
+    );
+    let cfg = frostbar::core::config::WmConfig::default();
+    let en = frostbar::wm::hotkeys::effective_keybindings(&cfg, frostbar::core::i18n::Lang::En);
+    let vi = frostbar::wm::hotkeys::effective_keybindings(&cfg, frostbar::core::i18n::Lang::Vi);
+    assert!(en.iter().any(|i| i.combo == "Alt+Shift+C"));
+    assert!(vi.iter().any(|i| i.combo == "Alt+Shift+C"));
+}

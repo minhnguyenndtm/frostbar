@@ -3,6 +3,8 @@ mod power;
 mod registry;
 mod wallpaper;
 
+pub use power::{format_colorref_hex, format_colorref_rgb, CLR_INVALID};
+
 #[cfg(test)]
 mod tests;
 
@@ -52,6 +54,7 @@ pub enum SysAction {
     ApplyWallpaperTheme(Option<PathBuf>),
     RefreshGlassBackdrop(Option<PathBuf>),
     CopyText(String),
+    PickColorAtCursor { rgb_format: bool },
     LaunchPath(PathBuf),
 }
 
@@ -255,6 +258,28 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         if power::copy_text_to_clipboard(&text) {
                             let s = strings(state.lang());
                             state.set_toast(s.toast_copied, false, 1800);
+                        }
+                    }
+                    SysAction::PickColorAtCursor { rgb_format } => {
+                        let lang = state.lang();
+                        let formatted = power::sample_color_at_cursor().and_then(|cr| {
+                            if rgb_format {
+                                power::format_colorref_rgb(cr)
+                            } else {
+                                power::format_colorref_hex(cr)
+                            }
+                        });
+                        match formatted {
+                            Some(text) if power::copy_text_to_clipboard(&text) => {
+                                state.set_toast(
+                                    crate::core::i18n::format_color_picked(lang, &text),
+                                    false,
+                                    2200,
+                                );
+                            }
+                            _ => {
+                                state.set_toast(strings(lang).toast_color_err, true, 2200);
+                            }
                         }
                     }
                     SysAction::LaunchPath(path) => {

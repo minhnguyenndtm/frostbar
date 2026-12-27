@@ -202,6 +202,19 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::PickColor { rgb } => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(ipc as _),
+                            WM_PICK_COLOR,
+                            WPARAM(rgb as usize),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
             WmCommand::ShellExec(command) => {
                 let resolved = if command == "__TERMINAL__" {
                     self.cfg.terminal.clone()

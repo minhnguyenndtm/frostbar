@@ -156,6 +156,47 @@ pub(super) fn shell_open(target: &str) {
         });
 }
 
+pub const CLR_INVALID: u32 = 0xFFFF_FFFF;
+
+pub fn format_colorref_hex(colorref: u32) -> Option<String> {
+    if colorref == CLR_INVALID {
+        return None;
+    }
+    let r = colorref & 0xFF;
+    let g = (colorref >> 8) & 0xFF;
+    let b = (colorref >> 16) & 0xFF;
+    Some(format!("#{r:02X}{g:02X}{b:02X}"))
+}
+
+pub fn format_colorref_rgb(colorref: u32) -> Option<String> {
+    if colorref == CLR_INVALID {
+        return None;
+    }
+    let r = colorref & 0xFF;
+    let g = (colorref >> 8) & 0xFF;
+    let b = (colorref >> 16) & 0xFF;
+    Some(format!("rgb({r}, {g}, {b})"))
+}
+
+pub(super) fn sample_color_at_cursor() -> Option<u32> {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    unsafe {
+        let mut pt = POINT::default();
+        if GetCursorPos(&mut pt).is_err() {
+            return None;
+        }
+        let hdc = GetDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
+        let cr = GetPixel(hdc, pt.x, pt.y);
+        let _ = ReleaseDC(None, hdc);
+        (cr.0 != CLR_INVALID).then_some(cr.0)
+    }
+}
+
 pub(super) fn copy_text_to_clipboard(text: &str) -> bool {
     unsafe {
         if OpenClipboard(HWND::default()).is_err() {

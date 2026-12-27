@@ -357,3 +357,35 @@ fn glass_presets_variants_and_tones_discoverable_en_and_vi() {
         );
     }
 }
+
+#[test]
+fn palette_pick_color_entries_match_en_and_vi_aliases() {
+    let st = sample_state();
+    let hex_act = PaletteAction::WmCmd(frostbar::wm::WmCommand::PickColor { rgb: false });
+    let rgb_act = PaletteAction::WmCmd(frostbar::wm::WmCommand::PickColor { rgb: true });
+    for (lang, q) in [
+        (Lang::En, ">color"),
+        (Lang::En, ">eyedropper"),
+        (Lang::Vi, ">color"),
+        (Lang::Vi, ">lay mau"),
+        (Lang::Vi, ">màu"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries.iter().any(|e| e.action == hex_act),
+            "missing hex pick-color for {lang:?} {q}"
+        );
+        assert!(
+            entries.iter().any(|e| e.action == rgb_act),
+            "missing rgb pick-color for {lang:?} {q}"
+        );
+    }
+    assert_eq!(
+        frostbar::core::i18n::format_color_picked(Lang::En, "#123456"),
+        "Copied color: #123456"
+    );
+    assert_eq!(
+        frostbar::core::i18n::format_color_picked(Lang::Vi, "#123456"),
+        "Đã chép màu: #123456"
+    );
+}

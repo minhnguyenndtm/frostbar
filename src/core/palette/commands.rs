@@ -700,6 +700,46 @@ pub(super) fn push_commands(
             });
         }
     }
+    for (title_en, title_vi, subtitle, rgb) in [
+        (
+            "Pick color at cursor (#RRGGBB)",
+            "Lấy màu tại con trỏ (#RRGGBB)",
+            "Alt+Shift+C · pick-color · lay mau",
+            false,
+        ),
+        (
+            "Pick color at cursor (rgb)",
+            "Lấy màu tại con trỏ (rgb)",
+            "pick-color --rgb · lay mau",
+            true,
+        ),
+    ] {
+        let before = out.len();
+        push_command(
+            out,
+            term,
+            lang,
+            title_en,
+            title_vi,
+            subtitle,
+            PaletteAction::WmCmd(WmCommand::PickColor { rgb }),
+        );
+        if out.len() == before {
+            let alias = fuzzy_score(term, "lay mau").or_else(|| fuzzy_score(term, "eyedropper"));
+            if let Some((score, _)) = alias {
+                let title = if lang == Lang::Vi { title_vi } else { title_en };
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Commands,
+                    title: title.to_string(),
+                    subtitle: subtitle.to_string(),
+                    badge: "CMD".into(),
+                    action: PaletteAction::WmCmd(WmCommand::PickColor { rgb }),
+                    score,
+                    match_indices: Vec::new(),
+                });
+            }
+        }
+    }
     push_command(
         out,
         term,

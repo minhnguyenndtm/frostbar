@@ -96,6 +96,7 @@ pub struct Strings {
     pub toast_caffeine_off: &'static str,
     pub toast_caffeine_err: &'static str,
     pub toast_copied: &'static str,
+    pub toast_color_err: &'static str,
     pub toast_clip_cleared: &'static str,
     pub toast_audio_switched: &'static str,
     pub tab_controls: &'static str,
@@ -213,6 +214,7 @@ static EN: Strings = Strings {
     toast_caffeine_off: "Caffeine off",
     toast_caffeine_err: "Caffeine failed",
     toast_copied: "Copied to clipboard",
+    toast_color_err: "Failed to pick color",
     toast_clip_cleared: "Clipboard history cleared",
     toast_audio_switched: "Audio output switched",
     tab_controls: "Controls",
@@ -330,6 +332,7 @@ static VI: Strings = Strings {
     toast_caffeine_off: "Đã tắt chống ngủ",
     toast_caffeine_err: "Không bật được chống ngủ",
     toast_copied: "Đã sao chép",
+    toast_color_err: "Không lấy được màu",
     toast_clip_cleared: "Đã xóa lịch sử clipboard",
     toast_audio_switched: "Đã đổi thiết bị âm thanh",
     tab_controls: "Điều khiển",
@@ -504,6 +507,13 @@ pub fn format_wp_applied(lang: Lang, name: &str) -> String {
     match lang {
         Lang::En => format!("Wallpaper set: {name}"),
         Lang::Vi => format!("Đã đổi hình nền: {name}"),
+    }
+}
+
+pub fn format_color_picked(lang: Lang, color: &str) -> String {
+    match lang {
+        Lang::En => format!("Copied color: {color}"),
+        Lang::Vi => format!("Đã chép màu: {color}"),
     }
 }
 

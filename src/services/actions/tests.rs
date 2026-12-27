@@ -1,6 +1,8 @@
 use windows::core::GUID;
 
-use super::power::{guid_to_string, parse_guid};
+use super::power::{
+    format_colorref_hex, format_colorref_rgb, guid_to_string, parse_guid, CLR_INVALID,
+};
 use super::wide_null;
 
 #[test]
@@ -107,4 +109,41 @@ fn parse_guid_rejects_too_long_input() {
 fn parse_guid_rejects_non_hex_characters() {
     assert!(parse_guid("g70af99c-171d-4f9e-af0d-e63df40c2bc9").is_none());
     assert!(parse_guid("870af99c-171d-4f9e-af0d-e63df40c2bcz").is_none());
+}
+
+#[test]
+fn format_colorref_decodes_bgr_and_rejects_invalid() {
+    assert_eq!(format_colorref_hex(0x0000_0000), Some("#000000".into()));
+    assert_eq!(
+        format_colorref_rgb(0x0000_0000),
+        Some("rgb(0, 0, 0)".into())
+    );
+    assert_eq!(format_colorref_hex(0x00FF_FFFF), Some("#FFFFFF".into()));
+    assert_eq!(
+        format_colorref_rgb(0x00FF_FFFF),
+        Some("rgb(255, 255, 255)".into())
+    );
+    // Win32 COLORREF is 0x00BBGGRR.
+    assert_eq!(format_colorref_hex(0x0000_00FF), Some("#FF0000".into()));
+    assert_eq!(
+        format_colorref_rgb(0x0000_00FF),
+        Some("rgb(255, 0, 0)".into())
+    );
+    assert_eq!(format_colorref_hex(0x0000_FF00), Some("#00FF00".into()));
+    assert_eq!(
+        format_colorref_rgb(0x0000_FF00),
+        Some("rgb(0, 255, 0)".into())
+    );
+    assert_eq!(format_colorref_hex(0x00FF_0000), Some("#0000FF".into()));
+    assert_eq!(
+        format_colorref_rgb(0x00FF_0000),
+        Some("rgb(0, 0, 255)".into())
+    );
+    assert_eq!(format_colorref_hex(0x0056_3412), Some("#123456".into()));
+    assert_eq!(
+        format_colorref_rgb(0x0056_3412),
+        Some("rgb(18, 52, 86)".into())
+    );
+    assert_eq!(format_colorref_hex(CLR_INVALID), None);
+    assert_eq!(format_colorref_rgb(CLR_INVALID), None);
 }

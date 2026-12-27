@@ -241,6 +241,12 @@ pub fn effective_keybindings(cfg: &WmConfig, lang: Lang) -> Vec<KeybindDisplayIt
         ),
         (
             cat_shell,
+            "Alt+Shift+C",
+            "Pick color at cursor (#HEX)",
+            "Lấy màu tại con trỏ (#HEX)",
+        ),
+        (
+            cat_shell,
             "Alt+Shift+P",
             "Pause / resume WM",
             "Tạm dừng / tiếp tục WM",

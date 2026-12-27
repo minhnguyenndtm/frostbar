@@ -67,6 +67,7 @@ pub enum WmCommand {
     OpenNotes,
     OpenOverview,
     OpenClipboard,
+    PickColor { rgb: bool },
     WmExit,
     Shutdown,
 }
@@ -259,6 +260,11 @@ impl WmCommand {
             "open-notes" => Some(Self::OpenNotes),
             "open-overview" => Some(Self::OpenOverview),
             "open-clipboard" => Some(Self::OpenClipboard),
+            "pick-color" => match tokens.len() {
+                1 => Some(Self::PickColor { rgb: false }),
+                2 if tokens[1] == "--rgb" => Some(Self::PickColor { rgb: true }),
+                _ => None,
+            },
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();
