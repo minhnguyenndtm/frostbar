@@ -75,6 +75,8 @@ pub enum WmCommand {
     MediaToggle,
     MediaNext,
     MediaPrev,
+    SetBrightness(u8),
+    AdjustBrightness(i16),
     WmExit,
     Shutdown,
 }
@@ -298,6 +300,7 @@ impl WmCommand {
             "media-toggle" => (tokens.len() == 1).then_some(Self::MediaToggle),
             "media-next" => (tokens.len() == 1).then_some(Self::MediaNext),
             "media-prev" => (tokens.len() == 1).then_some(Self::MediaPrev),
+            "brightness" => parse_brightness_cmd(tokens.get(1).copied(), tokens.len()),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();
@@ -332,6 +335,34 @@ fn parse_opacity_cmd(arg: Option<&str>, token_count: usize) -> Option<WmCommand>
     (30..=100)
         .contains(&pct)
         .then_some(WmCommand::SetOpacity(pct as u8))
+}
+
+fn parse_brightness_cmd(arg: Option<&str>, token_count: usize) -> Option<WmCommand> {
+    if token_count != 2 {
+        return None;
+    }
+    let raw = arg?.trim();
+    let cleaned = raw.strip_suffix('%').unwrap_or(raw);
+    if cleaned.starts_with('+') || cleaned.starts_with('-') {
+        let delta = cleaned.parse::<i16>().ok()?;
+        return (delta != 0 && (-100..=100).contains(&delta))
+            .then_some(WmCommand::AdjustBrightness(delta));
+    }
+    let pct = cleaned.parse::<u16>().ok()?;
+    (pct <= 100).then_some(WmCommand::SetBrightness(pct as u8))
+}
+
+/// Computes the target display brightness (`0..=100`), returning `None` if a relative
+/// adjustment cannot be applied because the current brightness is unknown.
+pub fn resolve_brightness_target(current: Option<u8>, cmd: &WmCommand) -> Option<u8> {
+    match *cmd {
+        WmCommand::SetBrightness(v) => Some(v.min(100)),
+        WmCommand::AdjustBrightness(delta) => {
+            let base = i16::from(current?);
+            Some((base + delta.clamp(-100, 100)).clamp(0, 100) as u8)
+        }
+        _ => None,
+    }
 }
 
 fn parse_mark_char(s: &str) -> Option<char> {

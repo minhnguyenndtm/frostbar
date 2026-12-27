@@ -234,6 +234,27 @@ pub(super) fn push_commands(
             });
         }
     }
+    let mut br_chars = term.chars();
+    let br_prefix: String = br_chars.by_ref().take(11).collect();
+    if br_prefix.eq_ignore_ascii_case("brightness ") {
+        let arg = br_chars.as_str().trim();
+        if let Some(cmd) = WmCommand::parse(&format!("brightness {arg}")) {
+            let title = if lang == Lang::Vi {
+                format!("Đặt độ sáng màn hình: {arg}")
+            } else {
+                format!("Set display brightness: {arg}")
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title,
+                subtitle: format!("brightness {arg}"),
+                badge: "CMD".into(),
+                action: PaletteAction::WmCmd(cmd),
+                score: i32::MAX,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     let mut sl_chars = term.chars();
     let sl_prefix: String = sl_chars.by_ref().take(12).collect();
     if sl_prefix.eq_ignore_ascii_case("save-layout ") {
@@ -1007,6 +1028,58 @@ pub(super) fn push_commands(
         );
         if out.len() == before {
             if let Some((score, _)) = fuzzy_score(term, alias) {
+                let title = if lang == Lang::Vi { title_vi } else { title_en };
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Commands,
+                    title: title.to_string(),
+                    subtitle: subtitle.to_string(),
+                    badge: "CMD".into(),
+                    action: PaletteAction::WmCmd(cmd),
+                    score,
+                    match_indices: Vec::new(),
+                });
+            }
+        }
+    }
+    // Quick Actions: Display brightness (`> brightness <val>`, `> do sang`)
+    for (title_en, title_vi, subtitle, cmd) in [
+        (
+            "Brightness +10%",
+            "Độ sáng +10%",
+            "brightness +10 · do sang",
+            WmCommand::AdjustBrightness(10),
+        ),
+        (
+            "Brightness -10%",
+            "Độ sáng -10%",
+            "brightness -10 · do sang",
+            WmCommand::AdjustBrightness(-10),
+        ),
+        (
+            "Brightness 50%",
+            "Độ sáng 50%",
+            "brightness 50 · do sang",
+            WmCommand::SetBrightness(50),
+        ),
+        (
+            "Brightness 100%",
+            "Độ sáng 100%",
+            "brightness 100 · do sang",
+            WmCommand::SetBrightness(100),
+        ),
+    ] {
+        let before = out.len();
+        push_command(
+            out,
+            term,
+            lang,
+            title_en,
+            title_vi,
+            subtitle,
+            PaletteAction::WmCmd(cmd.clone()),
+        );
+        if out.len() == before {
+            if let Some((score, _)) = fuzzy_score(term, "do sang") {
                 let title = if lang == Lang::Vi { title_vi } else { title_en };
                 out.push(PaletteEntry {
                     mode: PaletteMode::Commands,

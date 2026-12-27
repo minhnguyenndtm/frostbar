@@ -5,15 +5,15 @@ use frostbar::core::config::Config;
 use frostbar::core::i18n::strings;
 use frostbar::core::state::{
     TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_AUDIO_NEXT_OUTPUT, WM_AUDIO_TOGGLE_MUTE,
-    WM_MEDIA_CMD, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES, WM_OPEN_OVERVIEW,
-    WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL,
-    WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+    WM_BRIGHTNESS_CMD, WM_MEDIA_CMD, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES,
+    WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG,
+    WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
 use frostbar::services::taskbar;
 use frostbar::ui::{self, PopupKind};
-use frostbar::wm::WmCommand;
+use frostbar::wm::{resolve_brightness_target, WmCommand};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::RemoveClipboardFormatListener;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -115,6 +115,22 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                     _ => return,
                 };
                 sh.svc.state.set_toast(msg, false, 1500);
+            });
+            LRESULT(0)
+        }
+        WM_BRIGHTNESS_CMD => {
+            let cmd = match wp.0 {
+                0 if (0..=100).contains(&lp.0) => WmCommand::SetBrightness(lp.0 as u8),
+                1 if (-100..=100).contains(&lp.0) && lp.0 != 0 => {
+                    WmCommand::AdjustBrightness(lp.0 as i16)
+                }
+                _ => return LRESULT(0),
+            };
+            with_shell(|sh| {
+                let cur = sh.svc.state.control.read().ok().and_then(|c| c.brightness);
+                if let Some(target) = resolve_brightness_target(cur, &cmd) {
+                    sh.svc.actions.send(SysAction::SetBrightness(target));
+                }
             });
             LRESULT(0)
         }

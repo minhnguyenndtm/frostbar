@@ -255,6 +255,24 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::SetBrightness(_) | WmCommand::AdjustBrightness(_) => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    let (mode, val) = match cmd {
+                        WmCommand::SetBrightness(v) => (0, v as isize),
+                        WmCommand::AdjustBrightness(d) => (1, d as isize),
+                        _ => unreachable!(),
+                    };
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(ipc as _),
+                            WM_BRIGHTNESS_CMD,
+                            WPARAM(mode),
+                            LPARAM(val),
+                        );
+                    }
+                }
+            }
             WmCommand::ShellExec(command) => {
                 let resolved = if command == "__TERMINAL__" {
                     self.cfg.terminal.clone()

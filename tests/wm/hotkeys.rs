@@ -605,3 +605,60 @@ fn media_quick_commands_parse_strictly() {
     assert_eq!(WmCommand::parse("media-next 1"), None);
     assert_eq!(WmCommand::parse("media-prev foo"), None);
 }
+
+#[test]
+fn brightness_commands_parse_and_resolve_strictly() {
+    use frostbar::wm::resolve_brightness_target;
+    assert_eq!(
+        WmCommand::parse("brightness 0"),
+        Some(WmCommand::SetBrightness(0))
+    );
+    assert_eq!(
+        WmCommand::parse("brightness 75%"),
+        Some(WmCommand::SetBrightness(75))
+    );
+    assert_eq!(
+        WmCommand::parse("brightness 100"),
+        Some(WmCommand::SetBrightness(100))
+    );
+    assert_eq!(
+        WmCommand::parse("brightness +10"),
+        Some(WmCommand::AdjustBrightness(10))
+    );
+    assert_eq!(
+        WmCommand::parse("brightness -15%"),
+        Some(WmCommand::AdjustBrightness(-15))
+    );
+    for invalid in [
+        "brightness",
+        "brightness 101",
+        "brightness +0",
+        "brightness -0",
+        "brightness +101",
+        "brightness -101",
+        "brightness abc",
+        "brightness 50 extra",
+    ] {
+        assert_eq!(WmCommand::parse(invalid), None, "expected None: {invalid}");
+    }
+    assert_eq!(
+        resolve_brightness_target(None, &WmCommand::SetBrightness(40)),
+        Some(40)
+    );
+    assert_eq!(
+        resolve_brightness_target(Some(60), &WmCommand::SetBrightness(120)),
+        Some(100)
+    );
+    assert_eq!(
+        resolve_brightness_target(None, &WmCommand::AdjustBrightness(10)),
+        None
+    );
+    assert_eq!(
+        resolve_brightness_target(Some(95), &WmCommand::AdjustBrightness(10)),
+        Some(100)
+    );
+    assert_eq!(
+        resolve_brightness_target(Some(5), &WmCommand::AdjustBrightness(-10)),
+        Some(0)
+    );
+}

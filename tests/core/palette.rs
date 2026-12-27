@@ -498,3 +498,37 @@ fn palette_media_quick_commands_match_en_and_vi_aliases() {
         .iter()
         .any(|e| e.title == "Media: Previous track"));
 }
+
+#[test]
+fn palette_brightness_commands_match_dynamic_and_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, expected) in [
+        (Lang::En, ">brightness 42", WmCommand::SetBrightness(42)),
+        (Lang::Vi, ">brightness +15", WmCommand::AdjustBrightness(15)),
+        (Lang::En, ">brightness", WmCommand::AdjustBrightness(10)),
+        (Lang::En, ">brightness", WmCommand::AdjustBrightness(-10)),
+        (Lang::En, ">brightness", WmCommand::SetBrightness(50)),
+        (Lang::En, ">brightness", WmCommand::SetBrightness(100)),
+        (Lang::Vi, ">do sang", WmCommand::AdjustBrightness(10)),
+        (Lang::En, ">do sang", WmCommand::SetBrightness(50)),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone())),
+            "missing {expected:?} for {lang:?} {q}"
+        );
+    }
+    let dyn_en = build_entries(">brightness 42", &st, Lang::En);
+    assert_eq!(dyn_en[0].title, "Set display brightness: 42");
+    let dyn_vi = build_entries(">brightness 42", &st, Lang::Vi);
+    assert_eq!(dyn_vi[0].title, "Đặt độ sáng màn hình: 42");
+    assert!(build_entries(">brightness 150", &st, Lang::En).iter().all(
+        |e| !matches!(e.action, PaletteAction::WmCmd(WmCommand::SetBrightness(v)) if v == 150)
+    ));
+    assert!(build_entries(">do sang", &st, Lang::Vi)
+        .iter()
+        .any(|e| e.title == "Độ sáng +10%"));
+}
