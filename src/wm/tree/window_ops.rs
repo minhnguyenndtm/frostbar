@@ -88,6 +88,65 @@ impl WmTree {
         true
     }
 
+    /// Snaps the focused window to a floating preset rectangle on its monitor.
+    /// Automatically converts a tiled window to floating; ignores desk, minimized, and fullscreen.
+    pub fn snap_focused_floating(&mut self, preset: SnapPreset, cfg: &WmConfig) -> bool {
+        let Some(hwnd) = self.focused_hwnd else {
+            return false;
+        };
+        if self
+            .focused_monitor()
+            .and_then(|m| self.displayed_ws.get(&m.id))
+            .is_some_and(|wn| is_desk_name(wn))
+        {
+            return false;
+        }
+        let Some(win) = self.windows.get(&hwnd).cloned() else {
+            return false;
+        };
+        if matches!(win.mode, WindowMode::Minimized | WindowMode::Fullscreen) {
+            return false;
+        }
+        let in_scratchpad = self.is_in_any_scratchpad(hwnd);
+        if !in_scratchpad && is_desk_name(&win.workspace_id) {
+            return false;
+        }
+        let mon = if in_scratchpad {
+            self.focused_monitor().cloned()
+        } else {
+            self.workspaces
+                .get(&win.workspace_id)
+                .and_then(|ws| self.monitors.iter().find(|m| m.id == ws.monitor_id))
+                .or_else(|| self.focused_monitor())
+                .cloned()
+        };
+        let Some(mon) = mon else {
+            return false;
+        };
+        let usable = self.usable_area(&mon, cfg);
+        let gap = self.scaled_inner_gap(&mon, cfg);
+        let scale = if cfg.scale_with_dpi {
+            (mon.dpi / 96.0).max(0.5)
+        } else {
+            1.0
+        };
+        let target = compute_snap_rect(usable, gap, scale, preset);
+        if !in_scratchpad && matches!(win.mode, WindowMode::Tiling) {
+            if let Some(ws) = self.workspaces.get_mut(&win.workspace_id) {
+                BspNode::remove(&mut ws.root, hwnd);
+                if !ws.floating_order.contains(&hwnd) {
+                    ws.floating_order.push(hwnd);
+                }
+            }
+        }
+        if let Some(w) = self.windows.get_mut(&hwnd) {
+            w.mode = WindowMode::Floating(target);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Re-sizes and/or re-centers a floating window according to a window rule.
     /// Returns `false` when the window is not floating or no geometry was requested.
     pub fn apply_rule_geometry(

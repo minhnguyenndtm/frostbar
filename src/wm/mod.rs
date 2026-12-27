@@ -7,7 +7,7 @@ pub mod win32;
 use std::sync::Arc;
 
 use crate::core::state::AppState;
-use crate::wm::tree::Direction;
+use crate::wm::tree::{Direction, SnapPreset};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum WmCommand {
@@ -28,6 +28,7 @@ pub enum WmCommand {
     FocusOrToggleContainerId(isize),
     ToggleTilingDir,
     ToggleFloating { centered: bool },
+    SnapFloating(SnapPreset),
     SetTiling,
     ToggleFullscreen,
     ToggleMinimized,
@@ -228,6 +229,10 @@ impl WmCommand {
             "toggle-floating" => Some(Self::ToggleFloating {
                 centered: tokens.contains(&"--centered"),
             }),
+            "snap" => (tokens.len() == 2)
+                .then(|| SnapPreset::parse(tokens[1]))
+                .flatten()
+                .map(Self::SnapFloating),
             "toggle-tiling" => Some(Self::SetTiling),
             "toggle-fullscreen" => Some(Self::ToggleFullscreen),
             "toggle-minimized" => Some(Self::ToggleMinimized),

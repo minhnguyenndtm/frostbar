@@ -1552,5 +1552,107 @@ pub(super) fn push_commands(
         "rename-workspace --clear",
         PaletteAction::RenameWorkspace(None),
     );
+    if mode == PaletteMode::Commands
+        || lower_term.starts_with("snap")
+        || lower_term == "pip"
+        || lower_term.starts_with("can cua")
+        || lower_term.starts_with("goc")
+    {
+        let mut snap_chars = term.chars();
+        let snap_prefix: String = snap_chars.by_ref().take(5).collect();
+        let exact_snap = if snap_prefix.eq_ignore_ascii_case("snap ") {
+            crate::wm::tree::SnapPreset::parse(snap_chars.as_str().trim())
+        } else {
+            None
+        };
+        for (preset, en, vi, sub, aliases) in [
+            (
+                crate::wm::tree::SnapPreset::Left,
+                "Snap: Left",
+                "Căn cửa sổ: Nửa trái",
+                "snap left · can cua so",
+                ["snap left", "can cua so", "nua trai"],
+            ),
+            (
+                crate::wm::tree::SnapPreset::Right,
+                "Snap: Right",
+                "Căn cửa sổ: Nửa phải",
+                "snap right · can cua so",
+                ["snap right", "can cua so", "nua phai"],
+            ),
+            (
+                crate::wm::tree::SnapPreset::TopLeft,
+                "Snap: Top-Left",
+                "Căn cửa sổ: Góc trên-trái",
+                "snap top-left · can cua so · goc",
+                ["snap top-left", "can cua so", "goc tren trai"],
+            ),
+            (
+                crate::wm::tree::SnapPreset::TopRight,
+                "Snap: Top-Right",
+                "Căn cửa sổ: Góc trên-phải",
+                "snap top-right · can cua so · goc",
+                ["snap top-right", "can cua so", "goc tren phai"],
+            ),
+            (
+                crate::wm::tree::SnapPreset::BottomLeft,
+                "Snap: Bottom-Left",
+                "Căn cửa sổ: Góc dưới-trái",
+                "snap bottom-left · can cua so · goc",
+                ["snap bottom-left", "can cua so", "goc duoi trai"],
+            ),
+            (
+                crate::wm::tree::SnapPreset::BottomRight,
+                "Snap: Bottom-Right",
+                "Căn cửa sổ: Góc dưới-phải",
+                "snap bottom-right · can cua so · goc",
+                ["snap bottom-right", "can cua so", "goc duoi phai"],
+            ),
+            (
+                crate::wm::tree::SnapPreset::Center,
+                "Snap: Center",
+                "Căn cửa sổ: Chính giữa",
+                "snap center · can cua so",
+                ["snap center", "can cua so", "chinh giua"],
+            ),
+            (
+                crate::wm::tree::SnapPreset::Pip,
+                "Snap: PiP",
+                "Căn cửa sổ: PiP (góc dưới-phải)",
+                "snap pip · can cua so · goc",
+                ["snap pip", "can cua so", "goc pip"],
+            ),
+        ] {
+            let action = PaletteAction::WmCmd(WmCommand::SnapFloating(preset));
+            let title = if lang == Lang::Vi { vi } else { en };
+            if exact_snap == Some(preset) {
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Commands,
+                    title: title.to_string(),
+                    subtitle: sub.to_string(),
+                    badge: "CMD".into(),
+                    action,
+                    score: i32::MAX,
+                    match_indices: Vec::new(),
+                });
+                continue;
+            }
+            let before = out.len();
+            push_command(out, term, lang, en, vi, sub, action.clone());
+            if out.len() == before {
+                if let Some((score, _)) = aliases.into_iter().find_map(|a| fuzzy_score(term, a)) {
+                    out.push(PaletteEntry {
+                        mode: PaletteMode::Commands,
+                        title: title.to_string(),
+                        subtitle: sub.to_string(),
+                        badge: "CMD".into(),
+                        action,
+                        score,
+                        match_indices: Vec::new(),
+                    });
+                }
+            }
+        }
+    }
     false
 }

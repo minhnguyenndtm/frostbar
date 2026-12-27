@@ -74,6 +74,116 @@ pub enum Direction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapPreset {
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Center,
+    Pip,
+}
+
+impl SnapPreset {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "top-left" => Some(Self::TopLeft),
+            "top-right" => Some(Self::TopRight),
+            "bottom-left" => Some(Self::BottomLeft),
+            "bottom-right" => Some(Self::BottomRight),
+            "center" => Some(Self::Center),
+            "pip" => Some(Self::Pip),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::TopLeft => "top-left",
+            Self::TopRight => "top-right",
+            Self::BottomLeft => "bottom-left",
+            Self::BottomRight => "bottom-right",
+            Self::Center => "center",
+            Self::Pip => "pip",
+        }
+    }
+}
+
+/// Computes the target floating rectangle inside `usable` for a snap preset,
+/// respecting `inner_gap`, `dpi_scale`, and signed multi-monitor coordinates.
+pub fn compute_snap_rect(usable: Rect, inner_gap: i32, dpi_scale: f32, preset: SnapPreset) -> Rect {
+    let w = usable.width();
+    let h = usable.height();
+    let gx = inner_gap.max(0).min((w - 2).max(0));
+    let gy = inner_gap.max(0).min((h - 2).max(0));
+    let left_w = (w - gx).max(0) / 2;
+    let right_x = (usable.left + left_w + gx).min(usable.right);
+    let top_h = (h - gy).max(0) / 2;
+    let bottom_y = (usable.top + top_h + gy).min(usable.bottom);
+
+    match preset {
+        SnapPreset::Left => Rect {
+            left: usable.left,
+            top: usable.top,
+            right: usable.left + left_w,
+            bottom: usable.bottom,
+        },
+        SnapPreset::Right => Rect {
+            left: right_x,
+            top: usable.top,
+            right: usable.right,
+            bottom: usable.bottom,
+        },
+        SnapPreset::TopLeft => Rect {
+            left: usable.left,
+            top: usable.top,
+            right: usable.left + left_w,
+            bottom: usable.top + top_h,
+        },
+        SnapPreset::TopRight => Rect {
+            left: right_x,
+            top: usable.top,
+            right: usable.right,
+            bottom: usable.top + top_h,
+        },
+        SnapPreset::BottomLeft => Rect {
+            left: usable.left,
+            top: bottom_y,
+            right: usable.left + left_w,
+            bottom: usable.bottom,
+        },
+        SnapPreset::BottomRight => Rect {
+            left: right_x,
+            top: bottom_y,
+            right: usable.right,
+            bottom: usable.bottom,
+        },
+        SnapPreset::Center => usable.centered(
+            (w as f32 * 0.70).round() as i32,
+            (h as f32 * 0.75).round() as i32,
+        ),
+        SnapPreset::Pip => {
+            let scale = dpi_scale.max(0.5);
+            let min_w = (320.0 * scale).round() as i32;
+            let min_h = (180.0 * scale).round() as i32;
+            let pw = ((w as f32 * 0.28).round() as i32).max(min_w).min(w);
+            let ph = ((h as f32 * 0.28).round() as i32).max(min_h).min(h);
+            Rect {
+                left: usable.right - pw,
+                top: usable.bottom - ph,
+                right: usable.right,
+                bottom: usable.bottom,
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowMode {
     Tiling,
     Floating(Rect),

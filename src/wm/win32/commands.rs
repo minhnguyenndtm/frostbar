@@ -524,6 +524,12 @@ impl super::WmRuntime {
                     self.apply_layout(true, false);
                 }
             }
+            WmCommand::SnapFloating(preset) => {
+                if self.tree.snap_focused_floating(preset, &self.cfg) {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(true, false);
+                }
+            }
             WmCommand::SetTiling => {
                 if self.tree.set_tiling() {
                     self.last_placed_rects.clear();

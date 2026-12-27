@@ -935,3 +935,76 @@ fn palette_switch_windows_and_open_config_match_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_snap_floating_presets_match_en_vi_and_exact_prefix() {
+    use frostbar::wm::tree::SnapPreset;
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    let all_presets = [
+        SnapPreset::Left,
+        SnapPreset::Right,
+        SnapPreset::TopLeft,
+        SnapPreset::TopRight,
+        SnapPreset::BottomLeft,
+        SnapPreset::BottomRight,
+        SnapPreset::Center,
+        SnapPreset::Pip,
+    ];
+
+    for (lang, q) in [
+        (Lang::En, ">snap"),
+        (Lang::Vi, ">snap"),
+        (Lang::En, ">can cua so"),
+        (Lang::Vi, ">can cua so"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        for preset in all_presets {
+            assert!(
+                entries
+                    .iter()
+                    .any(|e| e.action == PaletteAction::WmCmd(WmCommand::SnapFloating(preset))),
+                "missing {preset:?} for {lang:?} {q}"
+            );
+        }
+    }
+
+    for preset in all_presets {
+        let q = format!(">snap {}", preset.as_str());
+        for lang in [Lang::En, Lang::Vi] {
+            let entries = build_entries(&q, &st, lang);
+            let matches: Vec<_> = entries
+                .iter()
+                .filter(|e| e.action == PaletteAction::WmCmd(WmCommand::SnapFloating(preset)))
+                .collect();
+            assert_eq!(
+                matches.len(),
+                1,
+                "expected single exact match for {preset:?} ({lang:?})"
+            );
+            assert_eq!(matches[0].score, i32::MAX);
+        }
+    }
+
+    for lang in [Lang::En, Lang::Vi] {
+        let corners = build_entries(">goc", &st, lang);
+        for preset in [
+            SnapPreset::TopLeft,
+            SnapPreset::TopRight,
+            SnapPreset::BottomLeft,
+            SnapPreset::BottomRight,
+            SnapPreset::Pip,
+        ] {
+            assert!(
+                corners
+                    .iter()
+                    .any(|e| e.action == PaletteAction::WmCmd(WmCommand::SnapFloating(preset))),
+                "missing corner/pip {preset:?} for >goc ({lang:?})"
+            );
+        }
+        let pip = build_entries(">pip", &st, lang);
+        assert!(pip
+            .iter()
+            .any(|e| e.action == PaletteAction::WmCmd(WmCommand::SnapFloating(SnapPreset::Pip))));
+    }
+}
