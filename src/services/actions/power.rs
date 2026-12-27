@@ -124,6 +124,18 @@ pub(super) fn read_power_plans() -> Vec<PowerPlan> {
     plans
 }
 
+pub fn next_power_plan_guid(plans: &[PowerPlan]) -> Option<String> {
+    if plans.len() < 2 {
+        return None;
+    }
+    let idx = plans
+        .iter()
+        .position(|p| p.active)
+        .map(|i| (i + 1) % plans.len())
+        .unwrap_or(0);
+    Some(plans[idx].guid.clone())
+}
+
 pub(super) fn set_power_plan(guid_str: &str) -> bool {
     let Some(g) = parse_guid(guid_str) else {
         return false;

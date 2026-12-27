@@ -294,7 +294,8 @@ impl super::WmRuntime {
             | WmCommand::Screenshot
             | WmCommand::OpenNotifications
             | WmCommand::OpenSettings
-            | WmCommand::LockWorkstation => {
+            | WmCommand::LockWorkstation
+            | WmCommand::CyclePowerPlan => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {
                     let code = match cmd {
@@ -306,6 +307,7 @@ impl super::WmRuntime {
                         WmCommand::OpenNotifications => 5,
                         WmCommand::OpenSettings => 6,
                         WmCommand::LockWorkstation => 7,
+                        WmCommand::CyclePowerPlan => 8,
                         _ => unreachable!(),
                     };
                     unsafe {

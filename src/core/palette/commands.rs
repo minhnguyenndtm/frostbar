@@ -1271,6 +1271,19 @@ pub(super) fn push_commands(
             &["open-settings", "settings", "windows settings", "cai dat"][..],
             WmCommand::OpenSettings,
         ),
+        (
+            "System: Next power plan",
+            "Hệ thống: Đổi chế độ pin",
+            "power-plan-next · power next · doi che do pin",
+            &[
+                "power-plan-next",
+                "power next",
+                "cycle power",
+                "doi che do pin",
+                "che do nguon",
+            ][..],
+            WmCommand::CyclePowerPlan,
+        ),
     ] {
         let before = out.len();
         push_command(

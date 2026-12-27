@@ -3,7 +3,7 @@ mod power;
 mod registry;
 mod wallpaper;
 
-pub use power::{format_colorref_hex, format_colorref_rgb, CLR_INVALID};
+pub use power::{format_colorref_hex, format_colorref_rgb, next_power_plan_guid, CLR_INVALID};
 
 #[cfg(test)]
 mod tests;

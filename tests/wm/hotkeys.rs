@@ -687,6 +687,7 @@ fn system_utility_commands_parse_strictly() {
         ("open-notifications", WmCommand::OpenNotifications),
         ("open-settings", WmCommand::OpenSettings),
         ("lock-workstation", WmCommand::LockWorkstation),
+        ("power-plan-next", WmCommand::CyclePowerPlan),
     ] {
         assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
         assert_eq!(

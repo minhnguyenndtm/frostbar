@@ -1,9 +1,11 @@
 use windows::core::GUID;
 
 use super::power::{
-    format_colorref_hex, format_colorref_rgb, guid_to_string, parse_guid, CLR_INVALID,
+    format_colorref_hex, format_colorref_rgb, guid_to_string, next_power_plan_guid, parse_guid,
+    CLR_INVALID,
 };
 use super::wide_null;
+use crate::core::state::PowerPlan;
 
 #[test]
 fn wide_null_empty_string_yields_only_terminator() {
@@ -146,4 +148,27 @@ fn format_colorref_decodes_bgr_and_rejects_invalid() {
     );
     assert_eq!(format_colorref_hex(CLR_INVALID), None);
     assert_eq!(format_colorref_rgb(CLR_INVALID), None);
+}
+
+#[test]
+fn next_power_plan_guid_cycles_and_handles_edge_cases() {
+    let plan = |guid: &str, active: bool| PowerPlan {
+        guid: guid.into(),
+        name: guid.into(),
+        active,
+    };
+    assert_eq!(next_power_plan_guid(&[]), None);
+    assert_eq!(next_power_plan_guid(&[plan("p1", true)]), None);
+
+    let two = [plan("p1", true), plan("p2", false)];
+    assert_eq!(next_power_plan_guid(&two), Some("p2".into()));
+
+    let three_mid = [plan("p1", false), plan("p2", true), plan("p3", false)];
+    assert_eq!(next_power_plan_guid(&three_mid), Some("p3".into()));
+
+    let three_last = [plan("p1", false), plan("p2", false), plan("p3", true)];
+    assert_eq!(next_power_plan_guid(&three_last), Some("p1".into()));
+
+    let none_active = [plan("p1", false), plan("p2", false)];
+    assert_eq!(next_power_plan_guid(&none_active), Some("p1".into()));
 }

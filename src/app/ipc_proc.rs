@@ -160,6 +160,17 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             LRESULT(0)
         }
         WM_SYS_TOGGLE_CMD => {
+            if wp.0 == 8 {
+                with_shell(|sh| {
+                    let next = sh.svc.state.control.read().ok().and_then(|c| {
+                        frostbar::services::actions::next_power_plan_guid(&c.power_plans)
+                    });
+                    if let Some(guid) = next {
+                        sh.svc.actions.send(SysAction::SetPowerPlan(guid));
+                    }
+                });
+                return LRESULT(0);
+            }
             let action = match wp.0 {
                 0 => SysAction::ToggleCaffeine,
                 1 => SysAction::ToggleDnd,

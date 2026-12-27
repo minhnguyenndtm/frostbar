@@ -87,6 +87,7 @@ pub enum WmCommand {
     OpenNotifications,
     OpenSettings,
     LockWorkstation,
+    CyclePowerPlan,
     WmExit,
     Shutdown,
 }
@@ -334,6 +335,7 @@ impl WmCommand {
             "open-notifications" => (tokens.len() == 1).then_some(Self::OpenNotifications),
             "open-settings" => (tokens.len() == 1).then_some(Self::OpenSettings),
             "lock-workstation" => (tokens.len() == 1).then_some(Self::LockWorkstation),
+            "power-plan-next" => (tokens.len() == 1).then_some(Self::CyclePowerPlan),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

@@ -643,3 +643,25 @@ fn palette_volume_commands_match_prefix_and_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_power_plan_next_matches_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title) in [
+        (Lang::En, ">power-plan-next", "System: Next power plan"),
+        (Lang::En, ">power next", "System: Next power plan"),
+        (Lang::En, ">cycle power", "System: Next power plan"),
+        (Lang::Vi, ">power-plan-next", "Hệ thống: Đổi chế độ pin"),
+        (Lang::Vi, ">doi che do pin", "Hệ thống: Đổi chế độ pin"),
+        (Lang::Vi, ">che do nguon", "Hệ thống: Đổi chế độ pin"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries.iter().any(|e| {
+                e.action == PaletteAction::WmCmd(WmCommand::CyclePowerPlan) && e.title == title
+            }),
+            "missing CyclePowerPlan ({title}) for {lang:?} {q}"
+        );
+    }
+}
