@@ -242,6 +242,10 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 });
                 return LRESULT(0);
             }
+            if wp.0 == 19 {
+                with_shell(|sh| sh.close_popup());
+                return LRESULT(0);
+            }
             let action = match wp.0 {
                 0 => SysAction::ToggleCaffeine,
                 1 => SysAction::ToggleDnd,
@@ -251,6 +255,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 5 => SysAction::Notifications,
                 6 => SysAction::Settings,
                 7 => SysAction::Lock,
+                20 => SysAction::RefreshState,
                 _ => return LRESULT(0),
             };
             with_shell(|sh| sh.svc.actions.send(action));

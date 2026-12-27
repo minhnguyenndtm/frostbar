@@ -858,3 +858,32 @@ fn palette_open_media_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_refresh_state_matches_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title) in [
+        (Lang::En, ">refresh-state", "System: Refresh state"),
+        (Lang::En, ">refresh state", "System: Refresh state"),
+        (Lang::Vi, ">refresh-state", "Hệ thống: Làm mới trạng thái"),
+        (
+            Lang::Vi,
+            ">lam moi trang thai",
+            "Hệ thống: Làm mới trạng thái",
+        ),
+        (
+            Lang::Vi,
+            ">cap nhat trang thai",
+            "Hệ thống: Làm mới trạng thái",
+        ),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries.iter().any(
+                |e| e.action == PaletteAction::WmCmd(WmCommand::RefreshState) && e.title == title
+            ),
+            "missing RefreshState ({title}) for {lang:?} {q}"
+        );
+    }
+}

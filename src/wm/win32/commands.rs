@@ -305,7 +305,9 @@ impl super::WmRuntime {
             | WmCommand::OpenCalendar
             | WmCommand::OpenControl
             | WmCommand::OpenSystem
-            | WmCommand::OpenMedia => {
+            | WmCommand::OpenMedia
+            | WmCommand::ClosePopup
+            | WmCommand::RefreshState => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {
                     let code = match cmd {
@@ -328,6 +330,8 @@ impl super::WmRuntime {
                         WmCommand::OpenControl => 16,
                         WmCommand::OpenSystem => 17,
                         WmCommand::OpenMedia => 18,
+                        WmCommand::ClosePopup => 19,
+                        WmCommand::RefreshState => 20,
                         _ => unreachable!(),
                     };
                     unsafe {

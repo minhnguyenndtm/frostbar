@@ -98,6 +98,8 @@ pub enum WmCommand {
     OpenControl,
     OpenSystem,
     OpenMedia,
+    ClosePopup,
+    RefreshState,
     WmExit,
     Shutdown,
 }
@@ -356,6 +358,8 @@ impl WmCommand {
             "open-control" => (tokens.len() == 1).then_some(Self::OpenControl),
             "open-system" => (tokens.len() == 1).then_some(Self::OpenSystem),
             "open-media" => (tokens.len() == 1).then_some(Self::OpenMedia),
+            "close-popup" => (tokens.len() == 1).then_some(Self::ClosePopup),
+            "refresh-state" => (tokens.len() == 1).then_some(Self::RefreshState),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

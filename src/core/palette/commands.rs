@@ -1381,6 +1381,18 @@ pub(super) fn push_commands(
             ][..],
             WmCommand::ToggleLanguage,
         ),
+        (
+            "System: Refresh state",
+            "Hệ thống: Làm mới trạng thái",
+            "refresh-state · refresh state · lam moi trang thai · cap nhat trang thai",
+            &[
+                "refresh-state",
+                "refresh state",
+                "lam moi trang thai",
+                "cap nhat trang thai",
+            ][..],
+            WmCommand::RefreshState,
+        ),
     ] {
         let before = out.len();
         push_command(
