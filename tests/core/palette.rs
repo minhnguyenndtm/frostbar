@@ -532,3 +532,35 @@ fn palette_brightness_commands_match_dynamic_and_en_vi_aliases() {
         .iter()
         .any(|e| e.title == "Độ sáng +10%"));
 }
+
+#[test]
+fn palette_system_toggle_commands_match_en_and_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, expected) in [
+        (Lang::En, ">toggle-caffeine", WmCommand::ToggleCaffeine),
+        (Lang::Vi, ">giu sang", WmCommand::ToggleCaffeine),
+        (Lang::En, ">dnd", WmCommand::ToggleDnd),
+        (Lang::Vi, ">khong lam phien", WmCommand::ToggleDnd),
+        (Lang::En, ">toggle-bluetooth", WmCommand::ToggleBluetooth),
+        (Lang::Vi, ">bluetooth", WmCommand::ToggleBluetooth),
+        (Lang::En, ">dark mode", WmCommand::ToggleTheme),
+        (Lang::Vi, ">sang toi", WmCommand::ToggleTheme),
+        (Lang::En, ">screenshot", WmCommand::Screenshot),
+        (Lang::Vi, ">chup man hinh", WmCommand::Screenshot),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone())),
+            "missing {expected:?} for {lang:?} {q}"
+        );
+    }
+    assert!(build_entries(">screenshot", &st, Lang::Vi)
+        .iter()
+        .any(|e| e.title == "Hệ thống: Chụp màn hình"));
+    assert!(build_entries(">toggle-theme", &st, Lang::En)
+        .iter()
+        .any(|e| e.title == "System: Toggle Dark/Light"));
+}

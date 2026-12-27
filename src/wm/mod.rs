@@ -77,6 +77,11 @@ pub enum WmCommand {
     MediaPrev,
     SetBrightness(u8),
     AdjustBrightness(i16),
+    ToggleCaffeine,
+    ToggleDnd,
+    ToggleBluetooth,
+    ToggleTheme,
+    Screenshot,
     WmExit,
     Shutdown,
 }
@@ -301,6 +306,11 @@ impl WmCommand {
             "media-next" => (tokens.len() == 1).then_some(Self::MediaNext),
             "media-prev" => (tokens.len() == 1).then_some(Self::MediaPrev),
             "brightness" => parse_brightness_cmd(tokens.get(1).copied(), tokens.len()),
+            "toggle-caffeine" => (tokens.len() == 1).then_some(Self::ToggleCaffeine),
+            "toggle-dnd" => (tokens.len() == 1).then_some(Self::ToggleDnd),
+            "toggle-bluetooth" => (tokens.len() == 1).then_some(Self::ToggleBluetooth),
+            "toggle-theme" => (tokens.len() == 1).then_some(Self::ToggleTheme),
+            "screenshot" => (tokens.len() == 1).then_some(Self::Screenshot),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

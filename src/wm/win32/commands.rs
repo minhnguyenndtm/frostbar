@@ -273,6 +273,31 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::ToggleCaffeine
+            | WmCommand::ToggleDnd
+            | WmCommand::ToggleBluetooth
+            | WmCommand::ToggleTheme
+            | WmCommand::Screenshot => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    let code = match cmd {
+                        WmCommand::ToggleCaffeine => 0,
+                        WmCommand::ToggleDnd => 1,
+                        WmCommand::ToggleBluetooth => 2,
+                        WmCommand::ToggleTheme => 3,
+                        WmCommand::Screenshot => 4,
+                        _ => unreachable!(),
+                    };
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(ipc as _),
+                            WM_SYS_TOGGLE_CMD,
+                            WPARAM(code),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
             WmCommand::ShellExec(command) => {
                 let resolved = if command == "__TERMINAL__" {
                     self.cfg.terminal.clone()

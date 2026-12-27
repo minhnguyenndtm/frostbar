@@ -7,7 +7,7 @@ use frostbar::core::state::{
     TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_AUDIO_NEXT_OUTPUT, WM_AUDIO_TOGGLE_MUTE,
     WM_BRIGHTNESS_CMD, WM_MEDIA_CMD, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES,
     WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG,
-    WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+    WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_SYS_TOGGLE_CMD, WM_TOGGLE_DESKTOP,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
@@ -132,6 +132,18 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                     sh.svc.actions.send(SysAction::SetBrightness(target));
                 }
             });
+            LRESULT(0)
+        }
+        WM_SYS_TOGGLE_CMD => {
+            let action = match wp.0 {
+                0 => SysAction::ToggleCaffeine,
+                1 => SysAction::ToggleDnd,
+                2 => SysAction::ToggleBluetooth,
+                3 => SysAction::ToggleTheme,
+                4 => SysAction::Screenshot,
+                _ => return LRESULT(0),
+            };
+            with_shell(|sh| sh.svc.actions.send(action));
             LRESULT(0)
         }
         WM_TOGGLE_DESKTOP => {

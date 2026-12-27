@@ -1142,6 +1142,69 @@ pub(super) fn push_commands(
             }
         }
     }
+    // Quick Actions: System toggles (`> toggle-caffeine`, `> dnd`, `> bluetooth`, `> toggle-theme`, `> screenshot`)
+    for (title_en, title_vi, subtitle, aliases, cmd) in [
+        (
+            "System: Toggle Caffeine",
+            "Hệ thống: Giữ màn hình sáng",
+            "toggle-caffeine · keep awake · giu sang",
+            &["toggle-caffeine", "keep awake", "giu sang"][..],
+            WmCommand::ToggleCaffeine,
+        ),
+        (
+            "System: Toggle Do Not Disturb",
+            "Hệ thống: Không làm phiền",
+            "toggle-dnd · dnd · khong lam phien",
+            &["toggle-dnd", "dnd", "khong lam phien"][..],
+            WmCommand::ToggleDnd,
+        ),
+        (
+            "System: Toggle Bluetooth",
+            "Hệ thống: Bật/tắt Bluetooth",
+            "toggle-bluetooth · bluetooth",
+            &["toggle-bluetooth", "bluetooth"][..],
+            WmCommand::ToggleBluetooth,
+        ),
+        (
+            "System: Toggle Dark/Light",
+            "Hệ thống: Chuyển Sáng/Tối",
+            "toggle-theme · dark mode · sang toi",
+            &["toggle-theme", "dark mode", "light mode", "sang toi"][..],
+            WmCommand::ToggleTheme,
+        ),
+        (
+            "System: Screenshot",
+            "Hệ thống: Chụp màn hình",
+            "screenshot · snip · chup man hinh",
+            &["screenshot", "snip", "chup man hinh"][..],
+            WmCommand::Screenshot,
+        ),
+    ] {
+        let before = out.len();
+        push_command(
+            out,
+            term,
+            lang,
+            title_en,
+            title_vi,
+            subtitle,
+            PaletteAction::WmCmd(cmd.clone()),
+        );
+        if out.len() == before {
+            if let Some((score, _)) = aliases.iter().find_map(|a| fuzzy_score(term, a)) {
+                let title = if lang == Lang::Vi { title_vi } else { title_en };
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Commands,
+                    title: title.to_string(),
+                    subtitle: subtitle.to_string(),
+                    badge: "CMD".into(),
+                    action: PaletteAction::WmCmd(cmd),
+                    score,
+                    match_indices: Vec::new(),
+                });
+            }
+        }
+    }
     let audio_filter = lower_term
         .strip_prefix("audio")
         .map(|r| r.trim())

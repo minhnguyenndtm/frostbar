@@ -662,3 +662,21 @@ fn brightness_commands_parse_and_resolve_strictly() {
         Some(0)
     );
 }
+
+#[test]
+fn system_toggle_commands_parse_strictly() {
+    for (raw, expected) in [
+        ("toggle-caffeine", WmCommand::ToggleCaffeine),
+        ("toggle-dnd", WmCommand::ToggleDnd),
+        ("toggle-bluetooth", WmCommand::ToggleBluetooth),
+        ("toggle-theme", WmCommand::ToggleTheme),
+        ("screenshot", WmCommand::Screenshot),
+    ] {
+        assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
+        assert_eq!(
+            WmCommand::parse(&format!("{raw} extra")),
+            None,
+            "should reject extra arg: {raw}"
+        );
+    }
+}
