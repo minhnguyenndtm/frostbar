@@ -142,9 +142,11 @@ mod helpers;
 use helpers::*;
 pub use helpers::{
     alt_drag_can_start, alt_drag_exceeded_threshold, alt_drag_should_continue, alt_drag_start_kind,
-    compute_alt_drag_rect, ffm_step, is_owned_app_dialog, is_unread_title_change,
-    should_ignore_empty_ws_fallback, AltDragKind, FfmInputs, FfmStep, ALT_DRAG_THRESHOLD_PX,
-    FFM_DEBOUNCE,
+    claim_pending_startup_workspace, compute_alt_drag_rect, ffm_step, is_owned_app_dialog,
+    is_unread_title_change, normalize_process_stem, plan_startup_launches,
+    prune_expired_startup_launches, should_ignore_empty_ws_fallback, startup_app_already_running,
+    startup_app_process_name, AltDragKind, FfmInputs, FfmStep, PendingStartupLaunch,
+    ALT_DRAG_THRESHOLD_PX, FFM_DEBOUNCE, STARTUP_LAUNCH_TTL,
 };
 
 struct WmRuntime {
@@ -167,6 +169,7 @@ struct WmRuntime {
     empty_ws_guard_until: Option<Instant>,
     overlay_over_empty_ws: bool,
     pending_scratchpad_spawn: Option<(String, Instant)>,
+    pending_startup_launches: Vec<PendingStartupLaunch>,
     /// HWNDs whose opacity was modified by FrostBar (`true` if we added `WS_EX_LAYERED`).
     opacity_modified: HashMap<isize, bool>,
     /// HWNDs pinned topmost by FrostBar so we restore `HWND_NOTOPMOST` on exit.
@@ -405,6 +408,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 empty_ws_guard_until: None,
                 overlay_over_empty_ws: false,
                 pending_scratchpad_spawn: None,
+                pending_startup_launches: Vec::new(),
                 opacity_modified: HashMap::new(),
                 topmost_by_us: HashSet::new(),
                 pointer_timer_ms: 0,
@@ -443,6 +447,18 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                     guard.hooks.push(h);
                 }
             }
+
+            // Launch opt-in startup app profiles once hooks are active so new windows
+            // are routed straight to their configured workspaces.
+            WM_RT.with(|cell| {
+                if let Ok(mut b) = cell.try_borrow_mut() {
+                    if let Some(rt) = b.as_mut() {
+                        if !rt.cfg.startup_apps.is_empty() {
+                            rt.launch_startup_apps(true);
+                        }
+                    }
+                }
+            });
 
             let _ = SetTimer(hwnd, TIMER_PRUNE, 2000, None);
             guard.timer_armed = true;

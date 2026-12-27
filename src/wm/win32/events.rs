@@ -167,13 +167,20 @@ impl super::WmRuntime {
                         if !self.in_movesize {
                             let floating = rule.action == RuleAction::Floating;
                             let was_on_desk = self.tree.any_monitor_on_desk();
+                            let target_ws = rule.workspace.clone().or_else(|| {
+                                claim_pending_startup_workspace(
+                                    &mut self.pending_startup_launches,
+                                    &proc_name,
+                                    Instant::now(),
+                                )
+                            });
                             if self.tree.add_window(
                                 raw,
                                 title.clone(),
                                 proc_name.clone(),
                                 rect,
                                 floating,
-                                rule.workspace.as_deref(),
+                                target_ws.as_deref(),
                             ) {
                                 self.tree.set_window_pid(raw, pid);
                                 self.apply_rule_match(raw, &rule);
@@ -214,9 +221,16 @@ impl super::WmRuntime {
                         let floating = rule.action == RuleAction::Floating;
                         let was_on_desk = self.tree.any_monitor_on_desk();
                         let is_fg = unsafe { GetForegroundWindow() == hwnd };
+                        let target_ws = rule.workspace.clone().or_else(|| {
+                            claim_pending_startup_workspace(
+                                &mut self.pending_startup_launches,
+                                &proc_name,
+                                Instant::now(),
+                            )
+                        });
                         // WM-05: background show/uncloak on `0 Desk` without an explicit rule
-                        // workspace must not involuntarily exit `0 Desk` or steal focus.
-                        let added = if !is_fg && was_on_desk && rule.workspace.is_none() {
+                        // or startup workspace must not involuntarily exit `0 Desk` or steal focus.
+                        let added = if !is_fg && was_on_desk && target_ws.is_none() {
                             self.tree.add_window_background(
                                 raw,
                                 title.clone(),
@@ -231,7 +245,7 @@ impl super::WmRuntime {
                                 proc_name.clone(),
                                 rect,
                                 floating,
-                                rule.workspace.as_deref(),
+                                target_ws.as_deref(),
                             )
                         };
                         if added {
@@ -439,6 +453,7 @@ impl super::WmRuntime {
             .retain(|&raw, _| unsafe { IsWindow(HWND(raw as _)).as_bool() });
         self.topmost_by_us
             .retain(|&raw| unsafe { IsWindow(HWND(raw as _)).as_bool() });
+        prune_expired_startup_launches(&mut self.pending_startup_launches, Instant::now());
         let hidden_managed_owners: Vec<isize> = self
             .tree
             .windows

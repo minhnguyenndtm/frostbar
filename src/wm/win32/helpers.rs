@@ -497,6 +497,133 @@ pub fn is_unread_title_change(old: &str, new: &str) -> bool {
     }
 }
 
+/// Window placement TTL for apps spawned from `wm.startup_apps`.
+pub const STARTUP_LAUNCH_TTL: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingStartupLaunch {
+    pub process: String,
+    pub workspace: String,
+    pub launched_at: Instant,
+}
+
+/// Normalizes an executable path or process name into a lowercase stem without `.exe`.
+pub fn normalize_process_stem(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let file = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed).trim();
+    let stem = if file.len() >= 4 && file[file.len() - 4..].eq_ignore_ascii_case(".exe") {
+        &file[..file.len() - 4]
+    } else {
+        file
+    };
+    stem.trim().to_ascii_lowercase()
+}
+
+/// Resolves the normalized process stem for a startup app entry, preferring `process`
+/// and falling back to the executable name parsed from `command`.
+pub fn startup_app_process_name(entry: &crate::core::config::StartupAppConfig) -> Option<String> {
+    if let Some(ref proc_name) = entry.process {
+        let stem = normalize_process_stem(proc_name);
+        if !stem.is_empty() {
+            return Some(stem);
+        }
+    }
+    let (exe, _) = split_command_line(entry.command.trim());
+    let stem = normalize_process_stem(&exe);
+    (!stem.is_empty()).then_some(stem)
+}
+
+/// Returns `true` when a non-scratchpad managed window matching `entry` is already open
+/// in `entry.workspace`.
+pub fn startup_app_already_running(
+    tree: &WmTree,
+    entry: &crate::core::config::StartupAppConfig,
+) -> bool {
+    let target_ws = entry.workspace.trim();
+    if target_ws.is_empty() || crate::wm::tree::is_desk_name(target_ws) {
+        return false;
+    }
+    let Some(target_proc) = startup_app_process_name(entry) else {
+        return false;
+    };
+    tree.windows.values().any(|win| {
+        !tree.is_in_any_scratchpad(win.hwnd)
+            && win.workspace_id == target_ws
+            && normalize_process_stem(&win.process_name) == target_proc
+    })
+}
+
+/// Removes pending startup workspace assignments older than [`STARTUP_LAUNCH_TTL`].
+pub fn prune_expired_startup_launches(pending: &mut Vec<PendingStartupLaunch>, now: Instant) {
+    pending.retain(|p| {
+        !now.checked_duration_since(p.launched_at)
+            .is_some_and(|age| age > STARTUP_LAUNCH_TTL)
+    });
+}
+
+/// Claims the first unexpired pending target workspace matching `process_name` (FIFO).
+pub fn claim_pending_startup_workspace(
+    pending: &mut Vec<PendingStartupLaunch>,
+    process_name: &str,
+    now: Instant,
+) -> Option<String> {
+    prune_expired_startup_launches(pending, now);
+    let stem = normalize_process_stem(process_name);
+    if stem.is_empty() {
+        return None;
+    }
+    let idx = pending.iter().position(|p| {
+        p.process == stem && !p.workspace.is_empty() && !crate::wm::tree::is_desk_name(&p.workspace)
+    })?;
+    Some(pending.remove(idx).workspace)
+}
+
+/// Plans which startup app commands to spawn, skipping entries already running in their
+/// target workspace or already queued for the same `(process, workspace)`, and records
+/// pending workspace assignments for the commands to be launched.
+pub fn plan_startup_launches(
+    tree: &WmTree,
+    entries: &[crate::core::config::StartupAppConfig],
+    pending: &mut Vec<PendingStartupLaunch>,
+    only_auto: bool,
+    now: Instant,
+) -> Vec<String> {
+    prune_expired_startup_launches(pending, now);
+    let mut commands = Vec::new();
+    for entry in entries {
+        if only_auto && !entry.launch_on_startup {
+            continue;
+        }
+        let cmd = entry.command.trim();
+        let ws = entry.workspace.trim();
+        if cmd.is_empty() || ws.is_empty() || crate::wm::tree::is_desk_name(ws) {
+            continue;
+        }
+        if startup_app_already_running(tree, entry) {
+            continue;
+        }
+        let proc_stem = startup_app_process_name(entry);
+        if let Some(ref proc) = proc_stem {
+            if pending
+                .iter()
+                .any(|p| p.process == *proc && p.workspace == ws)
+            {
+                continue;
+            }
+            pending.push(PendingStartupLaunch {
+                process: proc.clone(),
+                workspace: ws.to_string(),
+                launched_at: now,
+            });
+        }
+        commands.push(cmd.to_string());
+    }
+    commands
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_unread_title_change;

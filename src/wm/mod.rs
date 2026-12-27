@@ -104,6 +104,7 @@ pub enum WmCommand {
     SwitchWindows,
     OpenConfig,
     ToggleBarAutohide,
+    LaunchStartupApps,
     WmExit,
     Shutdown,
 }
@@ -371,6 +372,7 @@ impl WmCommand {
             "switch-windows" => (tokens.len() == 1).then_some(Self::SwitchWindows),
             "open-config" => (tokens.len() == 1).then_some(Self::OpenConfig),
             "toggle-bar-autohide" => (tokens.len() == 1).then_some(Self::ToggleBarAutohide),
+            "launch-startup" => (tokens.len() == 1).then_some(Self::LaunchStartupApps),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

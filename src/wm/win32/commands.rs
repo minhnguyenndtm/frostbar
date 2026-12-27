@@ -358,6 +358,31 @@ impl super::WmRuntime {
                 };
                 spawn_shell_exec(resolved);
             }
+            WmCommand::LaunchStartupApps => {
+                let lang = self.state.lang();
+                if self.cfg.startup_apps.is_empty() {
+                    let msg = if lang == crate::core::i18n::Lang::Vi {
+                        "Chưa cấu hình ứng dụng khởi động"
+                    } else {
+                        "No startup apps configured"
+                    };
+                    self.state.set_toast(msg, false, 2200);
+                } else {
+                    let launched = self.launch_startup_apps(false);
+                    let msg = if launched == 0 {
+                        if lang == crate::core::i18n::Lang::Vi {
+                            "Ứng dụng khởi động đã mở sẵn".to_string()
+                        } else {
+                            "Startup apps already running".to_string()
+                        }
+                    } else if lang == crate::core::i18n::Lang::Vi {
+                        format!("Đã mở {launched} ứng dụng khởi động")
+                    } else {
+                        format!("Launched {launched} startup app(s)")
+                    };
+                    self.state.set_toast(msg, false, 2200);
+                }
+            }
             WmCommand::ReloadConfig => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {
@@ -837,6 +862,21 @@ impl super::WmRuntime {
             }
         }
         None
+    }
+
+    pub(super) fn launch_startup_apps(&mut self, only_auto: bool) -> usize {
+        let cmds = plan_startup_launches(
+            &self.tree,
+            &self.cfg.startup_apps,
+            &mut self.pending_startup_launches,
+            only_auto,
+            Instant::now(),
+        );
+        let count = cmds.len();
+        for cmd in cmds {
+            spawn_shell_exec(cmd);
+        }
+        count
     }
 
     pub(super) fn try_claim_pending_scratchpad(

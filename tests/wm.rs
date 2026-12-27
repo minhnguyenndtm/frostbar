@@ -1,6 +1,7 @@
 mod wm {
     mod f16_monitors;
     mod f31_snap;
+    mod f34_startup;
     mod f6_pointer;
     mod f9_layouts;
     mod fuzz;

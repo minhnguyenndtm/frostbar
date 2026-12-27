@@ -1035,3 +1035,34 @@ fn palette_bar_autohide_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_launch_startup_matches_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title) in [
+        (Lang::En, ">launch-startup", "WM: Launch startup apps"),
+        (Lang::En, ">launch startup", "WM: Launch startup apps"),
+        (Lang::En, ">startup apps", "WM: Launch startup apps"),
+        (Lang::Vi, ">launch-startup", "WM: Mở ứng dụng khởi động"),
+        (
+            Lang::Vi,
+            ">mo ung dung khoi dong",
+            "WM: Mở ứng dụng khởi động",
+        ),
+        (Lang::Vi, ">khoi dong", "WM: Mở ứng dụng khởi động"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        let matches: Vec<_> = entries
+            .iter()
+            .filter(|e| {
+                e.action == PaletteAction::WmCmd(WmCommand::LaunchStartupApps) && e.title == title
+            })
+            .collect();
+        assert_eq!(
+            matches.len(),
+            1,
+            "expected single LaunchStartupApps ({title}) for {lang:?} {q}"
+        );
+    }
+}

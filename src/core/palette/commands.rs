@@ -1589,6 +1589,42 @@ pub(super) fn push_commands(
             });
         }
     }
+    let startup_before = out.len();
+    push_command(
+        out,
+        term,
+        lang,
+        "WM: Launch startup apps",
+        "WM: Mở ứng dụng khởi động",
+        "launch-startup · startup apps · mo ung dung khoi dong",
+        PaletteAction::WmCmd(WmCommand::LaunchStartupApps),
+    );
+    if out.len() == startup_before {
+        if let Some((score, _)) = [
+            "launch-startup",
+            "startup apps",
+            "mo ung dung khoi dong",
+            "khoi dong",
+        ]
+        .into_iter()
+        .find_map(|a| fuzzy_score(term, a))
+        {
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: if lang == Lang::Vi {
+                    "WM: Mở ứng dụng khởi động"
+                } else {
+                    "WM: Launch startup apps"
+                }
+                .into(),
+                subtitle: "launch-startup · startup apps · mo ung dung khoi dong".into(),
+                badge: "CMD".into(),
+                action: PaletteAction::WmCmd(WmCommand::LaunchStartupApps),
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     if mode == PaletteMode::Commands
         || lower_term.starts_with("snap")
         || lower_term == "pip"

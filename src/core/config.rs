@@ -44,6 +44,8 @@ pub struct WmConfig {
     pub rules: Vec<WindowRule>,
     /// Named scratchpad slots: slot name -> launch/match/geometry config.
     pub scratchpads: std::collections::BTreeMap<String, ScratchpadConfig>,
+    /// Opt-in workspace startup app profiles launched at WM startup or via `launch-startup`.
+    pub startup_apps: Vec<StartupAppConfig>,
 }
 
 impl Default for WmConfig {
@@ -75,6 +77,7 @@ impl Default for WmConfig {
             keybindings: std::collections::BTreeMap::new(),
             rules: Vec::new(),
             scratchpads: std::collections::BTreeMap::new(),
+            startup_apps: Vec::new(),
         }
     }
 }
@@ -191,6 +194,44 @@ impl WmConfig {
                 (!key.is_empty() && has_target).then_some((key, sp))
             })
             .collect();
+        self.startup_apps = std::mem::take(&mut self.startup_apps)
+            .into_iter()
+            .filter_map(|mut entry| {
+                entry.command = entry.command.trim().to_string();
+                entry.process = trim_non_empty(entry.process);
+                entry.workspace = entry.workspace.trim().to_string();
+                let valid = !entry.command.is_empty()
+                    && !entry.workspace.is_empty()
+                    && !crate::wm::tree::is_desk_name(&entry.workspace);
+                valid.then_some(entry)
+            })
+            .take(MAX_STARTUP_APPS)
+            .collect();
+    }
+}
+
+/// Maximum number of configured startup app profiles retained after normalization.
+pub const MAX_STARTUP_APPS: usize = 32;
+
+/// Configuration for a workspace startup app profile (`wm.startup_apps`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StartupAppConfig {
+    pub command: String,
+    pub process: Option<String>,
+    pub workspace: String,
+    #[serde(default = "default_true")]
+    pub launch_on_startup: bool,
+}
+
+impl Default for StartupAppConfig {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            process: None,
+            workspace: String::new(),
+            launch_on_startup: true,
+        }
     }
 }
 

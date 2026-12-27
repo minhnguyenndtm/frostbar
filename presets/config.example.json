@@ -69,6 +69,7 @@
     "extra_floating_processes": [],
     "rules": [],
     "scratchpads": {},
+    "startup_apps": [],
     "keybindings": {
       "alt+space": "open-palette",
       "alt+/": "open-cheatsheet",
