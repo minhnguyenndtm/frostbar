@@ -323,7 +323,7 @@ pub fn render(
                         right: row_r.left + 30.0,
                         bottom: row_r.top + 30.5,
                     };
-                    let on_apple_sel = win.has_focus && th.is_apple_glass();
+                    let on_apple_sel = win.has_focus && th.liquid_glass;
                     draw_app_icon(
                         ctx,
                         surf,

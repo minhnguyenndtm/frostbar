@@ -21,7 +21,7 @@ pub(super) fn draw_quick_tiles(
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> f32 {
     let th = theme::active();
-    let is_apple = th.is_apple_glass();
+    let is_apple = th.liquid_glass;
     let mod_x = if is_apple { 6.0 } else { 12.0 };
     let inner_x = mod_x + 10.0;
     let inner_w = cw - 20.0;
@@ -34,8 +34,6 @@ pub(super) fn draw_quick_tiles(
     };
     if is_apple {
         surf.draw_apple_glass_panel(card1, 20.0, GlassKind::Popup, None, true);
-    } else if th.liquid_glass {
-        surf.draw_glass_control(card1, 12.0, GlassControlStyle::Container);
     } else {
         surf.fill_rounded_rect(card1, 9.0, th.card_bg);
         surf.stroke_rounded_rect(card1, 9.0, th.border_subtle, 1.0, None);
@@ -264,15 +262,6 @@ fn draw_split_pill(
         } else if hovered {
             surf.draw_glass_control(rect, r, GlassControlStyle::Hover);
         }
-    } else if th.liquid_glass {
-        let st = if active {
-            GlassControlStyle::Prominent
-        } else if hovered {
-            GlassControlStyle::Hover
-        } else {
-            GlassControlStyle::Regular
-        };
-        surf.draw_glass_control(rect, r, st);
     } else if active {
         surf.fill_gradient_rounded_rect(rect, 8.0, th.ws_focused_a, th.ws_focused_b, false);
         surf.stroke_rounded_rect(rect, 8.0, th.ws_focused_border, 1.0, None);

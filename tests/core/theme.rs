@@ -1,7 +1,7 @@
 use frostbar::core::theme::{
     active, apply_preset, glass_appearance, glass_variant, icons, popup_radius, process_app_icon,
     resolve_surface_is_light, set_active, set_glass_appearance, set_glass_variant,
-    with_surface_tone, GlassAppearance, GlassMode, GlassVariant, ThemePalette, ThemePreset, BAR_BG,
+    with_surface_tone, GlassAppearance, GlassVariant, ThemePalette, ThemePreset, BAR_BG,
     FONT_FAMILY, PRESET_NAMES,
 };
 use windows::core::PCWSTR;
@@ -102,13 +102,12 @@ fn theme_preset_parse_is_case_insensitive_with_frost_default() {
     assert_eq!(ThemePreset::parse("apple-glass"), ThemePreset::LiquidGlass);
     assert_eq!(ThemePreset::parse("tahoe"), ThemePreset::LiquidGlass);
     assert_eq!(ThemePreset::parse("tahoe-glass"), ThemePreset::LiquidGlass);
-    assert_eq!(ThemePreset::parse("frost-glass"), ThemePreset::FrostGlass);
+    assert_eq!(ThemePreset::parse("frost-glass"), ThemePreset::LiquidGlass);
     assert_eq!(
         ThemePreset::parse("liquid-glass-legacy"),
-        ThemePreset::FrostGlass
+        ThemePreset::LiquidGlass
     );
     assert!(ThemePreset::LiquidGlass.uses_glass());
-    assert!(ThemePreset::FrostGlass.uses_glass());
     assert!(!ThemePreset::Frost.uses_glass());
     assert_eq!(ThemePreset::parse("unknown"), ThemePreset::Frost);
     assert_eq!(ThemePreset::parse(""), ThemePreset::Frost);
@@ -120,8 +119,7 @@ fn theme_preset_parse_is_case_insensitive_with_frost_default() {
             "nord",
             "gruvbox",
             "wallpaper",
-            "liquid-glass",
-            "frost-glass"
+            "liquid-glass"
         ]
     );
     for name in PRESET_NAMES {
@@ -137,7 +135,6 @@ fn theme_palettes_are_distinct_and_high_contrast() {
         ("nord", ThemePalette::nord()),
         ("gruvbox", ThemePalette::gruvbox()),
         ("liquid-glass", ThemePalette::liquid_glass()),
-        ("frost-glass", ThemePalette::frost_glass()),
         (
             "wallpaper",
             ThemePalette::from_wallpaper_rgb([30, 110, 235], [240, 120, 25], [48, 36, 30]),
@@ -290,8 +287,7 @@ fn glass_variant_appearance_config_compat_and_wcag() {
     let light = ThemePalette::apple_liquid_light();
     let dark = ThemePalette::apple_liquid_dark();
     assert!(light.is_light && !dark.is_light);
-    assert_eq!(light.glass_mode, GlassMode::AppleLiquid);
-    assert_eq!(dark.glass_mode, GlassMode::AppleLiquid);
+    assert!(light.liquid_glass && dark.liquid_glass);
     assert_eq!(color_tuple(light.prominent_text), (1.0, 1.0, 1.0, 1.0));
     assert_eq!(color_tuple(dark.prominent_text), (1.0, 1.0, 1.0, 1.0));
 
@@ -322,7 +318,7 @@ fn glass_variant_appearance_config_compat_and_wcag() {
     let _ = apply_preset("liquid-glass");
     assert_eq!(popup_radius(), 22.0);
     let _ = apply_preset("frost-glass");
-    assert_eq!(popup_radius(), 16.0);
+    assert_eq!(popup_radius(), 22.0);
     let _ = apply_preset("frost");
     assert_eq!(popup_radius(), 12.0);
 }

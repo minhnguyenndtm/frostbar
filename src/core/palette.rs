@@ -719,15 +719,6 @@ pub fn build_entries_full(
                     &mut out,
                     term,
                     lang,
-                    "Theme: Frost Glass (Legacy)",
-                    "Giao diện: Frost Glass (Bản cũ)",
-                    "theme frost-glass",
-                    PaletteAction::SetTheme("frost-glass".into()),
-                );
-                push_command(
-                    &mut out,
-                    term,
-                    lang,
                     "Glass: Regular",
                     "Kính: Regular (Tiêu chuẩn)",
                     "glass-variant regular",

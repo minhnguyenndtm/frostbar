@@ -83,7 +83,7 @@ pub(super) fn draw_sliders(
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> (f32, Option<D2D_RECT_F>, Option<D2D_RECT_F>) {
     let th = theme::active();
-    let is_apple = th.is_apple_glass();
+    let is_apple = th.liquid_glass;
     let mod_x = if is_apple { 6.0 } else { 12.0 };
     let inner_x = mod_x + 10.0;
     let inner_w = cw - 20.0;
@@ -129,8 +129,6 @@ pub(super) fn draw_sliders(
     };
     if is_apple {
         surf.draw_apple_glass_panel(card2, 20.0, GlassKind::Popup, None, true);
-    } else if th.liquid_glass {
-        surf.draw_glass_control(card2, 12.0, GlassControlStyle::Container);
     } else {
         surf.fill_rounded_rect(card2, 9.0, th.card_bg);
         surf.stroke_rounded_rect(card2, 9.0, th.border_subtle, 1.0, None);

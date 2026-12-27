@@ -172,7 +172,7 @@ fn ipc_named_pipe_roundtrip_query_and_cmd() {
     assert_eq!(ga_json["ok"], true);
     assert_eq!(ga_json["glass_appearance"], "light");
 
-    assert_eq!(send("theme frost-glass")["theme"], "frost-glass");
+    assert_eq!(send("theme frost-glass")["theme"], "liquid-glass");
     assert_eq!(send("theme tahoe")["theme"], "liquid-glass");
 
     std::thread::sleep(Duration::from_millis(15));

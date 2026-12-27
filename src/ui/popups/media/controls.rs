@@ -37,7 +37,7 @@ pub(super) fn draw_seek_bar(
     } else {
         0.0
     };
-    if th.is_apple_glass() {
+    if th.liquid_glass {
         let pill_r = D2D_RECT_F {
             left: 14.0,
             top: seek_top + 1.0,
@@ -256,7 +256,7 @@ pub(super) fn draw_transport(
                     bottom: badge_cy + 7.0,
                 },
                 FontKind::Small10Semi,
-                if th.is_apple_glass() {
+                if th.liquid_glass {
                     th.prominent_text
                 } else {
                     th.dark_text

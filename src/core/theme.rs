@@ -73,14 +73,6 @@ pub const TOOLTIP_BG: D2D1_COLOR_F = rgba(12, 18, 31, 0.96);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-pub enum GlassMode {
-    None = 0,
-    FrostGlass = 1,
-    AppleLiquid = 2,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum GlassVariant {
     Regular = 0,
     Clear = 1,
@@ -181,7 +173,6 @@ pub enum ThemePreset {
     Gruvbox,
     Wallpaper,
     LiquidGlass,
-    FrostGlass,
 }
 
 pub const PRESET_NAMES: &[&str] = &[
@@ -191,7 +182,6 @@ pub const PRESET_NAMES: &[&str] = &[
     "gruvbox",
     "wallpaper",
     "liquid-glass",
-    "frost-glass",
 ];
 
 impl ThemePreset {
@@ -201,11 +191,18 @@ impl ThemePreset {
             "nord" => Self::Nord,
             "gruvbox" => Self::Gruvbox,
             "wallpaper" => Self::Wallpaper,
-            "liquid-glass" | "liquid_glass" | "liquidglass" | "apple-glass" | "apple_glass"
-            | "tahoe" | "tahoe-glass" | "tahoe_glass" => Self::LiquidGlass,
-            "frost-glass" | "frost_glass" | "frostglass" | "liquid-glass-legacy" => {
-                Self::FrostGlass
-            }
+            "liquid-glass"
+            | "liquid_glass"
+            | "liquidglass"
+            | "apple-glass"
+            | "apple_glass"
+            | "tahoe"
+            | "tahoe-glass"
+            | "tahoe_glass"
+            | "frost-glass"
+            | "frost_glass"
+            | "frostglass"
+            | "liquid-glass-legacy" => Self::LiquidGlass,
             _ => Self::Frost,
         }
     }
@@ -218,12 +215,11 @@ impl ThemePreset {
             Self::Gruvbox => "gruvbox",
             Self::Wallpaper => "wallpaper",
             Self::LiquidGlass => "liquid-glass",
-            Self::FrostGlass => "frost-glass",
         }
     }
 
     pub fn uses_glass(self) -> bool {
-        matches!(self, Self::LiquidGlass | Self::FrostGlass)
+        matches!(self, Self::LiquidGlass)
     }
 }
 
@@ -281,7 +277,6 @@ pub struct ThemePalette {
     pub prominent_text: D2D1_COLOR_F,
     pub tooltip_bg: D2D1_COLOR_F,
     pub liquid_glass: bool,
-    pub glass_mode: GlassMode,
     pub is_light: bool,
 }
 
@@ -397,75 +392,6 @@ impl ThemePalette {
             prominent_text: TEXT_BRIGHT,
             tooltip_bg: TOOLTIP_BG,
             liquid_glass: false,
-            glass_mode: GlassMode::None,
-            is_light: false,
-        }
-    }
-
-    pub fn is_apple_glass(&self) -> bool {
-        self.glass_mode == GlassMode::AppleLiquid
-    }
-
-    pub fn is_frost_glass(&self) -> bool {
-        self.glass_mode == GlassMode::FrostGlass
-    }
-
-    /// Legacy v2 Liquid Glass palette (preserved verbatim as `frost-glass` for A/B comparison).
-    pub fn frost_glass() -> Self {
-        Self {
-            bar_bg: rgba(12, 17, 28, 0.58),
-            bar_border: rgba(255, 255, 255, 0.34),
-            popup_bg: rgba(12, 17, 28, 0.72),
-            popup_border: rgba(255, 255, 255, 0.30),
-            card_bg: rgba(255, 255, 255, 0.08),
-            card_hover: rgba(255, 255, 255, 0.15),
-            border_subtle: rgba(255, 255, 255, 0.15),
-            divider: rgba(255, 255, 255, 0.18),
-            text: rgba(241, 245, 249, 0.96),
-            text_bright: rgba(255, 255, 255, 1.0),
-            text_muted: rgba(203, 213, 225, 0.82),
-            text_dim: rgba(203, 213, 225, 0.42),
-            accent_cyan: rgba(155, 231, 255, 1.0),
-            accent_sky: rgba(96, 205, 255, 1.0),
-            accent_indigo: rgba(165, 180, 252, 1.0),
-            accent_teal: rgba(94, 234, 212, 1.0),
-            accent_warn: rgba(253, 224, 71, 1.0),
-            accent_danger: rgba(251, 113, 133, 1.0),
-            ws_focused_a: rgba(155, 231, 255, 0.24),
-            ws_focused_b: rgba(165, 180, 252, 0.26),
-            ws_focused_border: rgba(255, 255, 255, 0.48),
-            ws_displayed_bg: rgba(255, 255, 255, 0.12),
-            ws_prev_border: rgba(210, 230, 255, 0.88),
-            ws_prev_dot: rgba(210, 230, 255, 1.0),
-            ws_hover_bg: rgba(255, 255, 255, 0.14),
-            ws_hover_border: rgba(255, 255, 255, 0.34),
-            pill_bg: rgba(255, 255, 255, 0.08),
-            pill_border: rgba(255, 255, 255, 0.16),
-            pill_focused_bg: rgba(155, 231, 255, 0.20),
-            pill_focused_border: rgba(255, 255, 255, 0.42),
-            btn_icon_bg: rgba(255, 255, 255, 0.10),
-            btn_icon_border: rgba(255, 255, 255, 0.20),
-            binding_bg: rgba(165, 180, 252, 0.24),
-            binding_border: rgba(224, 231, 255, 0.48),
-            paused_bg: rgba(253, 224, 71, 0.20),
-            paused_border: rgba(253, 224, 71, 0.48),
-            danger_bg: rgba(251, 113, 133, 0.18),
-            danger_border: rgba(251, 113, 133, 0.48),
-            danger_confirm_bg: rgba(251, 113, 133, 0.38),
-            toast_ok_bg: rgba(94, 234, 212, 0.20),
-            toast_ok_border: rgba(94, 234, 212, 0.50),
-            toast_err_bg: rgba(251, 113, 133, 0.22),
-            input_bg: rgba(10, 15, 26, 0.46),
-            slider_track: rgba(255, 255, 255, 0.22),
-            slider_thumb_border: rgba(15, 23, 42, 0.90),
-            wp_overlay_bg: rgba(8, 12, 22, 0.72),
-            wp_webp_bg: rgba(253, 224, 71, 0.90),
-            dark_text: rgba(12, 16, 26, 1.0),
-            white: rgba(255, 255, 255, 1.0),
-            prominent_text: rgba(255, 255, 255, 1.0),
-            tooltip_bg: rgba(14, 20, 34, 0.84),
-            liquid_glass: true,
-            glass_mode: GlassMode::FrostGlass,
             is_light: false,
         }
     }
@@ -525,7 +451,6 @@ impl ThemePalette {
             prominent_text: rgba(255, 255, 255, 1.0),
             tooltip_bg: rgba(18, 20, 26, 0.88),
             liquid_glass: true,
-            glass_mode: GlassMode::AppleLiquid,
             is_light: false,
         }
     }
@@ -585,7 +510,6 @@ impl ThemePalette {
             prominent_text: rgba(255, 255, 255, 1.0),
             tooltip_bg: rgba(246, 248, 252, 0.90),
             liquid_glass: true,
-            glass_mode: GlassMode::AppleLiquid,
             is_light: true,
         }
     }
@@ -648,7 +572,6 @@ impl ThemePalette {
             prominent_text: rgba(245, 247, 255, 1.0),
             tooltip_bg: rgba(36, 38, 56, 0.96),
             liquid_glass: false,
-            glass_mode: GlassMode::None,
             is_light: false,
         }
     }
@@ -707,7 +630,6 @@ impl ThemePalette {
             prominent_text: rgba(250, 252, 255, 1.0),
             tooltip_bg: rgba(59, 66, 82, 0.96),
             liquid_glass: false,
-            glass_mode: GlassMode::None,
             is_light: false,
         }
     }
@@ -766,7 +688,6 @@ impl ThemePalette {
             prominent_text: rgba(251, 241, 199, 1.0),
             tooltip_bg: rgba(60, 56, 54, 0.96),
             liquid_glass: false,
-            glass_mode: GlassMode::None,
             is_light: false,
         }
     }
@@ -859,7 +780,6 @@ impl ThemePalette {
             prominent_text: rgb_of(text_bright, 1.0),
             tooltip_bg: rgb_of(tooltip, 0.96),
             liquid_glass: false,
-            glass_mode: GlassMode::None,
             is_light: false,
         }
     }
@@ -867,16 +787,13 @@ impl ThemePalette {
 
 pub struct GlassBackdrop {
     pub rev: u64,
+    /// Clean unblurred wallpaper slice (<= 480px wide/tall) for Apple Liquid Glass optical lensing.
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
-    /// Clean unblurred wallpaper slice (<= 480px wide/tall) for Apple Liquid Glass optical lensing.
-    pub sharp_width: u32,
-    pub sharp_height: u32,
-    pub sharp_bgra: Vec<u8>,
-    /// Mean perceived luminance (`0.0..=1.0`) of top band (drives Bar adaptive scrim).
+    /// Mean perceived luminance (`0.0..=1.0`) of top band (drives Bar adaptive tone).
     pub top_luma: f32,
-    /// Mean perceived luminance (`0.0..=1.0`) of full wallpaper (drives Popup/OSD/Tooltip scrim).
+    /// Mean perceived luminance (`0.0..=1.0`) of full wallpaper (drives Popup/OSD/Tooltip tone).
     pub avg_luma: f32,
 }
 
@@ -911,7 +828,7 @@ pub fn glass_appearance() -> GlassAppearance {
 
 pub fn set_glass_appearance(appearance: GlassAppearance) {
     GLASS_APPEARANCE.store(appearance.as_u8(), Ordering::Release);
-    if active_base().is_apple_glass() {
+    if active_base().liquid_glass {
         let next = match appearance {
             GlassAppearance::Light => ThemePalette::apple_liquid_light(),
             GlassAppearance::Dark | GlassAppearance::Auto => ThemePalette::apple_liquid_dark(),
@@ -939,7 +856,7 @@ pub fn resolve_surface_is_light(luma: f32, prev_is_light: Option<bool>) -> bool 
 /// Temporarily overrides `theme::active()` with the matching Light or Dark Apple crystal ink
 /// palette for the duration of `f`. Restores safely on panic/unwind and supports nesting.
 pub fn with_surface_tone<R>(is_light: bool, f: impl FnOnce() -> R) -> R {
-    if active_base().glass_mode != GlassMode::AppleLiquid {
+    if !active_base().liquid_glass {
         return f();
     }
     let next = if is_light {
@@ -956,14 +873,10 @@ fn glass_backdrop_slot() -> &'static RwLock<Option<Arc<GlassBackdrop>>> {
     GLASS_BACKDROP.get_or_init(|| RwLock::new(None))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn set_glass_backdrop(
     width: u32,
     height: u32,
     bgra: Vec<u8>,
-    sharp_width: u32,
-    sharp_height: u32,
-    sharp_bgra: Vec<u8>,
     top_luma: f32,
     avg_luma: f32,
 ) -> u64 {
@@ -974,9 +887,6 @@ pub fn set_glass_backdrop(
             width,
             height,
             bgra,
-            sharp_width,
-            sharp_height,
-            sharp_bgra,
             top_luma: top_luma.clamp(0.0, 1.0),
             avg_luma: avg_luma.clamp(0.0, 1.0),
         }));
@@ -1032,7 +942,6 @@ pub fn apply_preset(name: &str) -> ThemePreset {
         ThemePreset::Nord => Some(ThemePalette::nord()),
         ThemePreset::Gruvbox => Some(ThemePalette::gruvbox()),
         ThemePreset::Wallpaper => None,
-        ThemePreset::FrostGlass => Some(ThemePalette::frost_glass()),
         ThemePreset::LiquidGlass => Some(match glass_appearance() {
             GlassAppearance::Light => ThemePalette::apple_liquid_light(),
             GlassAppearance::Dark | GlassAppearance::Auto => ThemePalette::apple_liquid_dark(),
@@ -1060,10 +969,10 @@ pub fn bar_radius(bar_h: f32) -> f32 {
 }
 
 pub fn popup_radius() -> f32 {
-    match active().glass_mode {
-        GlassMode::AppleLiquid => 22.0,
-        GlassMode::FrostGlass => 16.0,
-        GlassMode::None => POPUP_RADIUS,
+    if active().liquid_glass {
+        22.0
+    } else {
+        POPUP_RADIUS
     }
 }
 

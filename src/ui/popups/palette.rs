@@ -247,7 +247,7 @@ pub fn render(
                 "APP" | "OUT" | "PWR" => Some(th.accent_sky),
                 _ => None,
             };
-            let on_apple_sel = selected && th.is_apple_glass();
+            let on_apple_sel = selected && th.liquid_glass;
             surf.fill_rounded_rect(
                 badge_r,
                 4.0,

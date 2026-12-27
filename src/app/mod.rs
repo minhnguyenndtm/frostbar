@@ -48,7 +48,7 @@ pub fn init_shell(mut shell: UiShell, init_mtime: Option<SystemTime>) {
         theme::ThemePreset::Wallpaper => {
             shell.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
         }
-        theme::ThemePreset::LiquidGlass | theme::ThemePreset::FrostGlass => {
+        theme::ThemePreset::LiquidGlass => {
             shell
                 .svc
                 .actions

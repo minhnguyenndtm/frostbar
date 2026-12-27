@@ -306,14 +306,7 @@ fn refresh_glass_backdrop(state: &AppState, path: Option<&Path>) {
     match built {
         Some(b) => {
             crate::core::theme::set_glass_backdrop(
-                b.width,
-                b.height,
-                b.bgra,
-                b.sharp_width,
-                b.sharp_height,
-                b.sharp_bgra,
-                b.top_luma,
-                b.avg_luma,
+                b.width, b.height, b.bgra, b.top_luma, b.avg_luma,
             );
         }
         None => {

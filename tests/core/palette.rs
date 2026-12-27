@@ -313,11 +313,6 @@ fn glass_presets_variants_and_tones_discoverable_en_and_vi() {
             PaletteAction::SetTheme("liquid-glass".into()),
         ),
         (
-            ">Frost Glass (Legacy)",
-            ">Frost Glass (Bản cũ)",
-            PaletteAction::SetTheme("frost-glass".into()),
-        ),
-        (
             ">Glass: Clear",
             ">Kính: Clear",
             PaletteAction::SetGlassVariant("clear".into()),

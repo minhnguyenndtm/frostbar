@@ -137,7 +137,7 @@ impl TooltipWindow {
         };
 
         let glass_key = (
-            th.glass_mode as u8,
+            u8::from(th.liquid_glass),
             theme::glass_variant().as_u8(),
             theme::glass_appearance().as_u8(),
             theme::glass_backdrop_rev(),

@@ -7,11 +7,10 @@ use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F,
-    D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
     ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1GradientStopCollection, ID2D1SolidColorBrush,
-    D2D1_BITMAP_PROPERTIES, D2D1_EXTEND_MODE_CLAMP, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
@@ -33,10 +32,7 @@ pub mod lens;
 mod motion;
 pub mod tooltip;
 pub use capture::{capture_screen_rect, should_capture_live, CapturedBackdrop};
-pub use effects::{
-    adaptive_glass_scrim, compute_backdrop_transform, GlassControlStyle, GlassKind, GlassPointer,
-    ScreenRegion, TAHOE_VALUE_W,
-};
+pub use effects::{GlassControlStyle, GlassKind, GlassPointer, ScreenRegion, TAHOE_VALUE_W};
 pub use font::*;
 pub use lens::{
     adaptive_apple_veil, compute_bevel_params, render_refracted_lens_bgra,
@@ -65,7 +61,6 @@ pub struct LayeredSurface {
     /// Physical backing DIB height in device pixels.
     pub phys_height: i32,
     pub dpi: f32,
-    pub(crate) glass_bmp: RefCell<Option<(u64, ID2D1Bitmap, f32, f32)>>,
     pub(crate) captured_backdrop: RefCell<Option<Arc<CapturedBackdrop>>>,
     pub(crate) prepared_glass: RefCell<Option<(u64, PreparedGlassSource)>>,
     pub(crate) lens_cache: RefCell<HashMap<u64, ID2D1Bitmap>>,
@@ -138,7 +133,6 @@ impl LayeredSurface {
                 phys_width: pw,
                 phys_height: ph,
                 dpi: safe_dpi,
-                glass_bmp: RefCell::new(None),
                 captured_backdrop: RefCell::new(None),
                 prepared_glass: RefCell::new(None),
                 lens_cache: RefCell::new(HashMap::new()),
@@ -317,63 +311,10 @@ impl LayeredSurface {
         Ok(())
     }
 
-    pub(crate) fn sync_glass_bitmap(&self) -> Option<(ID2D1Bitmap, f32, f32)> {
-        if !theme::active().liquid_glass {
-            self.glass_bmp.borrow_mut().take();
-            return None;
-        }
-        let Some(backdrop) = theme::glass_backdrop() else {
-            self.glass_bmp.borrow_mut().take();
-            return None;
-        };
-        if let Some((rev, ref bmp, top_luma, avg_luma)) = *self.glass_bmp.borrow() {
-            if rev == backdrop.rev {
-                return Some((bmp.clone(), top_luma, avg_luma));
-            }
-        }
-        let (stride, total) = checked_bgra_len(backdrop.width, backdrop.height)?;
-        if backdrop.bgra.len() < total {
-            return None;
-        }
-        // Keep backdrop bitmap at 96 DPI so brush coordinates map 1:1 to bitmap pixels.
-        let props = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT {
-                format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-            },
-            dpiX: 96.0,
-            dpiY: 96.0,
-        };
-        let size = D2D_SIZE_U {
-            width: backdrop.width,
-            height: backdrop.height,
-        };
-        let bmp = unsafe {
-            self.target
-                .CreateBitmap(
-                    size,
-                    Some(backdrop.bgra.as_ptr() as *const _),
-                    stride,
-                    &props,
-                )
-                .ok()
-        }?;
-        *self.glass_bmp.borrow_mut() = Some((
-            backdrop.rev,
-            bmp.clone(),
-            backdrop.top_luma,
-            backdrop.avg_luma,
-        ));
-        Some((bmp, backdrop.top_luma, backdrop.avg_luma))
-    }
-
     pub fn begin(&self) {
         let th = theme::active();
         if !th.liquid_glass {
-            self.glass_bmp.borrow_mut().take();
             self.captured_backdrop.borrow_mut().take();
-            self.clear_lens_cache();
-        } else if !th.is_apple_glass() {
             self.clear_lens_cache();
         }
         let id = Matrix3x2::identity();
@@ -406,7 +347,6 @@ impl Drop for LayeredSurface {
         self.captured_backdrop.borrow_mut().take();
         self.prepared_glass.borrow_mut().take();
         self.lens_cache.borrow_mut().clear();
-        self.glass_bmp.borrow_mut().take();
         self.grad_stops_cache.borrow_mut().clear();
         unsafe {
             ManuallyDrop::drop(&mut self.brush);

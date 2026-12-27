@@ -38,7 +38,7 @@ impl UiShell {
         let (lw, lh) = match kind {
             PopupKind::Calendar => (300.min(max_lw), 316.min(max_lh)),
             PopupKind::Control => {
-                if crate::core::theme::active().is_apple_glass() {
+                if crate::core::theme::active().liquid_glass {
                     (356.min(max_lw), 564.min(max_lh))
                 } else {
                     (344.min(max_lw), 540.min(max_lh))
@@ -214,7 +214,7 @@ impl UiShell {
 
         let surf_opt = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
         if let Some(surf) = surf_opt.as_ref() {
-            if crate::core::theme::active().is_apple_glass() && allow_live_capture {
+            if crate::core::theme::active().liquid_glass && allow_live_capture {
                 if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
                     if !cap.suspected_drm_black {
                         surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
@@ -404,8 +404,7 @@ impl UiShell {
             self.popup.press_pulse.clear();
             None
         };
-        let is_apple = crate::core::theme::active().is_apple_glass();
-        let popup_is_light = if is_apple {
+        let popup_is_light = if is_glass {
             let live_luma = self
                 .popup
                 .surface

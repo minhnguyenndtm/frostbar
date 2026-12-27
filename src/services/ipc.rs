@@ -205,8 +205,7 @@ pub fn dispatch_cmd_text(
             crate::core::theme::ThemePreset::Wallpaper => {
                 actions.send(SysAction::ApplyWallpaperTheme(None));
             }
-            crate::core::theme::ThemePreset::LiquidGlass
-            | crate::core::theme::ThemePreset::FrostGlass => {
+            crate::core::theme::ThemePreset::LiquidGlass => {
                 actions.send(SysAction::RefreshGlassBackdrop(None));
                 state.notify(
                     DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | crate::core::state::DIRTY_THEME,

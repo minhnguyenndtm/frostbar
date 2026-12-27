@@ -27,7 +27,7 @@ pub fn render(
 ) {
     let s = strings(state.lang());
     let th = theme::active();
-    let is_apple = th.is_apple_glass();
+    let is_apple = th.liquid_glass;
     let Some(surf) = popup.surface.as_ref() else {
         return;
     };

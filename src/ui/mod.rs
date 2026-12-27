@@ -143,8 +143,7 @@ impl UiShell {
             crate::core::theme::ThemePreset::Wallpaper => {
                 self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
             }
-            crate::core::theme::ThemePreset::LiquidGlass
-            | crate::core::theme::ThemePreset::FrostGlass => {
+            crate::core::theme::ThemePreset::LiquidGlass => {
                 self.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
             }
             _ => {}

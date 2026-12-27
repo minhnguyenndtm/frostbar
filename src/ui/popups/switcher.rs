@@ -142,7 +142,7 @@ pub fn render(
             right: rr.left + 31.0,
             bottom: rr.top + 29.0,
         };
-        let on_apple_sel = is_selected && th.is_apple_glass();
+        let on_apple_sel = is_selected && th.liquid_glass;
         draw_app_icon(
             ctx,
             surf,

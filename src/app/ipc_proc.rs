@@ -120,7 +120,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 with_shell(|sh| {
                     if wp_changed {
                         match ThemePreset::parse(&sh.svc.state.config_snapshot().theme) {
-                            ThemePreset::LiquidGlass | ThemePreset::FrostGlass => {
+                            ThemePreset::LiquidGlass => {
                                 sh.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
                             }
                             ThemePreset::Wallpaper => {

@@ -111,7 +111,7 @@ pub(crate) fn draw_toast(
         right: w - 12.0,
         bottom: h - 12.0,
     };
-    if th.is_apple_glass() {
+    if th.liquid_glass {
         let base = if th.is_light {
             theme::rgba(248, 250, 252, 0.90)
         } else {
@@ -133,17 +133,6 @@ pub(crate) fn draw_toast(
             },
         );
         surf.stroke_rounded_rect(tr, 13.0, border, 1.0, None);
-    } else if th.liquid_glass {
-        surf.fill_rounded_rect(tr, 13.0, theme::rgba(8, 12, 22, 0.78));
-        surf.draw_glass_control(
-            tr,
-            13.0,
-            if toast.is_error {
-                GlassControlStyle::DangerProminent
-            } else {
-                GlassControlStyle::Prominent
-            },
-        );
     } else {
         surf.fill_rounded_rect(tr, 7.0, theme::rgba(9, 14, 26, 0.96));
         surf.fill_rounded_rect(

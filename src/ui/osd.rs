@@ -239,7 +239,7 @@ fn draw_meter_osd(
 
     let bar_left = 40.0;
     let bar_right = (val_r.left - 8.0).max(bar_left + 16.0);
-    let bar_h = if th.is_apple_glass() { 8.0 } else { 6.0 };
+    let bar_h = if th.liquid_glass { 8.0 } else { 6.0 };
     let bar_r = bar_h * 0.5;
     let bar_top = (h - bar_h) * 0.5;
     let track = D2D_RECT_F {
@@ -260,10 +260,8 @@ fn draw_meter_osd(
             right: bar_left + fill_w,
             bottom: bar_top + bar_h,
         };
-        if th.is_apple_glass() {
+        if th.liquid_glass {
             surf.fill_gradient_rounded_rect(fill_r, bar_r, accent, th.accent_sky, false);
-        } else if th.liquid_glass {
-            surf.fill_gradient_rounded_rect(fill_r, bar_r, th.text_bright, accent, true);
         } else {
             surf.fill_rounded_rect(fill_r, bar_r, accent);
         }
@@ -353,8 +351,7 @@ impl OsdWindow {
         let pw = surf.phys_width;
         let ph = surf.phys_height;
         let is_glass = theme::active().liquid_glass;
-        let is_apple = theme::active().is_apple_glass();
-        if is_apple && !self.visible {
+        if is_glass && !self.visible {
             if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
                 if !cap.suspected_drm_black {
                     surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
@@ -363,7 +360,7 @@ impl OsdWindow {
                 }
             }
         }
-        let osd_is_light = if is_apple {
+        let osd_is_light = if is_glass {
             let live_luma = surf
                 .captured_backdrop()
                 .filter(|c| !c.suspected_drm_black)

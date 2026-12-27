@@ -416,9 +416,6 @@ fn render_bar_across_all_theme_presets() {
         built.width,
         built.height,
         built.bgra,
-        built.sharp_width,
-        built.sharp_height,
-        built.sharp_bgra,
         built.top_luma,
         built.avg_luma,
     );
@@ -548,11 +545,12 @@ fn liquid_glass_preset_and_backdrop_math() {
     use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
     use crate::core::theme::{ThemePalette, ThemePreset};
-    use crate::surface::{compute_backdrop_transform, ScreenRegion};
+    use crate::surface::ScreenRegion;
 
     assert_eq!(ThemePreset::parse("liquid-glass"), ThemePreset::LiquidGlass);
     assert_eq!(ThemePreset::parse("liquid_glass"), ThemePreset::LiquidGlass);
     assert_eq!(ThemePreset::parse("LIQUIDGLASS"), ThemePreset::LiquidGlass);
+    assert_eq!(ThemePreset::parse("frost-glass"), ThemePreset::LiquidGlass);
     assert_eq!(ThemePreset::LiquidGlass.as_str(), "liquid-glass");
     assert!(ThemePalette::liquid_glass().liquid_glass);
     assert!(!ThemePalette::frost().liquid_glass);
@@ -562,18 +560,6 @@ fn liquid_glass_preset_and_backdrop_math() {
         .expect("negative monitor coords should produce valid region");
     assert!(reg.u0 > 0.0 && reg.u1 < 1.0 && reg.u0 < reg.u1);
     assert!(reg.v0 > 0.0 && reg.v1 < 1.0 && reg.v0 < reg.v1);
-
-    let dst = D2D_RECT_F {
-        left: 20.0,
-        top: 0.0,
-        right: 520.0,
-        bottom: 32.0,
-    };
-    let xf =
-        compute_backdrop_transform(320.0, 180.0, reg, dst, 1.04).expect("transform should succeed");
-    assert!(xf.M11.is_finite() && xf.M11 > 0.0);
-    assert!(xf.M22.is_finite() && xf.M22 > 0.0);
-    assert!(compute_backdrop_transform(0.0, 180.0, reg, dst, 1.04).is_none());
 
     // Sub-region mapping keeps nested overlays (e.g. audio device dropdowns) aligned with parent.
     let sub = reg
@@ -591,15 +577,7 @@ fn liquid_glass_preset_and_backdrop_math() {
     assert!(sub.u0 > reg.u0 && sub.u1 < reg.u1 && sub.v0 > reg.v0 && sub.v1 < reg.v1);
     assert!((sub.mon_aspect - reg.mon_aspect).abs() < 1e-6);
 
-    // Adaptive scrim darkens and softens sheen on bright wallpapers vs dark wallpapers.
-    let (dark_top, dark_bot, dark_sheen) =
-        crate::surface::adaptive_glass_scrim(crate::surface::GlassKind::Bar, 0.10);
-    let (bright_top, bright_bot, bright_sheen) =
-        crate::surface::adaptive_glass_scrim(crate::surface::GlassKind::Bar, 0.90);
-    assert!(bright_top > dark_top + 0.15 && bright_bot > dark_bot + 0.15);
-    assert!(bright_sheen < dark_sheen - 0.20);
-
-    // Backdrop builder downscales large images, emits premultiplied BGRA, and measures luminance.
+    // Backdrop builder downscales large images (<= 480px), emits premultiplied BGRA, and measures luminance.
     let dark_img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
         640,
         360,
@@ -607,7 +585,7 @@ fn liquid_glass_preset_and_backdrop_math() {
     ));
     let built_dark = crate::services::wallpapers::build_blurred_backdrop_from_image(&dark_img)
         .expect("dark backdrop builder should succeed");
-    assert_eq!((built_dark.width, built_dark.height), (320, 180));
+    assert_eq!((built_dark.width, built_dark.height), (480, 270));
     assert_eq!(
         built_dark.bgra.len(),
         (built_dark.width * built_dark.height * 4) as usize
@@ -624,7 +602,7 @@ fn liquid_glass_preset_and_backdrop_math() {
         .expect("bright backdrop builder should succeed");
     assert!(built_bright.avg_luma > 0.85 && built_bright.top_luma > 0.85);
 
-    // Liquid Glass focus border uses specular rim palette when auto_sync_theme is enabled.
+    // Liquid Glass focus border uses crystal specular rim palette when auto_sync_theme is enabled.
     let border_cfg = crate::core::config::BorderConfig {
         auto_sync_theme: true,
         ..Default::default()
@@ -823,9 +801,6 @@ fn apple_liquid_glass_renders_all_variants_tones_and_bento_offscreen() {
         built.width,
         built.height,
         built.bgra,
-        built.sharp_width,
-        built.sharp_height,
-        built.sharp_bgra,
         built.top_luma,
         built.avg_luma,
     );
@@ -840,16 +815,22 @@ fn apple_liquid_glass_renders_all_variants_tones_and_bento_offscreen() {
         dpi: 96.0,
     };
 
-    // Control Center dimensions: 356x564 for Apple Liquid Glass vs 344x540 for Frost Glass.
+    // Control Center dimensions: 356x564 for Apple Liquid Glass vs 344x540 for classic Frost.
     theme::apply_preset("liquid-glass");
     let (_, _, lw_apple, lh_apple, _, _) =
         UiShell::popup_dims_and_pos(PopupKind::Control, &mon, 6, 32);
     assert_eq!((lw_apple, lh_apple), (356, 564));
 
+    // Legacy alias `frost-glass` maps cleanly to Apple Liquid Glass.
     theme::apply_preset("frost-glass");
-    let (_, _, lw_legacy, lh_legacy, _, _) =
+    let (_, _, lw_alias, lh_alias, _, _) =
         UiShell::popup_dims_and_pos(PopupKind::Control, &mon, 6, 32);
-    assert_eq!((lw_legacy, lh_legacy), (344, 540));
+    assert_eq!((lw_alias, lh_alias), (356, 564));
+
+    theme::apply_preset("frost");
+    let (_, _, lw_classic, lh_classic, _, _) =
+        UiShell::popup_dims_and_pos(PopupKind::Control, &mon, 6, 32);
+    assert_eq!((lw_classic, lh_classic), (344, 540));
 
     // Exercise Apple Liquid Glass across all 3 variants x Light/Dark tones.
     theme::apply_preset("liquid-glass");
@@ -975,15 +956,6 @@ fn apple_liquid_glass_renders_all_variants_tones_and_bento_offscreen() {
             });
         }
     }
-
-    // Legacy frost-glass smoke render
-    theme::apply_preset("frost-glass");
-    let mut legacy_cc = PopupState {
-        surface: LayeredSurface::new(&ctx, 344, 540, 96.0).ok(),
-        ..Default::default()
-    };
-    crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut legacy_cc, 0, 0);
-    assert!(!legacy_cc.hits.is_empty());
 
     // Restore global state
     theme::set_glass_variant(GlassVariant::Regular);
