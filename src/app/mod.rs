@@ -12,12 +12,12 @@ use std::time::SystemTime;
 use frostbar::core::theme;
 use frostbar::services::actions::SysAction;
 use frostbar::ui::UiShell;
-use windows::core::w;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::AddClipboardFormatListener;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::WindowsAndMessaging::{
-    LoadCursorW, RegisterClassW, RegisterWindowMessageW, IDC_ARROW, WNDCLASSW,
+    LoadCursorW, LoadIconW, RegisterClassW, RegisterWindowMessageW, IDC_ARROW, WNDCLASSW,
 };
 
 pub const WM_POWERBROADCAST: u32 = 0x0218;
@@ -128,10 +128,14 @@ pub fn register_classes(hinstance: HINSTANCE) {
             (w!("FrostBarPopup"), popup_proc::popup_wnd_proc),
         ];
         let cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+        // Resource ID 1 is embedded by build.rs (RT_GROUP_ICON #1) for Explorer/Task Manager/window icon.
+        let icon =
+            LoadIconW(hinstance, PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default();
         for (name, proc_fn) in classes {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc_fn),
                 hInstance: hinstance,
+                hIcon: icon,
                 hCursor: cursor,
                 lpszClassName: name,
                 ..Default::default()

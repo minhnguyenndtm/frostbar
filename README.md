@@ -1,10 +1,18 @@
-# frostbar
+<p align="center">
+  <img src="./docs/assets/logo.png" width="128" height="128" alt="frostbar logo" />
+</p>
 
-Ultra-lightweight **all-in-one native Rust** desktop shell (status bar + 8 popups + Direct2D OSD + built-in BSP/MasterStack/Grid/Monocle tiling WM + Direct2D window borders + local IPC CLI) for **Windows 10/11**.
+<h1 align="center">frostbar</h1>
+
+<p align="center">
+  Ultra-lightweight <strong>all-in-one native Rust</strong> desktop shell (status bar + 8 popups + Direct2D OSD + built-in BSP/MasterStack/Grid/Monocle tiling WM + Direct2D window borders + local IPC CLI) for <strong>Windows 10/11</strong>.
+</p>
+
+<p align="center">
+  <strong>English</strong> | <a href="./README.vi.md">Tiếng Việt</a>
+</p>
 
 Rendered directly with **Win32 + Direct2D / DirectWrite** — no Electron, no WebView2, no Node.js bridge, no PowerShell polling, and **no separate GlazeWM or `tacky-borders` install required**.
-
-**English** | [Tiếng Việt](./README.vi.md)
 
 ## Why frostbar v0.9.0?
 

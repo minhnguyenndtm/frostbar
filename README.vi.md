@@ -1,10 +1,18 @@
-# frostbar
+<p align="center">
+  <img src="./docs/assets/logo.png" width="128" height="128" alt="Logo frostbar" />
+</p>
 
-Desktop shell **all-in-one viết bằng Rust thuần** (thanh trạng thái + 8 popup + OSD Direct2D + tiling WM BSP/MasterStack/Grid/Monocle nội bộ + viền cửa sổ Direct2D + CLI IPC cục bộ) cho **Windows 10/11**.
+<h1 align="center">frostbar</h1>
+
+<p align="center">
+  Desktop shell <strong>all-in-one viết bằng Rust thuần</strong> (thanh trạng thái + 8 popup + OSD Direct2D + tiling WM BSP/MasterStack/Grid/Monocle nội bộ + viền cửa sổ Direct2D + CLI IPC cục bộ) cho <strong>Windows 10/11</strong>.
+</p>
+
+<p align="center">
+  <a href="./README.md">English</a> | <strong>Tiếng Việt</strong>
+</p>
 
 Vẽ trực tiếp bằng **Win32 + Direct2D / DirectWrite** — không Electron, không WebView2, không Node.js bridge, không spawn PowerShell định kỳ, và **không cần cài riêng GlazeWM hay `tacky-borders`**.
-
-[English](./README.md) | **Tiếng Việt**
 
 ## Vì sao chọn frostbar v0.9.0?
 
