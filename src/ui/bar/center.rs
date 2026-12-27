@@ -1,5 +1,6 @@
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
+use super::DockCtx;
 use crate::core::i18n::Strings;
 use crate::core::state::MediaState;
 use crate::core::theme::{self, icons};
@@ -26,6 +27,7 @@ pub(super) struct CenterParams<'a> {
     pub gap: f32,
     pub h: f32,
     pub hover: Option<(f32, f32)>,
+    pub dock: DockCtx,
     pub hits: &'a mut Vec<HitRect>,
 }
 
@@ -50,6 +52,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         gap,
         h,
         hover,
+        dock,
         hits,
     } = p;
     let th = theme::active();
@@ -65,35 +68,38 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         right: cx + date_w,
         bottom: v24_b,
     };
-    if is_hover(date_r) {
-        surf.fill_rounded_rect(date_r, 6.0, th.ws_hover_bg);
-    }
-    surf.draw_text(
-        ctx,
-        icons::CLOCK,
-        D2D_RECT_F {
-            left: date_r.left + 3.0,
-            top: date_r.top,
-            right: date_r.left + 17.0,
-            bottom: date_r.bottom,
-        },
-        FontKind::Icon13,
-        th.accent_cyan,
-        TextAlign::Center,
-    );
-    surf.draw_text(
-        ctx,
-        date_str,
-        D2D_RECT_F {
-            left: date_r.left + 21.0,
-            top: date_r.top,
-            right: date_r.right - 3.0,
-            bottom: date_r.bottom,
-        },
-        FontKind::Regular12,
-        th.text_bright,
-        TextAlign::Left,
-    );
+    let date_hov = is_hover(date_r);
+    dock.lift(surf, date_r, 6.0, !th.liquid_glass && date_hov, || {
+        if !th.liquid_glass && date_hov {
+            surf.fill_rounded_rect(date_r, 6.0, th.ws_hover_bg);
+        }
+        surf.draw_text(
+            ctx,
+            icons::CLOCK,
+            D2D_RECT_F {
+                left: date_r.left + 3.0,
+                top: date_r.top,
+                right: date_r.left + 17.0,
+                bottom: date_r.bottom,
+            },
+            FontKind::Icon13,
+            th.accent_cyan,
+            TextAlign::Center,
+        );
+        surf.draw_text(
+            ctx,
+            date_str,
+            D2D_RECT_F {
+                left: date_r.left + 21.0,
+                top: date_r.top,
+                right: date_r.right - 3.0,
+                bottom: date_r.bottom,
+            },
+            FontKind::Regular12,
+            th.text_bright,
+            TextAlign::Left,
+        );
+    });
     hits.push(HitRect {
         rect: date_r,
         action: HitAction::OpenPopup(PopupKind::Calendar),
@@ -113,25 +119,36 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
     cx += 1.0 + gap;
 
     // 8 Cava-style visualizer bars
-    for (i, &lvl) in viz_bars.iter().enumerate() {
-        let bh = ((lvl as f32 / 9.0) * 14.0).max(2.0);
-        let bx = cx + (i as f32) * 5.0;
-        let by = (h - bh) * 0.5;
-        let br = D2D_RECT_F {
-            left: bx,
-            top: by,
-            right: bx + 3.0,
-            bottom: by + bh,
-        };
-        let col = if lvl >= 7 {
-            th.accent_cyan
-        } else if lvl >= 4 {
-            th.accent_sky
-        } else {
-            theme::rgba(56, 189, 248, 0.72)
-        };
-        surf.fill_rounded_rect(br, 1.5, col);
-    }
+    let viz_r = D2D_RECT_F {
+        left: cx,
+        top: v20_t,
+        right: cx + viz_w,
+        bottom: v20_b,
+    };
+    dock.lift(surf, viz_r, 4.0, false, || {
+        for (i, &lvl) in viz_bars.iter().enumerate() {
+            let bh = ((lvl as f32 / 9.0) * 14.0).max(2.0);
+            let bx = cx + (i as f32) * 5.0;
+            let by = (h - bh) * 0.5;
+            let br = D2D_RECT_F {
+                left: bx,
+                top: by,
+                right: bx + 3.0,
+                bottom: by + bh,
+            };
+            let col = if lvl >= 7 {
+                th.accent_cyan
+            } else if lvl >= 4 {
+                th.accent_sky
+            } else {
+                D2D1_COLOR_F {
+                    a: 0.72,
+                    ..th.accent_sky
+                }
+            };
+            surf.fill_rounded_rect(br, 1.5, col);
+        }
+    });
     cx += viz_w;
 
     if has_media {
@@ -154,17 +171,20 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                 right: cx + 20.0,
                 bottom: v20_b,
             };
-            if is_hover(pr) {
-                surf.fill_rounded_rect(pr, 5.0, th.ws_hover_bg);
-            }
-            surf.draw_text(
-                ctx,
-                icons::PREV,
-                pr,
-                FontKind::Icon13,
-                th.accent_cyan,
-                TextAlign::Center,
-            );
+            let pr_hov = is_hover(pr);
+            dock.lift(surf, pr, 5.0, !th.liquid_glass && pr_hov, || {
+                if !th.liquid_glass && pr_hov {
+                    surf.fill_rounded_rect(pr, 5.0, th.ws_hover_bg);
+                }
+                surf.draw_text(
+                    ctx,
+                    icons::PREV,
+                    pr,
+                    FontKind::Icon13,
+                    th.accent_cyan,
+                    TextAlign::Center,
+                );
+            });
             hits.push(HitRect {
                 rect: pr,
                 action: HitAction::MediaPrev,
@@ -178,21 +198,24 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             right: cx + 20.0,
             bottom: v20_b,
         };
-        if is_hover(play_r) {
-            surf.fill_rounded_rect(play_r, 5.0, th.ws_hover_bg);
-        }
-        surf.draw_text(
-            ctx,
-            if media.is_playing {
-                icons::PAUSE
-            } else {
-                icons::PLAY
-            },
-            play_r,
-            FontKind::Icon13,
-            th.accent_cyan,
-            TextAlign::Center,
-        );
+        let play_hov = is_hover(play_r);
+        dock.lift(surf, play_r, 5.0, !th.liquid_glass && play_hov, || {
+            if !th.liquid_glass && play_hov {
+                surf.fill_rounded_rect(play_r, 5.0, th.ws_hover_bg);
+            }
+            surf.draw_text(
+                ctx,
+                if media.is_playing {
+                    icons::PAUSE
+                } else {
+                    icons::PLAY
+                },
+                play_r,
+                FontKind::Icon13,
+                th.accent_cyan,
+                TextAlign::Center,
+            );
+        });
         hits.push(HitRect {
             rect: play_r,
             action: HitAction::MediaToggle,
@@ -213,56 +236,58 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             right: cx + media_title_w + 4.0,
             bottom: v24_b,
         };
-        if media_marquee_overflows {
-            surf.push_clip(title_r);
-            let x = title_r.left - media_marquee_px;
-            for offset in [0.0, media_full_w + 32.0] {
+        dock.lift(surf, title_r, 5.0, false, || {
+            if media_marquee_overflows {
+                surf.push_clip(title_r);
+                let x = title_r.left - media_marquee_px;
+                for offset in [0.0, media_full_w + 32.0] {
+                    surf.draw_text(
+                        ctx,
+                        media_label,
+                        D2D_RECT_F {
+                            left: x + offset,
+                            top: title_r.top,
+                            right: x + offset + media_full_w + 1.0,
+                            bottom: title_r.bottom,
+                        },
+                        FontKind::Small11,
+                        th.text,
+                        TextAlign::Left,
+                    );
+                }
+                surf.pop_clip();
+            } else {
                 surf.draw_text(
                     ctx,
                     media_label,
-                    D2D_RECT_F {
-                        left: x + offset,
-                        top: title_r.top,
-                        right: x + offset + media_full_w + 1.0,
-                        bottom: title_r.bottom,
-                    },
+                    title_r,
                     FontKind::Small11,
                     th.text,
                     TextAlign::Left,
                 );
             }
-            surf.pop_clip();
-        } else {
-            surf.draw_text(
-                ctx,
-                media_label,
-                title_r,
-                FontKind::Small11,
-                th.text,
-                TextAlign::Left,
-            );
-        }
-        if media.duration_ms > 0 {
-            let frac = (media.position_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0);
-            let bar_r = D2D_RECT_F {
-                left: title_r.left,
-                top: title_r.bottom - 2.0,
-                right: title_r.right,
-                bottom: title_r.bottom,
-            };
-            surf.fill_rect(bar_r, th.divider);
-            if frac > 0.0 {
-                surf.fill_rect(
-                    D2D_RECT_F {
-                        left: bar_r.left,
-                        top: bar_r.top,
-                        right: bar_r.left + (bar_r.right - bar_r.left) * frac,
-                        bottom: bar_r.bottom,
-                    },
-                    th.accent_cyan,
-                );
+            if media.duration_ms > 0 {
+                let frac = (media.position_ms as f32 / media.duration_ms as f32).clamp(0.0, 1.0);
+                let bar_r = D2D_RECT_F {
+                    left: title_r.left,
+                    top: title_r.bottom - 2.0,
+                    right: title_r.right,
+                    bottom: title_r.bottom,
+                };
+                surf.fill_rect(bar_r, th.divider);
+                if frac > 0.0 {
+                    surf.fill_rect(
+                        D2D_RECT_F {
+                            left: bar_r.left,
+                            top: bar_r.top,
+                            right: bar_r.left + (bar_r.right - bar_r.left) * frac,
+                            bottom: bar_r.bottom,
+                        },
+                        th.accent_cyan,
+                    );
+                }
             }
-        }
+        });
         hits.push(HitRect {
             rect: title_r,
             action: HitAction::OpenPopup(PopupKind::Media),
@@ -277,17 +302,20 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                 right: cx + 20.0,
                 bottom: v20_b,
             };
-            if is_hover(nr) {
-                surf.fill_rounded_rect(nr, 5.0, th.ws_hover_bg);
-            }
-            surf.draw_text(
-                ctx,
-                icons::NEXT,
-                nr,
-                FontKind::Icon13,
-                th.accent_cyan,
-                TextAlign::Center,
-            );
+            let nr_hov = is_hover(nr);
+            dock.lift(surf, nr, 5.0, !th.liquid_glass && nr_hov, || {
+                if !th.liquid_glass && nr_hov {
+                    surf.fill_rounded_rect(nr, 5.0, th.ws_hover_bg);
+                }
+                surf.draw_text(
+                    ctx,
+                    icons::NEXT,
+                    nr,
+                    FontKind::Icon13,
+                    th.accent_cyan,
+                    TextAlign::Center,
+                );
+            });
             hits.push(HitRect {
                 rect: nr,
                 action: HitAction::MediaNext,

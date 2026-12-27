@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::strings;
 use crate::core::state::AppState;
 use crate::core::theme::{self, icons};
-use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::common::{draw_close_btn, draw_panel, draw_toast, push_hit};
 use crate::ui::{ControlTab, HitAction, PopupState};
 
@@ -75,13 +75,29 @@ pub fn render(
         th.accent_cyan,
         TextAlign::Left,
     );
+    let tab_w = (ctx
+        .measure_text(s.tab_controls, FontKind::Small10Semi)
+        .max(ctx.measure_text(s.tab_mixer, FontKind::Small10Semi))
+        + 10.0)
+        .clamp(66.0, 74.0);
+    let tab_gap = 2.0;
+    let tab_pad = 2.0;
+    let tabs_right = w - 44.0;
+    let tabs_left = tabs_right - (tab_w * 2.0 + tab_gap + tab_pad * 2.0);
+    let tabs_rect = D2D_RECT_F {
+        left: tabs_left,
+        top: 10.0,
+        right: tabs_right,
+        bottom: 36.0,
+    };
+
     surf.draw_text(
         ctx,
         s.control_title,
         D2D_RECT_F {
             left: 32.0,
             top: 12.0,
-            right: 158.0,
+            right: (tabs_left - 6.0).max(110.0),
             bottom: 36.0,
         },
         FontKind::Title13,
@@ -95,20 +111,30 @@ pub fn render(
         bottom: 37.0,
     };
     draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
-
-    let tab_w = 66.0;
-    let tab_gap = 2.0;
-    let tab_pad = 2.0;
-    let tabs_right = w - 44.0;
-    let tabs_left = tabs_right - (tab_w * 2.0 + tab_gap + tab_pad * 2.0);
-    let tabs_rect = D2D_RECT_F {
-        left: tabs_left,
-        top: 10.0,
-        right: tabs_right,
-        bottom: 36.0,
-    };
-    surf.fill_rounded_rect(tabs_rect, 8.0, theme::rgba(9, 13, 22, 0.72));
-    surf.stroke_rounded_rect(tabs_rect, 8.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(tabs_rect, 13.0, GlassControlStyle::Container);
+        let active_idx = if popup.control_tab == ControlTab::Controls {
+            0
+        } else {
+            1
+        };
+        let target_left = tabs_left + tab_pad + active_idx as f32 * (tab_w + tab_gap);
+        if crate::surface::system_reduce_motion() {
+            popup.tab_droplet.snap_to(target_left, tab_w);
+        } else {
+            popup.tab_droplet.set_target(target_left, tab_w);
+        }
+        if let Some(dr) = popup
+            .tab_droplet
+            .render_rect(tabs_rect.top + tab_pad, tabs_rect.bottom - tab_pad)
+        {
+            surf.draw_liquid_droplet(dr);
+        }
+    } else {
+        popup.tab_droplet.clear();
+        surf.fill_rounded_rect(tabs_rect, 8.0, th.input_bg);
+        surf.stroke_rounded_rect(tabs_rect, 8.0, th.border_subtle, 1.0, None);
+    }
     for (i, (tab, label)) in [
         (ControlTab::Controls, s.tab_controls),
         (ControlTab::Mixer, s.tab_mixer),
@@ -124,7 +150,11 @@ pub fn render(
             bottom: tabs_rect.bottom - tab_pad,
         };
         let active = popup.control_tab == tab;
-        if active {
+        if th.liquid_glass {
+            if !active && is_hover(r) {
+                surf.draw_glass_control(r, 11.0, GlassControlStyle::Hover);
+            }
+        } else if active {
             surf.fill_gradient_rounded_rect(r, 6.0, th.ws_focused_a, th.ws_focused_b, false);
             surf.stroke_rounded_rect(r, 6.0, th.ws_focused_border, 1.0, None);
         } else if is_hover(r) {
@@ -157,6 +187,7 @@ pub fn render(
     let mut y = 52.0f32;
     let cw = w - 24.0;
 
+    let dragging_kind = popup.dragging_slider.as_ref().map(|(k, _)| k);
     if popup.control_tab == ControlTab::Mixer {
         mixer::draw_mixer(
             ctx,
@@ -164,6 +195,7 @@ pub fn render(
             &mut popup.hits,
             s,
             &audio,
+            dragging_kind,
             &mut popup.mixer_scroll_y,
             &mut popup.mixer_max_scroll_y,
             w,
@@ -183,6 +215,7 @@ pub fn render(
             &popup.selected_in_id,
             popup.show_out_menu,
             popup.show_in_menu,
+            dragging_kind,
             s,
             &ctrl,
             &audio,

@@ -3,7 +3,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::AudioState;
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, SliderKind};
 
@@ -14,6 +14,7 @@ pub(super) fn draw_mixer(
     hits: &mut Vec<HitRect>,
     s: &Strings,
     audio: &AudioState,
+    dragging_kind: Option<&SliderKind>,
     scroll_y: &mut f32,
     max_scroll_y: &mut f32,
     w: f32,
@@ -29,8 +30,12 @@ pub(super) fn draw_mixer(
         right: 12.0 + cw,
         bottom: h - 14.0,
     };
-    surf.fill_rounded_rect(card, 9.0, th.card_bg);
-    surf.stroke_rounded_rect(card, 9.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(card, 12.0, GlassControlStyle::Container);
+    } else {
+        surf.fill_rounded_rect(card, 9.0, th.card_bg);
+        surf.stroke_rounded_rect(card, 9.0, th.border_subtle, 1.0, None);
+    }
 
     if audio.sessions.is_empty() {
         *scroll_y = 0.0;
@@ -88,21 +93,34 @@ pub(super) fn draw_mixer(
             right: 46.0,
             bottom: row_top + 44.0,
         };
-        surf.fill_rounded_rect(
-            icon_r,
-            6.0,
-            if is_hover(icon_r) {
-                th.card_hover
-            } else {
-                th.card_bg
-            },
-        );
-        surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
-        push_hit(
-            hits,
-            icon_r,
-            HitAction::ToggleAppSessionMute(sess.id.clone()),
-        );
+        let clipped_icon = D2D_RECT_F {
+            left: icon_r.left,
+            top: icon_r.top.max(card.top),
+            right: icon_r.right,
+            bottom: icon_r.bottom.min(card.bottom),
+        };
+        let hov = clipped_icon.bottom > clipped_icon.top && is_hover(clipped_icon);
+        if th.liquid_glass {
+            surf.draw_glass_control(
+                icon_r,
+                12.0,
+                if hov {
+                    GlassControlStyle::Hover
+                } else {
+                    GlassControlStyle::Regular
+                },
+            );
+        } else {
+            surf.fill_rounded_rect(icon_r, 6.0, if hov { th.card_hover } else { th.card_bg });
+            surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
+        }
+        if clipped_icon.bottom > clipped_icon.top {
+            push_hit(
+                hits,
+                clipped_icon,
+                HitAction::ToggleAppSessionMute(sess.id.clone()),
+            );
+        }
         surf.draw_text(
             ctx,
             if sess.is_muted {
@@ -144,9 +162,16 @@ pub(super) fn draw_mixer(
             );
         }
         let cy = (track_r.top + track_r.bottom) * 0.5;
-        surf.fill_circle(thumb_x, cy, 8.5, theme::rgba(125, 207, 255, 0.25));
-        surf.fill_circle(thumb_x, cy, 6.0, th.accent_cyan);
-        surf.stroke_circle(thumb_x, cy, 6.0, th.slider_thumb_border, 1.8);
+        let is_dragging = matches!(
+            dragging_kind,
+            Some(SliderKind::AppSession(id)) if id == &sess.id
+        );
+        surf.draw_glass_slider_thumb(
+            thumb_x,
+            cy,
+            th.accent_cyan,
+            is_dragging || is_hover(hit_track),
+        );
 
         surf.draw_text(
             ctx,
@@ -161,11 +186,19 @@ pub(super) fn draw_mixer(
             th.text_bright,
             TextAlign::Right,
         );
-        push_hit(
-            hits,
-            hit_track,
-            HitAction::Slider(SliderKind::AppSession(sess.id.clone()), track_r),
-        );
+        let clipped_track = D2D_RECT_F {
+            left: hit_track.left,
+            top: hit_track.top.max(card.top),
+            right: hit_track.right,
+            bottom: hit_track.bottom.min(card.bottom),
+        };
+        if clipped_track.bottom > clipped_track.top {
+            push_hit(
+                hits,
+                clipped_track,
+                HitAction::Slider(SliderKind::AppSession(sess.id.clone()), track_r),
+            );
+        }
     }
     surf.pop_clip();
 }

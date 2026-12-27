@@ -18,6 +18,15 @@ impl super::WmRuntime {
         let _ = crate::wm::session::save_session(&path, &snap);
     }
 
+    fn restore_minimized_hwnd(&mut self, raw: isize) {
+        unmark_hidden(raw);
+        self.restore_owned_companions_for(raw);
+        self.last_placed_rects.remove(&raw);
+        unsafe {
+            let _ = ShowWindow(HWND(raw as _), SW_RESTORE);
+        }
+    }
+
     pub(super) fn handle_command(&mut self, cmd: WmCommand) -> bool {
         match cmd {
             WmCommand::Shutdown => {
@@ -173,7 +182,10 @@ impl super::WmRuntime {
                 }
             }
             WmCommand::FocusContainerId(raw) => {
-                if self.tree.set_focus(raw) {
+                if let Some(was_min) = self.tree.focus_or_restore(raw) {
+                    if was_min {
+                        self.restore_minimized_hwnd(raw);
+                    }
                     self.apply_layout(true, true);
                 }
             }
@@ -313,7 +325,21 @@ impl super::WmRuntime {
                 if self.tree.binding_mode.as_deref() == Some("mark-jump") {
                     self.tree.set_binding_mode(None);
                 }
+                let marked_min_hwnd = self
+                    .tree
+                    .marks
+                    .get(&ch.to_ascii_lowercase())
+                    .copied()
+                    .filter(|h| {
+                        matches!(
+                            self.tree.windows.get(h).map(|w| w.mode),
+                            Some(WindowMode::Minimized)
+                        )
+                    });
                 if self.tree.jump_mark(ch) {
+                    if let Some(raw) = marked_min_hwnd {
+                        self.restore_minimized_hwnd(raw);
+                    }
                     self.last_placed_rects.clear();
                     self.apply_layout(true, true);
                 } else {

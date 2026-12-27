@@ -314,6 +314,7 @@ fn popup_switcher_renders_hits_in_en_and_vi() {
                 process_name: "firefox.exe".into(),
                 title: "Example page title".into(),
                 workspace_label: "1".into(),
+                is_minimized: false,
             },
             frostbar::core::state::SwitcherEntry {
                 hwnd: 2,
@@ -321,6 +322,7 @@ fn popup_switcher_renders_hits_in_en_and_vi() {
                 process_name: String::new(),
                 title: "Terminal".into(),
                 workspace_label: "2".into(),
+                is_minimized: true,
             },
         ];
         popup.switcher_selected = 1;
@@ -467,4 +469,133 @@ fn osd_pill_renders_offscreen_all_variants_and_clamps_signed_monitors() {
     assert!(cfg.osd.enabled);
     assert_eq!(cfg.osd.position, "top_center");
     assert_eq!(cfg.osd.duration_ms, 5000);
+}
+
+#[test]
+fn app_icon_recover_premul_bgra_handles_opaque_transparent_and_translucent() {
+    use frostbar::ui::popups::app_icon::{extract_window_icon_bgra, recover_premul_bgra};
+
+    // Pixel 0: transparent (black over black, white over white)
+    // Pixel 1: opaque black (black over black, black over white)
+    // Pixel 2: opaque white (white over black, white over white)
+    // Pixel 3: ~50% red (premul (0,0,128) over black, (127,127,255) over white)
+    let on_black = [
+        0, 0, 0, 0, // transparent
+        0, 0, 0, 0, // opaque black
+        255, 255, 255, 0, // opaque white
+        0, 0, 128, 0, // 50% red
+    ];
+    let on_white = [
+        255, 255, 255, 0, // transparent
+        0, 0, 0, 0, // opaque black
+        255, 255, 255, 0, // opaque white
+        127, 127, 255, 0, // 50% red over white
+    ];
+    let out = recover_premul_bgra(&on_black, &on_white).expect("visible pixels");
+    assert_eq!(&out[0..4], &[0, 0, 0, 0]);
+    assert_eq!(&out[4..8], &[0, 0, 0, 255]);
+    assert_eq!(&out[8..12], &[255, 255, 255, 255]);
+    assert_eq!(out[15], 128);
+    assert_eq!(out[14], 128);
+    assert!(out[12] <= out[15] && out[13] <= out[15]);
+
+    // Fully transparent or invalid inputs yield None.
+    assert!(recover_premul_bgra(&[0, 0, 0, 0], &[255, 255, 255, 0]).is_none());
+    assert!(recover_premul_bgra(&[0, 0, 0], &[0, 0, 0]).is_none());
+    assert!(extract_window_icon_bgra(0, 32).is_none());
+    assert!(extract_window_icon_bgra(12345, 32).is_none());
+}
+
+#[test]
+fn popup_system_renders_app_icons_minimized_badge_and_caches_handles() {
+    use frostbar::core::state::{WmMonitor, WmWindow, WmWorkspace};
+
+    let ctx = new_ctx();
+    let state = make_state(Lang::Vi, "");
+    if let Ok(mut wm) = state.wm.write() {
+        wm.monitors.push(WmMonitor {
+            id: "M1".into(),
+            has_focus: true,
+            workspaces: vec![WmWorkspace {
+                name: "1".into(),
+                has_focus: true,
+                is_displayed: true,
+                windows: vec![
+                    WmWindow {
+                        id: "101".into(),
+                        handle: 101,
+                        title: "Editor".into(),
+                        process_name: "code.exe".into(),
+                        has_focus: true,
+                        is_minimized: false,
+                    },
+                    WmWindow {
+                        id: "102".into(),
+                        handle: 102,
+                        title: "Minimized App".into(),
+                        process_name: "notepad.exe".into(),
+                        has_focus: false,
+                        is_minimized: true,
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+    }
+    let mut popup = popup_surface(&ctx, PopupKind::System);
+    popup_system::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+    assert!(popup.app_icon_bmps.contains_key(&101));
+    assert!(popup.app_icon_bmps.contains_key(&102));
+    assert!(popup
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, frostbar::ui::HitAction::FocusWindow(ref id) if id == "102")));
+}
+
+#[test]
+fn mixer_scroll_clips_hit_rects_inside_card_bounds() {
+    use frostbar::core::state::AppAudioSession;
+    use frostbar::ui::{ControlTab, HitAction, SliderKind};
+
+    let ctx = new_ctx();
+    let state = make_state(Lang::En, "");
+    if let Ok(mut audio) = state.audio.write() {
+        audio.sessions = (0..12)
+            .map(|i| AppAudioSession {
+                id: format!("sess-{i}"),
+                pid: 1000 + i,
+                name: format!("App {i}"),
+                volume: 50,
+                is_muted: false,
+            })
+            .collect();
+    }
+    let mut popup = popup_surface(&ctx, PopupKind::Control);
+    popup.control_tab = ControlTab::Mixer;
+    popup.mixer_scroll_y = 35.0; // partially scrolls first row above card top (y = 52.0)
+    popup_control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+
+    let card_top = 52.0f32;
+    let card_bottom = 540.0f32 - 14.0;
+    let mut mixer_hits = 0usize;
+    for hit in &popup.hits {
+        if matches!(
+            hit.action,
+            HitAction::ToggleAppSessionMute(_) | HitAction::Slider(SliderKind::AppSession(_), _)
+        ) {
+            mixer_hits += 1;
+            assert!(
+                hit.rect.top >= card_top,
+                "mixer hit escaped above card: top={}",
+                hit.rect.top
+            );
+            assert!(
+                hit.rect.bottom <= card_bottom,
+                "mixer hit escaped below card: bottom={}",
+                hit.rect.bottom
+            );
+        }
+    }
+    assert!(mixer_hits > 0, "expected mixer hits to be registered");
 }

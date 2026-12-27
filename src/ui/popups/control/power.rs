@@ -3,7 +3,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::{AudioDevice, AudioState, ControlState};
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, PowerOp};
 
@@ -30,8 +30,12 @@ pub(super) fn draw_power_plans(
         right: 12.0 + cw,
         bottom: y + card3_h,
     };
-    surf.fill_rounded_rect(card3, 9.0, th.card_bg);
-    surf.stroke_rounded_rect(card3, 9.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(card3, 12.0, GlassControlStyle::Container);
+    } else {
+        surf.fill_rounded_rect(card3, 9.0, th.card_bg);
+        surf.stroke_rounded_rect(card3, 9.0, th.border_subtle, 1.0, None);
+    }
     surf.draw_text(
         ctx,
         s.power_plan_label,
@@ -52,7 +56,16 @@ pub(super) fn draw_power_plans(
             right: 22.0 + cw - 20.0,
             bottom: y + 24.0 + (i as f32) * 30.0 + 26.0,
         };
-        if plan.active {
+        if th.liquid_glass {
+            let st = if plan.active {
+                GlassControlStyle::Prominent
+            } else if is_hover(pr) {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            };
+            surf.draw_glass_control(pr, 13.0, st);
+        } else if plan.active {
             surf.fill_gradient_rounded_rect(pr, 7.0, th.ws_focused_a, th.ws_focused_b, false);
             surf.stroke_rounded_rect(pr, 7.0, th.ws_focused_border, 1.0, None);
         } else {
@@ -109,8 +122,12 @@ pub(super) fn draw_power_buttons(
         right: 12.0 + cw,
         bottom: y + card4_h,
     };
-    surf.fill_rounded_rect(card4, 9.0, th.card_bg);
-    surf.stroke_rounded_rect(card4, 9.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(card4, 12.0, GlassControlStyle::Container);
+    } else {
+        surf.fill_rounded_rect(card4, 9.0, th.card_bg);
+        surf.stroke_rounded_rect(card4, 9.0, th.border_subtle, 1.0, None);
+    }
     surf.draw_text(
         ctx,
         s.power_section,
@@ -163,8 +180,25 @@ pub(super) fn draw_power_buttons(
         } else {
             th.text
         };
-        surf.fill_rounded_rect(pr, 7.0, bg);
-        surf.stroke_rounded_rect(pr, 7.0, bdr, 1.0, None);
+        if th.liquid_glass {
+            let st = if is_conf {
+                GlassControlStyle::DangerProminent
+            } else if base_danger {
+                if is_hover(pr) {
+                    GlassControlStyle::DangerProminent
+                } else {
+                    GlassControlStyle::Danger
+                }
+            } else if is_hover(pr) {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            };
+            surf.draw_glass_control(pr, 13.0, st);
+        } else {
+            surf.fill_rounded_rect(pr, 7.0, bg);
+            surf.stroke_rounded_rect(pr, 7.0, bdr, 1.0, None);
+        }
         surf.draw_text(
             ctx,
             &format!("{icon} {}", if is_conf { s.confirm } else { label }),
@@ -196,8 +230,14 @@ fn draw_device_dropdown(
         right: anchor.right,
         bottom: (anchor.bottom + 2.0 + list_h).min(h - 12.0),
     };
-    surf.fill_rounded_rect(mr, 7.0, th.popup_bg);
-    surf.stroke_rounded_rect(mr, 7.0, th.popup_border, 1.0, None);
+    surf.draw_themed_panel(
+        mr,
+        if th.liquid_glass { 10.0 } else { 7.0 },
+        th.popup_bg,
+        th.popup_border,
+        crate::surface::GlassKind::Tooltip,
+        surf.sub_backdrop_region(mr),
+    );
     for (i, d) in devices.iter().enumerate() {
         let ir = D2D_RECT_F {
             left: mr.left + 2.0,
@@ -209,7 +249,11 @@ fn draw_device_dropdown(
             break;
         }
         if is_hover(ir) {
-            surf.fill_rounded_rect(ir, 5.0, th.card_hover);
+            if th.liquid_glass {
+                surf.draw_glass_control(ir, 11.0, GlassControlStyle::Hover);
+            } else {
+                surf.fill_rounded_rect(ir, 5.0, th.card_hover);
+            }
         }
         surf.draw_text(
             ctx,

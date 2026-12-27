@@ -3,7 +3,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::{AudioDevice, AudioState, ControlState};
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, SliderKind};
 
@@ -23,8 +23,12 @@ fn draw_device_selector(
         right: 22.0 + cw - 20.0,
         bottom: sy + 22.0,
     };
-    surf.fill_rounded_rect(sr, 6.0, th.input_bg);
-    surf.stroke_rounded_rect(sr, 6.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(sr, 11.0, GlassControlStyle::Regular);
+    } else {
+        surf.fill_rounded_rect(sr, 6.0, th.input_bg);
+        surf.stroke_rounded_rect(sr, 6.0, th.border_subtle, 1.0, None);
+    }
     let label = format!("{}{}", if dev.is_default { "★ " } else { "" }, dev.name);
     surf.draw_text(
         ctx,
@@ -65,6 +69,7 @@ pub(super) fn draw_sliders(
     selected_in_id: &str,
     show_out_menu: bool,
     show_in_menu: bool,
+    dragging_kind: Option<&SliderKind>,
     s: &Strings,
     ctrl: &ControlState,
     audio: &AudioState,
@@ -101,8 +106,12 @@ pub(super) fn draw_sliders(
         right: 12.0 + cw,
         bottom: y + card2_h,
     };
-    surf.fill_rounded_rect(card2, 9.0, th.card_bg);
-    surf.stroke_rounded_rect(card2, 9.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(card2, 12.0, GlassControlStyle::Container);
+    } else {
+        surf.fill_rounded_rect(card2, 9.0, th.card_bg);
+        surf.stroke_rounded_rect(card2, 9.0, th.border_subtle, 1.0, None);
+    }
 
     let mut sy = y + 8.0;
     let draw_slider = |hits: &mut Vec<HitRect>,
@@ -134,16 +143,28 @@ pub(super) fn draw_sliders(
             bottom: row_y + 24.0,
         };
         if let Some(mact) = mute_action {
-            surf.fill_rounded_rect(
-                icon_r,
-                6.0,
-                if is_hover(icon_r) {
-                    th.card_hover
-                } else {
-                    th.card_bg
-                },
-            );
-            surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
+            if th.liquid_glass {
+                surf.draw_glass_control(
+                    icon_r,
+                    12.0,
+                    if is_hover(icon_r) {
+                        GlassControlStyle::Hover
+                    } else {
+                        GlassControlStyle::Regular
+                    },
+                );
+            } else {
+                surf.fill_rounded_rect(
+                    icon_r,
+                    6.0,
+                    if is_hover(icon_r) {
+                        th.card_hover
+                    } else {
+                        th.card_bg
+                    },
+                );
+                surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
+            }
             push_hit(hits, icon_r, mact);
         }
         surf.draw_text(
@@ -183,9 +204,18 @@ pub(super) fn draw_sliders(
             );
         }
         let cy = (track_r.top + track_r.bottom) * 0.5;
-        surf.fill_circle(thumb_x, cy, 8.5, theme::rgba(125, 207, 255, 0.25));
-        surf.fill_circle(thumb_x, cy, 6.0, th.accent_cyan);
-        surf.stroke_circle(thumb_x, cy, 6.0, th.slider_thumb_border, 1.8);
+        let is_dragging = matches!(
+            (dragging_kind, &kind),
+            (Some(SliderKind::Brightness), SliderKind::Brightness)
+                | (Some(SliderKind::PlaybackVol), SliderKind::PlaybackVol)
+                | (Some(SliderKind::RecordingVol), SliderKind::RecordingVol)
+        );
+        surf.draw_glass_slider_thumb(
+            thumb_x,
+            cy,
+            th.accent_cyan,
+            is_dragging || is_hover(hit_track),
+        );
 
         surf.draw_text(
             ctx,

@@ -4,7 +4,8 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::{strings, Lang};
 use crate::core::state::AppState;
 use crate::core::theme;
-use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
+use crate::ui::popups::app_icon::draw_app_icon;
 use crate::ui::{HitAction, HitRect, PopupState};
 
 const ROW_H: f32 = 38.0;
@@ -28,14 +29,7 @@ pub fn render(
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
     surf.begin();
-    let panel = D2D_RECT_F {
-        left: 0.0,
-        top: 0.0,
-        right: w,
-        bottom: h,
-    };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
+    crate::ui::popups::common::draw_panel(surf, w, h);
 
     let title = if state.lang() == Lang::Vi {
         "Chuyển cửa sổ"
@@ -98,29 +92,69 @@ pub fn render(
     };
     let end = (start + visible).min(len);
 
+    let row_right = if len > visible { w - 14.0 } else { w - 10.0 };
     surf.push_clip(D2D_RECT_F {
         left: 0.0,
         top: list_top,
         right: w,
         bottom: list_bottom,
     });
+    if th.liquid_glass {
+        let rel_sel = selected - start;
+        let y0 = list_top + rel_sel as f32 * ROW_H;
+        let rh = ((y0 + ROW_H - 2.0).min(list_bottom) - y0).max(1.0);
+        if crate::surface::system_reduce_motion() {
+            popup.list_droplet.snap_to(y0, rh);
+        } else {
+            popup.list_droplet.set_target(y0, rh);
+        }
+        if let Some(dr) = popup.list_droplet.render_rect_vertical(10.0, row_right) {
+            surf.draw_glass_control(dr, 12.0, GlassControlStyle::Prominent);
+        }
+    } else {
+        popup.list_droplet.clear();
+    }
     for (rel, idx) in (start..end).enumerate() {
         let entry = &popup.switcher_entries[idx];
         let y0 = list_top + rel as f32 * ROW_H;
         let rr = D2D_RECT_F {
             left: 10.0,
             top: y0,
-            right: w - 10.0,
+            right: row_right,
             bottom: (y0 + ROW_H - 2.0).min(list_bottom),
         };
         let is_selected = idx == selected;
-        if is_selected {
+        if th.liquid_glass {
+            if !is_selected && is_hover(rr) {
+                surf.draw_glass_control(rr, 12.0, GlassControlStyle::Hover);
+            }
+        } else if is_selected {
             surf.fill_rounded_rect(rr, 7.0, th.ws_focused_a);
             surf.stroke_rounded_rect(rr, 7.0, th.ws_focused_border, 1.0, None);
         } else if is_hover(rr) {
             surf.fill_rounded_rect(rr, 7.0, th.card_hover);
             surf.stroke_rounded_rect(rr, 7.0, th.border_subtle, 1.0, None);
         }
+
+        let icon_r = D2D_RECT_F {
+            left: rr.left + 9.0,
+            top: rr.top + 7.0,
+            right: rr.left + 31.0,
+            bottom: rr.top + 29.0,
+        };
+        draw_app_icon(
+            ctx,
+            surf,
+            &mut popup.app_icon_bmps,
+            entry.hwnd,
+            &entry.process_name,
+            icon_r,
+            if is_selected {
+                th.accent_cyan
+            } else {
+                th.text_muted
+            },
+        );
 
         let badge_w =
             (ctx.measure_text(&entry.workspace_label, FontKind::Small10Semi) + 12.0).max(34.0);
@@ -163,8 +197,29 @@ pub fn render(
             TextAlign::Center,
         );
 
-        let t_left = rr.left + 10.0;
-        let t_right = (badge_r.left - 8.0).max(t_left);
+        let mut t_right = badge_r.left - 8.0;
+        if entry.is_minimized {
+            let min_r = D2D_RECT_F {
+                left: badge_r.left - 36.0,
+                top: rr.top + 8.0,
+                right: badge_r.left - 6.0,
+                bottom: rr.bottom - 8.0,
+            };
+            surf.fill_rounded_rect(min_r, 4.0, th.paused_bg);
+            surf.stroke_rounded_rect(min_r, 4.0, th.paused_border, 1.0, None);
+            surf.draw_text(
+                ctx,
+                "MIN",
+                min_r,
+                FontKind::Small10Semi,
+                th.accent_warn,
+                TextAlign::Center,
+            );
+            t_right = min_r.left - 6.0;
+        }
+
+        let t_left = rr.left + 38.0;
+        let t_right = t_right.max(t_left);
         let app = if entry.process_name.is_empty() {
             s.app_fallback
         } else {
@@ -208,6 +263,22 @@ pub fn render(
         });
     }
     surf.pop_clip();
+
+    if len > visible && view_h > 0.0 {
+        let thumb_h = (view_h * (visible as f32 / len as f32)).max(22.0);
+        let max_start = (len - visible) as f32;
+        let ty = list_top + (start as f32 / max_start) * (view_h - thumb_h);
+        surf.fill_rounded_rect(
+            D2D_RECT_F {
+                left: w - 8.0,
+                top: ty,
+                right: w - 4.0,
+                bottom: ty + thumb_h,
+            },
+            2.0,
+            th.border_subtle,
+        );
+    }
 
     let _ = surf.end_and_present(hwnd, win_x, win_y);
 }

@@ -8,18 +8,24 @@ pub mod types;
 pub use types::*;
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DestroyWindow, KillTimer, SetTimer, ShowWindow, SW_SHOW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::core::i18n::strings;
+use crate::core::state::TIMER_ANIM;
 use crate::services::actions::SysAction;
-use crate::surface::{scale_px, D2DContext, LayeredSurface, TooltipWindow};
+use crate::surface::{
+    scale_px, D2DContext, DockHover, LayeredSurface, LiquidDroplet, PressPulse, SmoothPointer,
+    TooltipWindow,
+};
 use crate::ui::borders::BorderManager;
 
 pub struct UiShell {
@@ -37,6 +43,8 @@ pub struct UiShell {
     last_osd_audio: Option<(String, u8, bool)>,
     last_osd_brightness: Option<u8>,
     last_osd_media: Option<(String, String, bool)>,
+    anim_timer_active: bool,
+    last_anim_tick: Instant,
 }
 
 impl UiShell {
@@ -80,6 +88,8 @@ impl UiShell {
             last_osd_audio: None,
             last_osd_brightness: None,
             last_osd_media: None,
+            anim_timer_active: false,
+            last_anim_tick: Instant::now(),
         };
         shell.rebuild_bars();
         Ok(shell)
@@ -123,9 +133,14 @@ impl UiShell {
         let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
 
         self.svc.state.update_config(fresh.clone());
-        crate::core::theme::apply_preset(&fresh.theme);
-        if fresh.theme == "wallpaper" {
-            self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+        match crate::core::theme::apply_preset(&fresh.theme) {
+            crate::core::theme::ThemePreset::Wallpaper => {
+                self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+            }
+            crate::core::theme::ThemePreset::LiquidGlass => {
+                self.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
+            }
+            _ => {}
         }
 
         if font_changed {
@@ -178,12 +193,14 @@ impl UiShell {
         }
         let monitors = enum_monitors();
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
+        let pad_top = bar::bleed_top(bar_offset_y);
+        let surf_h = bar_height + pad_top + bar::BAR_BLEED_BOTTOM;
         for mon in monitors {
             let scale = mon.scale();
             let x = mon.left;
-            let y = mon.top + ((bar_offset_y as f32) * scale).round() as i32;
+            let y = mon.top + (((bar_offset_y - pad_top) as f32) * scale).round() as i32;
             let phys_w = mon.width().max(200);
-            let phys_h = scale_px(bar_height, mon.dpi);
+            let phys_h = scale_px(surf_h, mon.dpi);
             let logical_w = mon.logical_width().max(200);
             let hwnd = unsafe {
                 CreateWindowExW(
@@ -202,7 +219,7 @@ impl UiShell {
                 )
             };
             let Ok(hwnd) = hwnd else { continue };
-            let Ok(surface) = LayeredSurface::new(&self.ctx, logical_w, bar_height, mon.dpi) else {
+            let Ok(surface) = LayeredSurface::new(&self.ctx, logical_w, surf_h, mon.dpi) else {
                 unsafe {
                     let _ = DestroyWindow(hwnd);
                 }
@@ -225,6 +242,16 @@ impl UiShell {
                 media_full_w: 0.0,
                 media_marquee_overflows: false,
                 media_marquee_title: String::new(),
+                ws_droplet: LiquidDroplet::default(),
+                hover_droplet: LiquidDroplet::default(),
+                tray_anim: LiquidDroplet::default(),
+                hover_island: 0,
+                hover_vband: (0.0, 0.0),
+                glass_pointer: SmoothPointer::default(),
+                press_pulse: PressPulse::default(),
+                bleed_top: pad_top as f32,
+                island_rects: [D2D_RECT_F::default(); 3],
+                dock_hover: DockHover::default(),
             };
             bar::render(&self.ctx, &self.svc.state, &mut bw);
             unsafe {
@@ -238,11 +265,204 @@ impl UiShell {
         for bw in &mut self.bars {
             bar::render(&self.ctx, &self.svc.state, bw);
         }
+        self.ensure_anim_timer();
     }
 
     pub fn render_bar_for_hwnd(&mut self, hwnd: HWND) {
         if let Some(bw) = self.bars.iter_mut().find(|b| b.hwnd == hwnd) {
             bar::render(&self.ctx, &self.svc.state, bw);
+        }
+        self.ensure_anim_timer();
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        if crate::surface::system_reduce_motion() {
+            return false;
+        }
+        if self.bars.iter().any(|b| b.dock_hover.is_active()) {
+            return true;
+        }
+        if !crate::core::theme::active().liquid_glass {
+            return false;
+        }
+        self.bars.iter().any(|b| {
+            b.ws_droplet.active
+                || b.hover_droplet.active
+                || b.tray_anim.active
+                || b.glass_pointer.active
+                || b.press_pulse.is_active()
+        }) || (self.popup.kind.is_some()
+            && (self.popup.glass_pointer.active
+                || self.popup.press_pulse.is_active()
+                || self.popup.flow_anim.is_active()
+                || self.popup.tab_droplet.active
+                || self.popup.list_droplet.active))
+            || self.osd.has_active_flow()
+    }
+
+    /// Starts the on-demand 60fps animation timer only when Liquid Glass has active motion.
+    pub fn ensure_anim_timer(&mut self) {
+        if !self.has_active_animations() {
+            if self.anim_timer_active {
+                self.stop_anim_timer();
+            }
+            return;
+        }
+        if self.anim_timer_active {
+            return;
+        }
+        let ipc = self.svc.state.ipc_hwnd.load(Ordering::Acquire);
+        if ipc != 0 {
+            unsafe {
+                let _ = SetTimer(HWND(ipc as usize as _), TIMER_ANIM, 16, None);
+            }
+            self.anim_timer_active = true;
+            self.last_anim_tick = Instant::now();
+        }
+    }
+
+    fn stop_anim_timer(&mut self) {
+        if !self.anim_timer_active {
+            return;
+        }
+        let ipc = self.svc.state.ipc_hwnd.load(Ordering::Acquire);
+        if ipc != 0 {
+            unsafe {
+                let _ = KillTimer(HWND(ipc as usize as _), TIMER_ANIM);
+            }
+        }
+        self.anim_timer_active = false;
+    }
+
+    /// Steps all active Liquid Glass animations (viscous workspace droplet, pointer spotlight,
+    /// and popup/OSD flow entrance) and stops the timer automatically when settled (0% idle CPU).
+    pub fn tick_animations(&mut self) {
+        let now = Instant::now();
+        let dt = now
+            .saturating_duration_since(self.last_anim_tick)
+            .as_secs_f32()
+            .clamp(0.001, 0.05);
+        self.last_anim_tick = now;
+
+        if crate::surface::system_reduce_motion() {
+            for bw in &mut self.bars {
+                bw.dock_hover.reset();
+                bw.ws_droplet.clear();
+                bw.hover_droplet.clear();
+                bw.tray_anim.clear();
+                bw.hover_island = 0;
+                bw.glass_pointer.reset();
+                bw.press_pulse.clear();
+            }
+            self.popup.glass_pointer.reset();
+            self.popup.press_pulse.clear();
+            self.popup.flow_anim.clear();
+            self.popup.tab_droplet.clear();
+            self.popup.list_droplet.clear();
+            self.stop_anim_timer();
+            return;
+        }
+
+        let liquid = crate::core::theme::active().liquid_glass;
+        if !liquid {
+            for bw in &mut self.bars {
+                bw.ws_droplet.clear();
+                bw.hover_droplet.clear();
+                bw.tray_anim.clear();
+                bw.hover_island = 0;
+                bw.glass_pointer.reset();
+                bw.press_pulse.clear();
+            }
+            self.popup.glass_pointer.reset();
+            self.popup.press_pulse.clear();
+            self.popup.flow_anim.clear();
+            self.popup.tab_droplet.clear();
+            self.popup.list_droplet.clear();
+        }
+
+        let mut redraw_bars = Vec::new();
+        for bw in &mut self.bars {
+            let dock_active = bw.dock_hover.is_active();
+            if dock_active {
+                bw.dock_hover.step(dt);
+            }
+            let (droplet_active, hover_active, tray_active, ptr_active, press_active) = if liquid {
+                let d = bw.ws_droplet.active;
+                let h = bw.hover_droplet.active;
+                let t = bw.tray_anim.active;
+                let p = bw.glass_pointer.active;
+                let pr = bw.press_pulse.is_active();
+                if d {
+                    bw.ws_droplet.step(dt);
+                }
+                if h {
+                    bw.hover_droplet.step(dt);
+                }
+                if t {
+                    bw.tray_anim.step(dt);
+                }
+                if p {
+                    bw.glass_pointer.step(dt);
+                }
+                (d, h, t, p, pr)
+            } else {
+                (false, false, false, false, false)
+            };
+            if dock_active
+                || droplet_active
+                || hover_active
+                || tray_active
+                || ptr_active
+                || press_active
+            {
+                redraw_bars.push(bw.hwnd);
+            }
+        }
+        for hwnd in redraw_bars {
+            if let Some(bw) = self.bars.iter_mut().find(|b| b.hwnd == hwnd) {
+                bar::render(&self.ctx, &self.svc.state, bw);
+            }
+        }
+
+        if liquid && self.popup.kind.is_some() {
+            let ptr_was_active = self.popup.glass_pointer.active;
+            let press_was_active = self.popup.press_pulse.is_active();
+            let tab_was_active = self.popup.tab_droplet.active;
+            let list_was_active = self.popup.list_droplet.active;
+            if ptr_was_active {
+                self.popup.glass_pointer.step(dt);
+            }
+            if tab_was_active {
+                self.popup.tab_droplet.step(dt);
+            }
+            if list_was_active {
+                self.popup.list_droplet.step(dt);
+            }
+            let flow_was_active = self.popup.flow_anim.is_active();
+            if ptr_was_active || press_was_active || tab_was_active || list_was_active {
+                // Redraw popup with updated spotlight/press/droplet (render_popup also samples flow_anim).
+                self.render_popup();
+            } else if flow_was_active {
+                // Zero-redraw fast path: only update layered alpha + vertical flow offset.
+                let (dy, alpha, _) = self.popup.flow_anim.sample(now);
+                if let Some(surf) = self.popup.surface.as_ref() {
+                    surf.set_present_transform(dy, alpha);
+                    let _ = surf.present_only(
+                        self.popup_hwnd,
+                        self.last_pos.0,
+                        self.last_pos.1 + dy,
+                        alpha,
+                    );
+                }
+            }
+        }
+
+        if liquid {
+            let _ = self.osd.tick_flow(now);
+        }
+
+        if !self.has_active_animations() {
+            self.stop_anim_timer();
         }
     }
 
@@ -365,6 +585,7 @@ impl UiShell {
                     bar_h,
                     self.svc.state.lang(),
                 );
+                self.ensure_anim_timer();
             }
         }
     }

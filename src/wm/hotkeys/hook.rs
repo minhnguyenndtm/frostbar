@@ -161,6 +161,8 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                             && (on_desk || active)
                             && !paused
                         {
+                            // Mask the swallowed Alt+Tab so releasing Alt won't focus app menu bars.
+                            send_unassigned_mask_key();
                             ctx.switcher_active.store(true, Ordering::Release);
                             let step_wp = WPARAM(if mods.shift { 1 } else { 0 });
                             unsafe {

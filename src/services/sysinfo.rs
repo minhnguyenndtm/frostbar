@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, FILETIME};
+use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS, FILETIME};
 use windows::Win32::NetworkManagement::IpHelper::{
     GetAdaptersAddresses, GetBestInterface, GAA_FLAG_INCLUDE_PREFIX, IF_TYPE_ETHERNET_CSMACD,
     IF_TYPE_IEEE80211, IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL, IP_ADAPTER_ADDRESSES_LH,
@@ -183,9 +183,9 @@ fn read_network() -> (NetworkKind, String, u8) {
         == ERROR_SUCCESS.0;
 
     if best_ok {
-        let mut buf_len = 15000u32;
+        let mut buf_len = 16384u32;
         let mut buf = vec![0u8; buf_len as usize];
-        let ret = unsafe {
+        let mut ret = unsafe {
             GetAdaptersAddresses(
                 0, // AF_UNSPEC
                 GAA_FLAG_INCLUDE_PREFIX,
@@ -194,6 +194,18 @@ fn read_network() -> (NetworkKind, String, u8) {
                 &mut buf_len,
             )
         };
+        if ret == ERROR_BUFFER_OVERFLOW.0 && buf_len > 0 && buf_len <= 2 * 1024 * 1024 {
+            buf.resize(buf_len as usize, 0);
+            ret = unsafe {
+                GetAdaptersAddresses(
+                    0,
+                    GAA_FLAG_INCLUDE_PREFIX,
+                    None,
+                    Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
+                    &mut buf_len,
+                )
+            };
+        }
         if ret == ERROR_SUCCESS.0 {
             let mut cur = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
             while !cur.is_null() {

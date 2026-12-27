@@ -48,9 +48,25 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     let bw = &mut sh.bars[idx];
                     let scale = bw.monitor.scale();
                     let x = raw_x / scale;
-                    let y = raw_y / scale;
+                    let y = raw_y / scale - bw.bleed_top;
                     let prev = bw.hover_pt;
                     bw.hover_pt = Some((x, y));
+                    if frostbar::core::theme::active().liquid_glass {
+                        bw.glass_pointer.set_target(x, y);
+                    }
+                    if frostbar::surface::system_reduce_motion() {
+                        bw.dock_hover.reset();
+                    } else if let Some(isl_idx) = bw.island_rects.iter().position(|r| {
+                        r.right > r.left
+                            && x >= r.left - 2.0
+                            && x <= r.right + 2.0
+                            && y >= r.top - 4.0
+                            && y <= r.bottom + 2.0
+                    }) {
+                        bw.dock_hover.set_target(isl_idx, x);
+                    } else {
+                        bw.dock_hover.clear_all();
+                    }
                     let changed = prev.is_none_or(|(px, py)| {
                         let a = UiShell::hit_test(&bw.hits, px, py).map(|h| h.rect);
                         let b = UiShell::hit_test(&bw.hits, x, y).map(|h| h.rect);
@@ -81,6 +97,8 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 };
                 if changed {
                     sh.render_bar_for_hwnd(hwnd);
+                } else {
+                    sh.ensure_anim_timer();
                 }
                 if sh.popup.kind.is_none() {
                     if let Some((text, sx, sy, dpi, bounds)) = tip_info {
@@ -99,6 +117,10 @@ pub unsafe extern "system" fn bar_wnd_proc(
             with_shell(|sh| {
                 if let Some(bw) = sh.bars.iter_mut().find(|b| b.hwnd == hwnd) {
                     bw.hover_pt = None;
+                    if frostbar::core::theme::active().liquid_glass {
+                        bw.glass_pointer.clear_target();
+                    }
+                    bw.dock_hover.clear_all();
                 }
                 sh.tooltip.hide();
                 sh.render_bar_for_hwnd(hwnd);
@@ -114,16 +136,25 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 let Some(idx) = sh.find_bar_idx(hwnd) else {
                     return;
                 };
-                let (action_opt, mon) = {
+                let (hit_opt, mon) = {
                     let bw = &sh.bars[idx];
                     let scale = bw.monitor.scale();
                     let x = raw_x / scale;
-                    let y = raw_y / scale;
-                    let act = UiShell::hit_test(&bw.hits, x, y).map(|h| h.action.clone());
-                    (act, bw.monitor.clone())
+                    let y = raw_y / scale - bw.bleed_top;
+                    let hit = UiShell::hit_test(&bw.hits, x, y).map(|h| (h.rect, h.action.clone()));
+                    (hit, bw.monitor.clone())
                 };
-                let Some(action) = action_opt else { return };
+                let Some((hit_rect, action)) = hit_opt else {
+                    return;
+                };
                 sh.tooltip.hide();
+                if !is_right
+                    && !is_middle
+                    && frostbar::core::theme::active().liquid_glass
+                    && !frostbar::surface::system_reduce_motion()
+                {
+                    sh.bars[idx].press_pulse.trigger(hit_rect);
+                }
                 if matches!(action, HitAction::ToggleTray) {
                     if !is_right && !is_middle {
                         let bw = &mut sh.bars[idx];
@@ -140,6 +171,9 @@ pub unsafe extern "system" fn bar_wnd_proc(
                         sh.handle_action(action, Some(mon), is_right, is_middle);
                     }
                     return;
+                }
+                if sh.bars[idx].press_pulse.is_active() {
+                    sh.render_bar_for_hwnd(hwnd);
                 }
                 sh.handle_action(action, Some(mon), false, false);
             });

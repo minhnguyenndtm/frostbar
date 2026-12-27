@@ -17,7 +17,10 @@ use crate::services::audio::AudioSender;
 use crate::services::media::MediaSender;
 use crate::services::systray::TraySender;
 use crate::services::wallpapers::{WallpaperItem, WallpaperManager};
-use crate::surface::{rect_contains, LayeredSurface};
+use crate::surface::{
+    rect_contains, DockHover, FlowEntrance, LayeredSurface, LiquidDroplet, PressPulse,
+    SmoothPointer,
+};
 use crate::wm::WmSender;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +235,16 @@ pub struct BarWindow {
     pub media_full_w: f32,
     pub media_marquee_overflows: bool,
     pub media_marquee_title: String,
+    pub ws_droplet: LiquidDroplet,
+    pub hover_droplet: LiquidDroplet,
+    pub tray_anim: LiquidDroplet,
+    pub hover_island: u8,
+    pub hover_vband: (f32, f32),
+    pub glass_pointer: SmoothPointer,
+    pub press_pulse: PressPulse,
+    pub bleed_top: f32,
+    pub island_rects: [D2D_RECT_F; 3],
+    pub dock_hover: DockHover,
 }
 
 impl BarWindow {
@@ -267,9 +280,15 @@ pub struct PopupState {
     pub last_closed: Option<(PopupKind, Instant)>,
     pub wp_bmps: HashMap<u64, ID2D1Bitmap>,
     pub media_art_bmp: Option<(u64, ID2D1Bitmap)>,
+    pub app_icon_bmps: HashMap<isize, Option<ID2D1Bitmap>>,
     pub surface: Option<LayeredSurface>,
     pub hits: Vec<HitRect>,
     pub hover_pt: Option<(f32, f32)>,
+    pub glass_pointer: SmoothPointer,
+    pub press_pulse: PressPulse,
+    pub flow_anim: FlowEntrance,
+    pub tab_droplet: LiquidDroplet,
+    pub list_droplet: LiquidDroplet,
     // Calendar
     pub cal_year: i32,
     pub cal_month: u32, // 1..=12
@@ -326,6 +345,11 @@ impl Default for PopupState {
             surface: None,
             hits: Vec::new(),
             hover_pt: None,
+            glass_pointer: SmoothPointer::default(),
+            press_pulse: PressPulse::default(),
+            flow_anim: FlowEntrance::default(),
+            tab_droplet: LiquidDroplet::default(),
+            list_droplet: LiquidDroplet::default(),
             cal_year: y,
             cal_month: m,
             control_tab: ControlTab::Controls,
@@ -352,6 +376,7 @@ impl Default for PopupState {
             wp_folder_strip_rect: None,
             wp_bmps: HashMap::new(),
             media_art_bmp: None,
+            app_icon_bmps: HashMap::new(),
             wp_high_surrogate: None,
             palette_query: String::new(),
             palette_ime_comp: String::new(),

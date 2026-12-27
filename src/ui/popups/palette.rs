@@ -5,7 +5,7 @@ use crate::core::i18n::strings;
 use crate::core::palette::{parse_query, PaletteMode};
 use crate::core::state::AppState;
 use crate::core::theme;
-use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::{HitAction, HitRect, PopupState};
 
 pub const VISIBLE_ROWS: usize = 8;
@@ -44,14 +44,7 @@ pub fn render(
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
     surf.begin();
-    let panel = D2D_RECT_F {
-        left: 0.0,
-        top: 0.0,
-        right: w,
-        bottom: h,
-    };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
+    crate::ui::popups::common::draw_panel(surf, w, h);
 
     // Search bar with active mode pill on the left
     let search_r = D2D_RECT_F {
@@ -60,8 +53,12 @@ pub fn render(
         right: w - 12.0,
         bottom: 50.0,
     };
-    surf.fill_rounded_rect(search_r, 8.0, th.input_bg);
-    surf.stroke_rounded_rect(search_r, 8.0, th.pill_focused_border, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(search_r, 12.0, GlassControlStyle::Container);
+    } else {
+        surf.fill_rounded_rect(search_r, 8.0, th.input_bg);
+        surf.stroke_rounded_rect(search_r, 8.0, th.pill_focused_border, 1.0, None);
+    }
 
     let full_query = crate::ui::ime::effective_query(&popup.palette_query, &popup.palette_ime_comp);
     let (mode, _) = parse_query(&full_query);
@@ -81,8 +78,9 @@ pub fn render(
         right: search_r.left + 8.0 + mode_w,
         bottom: search_r.bottom - 8.0,
     };
-    surf.fill_rounded_rect(mode_r, 5.0, th.pill_focused_bg);
-    surf.stroke_rounded_rect(mode_r, 5.0, th.pill_focused_border, 1.0, None);
+    let mode_rad = if th.liquid_glass { 7.0 } else { 5.0 };
+    surf.fill_rounded_rect(mode_r, mode_rad, th.pill_focused_bg);
+    surf.stroke_rounded_rect(mode_r, mode_rad, th.pill_focused_border, 1.0, None);
     surf.draw_text(
         ctx,
         mode_label,
@@ -175,6 +173,7 @@ pub fn render(
 
     surf.push_clip(list_rect);
     if popup.palette_entries.is_empty() {
+        popup.list_droplet.clear();
         surf.draw_text(
             ctx,
             s.palette_empty,
@@ -185,6 +184,27 @@ pub fn render(
         );
     } else {
         let row_right = if len > visible { w - 14.0 } else { w - 10.0 };
+        if th.liquid_glass {
+            if popup.palette_selected >= popup.palette_scroll
+                && popup.palette_selected < popup.palette_scroll + visible
+            {
+                let rel_sel = popup.palette_selected - popup.palette_scroll;
+                let y0 = list_top + (rel_sel as f32) * ROW_H;
+                let rh = ((y0 + ROW_H - 2.0).min(list_bottom) - y0).max(1.0);
+                if crate::surface::system_reduce_motion() {
+                    popup.list_droplet.snap_to(y0, rh);
+                } else {
+                    popup.list_droplet.set_target(y0, rh);
+                }
+                if let Some(dr) = popup.list_droplet.render_rect_vertical(10.0, row_right) {
+                    surf.draw_glass_control(dr, 12.0, GlassControlStyle::Prominent);
+                }
+            } else {
+                popup.list_droplet.clear();
+            }
+        } else {
+            popup.list_droplet.clear();
+        }
         for rel in 0..visible {
             let abs_idx = popup.palette_scroll + rel;
             let Some(entry) = popup.palette_entries.get(abs_idx) else {
@@ -199,7 +219,11 @@ pub fn render(
             };
             let selected = abs_idx == popup.palette_selected;
             let hovered = is_hover(rr);
-            if selected {
+            if th.liquid_glass {
+                if !selected && hovered {
+                    surf.draw_glass_control(rr, 12.0, GlassControlStyle::Hover);
+                }
+            } else if selected {
                 surf.fill_rounded_rect(rr, 7.0, th.pill_focused_bg);
                 surf.stroke_rounded_rect(rr, 7.0, th.pill_focused_border, 1.0, None);
             } else if hovered {
@@ -274,15 +298,29 @@ pub fn render(
                 right_edge = pr.left - 6.0;
 
                 let is_pinned = entry.badge == "PIN";
-                surf.fill_rounded_rect(
-                    pr,
-                    4.0,
-                    if is_hover(pr) {
-                        th.pill_focused_bg
-                    } else {
-                        th.btn_icon_bg
-                    },
-                );
+                if th.liquid_glass {
+                    surf.draw_glass_control(
+                        pr,
+                        10.0,
+                        if is_hover(pr) {
+                            GlassControlStyle::Hover
+                        } else if is_pinned {
+                            GlassControlStyle::Warn
+                        } else {
+                            GlassControlStyle::Regular
+                        },
+                    );
+                } else {
+                    surf.fill_rounded_rect(
+                        pr,
+                        4.0,
+                        if is_hover(pr) {
+                            th.pill_focused_bg
+                        } else {
+                            th.btn_icon_bg
+                        },
+                    );
+                }
                 surf.draw_text(
                     ctx,
                     if is_pinned {
@@ -299,15 +337,27 @@ pub fn render(
                     },
                     TextAlign::Center,
                 );
-                surf.fill_rounded_rect(
-                    dr,
-                    4.0,
-                    if is_hover(dr) {
-                        th.danger_bg
-                    } else {
-                        th.btn_icon_bg
-                    },
-                );
+                if th.liquid_glass {
+                    surf.draw_glass_control(
+                        dr,
+                        10.0,
+                        if is_hover(dr) {
+                            GlassControlStyle::DangerProminent
+                        } else {
+                            GlassControlStyle::Regular
+                        },
+                    );
+                } else {
+                    surf.fill_rounded_rect(
+                        dr,
+                        4.0,
+                        if is_hover(dr) {
+                            th.danger_bg
+                        } else {
+                            th.btn_icon_bg
+                        },
+                    );
+                }
                 surf.draw_text(
                     ctx,
                     theme::icons::CLOSE,

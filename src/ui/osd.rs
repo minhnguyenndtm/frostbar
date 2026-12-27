@@ -14,7 +14,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use crate::core::config::OsdConfig;
 use crate::core::i18n::{strings, Lang};
 use crate::core::theme::{self, icons};
-use crate::surface::{scale_px, D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{
+    scale_px, D2DContext, FlowEntrance, FontKind, GlassKind, LayeredSurface, ScreenRegion,
+    TextAlign,
+};
 use crate::ui::MonitorInfo;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,15 +69,25 @@ pub fn draw_osd(ctx: &D2DContext, surf: &LayeredSurface, payload: &OsdPayload, l
     let s = strings(lang);
     let w = surf.width as f32;
     let h = surf.height as f32;
-    let radius = (h * 0.45).min(18.0);
+    let radius = if th.liquid_glass {
+        (h * 0.5).min(20.0)
+    } else {
+        (h * 0.45).min(18.0)
+    };
     let pill = D2D_RECT_F {
         left: 0.0,
         top: 0.0,
         right: w,
         bottom: h,
     };
-    surf.fill_rounded_rect(pill, radius, th.popup_bg);
-    surf.stroke_rounded_rect(pill, radius, th.popup_border, 1.0, None);
+    surf.draw_themed_panel(
+        pill,
+        radius,
+        th.popup_bg,
+        th.popup_border,
+        GlassKind::Osd,
+        None,
+    );
 
     match payload {
         OsdPayload::Volume { pct, muted } => {
@@ -235,18 +248,22 @@ fn draw_meter_osd(
         bottom: bar_top + bar_h,
     };
     surf.fill_rounded_rect(track, 3.0, th.slider_track);
+    if th.liquid_glass {
+        surf.stroke_rounded_rect(track, 3.0, th.border_subtle, 0.75, None);
+    }
     let fill_w = (bar_right - bar_left) * (pct.min(100) as f32 / 100.0);
     if fill_w > 1.0 {
-        surf.fill_rounded_rect(
-            D2D_RECT_F {
-                left: bar_left,
-                top: bar_top,
-                right: bar_left + fill_w,
-                bottom: bar_top + bar_h,
-            },
-            3.0,
-            accent,
-        );
+        let fill_r = D2D_RECT_F {
+            left: bar_left,
+            top: bar_top,
+            right: bar_left + fill_w,
+            bottom: bar_top + bar_h,
+        };
+        if th.liquid_glass {
+            surf.fill_gradient_rounded_rect(fill_r, 3.0, th.text_bright, accent, true);
+        } else {
+            surf.fill_rounded_rect(fill_r, 3.0, accent);
+        }
     }
 }
 
@@ -255,6 +272,8 @@ pub struct OsdWindow {
     surface: Option<LayeredSurface>,
     visible: bool,
     expires_at: Instant,
+    flow_anim: FlowEntrance,
+    last_pos: (i32, i32),
 }
 
 impl OsdWindow {
@@ -292,6 +311,8 @@ impl OsdWindow {
                 surface: None,
                 visible: false,
                 expires_at: Instant::now(),
+                flow_anim: FlowEntrance::default(),
+                last_pos: (0, 0),
             })
         }
     }
@@ -326,17 +347,71 @@ impl OsdWindow {
         }
         let pw = surf.phys_width;
         let ph = surf.phys_height;
+        let is_glass = theme::active().liquid_glass;
+        let region = if is_glass {
+            ScreenRegion::from_phys_rect(
+                x,
+                y,
+                x + pw,
+                y + ph,
+                mon.left,
+                mon.top,
+                mon.right,
+                mon.bottom,
+            )
+        } else {
+            None
+        };
+        surf.set_backdrop_region(region);
+        self.last_pos = (x, y);
+        let reduce_motion = crate::surface::system_reduce_motion();
+        let init_dy = if is_glass && !self.visible && !reduce_motion {
+            self.flow_anim.start(10.0 * mon.scale(), 260);
+            let (dy, alpha, _) = self.flow_anim.sample(Instant::now());
+            surf.set_present_transform(dy, alpha);
+            dy
+        } else {
+            if !is_glass || reduce_motion {
+                self.flow_anim.clear();
+                surf.set_present_transform(0, 255);
+            }
+            0
+        };
 
         surf.begin();
         draw_osd(ctx, surf, payload, lang);
         let _ = surf.end_and_present(self.hwnd, x, y);
 
         unsafe {
-            let _ = SetWindowPos(self.hwnd, HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                x,
+                y + init_dy,
+                pw,
+                ph,
+                SWP_NOACTIVATE,
+            );
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
         self.visible = true;
         self.expires_at = Instant::now() + Duration::from_millis(cfg.duration_ms.clamp(500, 5000));
+    }
+
+    pub fn has_active_flow(&self) -> bool {
+        self.visible && self.flow_anim.is_active()
+    }
+
+    pub fn tick_flow(&mut self, now: Instant) -> bool {
+        if !self.visible || !self.flow_anim.is_active() {
+            return false;
+        }
+        let (dy, alpha, active) = self.flow_anim.sample(now);
+        if let Some(surf) = self.surface.as_ref() {
+            surf.set_present_transform(dy, alpha);
+            let _ = surf.present_only(self.hwnd, self.last_pos.0, self.last_pos.1 + dy, alpha);
+        }
+        active
     }
 
     pub fn hide_if_expired(&mut self) {
@@ -351,6 +426,7 @@ impl OsdWindow {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
             self.visible = false;
+            self.flow_anim.clear();
             // Release DIBSection RAM immediately when hidden.
             self.surface = None;
         }

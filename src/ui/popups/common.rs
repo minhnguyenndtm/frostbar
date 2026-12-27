@@ -2,7 +2,9 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::core::state::ToastMessage;
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{
+    D2DContext, FontKind, GlassControlStyle, GlassKind, LayeredSurface, TextAlign,
+};
 use crate::ui::{HitAction, HitRect};
 
 pub(crate) fn push_hit(hits: &mut Vec<HitRect>, rect: D2D_RECT_F, action: HitAction) {
@@ -21,8 +23,14 @@ pub(crate) fn draw_panel(surf: &LayeredSurface, w: f32, h: f32) {
         right: w,
         bottom: h,
     };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
+    surf.draw_themed_panel(
+        panel,
+        theme::popup_radius(),
+        th.popup_bg,
+        th.popup_border,
+        GlassKind::Popup,
+        None,
+    );
 }
 
 pub(crate) fn draw_icon_btn(
@@ -35,8 +43,20 @@ pub(crate) fn draw_icon_btn(
     action: HitAction,
 ) {
     let th = theme::active();
-    surf.fill_rounded_rect(rect, 7.0, if hovered { th.card_hover } else { th.card_bg });
-    surf.stroke_rounded_rect(rect, 7.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(
+            rect,
+            13.0,
+            if hovered {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            },
+        );
+    } else {
+        surf.fill_rounded_rect(rect, 7.0, if hovered { th.card_hover } else { th.card_bg });
+        surf.stroke_rounded_rect(rect, 7.0, th.border_subtle, 1.0, None);
+    }
     surf.draw_text(
         ctx,
         icon,
@@ -87,27 +107,40 @@ pub(crate) fn draw_toast(
         right: w - 12.0,
         bottom: h - 12.0,
     };
-    surf.fill_rounded_rect(tr, 7.0, theme::rgba(9, 14, 26, 0.96));
-    surf.fill_rounded_rect(
-        tr,
-        7.0,
-        if toast.is_error {
-            th.toast_err_bg
-        } else {
-            th.toast_ok_bg
-        },
-    );
-    surf.stroke_rounded_rect(
-        tr,
-        7.0,
-        if toast.is_error {
-            th.danger_border
-        } else {
-            th.toast_ok_border
-        },
-        1.0,
-        None,
-    );
+    if th.liquid_glass {
+        surf.fill_rounded_rect(tr, 13.0, theme::rgba(8, 12, 22, 0.78));
+        surf.draw_glass_control(
+            tr,
+            13.0,
+            if toast.is_error {
+                GlassControlStyle::DangerProminent
+            } else {
+                GlassControlStyle::Prominent
+            },
+        );
+    } else {
+        surf.fill_rounded_rect(tr, 7.0, theme::rgba(9, 14, 26, 0.96));
+        surf.fill_rounded_rect(
+            tr,
+            7.0,
+            if toast.is_error {
+                th.toast_err_bg
+            } else {
+                th.toast_ok_bg
+            },
+        );
+        surf.stroke_rounded_rect(
+            tr,
+            7.0,
+            if toast.is_error {
+                th.danger_border
+            } else {
+                th.toast_ok_border
+            },
+            1.0,
+            None,
+        );
+    }
     surf.draw_text(
         ctx,
         &toast.text,

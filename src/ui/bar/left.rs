@@ -1,9 +1,13 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
+use super::DockCtx;
 use crate::core::i18n::Strings;
 use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
 use crate::core::theme::{self, icons};
-use crate::surface::{rect_contains, D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{
+    rect_contains, D2DContext, FontKind, GlassControlStyle, LayeredSurface, LiquidDroplet,
+    TextAlign,
+};
 use crate::ui::{HitAction, HitRect, PopupKind};
 
 pub(super) struct LeftParams<'a> {
@@ -24,8 +28,10 @@ pub(super) struct LeftParams<'a> {
     pub gap: f32,
     pub h: f32,
     pub hover: Option<(f32, f32)>,
+    pub dock: DockCtx,
     pub hits: &'a mut Vec<HitRect>,
     pub ws_scroll_rect: &'a mut Option<D2D_RECT_F>,
+    pub ws_droplet: &'a mut LiquidDroplet,
 }
 
 pub(super) fn workspace_label(
@@ -74,10 +80,14 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         gap,
         h,
         hover,
+        dock,
         hits,
         ws_scroll_rect,
+        ws_droplet,
     } = p;
     let th = theme::active();
+    let ws_r = if th.liquid_glass { 11.0 } else { 6.0 };
+    let pill_r = if th.liquid_glass { 10.0 } else { 5.0 };
     let (v22_t, v22_b) = super::vband(h, 22.0);
     let (v20_t, v20_b) = super::vband(h, 20.0);
     let (v14_t, v14_b) = super::vband(h, 14.0);
@@ -86,13 +96,41 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
     // ---- LEFT ISLAND ----
     surf.push_clip(D2D_RECT_F {
         left: left_rect.left + 4.0,
-        top: 0.0,
+        top: dock.clip_top,
         right: left_rect.right - 4.0,
-        bottom: h,
+        bottom: dock.clip_bottom,
     });
     let mut lx = left_rect.left + pad_x;
     if let Some(m) = gl_mon {
         let ws_start = lx;
+        if th.liquid_glass {
+            let mut probe_x = lx;
+            let mut focused_span = None;
+            for (i, ws) in m.workspaces.iter().enumerate() {
+                let ww = ws_widths[i];
+                if ws.has_focus {
+                    focused_span = Some((probe_x, ww));
+                    break;
+                }
+                probe_x += ww + 4.0;
+            }
+            if let Some((fx, fw)) = focused_span {
+                if crate::surface::system_reduce_motion() {
+                    ws_droplet.snap_to(fx, fw);
+                } else {
+                    ws_droplet.set_target(fx, fw);
+                }
+            } else {
+                ws_droplet.clear();
+            }
+            if let Some(dr) = ws_droplet.render_rect(v22_t, v22_b) {
+                dock.lift(surf, dr, ws_r, true, || {
+                    surf.draw_liquid_droplet(dr);
+                });
+            }
+        } else {
+            ws_droplet.clear();
+        }
         for (i, ws) in m.workspaces.iter().enumerate() {
             let ww = ws_widths[i];
             let r = D2D_RECT_F {
@@ -104,43 +142,67 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             let is_prev =
                 !ws.has_focus && wm.prev_workspace.as_deref().is_some_and(|p| p == ws.name);
             let hovered = is_hover(r);
+            let ws_shadow = (!th.liquid_glass && (ws.has_focus || hovered || ws.is_displayed))
+                || (th.liquid_glass && ws.is_displayed && !ws.has_focus && !hovered);
 
-            if ws.has_focus {
-                surf.fill_gradient_rounded_rect(r, 6.0, th.ws_focused_a, th.ws_focused_b, false);
-                surf.stroke_rounded_rect(r, 6.0, th.ws_focused_border, 1.0, None);
-            } else if hovered {
-                surf.fill_rounded_rect(r, 6.0, th.ws_hover_bg);
-            } else if ws.is_displayed {
-                surf.fill_rounded_rect(r, 6.0, th.ws_displayed_bg);
-            }
-            if is_prev {
-                surf.stroke_rounded_rect(r, 6.0, th.ws_prev_border, 1.5, Some(&ctx.dashed_stroke));
-            }
-            if ws.has_notification && !ws.has_focus {
-                surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, th.ws_prev_dot);
-            }
-
-            let rendered_label = workspace_label(ws, show_ws_count, show_app_icons);
-            let rendered_label = rendered_label.as_str();
-            let col = if ws.has_focus {
-                th.text_bright
-            } else if ws.is_displayed || is_prev || hovered {
-                th.text
-            } else {
-                th.text_muted
-            };
-            surf.draw_text(
-                ctx,
-                rendered_label,
-                r,
+            dock.lift(surf, r, ws_r, ws_shadow, || {
                 if ws.has_focus {
-                    FontKind::Semi12
+                    if !th.liquid_glass {
+                        surf.fill_gradient_rounded_rect(
+                            r,
+                            ws_r,
+                            th.ws_focused_a,
+                            th.ws_focused_b,
+                            false,
+                        );
+                        surf.stroke_rounded_rect(r, ws_r, th.ws_focused_border, 1.0, None);
+                    }
+                } else if hovered {
+                    if !th.liquid_glass {
+                        surf.fill_rounded_rect(r, ws_r, th.ws_hover_bg);
+                    }
+                } else if ws.is_displayed {
+                    if th.liquid_glass {
+                        surf.draw_glass_control(r, ws_r, GlassControlStyle::Regular);
+                    } else {
+                        surf.fill_rounded_rect(r, ws_r, th.ws_displayed_bg);
+                    }
+                }
+                if is_prev {
+                    surf.stroke_rounded_rect(
+                        r,
+                        ws_r,
+                        th.ws_prev_border,
+                        1.5,
+                        Some(&ctx.dashed_stroke),
+                    );
+                }
+                if ws.has_notification && !ws.has_focus {
+                    surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, th.ws_prev_dot);
+                }
+
+                let rendered_label = workspace_label(ws, show_ws_count, show_app_icons);
+                let rendered_label = rendered_label.as_str();
+                let col = if ws.has_focus {
+                    th.text_bright
+                } else if ws.is_displayed || is_prev || hovered {
+                    th.text
                 } else {
-                    FontKind::Regular12
-                },
-                col,
-                TextAlign::Center,
-            );
+                    th.text_muted
+                };
+                surf.draw_text(
+                    ctx,
+                    rendered_label,
+                    r,
+                    if ws.has_focus {
+                        FontKind::Semi12
+                    } else {
+                        FontKind::Regular12
+                    },
+                    col,
+                    TextAlign::Center,
+                );
+            });
             hits.push(HitRect {
                 rect: r,
                 action: HitAction::FocusWorkspace(ws.name.clone()),
@@ -166,16 +228,22 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 right: lx + 56.0,
                 bottom: v22_b,
             };
-            surf.fill_rounded_rect(pr, 6.0, th.paused_bg);
-            surf.stroke_rounded_rect(pr, 6.0, th.paused_border, 1.0, None);
-            surf.draw_text(
-                ctx,
-                "PAUSED",
-                pr,
-                FontKind::Small10Semi,
-                th.accent_warn,
-                TextAlign::Center,
-            );
+            dock.lift(surf, pr, ws_r, true, || {
+                if th.liquid_glass {
+                    surf.draw_glass_control(pr, ws_r, GlassControlStyle::Warn);
+                } else {
+                    surf.fill_rounded_rect(pr, ws_r, th.paused_bg);
+                    surf.stroke_rounded_rect(pr, ws_r, th.paused_border, 1.0, None);
+                }
+                surf.draw_text(
+                    ctx,
+                    "PAUSED",
+                    pr,
+                    FontKind::Small10Semi,
+                    th.accent_warn,
+                    TextAlign::Center,
+                );
+            });
             hits.push(HitRect {
                 rect: pr,
                 action: HitAction::TogglePause,
@@ -194,16 +262,22 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 right: lx + bw_w,
                 bottom: v22_b,
             };
-            surf.fill_rounded_rect(br, 6.0, th.binding_bg);
-            surf.stroke_rounded_rect(br, 6.0, th.binding_border, 1.0, None);
-            surf.draw_text(
-                ctx,
-                label,
-                br,
-                FontKind::Small11,
-                th.text_bright,
-                TextAlign::Center,
-            );
+            dock.lift(surf, br, ws_r, true, || {
+                if th.liquid_glass {
+                    surf.draw_glass_control(br, ws_r, GlassControlStyle::Accent);
+                } else {
+                    surf.fill_rounded_rect(br, ws_r, th.binding_bg);
+                    surf.stroke_rounded_rect(br, ws_r, th.binding_border, 1.0, None);
+                }
+                surf.draw_text(
+                    ctx,
+                    label,
+                    br,
+                    FontKind::Small11,
+                    th.text_bright,
+                    TextAlign::Center,
+                );
+            });
             hits.push(HitRect {
                 rect: br,
                 action: HitAction::DisableBindingMode(name.clone()),
@@ -219,29 +293,38 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             right: lx + 24.0,
             bottom: v22_b,
         };
-        surf.fill_rounded_rect(
-            dr,
-            6.0,
-            if is_hover(dr) {
-                theme::rgba(125, 207, 255, 0.22)
+        let dir_hov = is_hover(dr);
+        dock.lift(surf, dr, ws_r, !(th.liquid_glass && dir_hov), || {
+            if th.liquid_glass {
+                if !dir_hov {
+                    surf.draw_glass_control(dr, ws_r, GlassControlStyle::Regular);
+                }
             } else {
-                th.btn_icon_bg
-            },
-        );
-        surf.stroke_rounded_rect(dr, 6.0, th.btn_icon_border, 1.0, None);
-        let dir_icon = if wm.tiling_direction == "horizontal" {
-            icons::SWAP_H
-        } else {
-            icons::SWAP_V
-        };
-        surf.draw_text(
-            ctx,
-            dir_icon,
-            dr,
-            FontKind::Icon13,
-            th.accent_cyan,
-            TextAlign::Center,
-        );
+                surf.fill_rounded_rect(
+                    dr,
+                    ws_r,
+                    if dir_hov {
+                        theme::rgba(125, 207, 255, 0.22)
+                    } else {
+                        th.btn_icon_bg
+                    },
+                );
+                surf.stroke_rounded_rect(dr, ws_r, th.btn_icon_border, 1.0, None);
+            }
+            let dir_icon = if wm.tiling_direction == "horizontal" {
+                icons::SWAP_H
+            } else {
+                icons::SWAP_V
+            };
+            surf.draw_text(
+                ctx,
+                dir_icon,
+                dr,
+                FontKind::Icon13,
+                th.accent_cyan,
+                TextAlign::Center,
+            );
+        });
         hits.push(HitRect {
             rect: dr,
             action: HitAction::ToggleTilingDir,
@@ -270,38 +353,48 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     right: lx + pw,
                     bottom: v20_b,
                 };
-                if win.has_focus {
-                    surf.fill_rounded_rect(pr, 5.0, th.pill_focused_bg);
-                    surf.stroke_rounded_rect(pr, 5.0, th.pill_focused_border, 1.0, None);
-                } else if is_hover(pr) {
-                    surf.fill_rounded_rect(pr, 5.0, th.ws_hover_bg);
-                    surf.stroke_rounded_rect(pr, 5.0, th.ws_hover_border, 1.0, None);
-                } else {
-                    surf.fill_rounded_rect(pr, 5.0, th.pill_bg);
-                    surf.stroke_rounded_rect(pr, 5.0, th.pill_border, 1.0, None);
-                }
-                let label = if !win.process_name.is_empty() {
-                    &win.process_name
-                } else {
-                    &win.title
-                };
-                surf.draw_text(
-                    ctx,
-                    label,
-                    D2D_RECT_F {
-                        left: pr.left + 6.0,
-                        top: pr.top,
-                        right: pr.right - 6.0,
-                        bottom: pr.bottom,
-                    },
-                    FontKind::Small10,
-                    if win.has_focus {
-                        th.text_bright
+                let pill_hov = is_hover(pr);
+                let pill_shadow = !(th.liquid_glass && !win.has_focus && pill_hov);
+                dock.lift(surf, pr, pill_r, pill_shadow, || {
+                    if th.liquid_glass {
+                        if win.has_focus {
+                            surf.draw_glass_control(pr, pill_r, GlassControlStyle::Prominent);
+                        } else if !pill_hov {
+                            surf.draw_glass_control(pr, pill_r, GlassControlStyle::Regular);
+                        }
+                    } else if win.has_focus {
+                        surf.fill_rounded_rect(pr, pill_r, th.pill_focused_bg);
+                        surf.stroke_rounded_rect(pr, pill_r, th.pill_focused_border, 1.0, None);
+                    } else if pill_hov {
+                        surf.fill_rounded_rect(pr, pill_r, th.ws_hover_bg);
+                        surf.stroke_rounded_rect(pr, pill_r, th.ws_hover_border, 1.0, None);
                     } else {
-                        th.text_muted
-                    },
-                    TextAlign::Center,
-                );
+                        surf.fill_rounded_rect(pr, pill_r, th.pill_bg);
+                        surf.stroke_rounded_rect(pr, pill_r, th.pill_border, 1.0, None);
+                    }
+                    let label = if !win.process_name.is_empty() {
+                        &win.process_name
+                    } else {
+                        &win.title
+                    };
+                    surf.draw_text(
+                        ctx,
+                        label,
+                        D2D_RECT_F {
+                            left: pr.left + 6.0,
+                            top: pr.top,
+                            right: pr.right - 6.0,
+                            bottom: pr.bottom,
+                        },
+                        FontKind::Small10,
+                        if win.has_focus {
+                            th.text_bright
+                        } else {
+                            th.text_muted
+                        },
+                        TextAlign::Center,
+                    );
+                });
                 let tip = if !win.title.is_empty() {
                     win.title.clone()
                 } else {
@@ -321,24 +414,29 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     right: lx + 26.0,
                     bottom: v20_b,
                 };
-                surf.fill_rounded_rect(
-                    er,
-                    5.0,
-                    if is_hover(er) {
-                        th.ws_hover_bg
+                let er_hov = is_hover(er);
+                dock.lift(surf, er, pill_r, !(th.liquid_glass && er_hov), || {
+                    if th.liquid_glass {
+                        if !er_hov {
+                            surf.draw_glass_control(er, pill_r, GlassControlStyle::Regular);
+                        }
                     } else {
-                        th.pill_bg
-                    },
-                );
-                surf.stroke_rounded_rect(er, 5.0, th.pill_border, 1.0, None);
-                surf.draw_text(
-                    ctx,
-                    &format!("+{extra_count}"),
-                    er,
-                    FontKind::Small10,
-                    th.accent_cyan,
-                    TextAlign::Center,
-                );
+                        surf.fill_rounded_rect(
+                            er,
+                            pill_r,
+                            if er_hov { th.ws_hover_bg } else { th.pill_bg },
+                        );
+                        surf.stroke_rounded_rect(er, pill_r, th.pill_border, 1.0, None);
+                    }
+                    surf.draw_text(
+                        ctx,
+                        &format!("+{extra_count}"),
+                        er,
+                        FontKind::Small10,
+                        th.accent_cyan,
+                        TextAlign::Center,
+                    );
+                });
                 hits.push(HitRect {
                     rect: er,
                     action: HitAction::OpenPopup(PopupKind::System),

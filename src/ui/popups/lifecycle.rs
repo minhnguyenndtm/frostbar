@@ -6,6 +6,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW,
 };
 
+use crate::surface::ScreenRegion;
 use crate::ui::popups::{
     calendar, cheatsheet, control, media, palette, switcher, system, wallpapers,
 };
@@ -201,18 +202,48 @@ impl UiShell {
 
         self.popup.surface = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
         self.popup.kind = Some(kind);
+        let mon_scale = mon.scale();
         self.popup.monitor = Some(mon);
         self.popup.opened_at = Instant::now();
         self.popup.hover_pt = None;
+        self.popup.glass_pointer.reset();
+        self.popup.press_pulse.clear();
+        self.popup.tab_droplet.clear();
+        self.popup.list_droplet.clear();
+        if crate::core::theme::active().liquid_glass && !crate::surface::system_reduce_motion() {
+            let dur = if kind == PopupKind::Switcher {
+                170
+            } else {
+                280
+            };
+            self.popup.flow_anim.start(-10.0 * mon_scale, dur);
+        } else {
+            self.popup.flow_anim.clear();
+        }
         self.popup.hits.clear();
 
         crate::ui::ime::cancel_composition(self.popup_hwnd);
         self.render_popup();
+        let init_dy =
+            if crate::core::theme::active().liquid_glass && self.popup.flow_anim.is_active() {
+                self.popup.flow_anim.sample(Instant::now()).0
+            } else {
+                0
+            };
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
-            let _ = SetWindowPos(self.popup_hwnd, HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                self.popup_hwnd,
+                HWND_TOPMOST,
+                x,
+                y + init_dy,
+                pw,
+                ph,
+                SWP_NOACTIVATE,
+            );
             let _ = ShowWindow(self.popup_hwnd, SW_SHOW);
         }
+        self.ensure_anim_timer();
         crate::wm::win32::focus_window_reliable(self.popup_hwnd);
         if matches!(kind, PopupKind::Palette | PopupKind::Wallpapers) {
             unsafe {
@@ -253,6 +284,11 @@ impl UiShell {
         self.popup.monitor = None;
         self.popup.hits.clear();
         self.popup.hover_pt = None;
+        self.popup.glass_pointer.reset();
+        self.popup.press_pulse.clear();
+        self.popup.flow_anim.clear();
+        self.popup.tab_droplet.clear();
+        self.popup.list_droplet.clear();
         if self.popup.dragging_slider.is_some() || unsafe { GetCapture() == self.popup_hwnd } {
             unsafe {
                 let _ = ReleaseCapture();
@@ -264,6 +300,7 @@ impl UiShell {
         self.popup.wp_high_surrogate = None;
         self.popup.wp_bmps.clear();
         self.popup.media_art_bmp = None;
+        self.popup.app_icon_bmps.clear();
         self.popup.palette_query.clear();
         self.popup.palette_ime_comp.clear();
         self.popup.palette_inspect = None;
@@ -307,7 +344,7 @@ impl UiShell {
         } else {
             0
         };
-        let (x, y, _lw, _lh, _pw, _ph) = Self::popup_dims_and_pos_with_sessions(
+        let (x, y, _lw, _lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
             kind,
             &mon,
             bar_offset_y,
@@ -315,9 +352,45 @@ impl UiShell {
             media_sessions,
         );
         self.last_pos = (x, y);
-        if self.popup.surface.is_none() {
+        let is_glass = crate::core::theme::active().liquid_glass;
+        let reduce_motion = crate::surface::system_reduce_motion();
+        let region = if is_glass {
+            ScreenRegion::from_phys_rect(
+                x,
+                y,
+                x + pw,
+                y + ph,
+                mon.left,
+                mon.top,
+                mon.right,
+                mon.bottom,
+            )
+        } else {
+            None
+        };
+        let (dy, alpha, _) = if is_glass && !reduce_motion && self.popup.flow_anim.is_active() {
+            self.popup.flow_anim.sample(Instant::now())
+        } else {
+            self.popup.flow_anim.clear();
+            (0, 255, false)
+        };
+        let press = if is_glass && !reduce_motion {
+            self.popup.press_pulse.sample(Instant::now())
+        } else {
+            self.popup.press_pulse.clear();
+            None
+        };
+        let Some(surf) = self.popup.surface.as_ref() else {
             return;
-        }
+        };
+        surf.set_backdrop_region(region);
+        surf.set_glass_pointer(if is_glass {
+            self.popup.glass_pointer.glass_pointer()
+        } else {
+            None
+        });
+        surf.set_glass_press(press);
+        surf.set_present_transform(dy, alpha);
         self.popup.hits.clear();
         match kind {
             PopupKind::Calendar => {
@@ -402,5 +475,6 @@ impl UiShell {
                 );
             }
         }
+        self.ensure_anim_timer();
     }
 }

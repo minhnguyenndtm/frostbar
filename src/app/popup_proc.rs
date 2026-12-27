@@ -105,6 +105,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 }
                 let prev = sh.popup.hover_pt;
                 sh.popup.hover_pt = Some((x, y));
+                if frostbar::core::theme::active().liquid_glass {
+                    sh.popup.glass_pointer.set_target(x, y);
+                }
                 let changed = prev.is_none_or(|(px, py)| {
                     let a = UiShell::hit_test(&sh.popup.hits, px, py).map(|h| h.rect);
                     let b = UiShell::hit_test(&sh.popup.hits, x, y).map(|h| h.rect);
@@ -114,13 +117,18 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 if changed {
                     sh.render_popup();
                 }
+                sh.ensure_anim_timer();
             });
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
             with_shell(|sh| {
                 sh.popup.hover_pt = None;
+                if frostbar::core::theme::active().liquid_glass {
+                    sh.popup.glass_pointer.clear_target();
+                }
                 sh.render_popup();
+                sh.ensure_anim_timer();
             });
             LRESULT(0)
         }
@@ -131,8 +139,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 let scale = popup_scale(sh);
                 let x = raw_x / scale;
                 let y = raw_y / scale;
-                let hit = UiShell::hit_test(&sh.popup.hits, x, y).map(|h| h.action.clone());
-                let Some(action) = hit else {
+                let hit =
+                    UiShell::hit_test(&sh.popup.hits, x, y).map(|h| (h.rect, h.action.clone()));
+                let Some((hit_rect, action)) = hit else {
                     if sh.popup.wp_search_focused {
                         sh.popup.wp_search_focused = false;
                         sh.popup.wp_ime_comp.clear();
@@ -147,12 +156,20 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     sh.update_slider_at(x);
                     return;
                 }
+                if frostbar::core::theme::active().liquid_glass
+                    && !frostbar::surface::system_reduce_motion()
+                {
+                    sh.popup.press_pulse.trigger(hit_rect);
+                }
                 if !matches!(action, HitAction::WpFocusSearch) && sh.popup.wp_search_focused {
                     sh.popup.wp_search_focused = false;
                     sh.popup.wp_ime_comp.clear();
                     ime::cancel_composition(hwnd);
                 }
                 sh.handle_action(action, None, false, false);
+                if sh.popup.kind.is_some() && sh.popup.press_pulse.is_active() {
+                    sh.render_popup();
+                }
             });
             LRESULT(0)
         }
@@ -216,6 +233,18 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             - delta * 0.45)
                             .clamp(0.0, sh.popup.cheatsheet_max_scroll_y);
                         sh.render_popup();
+                    }
+                    Some(PopupKind::Switcher) => {
+                        let len = sh.popup.switcher_entries.len();
+                        if len > 1 {
+                            let cur = sh.popup.switcher_selected.min(len - 1);
+                            sh.popup.switcher_selected = if delta > 0.0 {
+                                cur.saturating_sub(1)
+                            } else {
+                                (cur + 1).min(len - 1)
+                            };
+                            sh.render_popup();
+                        }
                     }
                     _ => {}
                 }

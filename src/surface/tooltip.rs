@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::core::theme;
 
-use super::{scale_px, D2DContext, FontKind, LayeredSurface, TextAlign};
+use super::{scale_px, D2DContext, FontKind, GlassKind, LayeredSurface, ScreenRegion, TextAlign};
 
 unsafe extern "system" fn tooltip_wnd_proc(
     hwnd: HWND,
@@ -43,6 +43,8 @@ pub struct TooltipWindow {
     surface: Option<LayeredSurface>,
     last_text: String,
     last_dpi: f32,
+    last_glass: (bool, u64),
+    last_pos: (i32, i32),
     visible: bool,
 }
 
@@ -81,6 +83,8 @@ impl TooltipWindow {
                 surface: None,
                 last_text: String::new(),
                 last_dpi: 0.0,
+                last_glass: (false, 0),
+                last_pos: (0, 0),
                 visible: false,
             })
         }
@@ -132,7 +136,31 @@ impl TooltipWindow {
             None => (screen_x, screen_y),
         };
 
-        if self.last_text != text || !self.visible || (self.last_dpi - safe_dpi).abs() >= 0.01 {
+        let glass_key = (th.liquid_glass, theme::glass_backdrop_rev());
+        let pos_changed = th.liquid_glass && self.last_pos != (screen_x, screen_y);
+        if self.last_text != text
+            || !self.visible
+            || (self.last_dpi - safe_dpi).abs() >= 0.01
+            || self.last_glass != glass_key
+            || pos_changed
+        {
+            let region = if th.liquid_glass {
+                mon_bounds.and_then(|(ml, mt, mr, mb)| {
+                    ScreenRegion::from_phys_rect(
+                        screen_x,
+                        screen_y,
+                        screen_x + pw,
+                        screen_y + ph,
+                        ml,
+                        mt,
+                        mr,
+                        mb,
+                    )
+                })
+            } else {
+                None
+            };
+            surf.set_backdrop_region(region);
             surf.begin();
             let rect = D2D_RECT_F {
                 left: 0.0,
@@ -140,8 +168,14 @@ impl TooltipWindow {
                 right: w as f32,
                 bottom: h as f32,
             };
-            surf.fill_rounded_rect(rect, 6.0, th.tooltip_bg);
-            surf.stroke_rounded_rect(rect, 6.0, th.popup_border, 1.0, None);
+            surf.draw_themed_panel(
+                rect,
+                if th.liquid_glass { 10.0 } else { 6.0 },
+                th.tooltip_bg,
+                th.popup_border,
+                GlassKind::Tooltip,
+                None,
+            );
             surf.draw_text(
                 ctx,
                 text,
@@ -158,6 +192,8 @@ impl TooltipWindow {
             let _ = surf.end_and_present(self.hwnd, screen_x, screen_y);
             self.last_text = text.to_string();
             self.last_dpi = safe_dpi;
+            self.last_glass = glass_key;
+            self.last_pos = (screen_x, screen_y);
         }
 
         unsafe {

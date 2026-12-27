@@ -69,6 +69,7 @@ pub struct SwitcherEntry {
     pub process_name: String,
     pub title: String,
     pub workspace_label: String,
+    pub is_minimized: bool,
 }
 
 /// Lists every window across all monitors and workspaces (empty desk workspaces are
@@ -85,6 +86,7 @@ pub fn build_switcher_entries(wm: &WmState) -> Vec<SwitcherEntry> {
                     process_name: w.process_name.clone(),
                     title: w.title.clone(),
                     workspace_label: workspace_label.clone(),
+                    is_minimized: w.is_minimized,
                 });
             }
         }

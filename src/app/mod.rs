@@ -39,10 +39,20 @@ thread_local! {
 }
 
 pub fn init_shell(mut shell: UiShell, init_mtime: Option<SystemTime>) {
+    frostbar::surface::refresh_system_accessibility();
     let cfg = shell.svc.state.config_snapshot();
-    theme::apply_preset(&cfg.theme);
-    if cfg.theme == "wallpaper" {
-        shell.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+    let preset = theme::apply_preset(&cfg.theme);
+    match preset {
+        theme::ThemePreset::Wallpaper => {
+            shell.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+        }
+        theme::ThemePreset::LiquidGlass => {
+            shell
+                .svc
+                .actions
+                .send(SysAction::RefreshGlassBackdrop(None));
+        }
+        _ => {}
     }
     shell.render_all_bars();
     let ipc_hwnd = HWND(shell.svc.state.ipc_hwnd.load(Ordering::Acquire) as usize as _);

@@ -1,4 +1,5 @@
-use std::sync::{OnceLock, RwLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 
@@ -76,9 +77,17 @@ pub enum ThemePreset {
     Nord,
     Gruvbox,
     Wallpaper,
+    LiquidGlass,
 }
 
-pub const PRESET_NAMES: &[&str] = &["frost", "catppuccin", "nord", "gruvbox", "wallpaper"];
+pub const PRESET_NAMES: &[&str] = &[
+    "frost",
+    "catppuccin",
+    "nord",
+    "gruvbox",
+    "wallpaper",
+    "liquid-glass",
+];
 
 impl ThemePreset {
     pub fn parse(name: &str) -> Self {
@@ -87,6 +96,7 @@ impl ThemePreset {
             "nord" => Self::Nord,
             "gruvbox" => Self::Gruvbox,
             "wallpaper" => Self::Wallpaper,
+            "liquid-glass" | "liquid_glass" | "liquidglass" => Self::LiquidGlass,
             _ => Self::Frost,
         }
     }
@@ -98,6 +108,7 @@ impl ThemePreset {
             Self::Nord => "nord",
             Self::Gruvbox => "gruvbox",
             Self::Wallpaper => "wallpaper",
+            Self::LiquidGlass => "liquid-glass",
         }
     }
 }
@@ -154,6 +165,7 @@ pub struct ThemePalette {
     pub dark_text: D2D1_COLOR_F,
     pub white: D2D1_COLOR_F,
     pub tooltip_bg: D2D1_COLOR_F,
+    pub liquid_glass: bool,
 }
 
 fn rgb_of(rgb: [u8; 3], a: f32) -> D2D1_COLOR_F {
@@ -266,6 +278,63 @@ impl ThemePalette {
             dark_text: DARK_TEXT,
             white: WHITE,
             tooltip_bg: TOOLTIP_BG,
+            liquid_glass: false,
+        }
+    }
+
+    pub fn liquid_glass() -> Self {
+        Self {
+            bar_bg: rgba(12, 17, 28, 0.58),
+            bar_border: rgba(255, 255, 255, 0.34),
+            popup_bg: rgba(12, 17, 28, 0.72),
+            popup_border: rgba(255, 255, 255, 0.30),
+            card_bg: rgba(255, 255, 255, 0.08),
+            card_hover: rgba(255, 255, 255, 0.15),
+            border_subtle: rgba(255, 255, 255, 0.15),
+            divider: rgba(255, 255, 255, 0.18),
+            text: rgba(241, 245, 249, 0.96),
+            text_bright: rgba(255, 255, 255, 1.0),
+            text_muted: rgba(203, 213, 225, 0.82),
+            text_dim: rgba(203, 213, 225, 0.42),
+            accent_cyan: rgba(155, 231, 255, 1.0),
+            accent_sky: rgba(96, 205, 255, 1.0),
+            accent_indigo: rgba(165, 180, 252, 1.0),
+            accent_teal: rgba(94, 234, 212, 1.0),
+            accent_warn: rgba(253, 224, 71, 1.0),
+            accent_danger: rgba(251, 113, 133, 1.0),
+            ws_focused_a: rgba(155, 231, 255, 0.24),
+            ws_focused_b: rgba(165, 180, 252, 0.26),
+            ws_focused_border: rgba(255, 255, 255, 0.48),
+            ws_displayed_bg: rgba(255, 255, 255, 0.12),
+            ws_prev_border: rgba(210, 230, 255, 0.88),
+            ws_prev_dot: rgba(210, 230, 255, 1.0),
+            ws_hover_bg: rgba(255, 255, 255, 0.14),
+            ws_hover_border: rgba(255, 255, 255, 0.34),
+            pill_bg: rgba(255, 255, 255, 0.08),
+            pill_border: rgba(255, 255, 255, 0.16),
+            pill_focused_bg: rgba(155, 231, 255, 0.20),
+            pill_focused_border: rgba(255, 255, 255, 0.42),
+            btn_icon_bg: rgba(255, 255, 255, 0.10),
+            btn_icon_border: rgba(255, 255, 255, 0.20),
+            binding_bg: rgba(165, 180, 252, 0.24),
+            binding_border: rgba(224, 231, 255, 0.48),
+            paused_bg: rgba(253, 224, 71, 0.20),
+            paused_border: rgba(253, 224, 71, 0.48),
+            danger_bg: rgba(251, 113, 133, 0.18),
+            danger_border: rgba(251, 113, 133, 0.48),
+            danger_confirm_bg: rgba(251, 113, 133, 0.38),
+            toast_ok_bg: rgba(94, 234, 212, 0.20),
+            toast_ok_border: rgba(94, 234, 212, 0.50),
+            toast_err_bg: rgba(251, 113, 133, 0.22),
+            input_bg: rgba(10, 15, 26, 0.46),
+            slider_track: rgba(255, 255, 255, 0.22),
+            slider_thumb_border: rgba(15, 23, 42, 0.90),
+            wp_overlay_bg: rgba(8, 12, 22, 0.72),
+            wp_webp_bg: rgba(253, 224, 71, 0.90),
+            dark_text: rgba(12, 16, 26, 1.0),
+            white: rgba(255, 255, 255, 1.0),
+            tooltip_bg: rgba(14, 20, 34, 0.84),
+            liquid_glass: true,
         }
     }
 
@@ -321,6 +390,7 @@ impl ThemePalette {
             dark_text: rgba(17, 17, 27, 1.0),
             white: rgba(255, 255, 255, 1.0),
             tooltip_bg: rgba(36, 38, 56, 0.96),
+            liquid_glass: false,
         }
     }
 
@@ -376,6 +446,7 @@ impl ThemePalette {
             dark_text: rgba(34, 39, 49, 1.0),
             white: rgba(255, 255, 255, 1.0),
             tooltip_bg: rgba(59, 66, 82, 0.96),
+            liquid_glass: false,
         }
     }
 
@@ -431,6 +502,7 @@ impl ThemePalette {
             dark_text: rgba(28, 28, 28, 1.0),
             white: rgba(255, 255, 255, 1.0),
             tooltip_bg: rgba(60, 56, 54, 0.96),
+            liquid_glass: false,
         }
     }
 
@@ -520,8 +592,63 @@ impl ThemePalette {
             dark_text: rgba(14, 14, 18, 1.0),
             white: rgba(255, 255, 255, 1.0),
             tooltip_bg: rgb_of(tooltip, 0.96),
+            liquid_glass: false,
         }
     }
+}
+
+pub struct GlassBackdrop {
+    pub rev: u64,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+    /// Mean perceived luminance (`0.0..=1.0`) of top band (drives Bar adaptive scrim).
+    pub top_luma: f32,
+    /// Mean perceived luminance (`0.0..=1.0`) of full wallpaper (drives Popup/OSD/Tooltip scrim).
+    pub avg_luma: f32,
+}
+
+static GLASS_BACKDROP: OnceLock<RwLock<Option<Arc<GlassBackdrop>>>> = OnceLock::new();
+static GLASS_BACKDROP_REV: AtomicU64 = AtomicU64::new(0);
+
+fn glass_backdrop_slot() -> &'static RwLock<Option<Arc<GlassBackdrop>>> {
+    GLASS_BACKDROP.get_or_init(|| RwLock::new(None))
+}
+
+pub fn set_glass_backdrop(
+    width: u32,
+    height: u32,
+    bgra: Vec<u8>,
+    top_luma: f32,
+    avg_luma: f32,
+) -> u64 {
+    let rev = GLASS_BACKDROP_REV.fetch_add(1, Ordering::AcqRel) + 1;
+    if let Ok(mut guard) = glass_backdrop_slot().write() {
+        *guard = Some(Arc::new(GlassBackdrop {
+            rev,
+            width,
+            height,
+            bgra,
+            top_luma: top_luma.clamp(0.0, 1.0),
+            avg_luma: avg_luma.clamp(0.0, 1.0),
+        }));
+    }
+    rev
+}
+
+pub fn clear_glass_backdrop() {
+    GLASS_BACKDROP_REV.fetch_add(1, Ordering::AcqRel);
+    if let Ok(mut guard) = glass_backdrop_slot().write() {
+        *guard = None;
+    }
+}
+
+pub fn glass_backdrop() -> Option<Arc<GlassBackdrop>> {
+    glass_backdrop_slot().read().ok().and_then(|g| g.clone())
+}
+
+pub fn glass_backdrop_rev() -> u64 {
+    GLASS_BACKDROP_REV.load(Ordering::Acquire)
 }
 
 static ACTIVE_PALETTE: OnceLock<RwLock<ThemePalette>> = OnceLock::new();
@@ -551,9 +678,13 @@ pub fn apply_preset(name: &str) -> ThemePreset {
         ThemePreset::Nord => Some(ThemePalette::nord()),
         ThemePreset::Gruvbox => Some(ThemePalette::gruvbox()),
         ThemePreset::Wallpaper => None,
+        ThemePreset::LiquidGlass => Some(ThemePalette::liquid_glass()),
     };
     if let Some(palette) = palette {
         set_active(palette);
+    }
+    if preset != ThemePreset::LiquidGlass {
+        clear_glass_backdrop();
     }
     preset
 }
@@ -561,6 +692,22 @@ pub fn apply_preset(name: &str) -> ThemePreset {
 pub const BAR_PAD_X: f32 = 8.0;
 pub const BAR_RADIUS: f32 = 10.0;
 pub const POPUP_RADIUS: f32 = 12.0;
+
+pub fn bar_radius(bar_h: f32) -> f32 {
+    if active().liquid_glass {
+        (bar_h * 0.5).min(16.0)
+    } else {
+        BAR_RADIUS
+    }
+}
+
+pub fn popup_radius() -> f32 {
+    if active().liquid_glass {
+        16.0
+    } else {
+        POPUP_RADIUS
+    }
+}
 
 // Nerd Font v3 glyphs (verified against installed JetBrainsMono NF by unit test)
 pub mod icons {

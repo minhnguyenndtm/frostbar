@@ -3,10 +3,11 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::{MediaRepeatMode, MediaState};
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, SliderKind};
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_seek_bar(
     ctx: &D2DContext,
     surf: &LayeredSurface,
@@ -14,6 +15,8 @@ pub(super) fn draw_seek_bar(
     s: &Strings,
     media: &MediaState,
     w: f32,
+    dragging_seek: bool,
+    is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
     let th = theme::active();
     let seek_top = 114.0;
@@ -54,9 +57,12 @@ pub(super) fn draw_seek_bar(
     }
     if media.duration_ms > 0 && media.can_seek {
         let cy = (track_r.top + track_r.bottom) * 0.5;
-        surf.fill_circle(thumb_x, cy, 7.5, theme::rgba(125, 207, 255, 0.25));
-        surf.fill_circle(thumb_x, cy, 5.0, th.accent_cyan);
-        surf.stroke_circle(thumb_x, cy, 5.0, th.slider_thumb_border, 1.6);
+        surf.draw_glass_slider_thumb(
+            thumb_x,
+            cy,
+            th.accent_cyan,
+            dragging_seek || is_hover(seek_hit_r),
+        );
     }
     if media.can_seek && media.duration_ms > 0 {
         hits.push(HitRect {
@@ -162,7 +168,16 @@ pub(super) fn draw_transport(
     ];
 
     for (r, icon, active, enabled, action, tip) in icon_buttons {
-        if active {
+        if th.liquid_glass {
+            let st = if active {
+                GlassControlStyle::Prominent
+            } else if enabled && is_hover(r) {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            };
+            surf.draw_glass_control(r, 16.0, st);
+        } else if active {
             surf.fill_gradient_rounded_rect(
                 r,
                 8.0,
@@ -242,37 +257,61 @@ pub(super) fn draw_transport(
         bottom: 196.0,
     };
     let play_hover = is_hover(play_r);
-    let pcx = (play_r.left + play_r.right) * 0.5;
-    let pcy = (play_r.top + play_r.bottom) * 0.5;
-    surf.fill_circle(
-        pcx,
-        pcy,
-        22.0,
-        theme::rgba(125, 207, 255, if play_hover { 0.30 } else { 0.18 }),
-    );
-    surf.fill_circle(
-        pcx,
-        pcy,
-        18.0,
-        if play_hover {
-            th.accent_cyan
-        } else {
-            th.accent_sky
-        },
-    );
-    surf.stroke_circle(pcx, pcy, 18.0, th.slider_thumb_border, 1.5);
-    surf.draw_text(
-        ctx,
-        if media.is_playing {
-            icons::PAUSE
-        } else {
-            icons::PLAY
-        },
-        play_r,
-        FontKind::Icon15,
-        th.dark_text,
-        TextAlign::Center,
-    );
+    if th.liquid_glass {
+        surf.draw_glass_control(
+            play_r,
+            22.0,
+            if play_hover {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Prominent
+            },
+        );
+        surf.draw_text(
+            ctx,
+            if media.is_playing {
+                icons::PAUSE
+            } else {
+                icons::PLAY
+            },
+            play_r,
+            FontKind::Icon15,
+            th.text_bright,
+            TextAlign::Center,
+        );
+    } else {
+        let pcx = (play_r.left + play_r.right) * 0.5;
+        let pcy = (play_r.top + play_r.bottom) * 0.5;
+        surf.fill_circle(
+            pcx,
+            pcy,
+            22.0,
+            theme::rgba(125, 207, 255, if play_hover { 0.30 } else { 0.18 }),
+        );
+        surf.fill_circle(
+            pcx,
+            pcy,
+            18.0,
+            if play_hover {
+                th.accent_cyan
+            } else {
+                th.accent_sky
+            },
+        );
+        surf.stroke_circle(pcx, pcy, 18.0, th.slider_thumb_border, 1.5);
+        surf.draw_text(
+            ctx,
+            if media.is_playing {
+                icons::PAUSE
+            } else {
+                icons::PLAY
+            },
+            play_r,
+            FontKind::Icon15,
+            th.dark_text,
+            TextAlign::Center,
+        );
+    }
     hits.push(HitRect {
         rect: play_r,
         action: HitAction::MediaToggle,
@@ -331,7 +370,16 @@ pub(super) fn draw_sessions(
         };
         let active = sess.id == media.active_session_id
             || (media.active_session_id.is_empty() && sess.id == media.source_app);
-        if active {
+        if th.liquid_glass {
+            let st = if active {
+                GlassControlStyle::Prominent
+            } else if is_hover(chip_r) {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            };
+            surf.draw_glass_control(chip_r, 14.0, st);
+        } else if active {
             surf.fill_gradient_rounded_rect(
                 chip_r,
                 7.0,

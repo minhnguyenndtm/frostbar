@@ -1,5 +1,6 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
+use super::DockCtx;
 use crate::core::i18n::Strings;
 use crate::core::state::{AudioDevice, NetworkKind, SysInfoState};
 use crate::core::theme::{self, icons};
@@ -16,6 +17,7 @@ pub(super) fn draw_battery(
     mut rx: f32,
     v24_t: f32,
     v24_b: f32,
+    dock: DockCtx,
 ) -> f32 {
     let th = theme::active();
     if !sys.has_battery {
@@ -35,60 +37,62 @@ pub(super) fn draw_battery(
     } else {
         th.text
     };
-    let mut bx = br.left + 2.0;
-    if sys.is_charging {
+    dock.lift(surf, br, 6.0, false, || {
+        let mut bx = br.left + 2.0;
+        if sys.is_charging {
+            surf.draw_text(
+                ctx,
+                icons::BOLT,
+                D2D_RECT_F {
+                    left: bx,
+                    top: br.top,
+                    right: bx + 11.0,
+                    bottom: br.bottom,
+                },
+                FontKind::Icon13,
+                th.accent_teal,
+                TextAlign::Center,
+            );
+            bx += 12.0;
+        }
+        let bicon = if sys.battery_pct > 90 {
+            icons::BAT_4
+        } else if sys.battery_pct > 70 {
+            icons::BAT_3
+        } else if sys.battery_pct > 40 {
+            icons::BAT_2
+        } else if sys.battery_pct > 20 {
+            icons::BAT_1
+        } else {
+            icons::BAT_0
+        };
         surf.draw_text(
             ctx,
-            icons::BOLT,
+            bicon,
             D2D_RECT_F {
                 left: bx,
                 top: br.top,
-                right: bx + 11.0,
+                right: bx + 15.0,
                 bottom: br.bottom,
             },
             FontKind::Icon13,
-            th.accent_teal,
+            bat_col,
             TextAlign::Center,
         );
-        bx += 12.0;
-    }
-    let bicon = if sys.battery_pct > 90 {
-        icons::BAT_4
-    } else if sys.battery_pct > 70 {
-        icons::BAT_3
-    } else if sys.battery_pct > 40 {
-        icons::BAT_2
-    } else if sys.battery_pct > 20 {
-        icons::BAT_1
-    } else {
-        icons::BAT_0
-    };
-    surf.draw_text(
-        ctx,
-        bicon,
-        D2D_RECT_F {
-            left: bx,
-            top: br.top,
-            right: bx + 15.0,
-            bottom: br.bottom,
-        },
-        FontKind::Icon13,
-        bat_col,
-        TextAlign::Center,
-    );
-    surf.draw_text(
-        ctx,
-        bat_txt,
-        D2D_RECT_F {
-            left: bx + 18.0,
-            top: br.top,
-            right: br.right,
-            bottom: br.bottom,
-        },
-        FontKind::Regular12,
-        bat_col,
-        TextAlign::Left,
-    );
+        surf.draw_text(
+            ctx,
+            bat_txt,
+            D2D_RECT_F {
+                left: bx + 18.0,
+                top: br.top,
+                right: br.right,
+                bottom: br.bottom,
+            },
+            FontKind::Regular12,
+            bat_col,
+            TextAlign::Left,
+        );
+    });
     rx - 4.0
 }
 
@@ -103,6 +107,7 @@ pub(super) fn draw_ram(
     v24_t: f32,
     v24_b: f32,
     is_hover: &impl Fn(D2D_RECT_F) -> bool,
+    dock: DockCtx,
 ) -> f32 {
     let th = theme::active();
     rx -= ram_w;
@@ -112,44 +117,48 @@ pub(super) fn draw_ram(
         right: rx + ram_w,
         bottom: v24_b,
     };
-    if is_hover(ram_r) {
-        bw.surface.fill_rounded_rect(ram_r, 6.0, th.ws_hover_bg);
-    }
+    let hov = is_hover(ram_r);
     let ram_col = if sys.mem_usage > 85.0 {
         th.accent_danger
     } else {
         th.text
     };
-    bw.surface.draw_text(
-        ctx,
-        icons::RAM,
-        D2D_RECT_F {
-            left: ram_r.left + 2.0,
-            top: ram_r.top,
-            right: ram_r.left + 16.0,
-            bottom: ram_r.bottom,
-        },
-        FontKind::Icon13,
-        if sys.mem_usage > 85.0 {
-            th.accent_danger
-        } else {
-            th.accent_indigo
-        },
-        TextAlign::Center,
-    );
-    bw.surface.draw_text(
-        ctx,
-        ram_txt,
-        D2D_RECT_F {
-            left: ram_r.left + 19.0,
-            top: ram_r.top,
-            right: ram_r.right - 2.0,
-            bottom: ram_r.bottom,
-        },
-        FontKind::Regular12,
-        ram_col,
-        TextAlign::Left,
-    );
+    let surf = &bw.surface;
+    dock.lift(surf, ram_r, 6.0, !th.liquid_glass && hov, || {
+        if !th.liquid_glass && hov {
+            surf.fill_rounded_rect(ram_r, 6.0, th.ws_hover_bg);
+        }
+        surf.draw_text(
+            ctx,
+            icons::RAM,
+            D2D_RECT_F {
+                left: ram_r.left + 2.0,
+                top: ram_r.top,
+                right: ram_r.left + 16.0,
+                bottom: ram_r.bottom,
+            },
+            FontKind::Icon13,
+            if sys.mem_usage > 85.0 {
+                th.accent_danger
+            } else {
+                th.accent_indigo
+            },
+            TextAlign::Center,
+        );
+        surf.draw_text(
+            ctx,
+            ram_txt,
+            D2D_RECT_F {
+                left: ram_r.left + 19.0,
+                top: ram_r.top,
+                right: ram_r.right - 2.0,
+                bottom: ram_r.bottom,
+            },
+            FontKind::Regular12,
+            ram_col,
+            TextAlign::Left,
+        );
+    });
     bw.hits.push(HitRect {
         rect: ram_r,
         action: HitAction::OpenPopup(PopupKind::System),
@@ -173,6 +182,7 @@ pub(super) fn draw_cpu(
     v24_t: f32,
     v24_b: f32,
     is_hover: &impl Fn(D2D_RECT_F) -> bool,
+    dock: DockCtx,
 ) -> f32 {
     let th = theme::active();
     rx -= cpu_w;
@@ -182,44 +192,48 @@ pub(super) fn draw_cpu(
         right: rx + cpu_w,
         bottom: v24_b,
     };
-    if is_hover(cpu_r) {
-        bw.surface.fill_rounded_rect(cpu_r, 6.0, th.ws_hover_bg);
-    }
+    let hov = is_hover(cpu_r);
     let cpu_col = if sys.cpu_usage > 85.0 {
         th.accent_danger
     } else {
         th.text
     };
-    bw.surface.draw_text(
-        ctx,
-        icons::CPU,
-        D2D_RECT_F {
-            left: cpu_r.left + 2.0,
-            top: cpu_r.top,
-            right: cpu_r.left + 16.0,
-            bottom: cpu_r.bottom,
-        },
-        FontKind::Icon13,
-        if sys.cpu_usage > 85.0 {
-            th.accent_danger
-        } else {
-            th.accent_cyan
-        },
-        TextAlign::Center,
-    );
-    bw.surface.draw_text(
-        ctx,
-        cpu_txt,
-        D2D_RECT_F {
-            left: cpu_r.left + 19.0,
-            top: cpu_r.top,
-            right: cpu_r.right - 2.0,
-            bottom: cpu_r.bottom,
-        },
-        FontKind::Regular12,
-        cpu_col,
-        TextAlign::Left,
-    );
+    let surf = &bw.surface;
+    dock.lift(surf, cpu_r, 6.0, !th.liquid_glass && hov, || {
+        if !th.liquid_glass && hov {
+            surf.fill_rounded_rect(cpu_r, 6.0, th.ws_hover_bg);
+        }
+        surf.draw_text(
+            ctx,
+            icons::CPU,
+            D2D_RECT_F {
+                left: cpu_r.left + 2.0,
+                top: cpu_r.top,
+                right: cpu_r.left + 16.0,
+                bottom: cpu_r.bottom,
+            },
+            FontKind::Icon13,
+            if sys.cpu_usage > 85.0 {
+                th.accent_danger
+            } else {
+                th.accent_cyan
+            },
+            TextAlign::Center,
+        );
+        surf.draw_text(
+            ctx,
+            cpu_txt,
+            D2D_RECT_F {
+                left: cpu_r.left + 19.0,
+                top: cpu_r.top,
+                right: cpu_r.right - 2.0,
+                bottom: cpu_r.bottom,
+            },
+            FontKind::Regular12,
+            cpu_col,
+            TextAlign::Left,
+        );
+    });
     bw.hits.push(HitRect {
         rect: cpu_r,
         action: HitAction::OpenPopup(PopupKind::System),
@@ -228,6 +242,7 @@ pub(super) fn draw_cpu(
     rx - 4.0
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_network(
     ctx: &D2DContext,
     surf: &LayeredSurface,
@@ -236,6 +251,7 @@ pub(super) fn draw_network(
     mut rx: f32,
     v24_t: f32,
     v24_b: f32,
+    dock: DockCtx,
 ) -> f32 {
     let th = theme::active();
     rx -= net_w;
@@ -257,38 +273,40 @@ pub(super) fn draw_network(
         },
         NetworkKind::Offline => icons::WIFI_OFF,
     };
-    surf.draw_text(
-        ctx,
-        nicon,
-        D2D_RECT_F {
-            left: net_r.left + 2.0,
-            top: net_r.top,
-            right: net_r.left + 17.0,
-            bottom: net_r.bottom,
-        },
-        FontKind::Icon13,
-        if sys.net_kind == NetworkKind::Offline {
-            th.text_muted
-        } else {
-            th.accent_cyan
-        },
-        TextAlign::Center,
-    );
-    if !sys.net_ssid.is_empty() {
+    dock.lift(surf, net_r, 6.0, false, || {
         surf.draw_text(
             ctx,
-            &sys.net_ssid,
+            nicon,
             D2D_RECT_F {
-                left: net_r.left + 20.0,
+                left: net_r.left + 2.0,
                 top: net_r.top,
-                right: net_r.right - 2.0,
+                right: net_r.left + 17.0,
                 bottom: net_r.bottom,
             },
-            FontKind::Small11,
-            th.text_muted,
-            TextAlign::Left,
+            FontKind::Icon13,
+            if sys.net_kind == NetworkKind::Offline {
+                th.text_muted
+            } else {
+                th.accent_cyan
+            },
+            TextAlign::Center,
         );
-    }
+        if !sys.net_ssid.is_empty() {
+            surf.draw_text(
+                ctx,
+                &sys.net_ssid,
+                D2D_RECT_F {
+                    left: net_r.left + 20.0,
+                    top: net_r.top,
+                    right: net_r.right - 2.0,
+                    bottom: net_r.bottom,
+                },
+                FontKind::Small11,
+                th.text_muted,
+                TextAlign::Left,
+            );
+        }
+    });
     rx - 4.0
 }
 
@@ -304,6 +322,7 @@ pub(super) fn draw_volume(
     v24_t: f32,
     v24_b: f32,
     is_hover: &impl Fn(D2D_RECT_F) -> bool,
+    dock: DockCtx,
 ) {
     let th = theme::active();
     rx -= vol_w;
@@ -313,9 +332,7 @@ pub(super) fn draw_volume(
         right: rx + vol_w,
         bottom: v24_b,
     };
-    if is_hover(vr) {
-        bw.surface.fill_rounded_rect(vr, 6.0, th.ws_hover_bg);
-    }
+    let hov = is_hover(vr);
     let vicon = if dev.is_muted || dev.volume == 0 {
         icons::VOL_OFF
     } else if dev.volume < 35 {
@@ -326,36 +343,42 @@ pub(super) fn draw_volume(
         icons::VOL_HIGH
     };
     let vcol = if dev.is_muted { th.text_muted } else { th.text };
-    bw.surface.draw_text(
-        ctx,
-        vicon,
-        D2D_RECT_F {
-            left: vr.left + 2.0,
-            top: vr.top,
-            right: vr.left + 17.0,
-            bottom: vr.bottom,
-        },
-        FontKind::Icon13,
-        if dev.is_muted {
-            th.text_muted
-        } else {
-            th.accent_cyan
-        },
-        TextAlign::Center,
-    );
-    bw.surface.draw_text(
-        ctx,
-        vol_text,
-        D2D_RECT_F {
-            left: vr.left + 20.0,
-            top: vr.top,
-            right: vr.right - 2.0,
-            bottom: vr.bottom,
-        },
-        FontKind::Regular12,
-        vcol,
-        TextAlign::Left,
-    );
+    let surf = &bw.surface;
+    dock.lift(surf, vr, 6.0, !th.liquid_glass && hov, || {
+        if !th.liquid_glass && hov {
+            surf.fill_rounded_rect(vr, 6.0, th.ws_hover_bg);
+        }
+        surf.draw_text(
+            ctx,
+            vicon,
+            D2D_RECT_F {
+                left: vr.left + 2.0,
+                top: vr.top,
+                right: vr.left + 17.0,
+                bottom: vr.bottom,
+            },
+            FontKind::Icon13,
+            if dev.is_muted {
+                th.text_muted
+            } else {
+                th.accent_cyan
+            },
+            TextAlign::Center,
+        );
+        surf.draw_text(
+            ctx,
+            vol_text,
+            D2D_RECT_F {
+                left: vr.left + 20.0,
+                top: vr.top,
+                right: vr.right - 2.0,
+                bottom: vr.bottom,
+            },
+            FontKind::Regular12,
+            vcol,
+            TextAlign::Left,
+        );
+    });
     bw.vol_scroll_rect = Some(vr);
     bw.hits.push(HitRect {
         rect: vr,

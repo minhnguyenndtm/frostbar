@@ -704,6 +704,15 @@ pub fn build_entries_full(
                     "theme",
                     PaletteAction::SetTheme("wallpaper".into()),
                 );
+                push_command(
+                    &mut out,
+                    term,
+                    lang,
+                    "Theme: Liquid Glass",
+                    "Giao diện: Liquid Glass",
+                    "theme",
+                    PaletteAction::SetTheme("liquid-glass".into()),
+                );
                 let lower_term = term.to_ascii_lowercase();
                 if mode == PaletteMode::Commands
                     && (lower_term == "inspect"

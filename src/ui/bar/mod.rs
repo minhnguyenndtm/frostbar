@@ -3,13 +3,145 @@ mod left;
 mod right;
 mod right_widgets;
 
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Foundation::Numerics::Matrix3x2;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
 use crate::core::i18n::{self, strings};
 use crate::core::state::AppState;
 use crate::core::theme::{self};
-use crate::surface::{D2DContext, FontKind};
+use crate::surface::{
+    D2DContext, DockHover, FontKind, GlassControlStyle, GlassKind, LayeredSurface, ScreenRegion,
+};
 use crate::ui::{local_systemtime, BarWindow};
+
+/// Transparent vertical bleed around the bar surface so lifted items & shadows never clip.
+pub const BAR_BLEED_TOP: i32 = 6;
+pub const BAR_BLEED_BOTTOM: i32 = 6;
+
+pub fn bleed_top(bar_offset_y: i32) -> i32 {
+    bar_offset_y.clamp(0, BAR_BLEED_TOP)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DockCtx {
+    pub dock: DockHover,
+    pub island_idx: usize,
+    pub max_lift: f32,
+    pub clip_top: f32,
+    pub clip_bottom: f32,
+}
+
+impl DockCtx {
+    pub(super) fn weight(self, rect: D2D_RECT_F) -> f32 {
+        self.dock.weight_for(self.island_idx, rect)
+    }
+
+    pub(super) fn lift(
+        self,
+        surf: &LayeredSurface,
+        rect: D2D_RECT_F,
+        radius: f32,
+        draw_shadow: bool,
+        f: impl FnOnce(),
+    ) {
+        let w = self.weight(rect);
+        with_dock_lift(surf, rect, w, radius, self.max_lift, draw_shadow, f);
+    }
+}
+
+/// Draws `f` with a macOS Dock-style isotropic magnification + subtle upward lift around `rect`.
+/// When `draw_shadow` is true, renders a soft two-layer elevation shadow beneath the lifted control.
+pub(super) fn with_dock_lift(
+    surf: &LayeredSurface,
+    rect: D2D_RECT_F,
+    weight: f32,
+    radius: f32,
+    max_lift: f32,
+    draw_shadow: bool,
+    f: impl FnOnce(),
+) {
+    if weight <= 0.005 {
+        f();
+        return;
+    }
+    let rw = (rect.right - rect.left).max(1.0);
+    let cx = (rect.left + rect.right) * 0.5;
+    let cy = (rect.top + rect.bottom) * 0.5;
+    // Cap horizontal growth to <= 2.5px/side so wide capsules never collide with neighbors.
+    let scale = 1.0 + (0.11_f32.min(5.0 / rw.max(20.0))) * weight;
+    let dy = -max_lift * weight;
+
+    if draw_shadow && weight > 0.06 {
+        let spread = 1.3 * weight;
+        let outer = D2D_RECT_F {
+            left: rect.left - spread,
+            top: rect.top + 1.1 * weight,
+            right: rect.right + spread,
+            bottom: rect.bottom + 2.4 * weight,
+        };
+        let inner = D2D_RECT_F {
+            left: rect.left - 0.3 * weight,
+            top: rect.top + 0.5 * weight,
+            right: rect.right + 0.3 * weight,
+            bottom: rect.bottom + 1.3 * weight,
+        };
+        surf.fill_rounded_rect(
+            outer,
+            radius + 1.5,
+            D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.14 * weight,
+            },
+        );
+        surf.fill_rounded_rect(
+            inner,
+            radius + 0.5,
+            D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.18 * weight,
+            },
+        );
+    }
+
+    let prev = surf.get_transform();
+    let item_m = Matrix3x2 {
+        M11: scale,
+        M12: 0.0,
+        M21: 0.0,
+        M22: scale,
+        M31: cx * (1.0 - scale),
+        M32: cy * (1.0 - scale) + dy,
+    };
+    let composed = Matrix3x2 {
+        M11: item_m.M11 * prev.M11 + item_m.M12 * prev.M21,
+        M12: item_m.M11 * prev.M12 + item_m.M12 * prev.M22,
+        M21: item_m.M21 * prev.M11 + item_m.M22 * prev.M21,
+        M22: item_m.M21 * prev.M12 + item_m.M22 * prev.M22,
+        M31: item_m.M31 * prev.M11 + item_m.M32 * prev.M21 + prev.M31,
+        M32: item_m.M31 * prev.M12 + item_m.M32 * prev.M22 + prev.M32,
+    };
+    surf.set_transform(composed);
+    f();
+    if draw_shadow && weight > 0.12 && !theme::active().liquid_glass {
+        surf.stroke_rounded_rect(
+            rect,
+            radius,
+            D2D1_COLOR_F {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 0.14 * weight,
+            },
+            1.0,
+            None,
+        );
+    }
+    surf.set_transform(prev);
+}
 
 /// Centered vertical (top, bottom) coordinates within a bar of logical height `bar_h`.
 /// At `bar_h = 32.0`, this matches the original pixel layout exactly.
@@ -28,7 +160,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let h = bar_height as f32;
     let bar_x = bw.monitor.left;
     let bar_y = bw.monitor.top + ((bar_offset_y as f32) * bw.monitor.scale()).round() as i32;
-    bw.hits.clear();
+    let prev_hits = std::mem::take(&mut bw.hits);
     bw.tray_scroll_rect = None;
     bw.ws_scroll_rect = None;
     bw.vol_scroll_rect = None;
@@ -183,29 +315,40 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         0.0
     };
 
+    let reduce_motion = crate::surface::system_reduce_motion();
     let tray_count = tray_items.len();
     let tray_content_w = (tray_count as f32) * 24.0;
-    let tray_strip_w = if bw.tray_expanded && tray_count > 0 {
+    let full_tray_strip_w = if tray_count > 0 {
         tray_content_w.min(max_tray_strip)
     } else {
         0.0
     };
-    bw.tray_max_scroll_x = (tray_content_w - tray_strip_w).max(0.0);
+    let tray_target_w = if bw.tray_expanded {
+        full_tray_strip_w
+    } else {
+        0.0
+    };
+    let tray_strip_w = if th.liquid_glass && !reduce_motion {
+        bw.tray_anim.set_target(0.0, tray_target_w);
+        bw.tray_anim.w.clamp(0.0, full_tray_strip_w)
+    } else {
+        bw.tray_anim.snap_to(0.0, tray_target_w);
+        tray_target_w
+    };
+    bw.tray_max_scroll_x = (tray_content_w - full_tray_strip_w).max(0.0);
     if bw.tray_scroll_x > bw.tray_max_scroll_x {
         bw.tray_scroll_x = bw.tray_max_scroll_x;
     }
     if bw.tray_scroll_x < 0.0 {
         bw.tray_scroll_x = 0.0;
     }
+    let tray_gap_extra = if full_tray_strip_w > 0.0 {
+        4.0 * (tray_strip_w / full_tray_strip_w)
+    } else {
+        0.0
+    };
     let tray_block_w = if tray_count > 0 {
-        gap + 1.0
-            + gap
-            + (if tray_strip_w > 0.0 {
-                tray_strip_w + 4.0
-            } else {
-                0.0
-            })
-            + 22.0
+        gap + 1.0 + gap + tray_strip_w + tray_gap_extra + 22.0
     } else {
         0.0
     };
@@ -303,15 +446,173 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         right: theme::BAR_PAD_X + left_w,
         bottom: h,
     };
+    bw.island_rects = [left_rect, center_rect, right_rect];
+    let dock = if reduce_motion {
+        bw.dock_hover.reset();
+        DockHover::default()
+    } else {
+        bw.dock_hover
+    };
+    let extra_h = (bw.surface.height - bar_height).max(0) as f32;
+    let pad_top = bw.bleed_top.clamp(0.0, extra_h);
+    let pad_bottom = (extra_h - pad_top).max(0.0);
+    let clip_top = -pad_top;
+    let clip_bottom = h + pad_bottom;
+    let max_lift = 2.2_f32.min(pad_top + 1.5);
+    let make_dock = |island_idx: usize| DockCtx {
+        dock,
+        island_idx,
+        max_lift,
+        clip_top,
+        clip_bottom,
+    };
 
     // ================= DRAW =================
     let surf = &bw.surface;
+    surf.set_glass_pointer(if th.liquid_glass {
+        bw.glass_pointer.glass_pointer()
+    } else {
+        None
+    });
+    surf.set_glass_press(if th.liquid_glass && !reduce_motion {
+        bw.press_pulse.sample(std::time::Instant::now())
+    } else {
+        bw.press_pulse.clear();
+        None
+    });
     surf.begin();
+    if pad_top > 0.0 {
+        surf.set_transform(Matrix3x2::translation(0.0, pad_top));
+    }
 
-    // Draw 3 floating islands
-    for island in [left_rect, center_rect, right_rect] {
-        surf.fill_rounded_rect(island, theme::BAR_RADIUS, th.bar_bg);
-        surf.stroke_rounded_rect(island, theme::BAR_RADIUS, th.bar_border, 1.0, None);
+    // Draw 3 floating islands (with subtle ambient under-shadow when hovered)
+    let bar_r = theme::bar_radius(h);
+    let scale = bw.monitor.scale();
+    for (isl_idx, island) in [left_rect, center_rect, right_rect].into_iter().enumerate() {
+        let isl_int = dock.island_intensity(isl_idx);
+        if isl_int > 0.01 && pad_bottom >= 2.0 {
+            let sh_outer = D2D_RECT_F {
+                left: island.left + 1.5,
+                top: island.top + 1.4 * isl_int,
+                right: island.right - 1.5,
+                bottom: island.bottom + 3.4 * isl_int,
+            };
+            let sh_inner = D2D_RECT_F {
+                left: island.left + 3.0,
+                top: island.top + 0.7 * isl_int,
+                right: island.right - 3.0,
+                bottom: island.bottom + 1.7 * isl_int,
+            };
+            surf.fill_rounded_rect(
+                sh_outer,
+                bar_r + 1.5,
+                D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.13 * isl_int,
+                },
+            );
+            surf.fill_rounded_rect(
+                sh_inner,
+                bar_r + 0.5,
+                D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: 0.16 * isl_int,
+                },
+            );
+        }
+        let region = if th.liquid_glass {
+            ScreenRegion::from_phys_rect(
+                bar_x + (island.left * scale).round() as i32,
+                bar_y + (island.top * scale).round() as i32,
+                bar_x + (island.right * scale).round() as i32,
+                bar_y + (island.bottom * scale).round() as i32,
+                bw.monitor.left,
+                bw.monitor.top,
+                bw.monitor.right,
+                bw.monitor.bottom,
+            )
+        } else {
+            None
+        };
+        surf.draw_themed_panel(
+            island,
+            bar_r,
+            th.bar_bg,
+            th.bar_border,
+            GlassKind::Bar,
+            region,
+        );
+    }
+
+    // Smooth liquid hover droplet gliding between controls inside the same island.
+    if th.liquid_glass {
+        let hovered_hit = hover
+            .and_then(|(hx, hy)| crate::ui::hit_test(&prev_hits, hx, hy))
+            .filter(|hit| {
+                // Skip controls that already draw dedicated prominent/status glass capsules.
+                match hit.action {
+                    crate::ui::HitAction::FocusWorkspace(ref name) => !gl_mon.is_some_and(|m| {
+                        m.workspaces
+                            .iter()
+                            .any(|ws| ws.has_focus && ws.name == *name)
+                    }),
+                    crate::ui::HitAction::TogglePause
+                    | crate::ui::HitAction::DisableBindingMode(_) => false,
+                    _ => true,
+                }
+            });
+        if let Some(hit) = hovered_hit {
+            let hr = hit.rect;
+            let cx = (hr.left + hr.right) * 0.5;
+            let island_id = if cx <= left_rect.right + 2.0 {
+                1
+            } else if cx >= right_rect.left - 2.0 {
+                3
+            } else {
+                2
+            };
+            if bw.hover_island != island_id {
+                bw.hover_droplet.clear();
+                bw.hover_island = island_id;
+            }
+            bw.hover_vband = (hr.top, hr.bottom);
+            if reduce_motion {
+                bw.hover_droplet.snap_to(hr.left, hr.right - hr.left);
+            } else {
+                bw.hover_droplet.set_target(hr.left, hr.right - hr.left);
+            }
+        } else {
+            bw.hover_droplet.clear();
+            bw.hover_island = 0;
+        }
+        if let Some(dr) = bw
+            .hover_droplet
+            .render_rect(bw.hover_vband.0, bw.hover_vband.1)
+        {
+            let isl_idx = (bw.hover_island as usize).saturating_sub(1).min(2);
+            let clip_island = match bw.hover_island {
+                1 => left_rect,
+                2 => center_rect,
+                _ => right_rect,
+            };
+            surf.push_clip(D2D_RECT_F {
+                left: clip_island.left + 3.0,
+                top: clip_top,
+                right: clip_island.right - 3.0,
+                bottom: clip_bottom,
+            });
+            make_dock(isl_idx).lift(surf, dr, 12.0, true, || {
+                surf.draw_glass_control(dr, 12.0, GlassControlStyle::Hover);
+            });
+            surf.pop_clip();
+        }
+    } else {
+        bw.hover_droplet.clear();
+        bw.hover_island = 0;
     }
 
     // ---- LEFT ISLAND ----
@@ -333,8 +634,10 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         gap,
         h,
         hover,
+        dock: make_dock(0),
         hits: &mut bw.hits,
         ws_scroll_rect: &mut bw.ws_scroll_rect,
+        ws_droplet: &mut bw.ws_droplet,
     });
 
     // ---- CENTER ISLAND ----
@@ -358,6 +661,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         gap,
         h,
         hover,
+        dock: make_dock(1),
         hits: &mut bw.hits,
     });
 
@@ -390,8 +694,11 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             gap,
             h,
             hover,
+            dock: make_dock(2),
         },
     );
 
-    let _ = bw.surface.end_and_present(bw.hwnd, bar_x, bar_y);
+    bw.surface.set_transform(Matrix3x2::identity());
+    let win_y = bw.monitor.top + (((bar_offset_y as f32) - pad_top) * scale).round() as i32;
+    let _ = bw.surface.end_and_present(bw.hwnd, bar_x, win_y);
 }

@@ -1,3 +1,4 @@
+use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
     D2D_SIZE_U,
@@ -209,6 +210,17 @@ impl LayeredSurface {
     pub fn pop_clip(&self) {
         unsafe {
             self.target.PopAxisAlignedClip();
+        }
+    }
+
+    pub fn get_transform(&self) -> Matrix3x2 {
+        self.transform.get()
+    }
+
+    pub fn set_transform(&self, m: Matrix3x2) {
+        self.transform.set(m);
+        unsafe {
+            self.target.SetTransform(&m);
         }
     }
 }

@@ -2,7 +2,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::core::i18n::{format_date_long, format_month_year, strings, Lang};
 use crate::core::theme::{self, icons};
-use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::{local_systemtime, HitAction, HitRect, PopupState};
 
 fn is_leap(y: i32) -> bool {
@@ -59,14 +59,7 @@ pub fn render(
     let month_label = format_month_year(lang, popup.cal_month, popup.cal_year);
 
     surf.begin();
-    let panel = D2D_RECT_F {
-        left: 0.0,
-        top: 0.0,
-        right: w,
-        bottom: h,
-    };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
+    crate::ui::popups::common::draw_panel(surf, w, h);
 
     // Header
     surf.draw_text(
@@ -102,29 +95,15 @@ pub fn render(
         right: w - 12.0,
         bottom: 40.0,
     };
-    surf.fill_rounded_rect(
-        close_r,
-        7.0,
-        if is_hover(close_r) {
-            th.card_hover
-        } else {
-            th.card_bg
-        },
-    );
-    surf.stroke_rounded_rect(close_r, 7.0, th.border_subtle, 1.0, None);
-    surf.draw_text(
+    crate::ui::popups::common::draw_icon_btn(
         ctx,
-        icons::CLOSE,
+        surf,
+        &mut popup.hits,
         close_r,
-        FontKind::Icon13,
-        th.text,
-        TextAlign::Center,
+        icons::CLOSE,
+        is_hover(close_r),
+        HitAction::ClosePopup,
     );
-    popup.hits.push(HitRect {
-        rect: close_r,
-        action: HitAction::ClosePopup,
-        tooltip: None,
-    });
 
     surf.fill_rect(
         D2D_RECT_F {
@@ -143,16 +122,28 @@ pub fn render(
         right: 38.0,
         bottom: 96.0,
     };
-    surf.fill_rounded_rect(
-        prev_r,
-        7.0,
-        if is_hover(prev_r) {
-            th.card_hover
-        } else {
-            th.card_bg
-        },
-    );
-    surf.stroke_rounded_rect(prev_r, 7.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(
+            prev_r,
+            13.0,
+            if is_hover(prev_r) {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            },
+        );
+    } else {
+        surf.fill_rounded_rect(
+            prev_r,
+            7.0,
+            if is_hover(prev_r) {
+                th.card_hover
+            } else {
+                th.card_bg
+            },
+        );
+        surf.stroke_rounded_rect(prev_r, 7.0, th.border_subtle, 1.0, None);
+    }
     surf.draw_text(
         ctx,
         icons::CHEV_L,
@@ -173,16 +164,28 @@ pub fn render(
         right: w - 12.0,
         bottom: 96.0,
     };
-    surf.fill_rounded_rect(
-        next_r,
-        7.0,
-        if is_hover(next_r) {
-            th.card_hover
-        } else {
-            th.card_bg
-        },
-    );
-    surf.stroke_rounded_rect(next_r, 7.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(
+            next_r,
+            13.0,
+            if is_hover(next_r) {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            },
+        );
+    } else {
+        surf.fill_rounded_rect(
+            next_r,
+            7.0,
+            if is_hover(next_r) {
+                th.card_hover
+            } else {
+                th.card_bg
+            },
+        );
+        surf.stroke_rounded_rect(next_r, 7.0, th.border_subtle, 1.0, None);
+    }
     surf.draw_text(
         ctx,
         icons::CHEV_R,
@@ -203,16 +206,28 @@ pub fn render(
         right: w - 42.0,
         bottom: 96.0,
     };
-    surf.fill_rounded_rect(
-        today_r,
-        7.0,
-        if is_hover(today_r) {
-            th.card_hover
-        } else {
-            th.card_bg
-        },
-    );
-    surf.stroke_rounded_rect(today_r, 7.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(
+            today_r,
+            13.0,
+            if is_hover(today_r) {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            },
+        );
+    } else {
+        surf.fill_rounded_rect(
+            today_r,
+            7.0,
+            if is_hover(today_r) {
+                th.card_hover
+            } else {
+                th.card_bg
+            },
+        );
+        surf.stroke_rounded_rect(today_r, 7.0, th.border_subtle, 1.0, None);
+    }
     surf.draw_text(
         ctx,
         s.today,
@@ -298,7 +313,13 @@ pub fn render(
             ((idx - start_offset - dim as usize + 1) as u32, true, false)
         };
 
-        if is_today {
+        if th.liquid_glass {
+            if is_today {
+                surf.draw_glass_control(r, 14.0, GlassControlStyle::Prominent);
+            } else if is_hover(r) {
+                surf.draw_glass_control(r, 14.0, GlassControlStyle::Hover);
+            }
+        } else if is_today {
             surf.fill_gradient_rounded_rect(r, 6.0, th.ws_focused_a, th.ws_focused_b, false);
             surf.stroke_rounded_rect(r, 6.0, th.ws_focused_border, 1.0, None);
         }

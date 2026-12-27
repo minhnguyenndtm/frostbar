@@ -3,7 +3,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::ControlState;
 use crate::core::theme::{self, icons};
-use crate::surface::{D2DContext, FontKind, LayeredSurface, TextAlign};
+use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect};
 
@@ -26,8 +26,12 @@ pub(super) fn draw_quick_tiles(
         right: 12.0 + cw,
         bottom: y + card1_h,
     };
-    surf.fill_rounded_rect(card1, 9.0, th.card_bg);
-    surf.stroke_rounded_rect(card1, 9.0, th.border_subtle, 1.0, None);
+    if th.liquid_glass {
+        surf.draw_glass_control(card1, 12.0, GlassControlStyle::Container);
+    } else {
+        surf.fill_rounded_rect(card1, 9.0, th.card_bg);
+        surf.stroke_rounded_rect(card1, 9.0, th.border_subtle, 1.0, None);
+    }
     surf.draw_text(
         ctx,
         s.quick_controls,
@@ -88,7 +92,16 @@ pub(super) fn draw_quick_tiles(
             right: tx + tile_w,
             bottom: ty + tile_h,
         };
-        if active {
+        if th.liquid_glass {
+            let st = if active {
+                GlassControlStyle::Prominent
+            } else if is_hover(tr) {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Regular
+            };
+            surf.draw_glass_control(tr, 12.0, st);
+        } else if active {
             surf.fill_gradient_rounded_rect(tr, 8.0, th.ws_focused_a, th.ws_focused_b, false);
             surf.stroke_rounded_rect(tr, 8.0, th.ws_focused_border, 1.0, None);
         } else {
@@ -163,7 +176,16 @@ pub(super) fn draw_quick_tiles(
         bottom: row_top + 28.0,
     };
     let bt_active = ctrl.bluetooth == Some(true);
-    if bt_active {
+    if th.liquid_glass {
+        let st = if bt_active {
+            GlassControlStyle::Prominent
+        } else if is_hover(bt_r) {
+            GlassControlStyle::Hover
+        } else {
+            GlassControlStyle::Regular
+        };
+        surf.draw_glass_control(bt_r, 14.0, st);
+    } else if bt_active {
         surf.fill_gradient_rounded_rect(bt_r, 8.0, th.ws_focused_a, th.ws_focused_b, false);
         surf.stroke_rounded_rect(bt_r, 8.0, th.ws_focused_border, 1.0, None);
     } else {
@@ -191,7 +213,12 @@ pub(super) fn draw_quick_tiles(
     surf.draw_text(
         ctx,
         &format!("{bt_icon}  {bt_label}"),
-        bt_r,
+        D2D_RECT_F {
+            left: bt_r.left + 8.0,
+            top: bt_r.top,
+            right: bt_r.right - 8.0,
+            bottom: bt_r.bottom,
+        },
         FontKind::Small11,
         if bt_active { th.text_bright } else { th.text },
         TextAlign::Center,
@@ -199,7 +226,16 @@ pub(super) fn draw_quick_tiles(
     push_hit(hits, bt_r, HitAction::ToggleBluetooth);
 
     let cf_active = ctrl.caffeine;
-    if cf_active {
+    if th.liquid_glass {
+        let st = if cf_active {
+            GlassControlStyle::Prominent
+        } else if is_hover(cf_r) {
+            GlassControlStyle::Hover
+        } else {
+            GlassControlStyle::Regular
+        };
+        surf.draw_glass_control(cf_r, 14.0, st);
+    } else if cf_active {
         surf.fill_gradient_rounded_rect(cf_r, 8.0, th.ws_focused_a, th.ws_focused_b, false);
         surf.stroke_rounded_rect(cf_r, 8.0, th.ws_focused_border, 1.0, None);
     } else {
@@ -217,7 +253,12 @@ pub(super) fn draw_quick_tiles(
     surf.draw_text(
         ctx,
         &format!("{}  {}", icons::COFFEE, s.caffeine),
-        cf_r,
+        D2D_RECT_F {
+            left: cf_r.left + 8.0,
+            top: cf_r.top,
+            right: cf_r.right - 8.0,
+            bottom: cf_r.bottom,
+        },
         FontKind::Small11,
         if cf_active { th.text_bright } else { th.text },
         TextAlign::Center,

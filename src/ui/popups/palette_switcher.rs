@@ -5,6 +5,29 @@ use crate::ui::popups::palette;
 use crate::ui::{MonitorInfo, PopupKind, UiShell};
 use crate::wm::WmCommand;
 
+/// Computes the next selected row in the `0 Desk` Alt+Tab switcher.
+/// On first open (`just_opened == true`), keep entry `0` (MRU #0) on forward `Alt+Tab`
+/// because no window is active on `0 Desk`, or jump to `len - 1` on `Alt+Shift+Tab`.
+pub fn next_switcher_index(cur: usize, len: usize, reverse: bool, just_opened: bool) -> usize {
+    if len <= 1 {
+        return 0;
+    }
+    if just_opened {
+        if reverse {
+            len - 1
+        } else {
+            0
+        }
+    } else {
+        let cur = cur.min(len - 1);
+        if reverse {
+            (cur + len - 1) % len
+        } else {
+            (cur + 1) % len
+        }
+    }
+}
+
 impl UiShell {
     pub fn open_wallpapers_on_focused_monitor(&mut self) {
         if let Some(m) = self.focused_or_primary_monitor() {
@@ -160,12 +183,18 @@ impl UiShell {
                 self.svc.actions.send(SysAction::LaunchPath(path));
             }
             PaletteAction::SetTheme(name) => {
+                let preset = crate::core::theme::apply_preset(&name);
                 if let Ok(mut cfg) = self.svc.state.config.write() {
-                    cfg.theme = name.clone();
+                    cfg.theme = preset.as_str().to_string();
                 }
-                crate::core::theme::apply_preset(&name);
-                if name == "wallpaper" {
-                    self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+                match preset {
+                    crate::core::theme::ThemePreset::Wallpaper => {
+                        self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+                    }
+                    crate::core::theme::ThemePreset::LiquidGlass => {
+                        self.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
+                    }
+                    _ => {}
                 }
                 let msg = strings(self.svc.state.lang()).toast_theme_applied;
                 self.svc.state.set_toast(msg, false, 2000);
@@ -196,7 +225,18 @@ impl UiShell {
     }
 
     pub fn switcher_step(&mut self, reverse: bool, mon: MonitorInfo) {
-        if self.popup.kind != Some(PopupKind::Switcher) {
+        let just_opened = self.popup.kind != Some(PopupKind::Switcher);
+        if just_opened {
+            let has_windows = self
+                .svc
+                .state
+                .wm
+                .read()
+                .map(|g| g.total_windows() > 0)
+                .unwrap_or(false);
+            if !has_windows {
+                return;
+            }
             self.open_popup(PopupKind::Switcher, mon);
             if self.popup.kind != Some(PopupKind::Switcher) {
                 return;
@@ -207,17 +247,12 @@ impl UiShell {
             self.close_popup();
             return;
         }
-        let cur = self.popup.switcher_selected.min(len - 1);
-        self.popup.switcher_selected = if len > 1 {
-            if reverse {
-                (cur + len - 1) % len
-            } else {
-                (cur + 1) % len
-            }
-        } else {
-            0
-        };
-        self.render_popup();
+        let next = next_switcher_index(self.popup.switcher_selected, len, reverse, just_opened);
+        let changed = self.popup.switcher_selected != next;
+        self.popup.switcher_selected = next;
+        if !just_opened || changed {
+            self.render_popup();
+        }
     }
 
     pub fn switcher_commit(&mut self) {

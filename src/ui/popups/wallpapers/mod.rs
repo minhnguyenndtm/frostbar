@@ -9,7 +9,7 @@ use crate::core::i18n::{format_wp_title, strings};
 use crate::core::state::AppState;
 use crate::core::theme::{self, icons};
 use crate::services::wallpapers::WallpaperManager;
-use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::common::{draw_close_btn, draw_icon_btn, draw_panel, draw_toast, push_hit};
 use crate::ui::{HitAction, PopupState};
 
@@ -111,18 +111,30 @@ pub fn render(
     };
 
     // Search box (pure D2D, no child HWND)
-    surf.fill_rounded_rect(search_r, 7.0, th.input_bg);
-    surf.stroke_rounded_rect(
-        search_r,
-        7.0,
-        if popup.wp_search_focused {
-            theme::rgba(125, 207, 255, 0.65)
-        } else {
-            th.border_subtle
-        },
-        1.0,
-        None,
-    );
+    if th.liquid_glass {
+        surf.draw_glass_control(
+            search_r,
+            13.0,
+            if popup.wp_search_focused {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Container
+            },
+        );
+    } else {
+        surf.fill_rounded_rect(search_r, 7.0, th.input_bg);
+        surf.stroke_rounded_rect(
+            search_r,
+            7.0,
+            if popup.wp_search_focused {
+                theme::rgba(125, 207, 255, 0.65)
+            } else {
+                th.border_subtle
+            },
+            1.0,
+            None,
+        );
+    }
     let search_text = if full_wp_query.is_empty() && !popup.wp_search_focused {
         s.wp_search_placeholder
     } else {
@@ -232,7 +244,16 @@ pub fn render(
         };
         if fr.right >= strip_r.left && fr.left <= strip_r.right {
             let active = &popup.wp_folder == key;
-            if active {
+            if th.liquid_glass {
+                let st = if active {
+                    GlassControlStyle::Prominent
+                } else if is_hover(fr) {
+                    GlassControlStyle::Hover
+                } else {
+                    GlassControlStyle::Regular
+                };
+                surf.draw_glass_control(fr, 12.0, st);
+            } else if active {
                 surf.fill_gradient_rounded_rect(
                     fr,
                     7.0,

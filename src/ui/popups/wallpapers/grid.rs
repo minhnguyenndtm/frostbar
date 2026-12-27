@@ -3,7 +3,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::{format_load_more, Lang, Strings};
 use crate::core::theme;
 use crate::services::wallpapers::{WallpaperItem, WallpaperManager};
-use crate::surface::{D2DContext, FontKind, TextAlign};
+use crate::surface::{D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, PopupState};
 
@@ -51,8 +51,12 @@ pub(super) fn draw_grid(
             right: grid_rect.right - 20.0,
             bottom: grid_rect.top + 148.0,
         };
-        surf.fill_rounded_rect(er, 9.0, th.card_bg);
-        surf.stroke_rounded_rect(er, 9.0, th.border_subtle, 1.0, None);
+        if th.liquid_glass {
+            surf.draw_glass_control(er, 12.0, GlassControlStyle::Container);
+        } else {
+            surf.fill_rounded_rect(er, 9.0, th.card_bg);
+            surf.stroke_rounded_rect(er, 9.0, th.border_subtle, 1.0, None);
+        }
         surf.draw_text(
             ctx,
             s.wp_empty_hint,
@@ -108,7 +112,7 @@ pub(super) fn draw_grid(
             None
         };
 
-        surf.fill_rounded_rect(cr, 8.0, theme::rgba(15, 23, 42, 0.85));
+        surf.fill_rounded_rect(cr, 8.0, th.card_bg);
         if let Some(b) = bmp {
             surf.draw_bitmap(&b, cr);
         } else {
@@ -166,7 +170,7 @@ pub(super) fn draw_grid(
         }
 
         let bdr = if is_hover(cr) {
-            theme::rgba(125, 207, 255, 0.75)
+            th.ws_focused_border
         } else {
             th.border_subtle
         };
@@ -196,16 +200,28 @@ pub(super) fn draw_grid(
             bottom: more_y + 32.0,
         };
         if more_r.bottom >= grid_rect.top && more_r.top <= grid_rect.bottom {
-            surf.fill_rounded_rect(
-                more_r,
-                7.0,
-                if is_hover(more_r) {
-                    th.card_hover
-                } else {
-                    th.card_bg
-                },
-            );
-            surf.stroke_rounded_rect(more_r, 7.0, th.border_subtle, 1.0, None);
+            if th.liquid_glass {
+                surf.draw_glass_control(
+                    more_r,
+                    14.0,
+                    if is_hover(more_r) {
+                        GlassControlStyle::Hover
+                    } else {
+                        GlassControlStyle::Regular
+                    },
+                );
+            } else {
+                surf.fill_rounded_rect(
+                    more_r,
+                    7.0,
+                    if is_hover(more_r) {
+                        th.card_hover
+                    } else {
+                        th.card_bg
+                    },
+                );
+                surf.stroke_rounded_rect(more_r, 7.0, th.border_subtle, 1.0, None);
+            }
             surf.draw_text(
                 ctx,
                 &format_load_more(lang, filtered.len() - shown_count),
@@ -232,7 +248,7 @@ pub(super) fn draw_grid(
                 bottom: ty + thumb_h,
             },
             2.5,
-            theme::rgba(125, 207, 255, 0.35),
+            th.pill_focused_border,
         );
     }
 }

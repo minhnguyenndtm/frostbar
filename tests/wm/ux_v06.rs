@@ -401,6 +401,7 @@ fn popup_switcher_render_offscreen_covers_empty_single_many_and_unicode() {
             process_name: String::new(),
             title: "Tài liệu rất dài với tiếng Việt có dấu — Kiểm thử 🌟".into(),
             workspace_label: "0".into(),
+            is_minimized: false,
         }];
         popup.switcher_selected = 0;
         popup.hits.clear();
@@ -416,6 +417,7 @@ fn popup_switcher_render_offscreen_covers_empty_single_many_and_unicode() {
                 process_name: format!("app{i}"),
                 title: format!("Window Title Number {i} - Extra Long Text For Clipping"),
                 workspace_label: format!("{}", (i % 6) + 1),
+                is_minimized: i % 5 == 0,
             })
             .collect();
         for sel in [0usize, 10, 19, 999] {
@@ -426,4 +428,45 @@ fn popup_switcher_render_offscreen_covers_empty_single_many_and_unicode() {
             assert!(!popup.hits.is_empty());
         }
     }
+}
+
+#[test]
+fn switcher_first_open_keeps_mru_zero_and_steps_on_subsequent_tabs() {
+    use frostbar::ui::popups::next_switcher_index;
+
+    assert_eq!(next_switcher_index(0, 0, false, true), 0);
+    assert_eq!(next_switcher_index(0, 1, false, true), 0);
+    // First Alt+Tab on 0 Desk targets MRU #0 (most recently used window), not #1.
+    assert_eq!(next_switcher_index(0, 4, false, true), 0);
+    // First Alt+Shift+Tab jumps to the last window.
+    assert_eq!(next_switcher_index(0, 4, true, true), 3);
+    // Subsequent Tab presses cycle forward/backward.
+    assert_eq!(next_switcher_index(0, 4, false, false), 1);
+    assert_eq!(next_switcher_index(3, 4, false, false), 0);
+    assert_eq!(next_switcher_index(0, 4, true, false), 3);
+}
+
+#[test]
+fn focus_or_restore_and_jump_mark_unminimize_window_and_exit_desk() {
+    let mut tree = WmTree::new(vec![mon_primary()], &WmConfig::default());
+    add_win(&mut tree, 10, "Notepad", "notepad.exe", Some("1"));
+    add_win(&mut tree, 20, "Code", "code.exe", Some("2"));
+    assert!(tree.set_mark('a', 10));
+    assert!(tree.set_minimized(10, true));
+
+    // Enter 0 Desk; focusing minimized window 10 restores it, exits Desk, and switches to WS 1.
+    assert!(tree.toggle_desktop());
+    assert!(tree.any_monitor_on_desk());
+    assert_eq!(tree.focus_or_restore(10), Some(true));
+    assert!(!tree.any_monitor_on_desk());
+    assert_eq!(tree.focused_hwnd, Some(10));
+    assert_eq!(tree.focused_workspace_name().as_deref(), Some("1"));
+    // Focusing an already-restored window reports was_minimized = false.
+    assert_eq!(tree.focus_or_restore(20), Some(false));
+
+    // Minimizing again and using jump_mark('a') also restores and focuses it.
+    assert!(tree.set_minimized(10, true));
+    assert!(tree.jump_mark('a'));
+    assert_eq!(tree.focused_hwnd, Some(10));
+    assert_eq!(tree.focused_workspace_name().as_deref(), Some("1"));
 }

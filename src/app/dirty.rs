@@ -1,6 +1,6 @@
 use frostbar::core::state::{
     DIRTY_AUDIO, DIRTY_BORDERS, DIRTY_MEDIA, DIRTY_SYSINFO, DIRTY_SYSSTATE, DIRTY_SYSTRAY,
-    DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, DIRTY_WM,
+    DIRTY_THEME, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, DIRTY_WM,
 };
 use frostbar::ui::PopupKind;
 
@@ -11,7 +11,7 @@ pub fn handle_dirty(flags: usize) {
         if flags & DIRTY_WM != 0 {
             sh.tooltip.hide();
         }
-        if flags & DIRTY_BORDERS != 0 {
+        if flags & (DIRTY_BORDERS | DIRTY_THEME) != 0 {
             sh.sync_borders();
         }
         let bar_flags = DIRTY_WM
@@ -20,27 +20,31 @@ pub fn handle_dirty(flags: usize) {
             | DIRTY_MEDIA
             | DIRTY_SYSTRAY
             | DIRTY_SYSSTATE
-            | DIRTY_VIZ;
+            | DIRTY_VIZ
+            | DIRTY_THEME;
         if flags & bar_flags != 0 {
             sh.render_all_bars();
         }
         if let Some(kind) = sh.popup.kind {
-            let need_popup = match kind {
-                PopupKind::Calendar => false,
-                PopupKind::Control => (flags & (DIRTY_SYSSTATE | DIRTY_AUDIO | DIRTY_TOAST)) != 0,
-                PopupKind::System => (flags & (DIRTY_SYSINFO | DIRTY_WM)) != 0,
-                PopupKind::Wallpapers => (flags & (DIRTY_WALLPAPERS | DIRTY_TOAST)) != 0,
-                PopupKind::Palette => {
-                    let dirty = (flags & (DIRTY_WM | DIRTY_TOAST)) != 0;
-                    if dirty {
-                        sh.refresh_palette_entries();
+            let need_popup = (flags & DIRTY_THEME) != 0
+                || match kind {
+                    PopupKind::Calendar => false,
+                    PopupKind::Control => {
+                        (flags & (DIRTY_SYSSTATE | DIRTY_AUDIO | DIRTY_TOAST)) != 0
                     }
-                    dirty
-                }
-                PopupKind::Switcher => false,
-                PopupKind::Media => (flags & DIRTY_MEDIA) != 0,
-                PopupKind::Cheatsheet => false,
-            };
+                    PopupKind::System => (flags & (DIRTY_SYSINFO | DIRTY_WM)) != 0,
+                    PopupKind::Wallpapers => (flags & (DIRTY_WALLPAPERS | DIRTY_TOAST)) != 0,
+                    PopupKind::Palette => {
+                        let dirty = (flags & (DIRTY_WM | DIRTY_TOAST)) != 0;
+                        if dirty {
+                            sh.refresh_palette_entries();
+                        }
+                        dirty
+                    }
+                    PopupKind::Switcher => false,
+                    PopupKind::Media => (flags & DIRTY_MEDIA) != 0,
+                    PopupKind::Cheatsheet => false,
+                };
             if need_popup {
                 sh.render_popup();
             }

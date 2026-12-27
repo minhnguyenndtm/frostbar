@@ -1,11 +1,17 @@
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
 use crate::core::i18n::{format_open_windows, strings};
 use crate::core::state::AppState;
 use crate::core::theme::{self, icons};
-use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
+use crate::ui::popups::app_icon::draw_app_icon;
 use crate::ui::{HitAction, HitRect, PopupState};
+
+fn with_alpha(mut c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
+    c.a = a;
+    c
+}
 
 pub fn render(
     ctx: &D2DContext,
@@ -36,14 +42,7 @@ pub fn render(
     let mem_hist: Vec<u8> = sys.history.iter().map(|&(_, m)| m).collect();
 
     surf.begin();
-    let panel = D2D_RECT_F {
-        left: 0.0,
-        top: 0.0,
-        right: w,
-        bottom: h,
-    };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
+    crate::ui::popups::common::draw_panel(surf, w, h);
 
     // Header
     surf.draw_text(
@@ -78,29 +77,7 @@ pub fn render(
         right: w - 12.0,
         bottom: 37.0,
     };
-    surf.fill_rounded_rect(
-        close_r,
-        7.0,
-        if is_hover(close_r) {
-            th.card_hover
-        } else {
-            th.card_bg
-        },
-    );
-    surf.stroke_rounded_rect(close_r, 7.0, th.border_subtle, 1.0, None);
-    surf.draw_text(
-        ctx,
-        icons::CLOSE,
-        close_r,
-        FontKind::Icon13,
-        th.text,
-        TextAlign::Center,
-    );
-    popup.hits.push(HitRect {
-        rect: close_r,
-        action: HitAction::ClosePopup,
-        tooltip: None,
-    });
+    crate::ui::popups::common::draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
     surf.fill_rect(
         D2D_RECT_F {
             left: 12.0,
@@ -131,8 +108,12 @@ pub fn render(
     };
 
     for card in [cpu_card, mem_card] {
-        surf.fill_rounded_rect(card, 9.0, th.card_bg);
-        surf.stroke_rounded_rect(card, 9.0, th.border_subtle, 1.0, None);
+        if th.liquid_glass {
+            surf.draw_glass_control(card, 12.0, GlassControlStyle::Container);
+        } else {
+            surf.fill_rounded_rect(card, 9.0, th.card_bg);
+            surf.stroke_rounded_rect(card, 9.0, th.border_subtle, 1.0, None);
+        }
     }
 
     // CPU card
@@ -172,8 +153,8 @@ pub fn render(
         },
         &cpu_hist,
         th.accent_cyan,
-        theme::rgba(56, 189, 248, 0.42),
-        theme::rgba(56, 189, 248, 0.02),
+        with_alpha(th.accent_cyan, 0.42),
+        with_alpha(th.accent_cyan, 0.02),
     );
 
     // RAM card
@@ -213,8 +194,8 @@ pub fn render(
         },
         &mem_hist,
         th.accent_indigo,
-        theme::rgba(129, 140, 248, 0.42),
-        theme::rgba(129, 140, 248, 0.02),
+        with_alpha(th.accent_indigo, 0.42),
+        with_alpha(th.accent_indigo, 0.02),
     );
     surf.draw_text(
         ctx,
@@ -276,7 +257,11 @@ pub fn render(
             right: list_rect.right,
             bottom: list_rect.top + 38.0,
         };
-        surf.fill_rounded_rect(empty_r, 8.0, th.card_bg);
+        if th.liquid_glass {
+            surf.draw_glass_control(empty_r, 12.0, GlassControlStyle::Container);
+        } else {
+            surf.fill_rounded_rect(empty_r, 8.0, th.card_bg);
+        }
         surf.draw_text(
             ctx,
             s.no_windows,
@@ -312,23 +297,75 @@ pub fn render(
                     bottom: cy + 39.0,
                 };
                 if row_r.bottom >= list_rect.top && row_r.top <= list_rect.bottom {
-                    if win.has_focus {
-                        surf.fill_rounded_rect(row_r, 7.0, theme::rgba(56, 189, 248, 0.14));
+                    if th.liquid_glass {
+                        let st = if win.has_focus {
+                            GlassControlStyle::Prominent
+                        } else if is_hover(row_r) {
+                            GlassControlStyle::Hover
+                        } else {
+                            GlassControlStyle::Regular
+                        };
+                        surf.draw_glass_control(row_r, 12.0, st);
+                    } else if win.has_focus {
+                        surf.fill_rounded_rect(row_r, 7.0, th.pill_focused_bg);
                         surf.stroke_rounded_rect(row_r, 7.0, th.ws_focused_border, 1.0, None);
                     } else if is_hover(row_r) {
                         surf.fill_rounded_rect(row_r, 7.0, th.card_hover);
-                        surf.stroke_rounded_rect(
-                            row_r,
-                            7.0,
-                            theme::rgba(125, 207, 255, 0.38),
-                            1.0,
-                            None,
-                        );
+                        surf.stroke_rounded_rect(row_r, 7.0, th.ws_hover_border, 1.0, None);
                     } else {
                         surf.fill_rounded_rect(row_r, 7.0, th.card_bg);
                         surf.stroke_rounded_rect(row_r, 7.0, th.border_subtle, 1.0, None);
                     }
 
+                    let icon_r = D2D_RECT_F {
+                        left: row_r.left + 8.0,
+                        top: row_r.top + 8.5,
+                        right: row_r.left + 30.0,
+                        bottom: row_r.top + 30.5,
+                    };
+                    draw_app_icon(
+                        ctx,
+                        surf,
+                        &mut popup.app_icon_bmps,
+                        win.handle,
+                        &win.process_name,
+                        icon_r,
+                        if win.has_focus {
+                            th.accent_cyan
+                        } else {
+                            th.text_muted
+                        },
+                    );
+
+                    let xr = D2D_RECT_F {
+                        left: row_r.right - 30.0,
+                        top: row_r.top + 8.0,
+                        right: row_r.right - 7.0,
+                        bottom: row_r.top + 31.0,
+                    };
+                    let mut text_right = row_r.right - 36.0;
+                    if win.is_minimized {
+                        let min_r = D2D_RECT_F {
+                            left: xr.left - 34.0,
+                            top: row_r.top + 10.0,
+                            right: xr.left - 4.0,
+                            bottom: row_r.top + 29.0,
+                        };
+                        surf.fill_rounded_rect(min_r, 4.0, th.paused_bg);
+                        surf.stroke_rounded_rect(min_r, 4.0, th.paused_border, 1.0, None);
+                        surf.draw_text(
+                            ctx,
+                            "MIN",
+                            min_r,
+                            FontKind::Small10Semi,
+                            th.accent_warn,
+                            TextAlign::Center,
+                        );
+                        text_right = min_r.left - 6.0;
+                    }
+
+                    let text_left = row_r.left + 37.0;
+                    let text_right = text_right.max(text_left);
                     let title = if !win.title.is_empty() {
                         &win.title
                     } else {
@@ -338,9 +375,9 @@ pub fn render(
                         ctx,
                         title,
                         D2D_RECT_F {
-                            left: row_r.left + 9.0,
+                            left: text_left,
                             top: row_r.top + 4.0,
-                            right: row_r.right - 36.0,
+                            right: text_right,
                             bottom: row_r.top + 22.0,
                         },
                         FontKind::Small11,
@@ -351,9 +388,9 @@ pub fn render(
                         ctx,
                         &win.process_name,
                         D2D_RECT_F {
-                            left: row_r.left + 9.0,
+                            left: text_left,
                             top: row_r.top + 21.0,
-                            right: row_r.right - 36.0,
+                            right: text_right,
                             bottom: row_r.bottom - 3.0,
                         },
                         FontKind::Small10,
@@ -376,22 +413,28 @@ pub fn render(
                         });
                     }
 
-                    let xr = D2D_RECT_F {
-                        left: row_r.right - 30.0,
-                        top: row_r.top + 8.0,
-                        right: row_r.right - 7.0,
-                        bottom: row_r.top + 31.0,
-                    };
-                    surf.fill_rounded_rect(
-                        xr,
-                        6.0,
-                        if is_hover(xr) {
-                            th.danger_confirm_bg
-                        } else {
-                            th.danger_bg
-                        },
-                    );
-                    surf.stroke_rounded_rect(xr, 6.0, th.danger_border, 1.0, None);
+                    if th.liquid_glass {
+                        surf.draw_glass_control(
+                            xr,
+                            11.5,
+                            if is_hover(xr) {
+                                GlassControlStyle::DangerProminent
+                            } else {
+                                GlassControlStyle::Danger
+                            },
+                        );
+                    } else {
+                        surf.fill_rounded_rect(
+                            xr,
+                            6.0,
+                            if is_hover(xr) {
+                                th.danger_confirm_bg
+                            } else {
+                                th.danger_bg
+                            },
+                        );
+                        surf.stroke_rounded_rect(xr, 6.0, th.danger_border, 1.0, None);
+                    }
                     surf.draw_text(
                         ctx,
                         icons::CLOSE,
@@ -435,7 +478,7 @@ pub fn render(
                 bottom: thumb_y + thumb_h,
             },
             2.0,
-            theme::rgba(125, 207, 255, 0.35),
+            with_alpha(th.accent_cyan, 0.35),
         );
     }
 

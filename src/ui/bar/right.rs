@@ -1,7 +1,7 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
-use super::right_widgets;
+use super::{right_widgets, DockCtx};
 use crate::core::i18n::{format_tray_tip, Lang, Strings};
 use crate::core::state::{AudioDevice, SysInfoState, TrayItem};
 use crate::core::theme::{self, icons};
@@ -34,6 +34,7 @@ pub(super) struct RightParams<'a> {
     pub gap: f32,
     pub h: f32,
     pub hover: Option<(f32, f32)>,
+    pub dock: DockCtx,
 }
 
 pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
@@ -63,6 +64,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         gap,
         h,
         hover,
+        dock,
     } = p;
     let th = theme::active();
     let surf = &bw.surface;
@@ -75,9 +77,9 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
 
     surf.push_clip(D2D_RECT_F {
         left: right_rect.left + 4.0,
-        top: 0.0,
+        top: dock.clip_top,
         right: right_rect.right - 4.0,
-        bottom: h,
+        bottom: dock.clip_bottom,
     });
     // Lay out right-to-left from right edge so action buttons are always visible
     let mut rx = right_rect.right - pad_x;
@@ -139,18 +141,20 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             bottom: v22_b,
         };
         let hov = is_hover(ar);
-        if hov {
-            surf.fill_rounded_rect(ar, 6.0, th.ws_hover_bg);
-            surf.stroke_rounded_rect(ar, 6.0, th.ws_hover_border, 1.0, None);
-        }
-        surf.draw_text(
-            ctx,
-            icon,
-            ar,
-            FontKind::Icon13,
-            if hov { th.accent_cyan } else { col },
-            TextAlign::Center,
-        );
+        dock.lift(surf, ar, 6.0, !th.liquid_glass && hov, || {
+            if !th.liquid_glass && hov {
+                surf.fill_rounded_rect(ar, 6.0, th.ws_hover_bg);
+                surf.stroke_rounded_rect(ar, 6.0, th.ws_hover_border, 1.0, None);
+            }
+            surf.draw_text(
+                ctx,
+                icon,
+                ar,
+                FontKind::Icon13,
+                if hov { th.accent_cyan } else { col },
+                TextAlign::Center,
+            );
+        });
         bw.hits.push(HitRect {
             rect: ar,
             action,
@@ -179,22 +183,25 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             right: rx + 22.0,
             bottom: v22_b,
         };
-        if is_hover(tr) {
-            surf.fill_rounded_rect(tr, 6.0, th.ws_hover_bg);
-            surf.stroke_rounded_rect(tr, 6.0, th.ws_hover_border, 1.0, None);
-        }
-        surf.draw_text(
-            ctx,
-            if bw.tray_expanded {
-                icons::CHEV_R
-            } else {
-                icons::CHEV_L
-            },
-            tr,
-            FontKind::Icon13,
-            th.text,
-            TextAlign::Center,
-        );
+        let tr_hov = is_hover(tr);
+        dock.lift(surf, tr, 6.0, !th.liquid_glass && tr_hov, || {
+            if !th.liquid_glass && tr_hov {
+                surf.fill_rounded_rect(tr, 6.0, th.ws_hover_bg);
+                surf.stroke_rounded_rect(tr, 6.0, th.ws_hover_border, 1.0, None);
+            }
+            surf.draw_text(
+                ctx,
+                if bw.tray_expanded {
+                    icons::CHEV_R
+                } else {
+                    icons::CHEV_L
+                },
+                tr,
+                FontKind::Icon13,
+                th.text,
+                TextAlign::Center,
+            );
+        });
         bw.hits.push(HitRect {
             rect: tr,
             action: HitAction::ToggleTray,
@@ -205,7 +212,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             }),
         });
 
-        if bw.tray_expanded && tray_strip_w > 0.0 {
+        if tray_strip_w > 1.0 {
             let strip_right = rx - 4.0;
             let strip_left = strip_right - tray_strip_w;
             let strip_rect = D2D_RECT_F {
@@ -215,7 +222,12 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
                 bottom: v26_b,
             };
             bw.tray_scroll_rect = Some(strip_rect);
-            surf.push_clip(strip_rect);
+            surf.push_clip(D2D_RECT_F {
+                left: strip_left,
+                top: dock.clip_top,
+                right: strip_right,
+                bottom: dock.clip_bottom,
+            });
             for (i, it) in tray_items.iter().enumerate() {
                 let ix = strip_left + (i as f32) * 24.0 - bw.tray_scroll_x;
                 if ix + 24.0 < strip_left || ix > strip_right {
@@ -227,20 +239,23 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
                     right: ix + 23.0,
                     bottom: v22_b,
                 };
-                if is_hover(ir) {
-                    surf.fill_rounded_rect(ir, 5.0, th.ws_hover_bg);
-                }
-                if let Some(bmp) = &tray_bmps[i] {
-                    surf.draw_bitmap(
-                        bmp,
-                        D2D_RECT_F {
-                            left: ix + 4.0,
-                            top: v16_t,
-                            right: ix + 20.0,
-                            bottom: v16_b,
-                        },
-                    );
-                }
+                let ir_hov = is_hover(ir);
+                dock.lift(surf, ir, 5.0, !th.liquid_glass && ir_hov, || {
+                    if !th.liquid_glass && ir_hov {
+                        surf.fill_rounded_rect(ir, 5.0, th.ws_hover_bg);
+                    }
+                    if let Some(bmp) = &tray_bmps[i] {
+                        surf.draw_bitmap(
+                            bmp,
+                            D2D_RECT_F {
+                                left: ix + 4.0,
+                                top: v16_t,
+                                right: ix + 20.0,
+                                bottom: v16_b,
+                            },
+                        );
+                    }
+                });
                 // Clamp hit rect to visible strip
                 let hit_r = D2D_RECT_F {
                     left: ir.left.max(strip_left),
@@ -277,13 +292,17 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         rx -= 1.0 + gap;
     }
 
-    rx = right_widgets::draw_battery(ctx, surf, sys, bat_txt, bat_w, rx, v24_t, v24_b);
-    rx = right_widgets::draw_ram(bw, ctx, sys, ram_txt, ram_w, rx, v24_t, v24_b, &is_hover);
-    rx = right_widgets::draw_cpu(bw, ctx, s, sys, cpu_txt, cpu_w, rx, v24_t, v24_b, &is_hover);
-    rx = right_widgets::draw_network(ctx, &bw.surface, sys, net_w, rx, v24_t, v24_b);
+    rx = right_widgets::draw_battery(ctx, surf, sys, bat_txt, bat_w, rx, v24_t, v24_b, dock);
+    rx = right_widgets::draw_ram(
+        bw, ctx, sys, ram_txt, ram_w, rx, v24_t, v24_b, &is_hover, dock,
+    );
+    rx = right_widgets::draw_cpu(
+        bw, ctx, s, sys, cpu_txt, cpu_w, rx, v24_t, v24_b, &is_hover, dock,
+    );
+    rx = right_widgets::draw_network(ctx, &bw.surface, sys, net_w, rx, v24_t, v24_b, dock);
     if let Some(dev) = audio_def {
         right_widgets::draw_volume(
-            bw, ctx, s, dev, vol_text, vol_w, rx, v24_t, v24_b, &is_hover,
+            bw, ctx, s, dev, vol_text, vol_w, rx, v24_t, v24_b, &is_hover, dock,
         );
     }
 

@@ -36,6 +36,9 @@ pub const DIRTY_WALLPAPERS: usize = 1 << 6;
 pub const DIRTY_VIZ: usize = 1 << 7;
 pub const DIRTY_TOAST: usize = 1 << 8;
 pub const DIRTY_BORDERS: usize = 1 << 9;
+pub const DIRTY_THEME: usize = 1 << 10;
+
+pub const TIMER_ANIM: usize = 4;
 
 pub struct AppState {
     pub config: RwLock<Config>,

@@ -5,7 +5,7 @@ use crate::core::i18n::strings;
 use crate::core::state::AppState;
 use crate::core::theme;
 use crate::surface::{rect_contains, D2DContext, FontKind, LayeredSurface, TextAlign};
-use crate::ui::{HitAction, HitRect, PopupState};
+use crate::ui::PopupState;
 use crate::wm::hotkeys::{effective_keybindings, KeybindDisplayItem};
 
 const HEADER_H: f32 = 44.0;
@@ -27,14 +27,7 @@ pub fn draw_content(
     let hover = popup.hover_pt;
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
-    let panel = D2D_RECT_F {
-        left: 0.0,
-        top: 0.0,
-        right: w,
-        bottom: h,
-    };
-    surf.fill_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_bg);
-    surf.stroke_rounded_rect(panel, theme::POPUP_RADIUS, th.popup_border, 1.0, None);
+    crate::ui::popups::common::draw_panel(surf, w, h);
 
     // Header
     surf.draw_text(
@@ -51,37 +44,12 @@ pub fn draw_content(
         TextAlign::Left,
     );
     let close_r = D2D_RECT_F {
-        left: w - 36.0,
-        top: 10.0,
+        left: w - 38.0,
+        top: 11.0,
         right: w - 12.0,
-        bottom: 34.0,
+        bottom: 37.0,
     };
-    surf.fill_rounded_rect(
-        close_r,
-        6.0,
-        if is_hover(close_r) {
-            th.danger_bg
-        } else {
-            th.btn_icon_bg
-        },
-    );
-    surf.draw_text(
-        ctx,
-        theme::icons::CLOSE,
-        close_r,
-        FontKind::Icon13,
-        if is_hover(close_r) {
-            th.accent_danger
-        } else {
-            th.text_muted
-        },
-        TextAlign::Center,
-    );
-    popup.hits.push(HitRect {
-        rect: close_r,
-        action: HitAction::ClosePopup,
-        tooltip: None,
-    });
+    crate::ui::popups::common::draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
 
     surf.fill_rect(
         D2D_RECT_F {
@@ -186,8 +154,9 @@ pub fn draw_content(
                     } else {
                         (th.card_bg, th.border_subtle, th.text_bright)
                     };
-                    surf.fill_rounded_rect(key_r, 4.0, key_bg);
-                    surf.stroke_rounded_rect(key_r, 4.0, key_border, 1.0, None);
+                    let key_r_rad = if th.liquid_glass { 6.0 } else { 4.0 };
+                    surf.fill_rounded_rect(key_r, key_r_rad, key_bg);
+                    surf.stroke_rounded_rect(key_r, key_r_rad, key_border, 1.0, None);
                     surf.draw_text(
                         ctx,
                         &item.combo,

@@ -1,3 +1,4 @@
+pub mod app_icon;
 pub mod calendar;
 pub mod cheatsheet;
 pub(crate) mod common;
@@ -6,6 +7,7 @@ mod lifecycle;
 pub mod media;
 pub mod palette;
 mod palette_switcher;
+pub use palette_switcher::next_switcher_index;
 pub mod switcher;
 pub mod system;
 pub mod wallpapers;

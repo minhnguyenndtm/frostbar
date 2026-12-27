@@ -9,9 +9,9 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::strings;
 use crate::core::state::{AppState, MediaState};
 use crate::core::theme::{self, icons};
-use crate::surface::{rect_contains, D2DContext, FontKind, TextAlign};
+use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::common::{draw_close_btn, draw_panel};
-use crate::ui::PopupState;
+use crate::ui::{PopupState, SliderKind};
 
 fn source_badge(media: &MediaState) -> String {
     if let Some(sess) = media.sessions.iter().find(|sess| {
@@ -127,16 +127,14 @@ pub fn render(
     if let Some((_, bmp)) = popup.media_art_bmp.as_ref() {
         surf.fill_rounded_rect(art_r, 10.0, th.card_bg);
         surf.draw_bitmap(bmp, art_r);
-        surf.stroke_rounded_rect(art_r, 10.0, theme::rgba(125, 207, 255, 0.45), 1.0, None);
+        surf.stroke_rounded_rect(art_r, 10.0, th.pill_focused_border, 1.0, None);
     } else {
-        surf.fill_gradient_rounded_rect(
-            art_r,
-            10.0,
-            theme::rgba(30, 41, 66, 0.95),
-            theme::rgba(17, 24, 39, 0.95),
-            false,
-        );
-        surf.stroke_rounded_rect(art_r, 10.0, th.border_subtle, 1.0, None);
+        if th.liquid_glass {
+            surf.draw_glass_control(art_r, 12.0, GlassControlStyle::Container);
+        } else {
+            surf.fill_gradient_rounded_rect(art_r, 10.0, th.card_hover, th.card_bg, false);
+            surf.stroke_rounded_rect(art_r, 10.0, th.border_subtle, 1.0, None);
+        }
         surf.draw_text(
             ctx,
             icons::PLAY,
@@ -208,8 +206,12 @@ pub fn render(
             bottom: badge_top + 20.0,
         };
         if badge_r.bottom <= 98.0 {
-            surf.fill_rounded_rect(badge_r, 7.0, theme::rgba(56, 189, 248, 0.18));
-            surf.stroke_rounded_rect(badge_r, 7.0, th.pill_focused_border, 1.0, None);
+            if th.liquid_glass {
+                surf.draw_glass_control(badge_r, 10.0, GlassControlStyle::Regular);
+            } else {
+                surf.fill_rounded_rect(badge_r, 7.0, th.pill_focused_bg);
+                surf.stroke_rounded_rect(badge_r, 7.0, th.pill_focused_border, 1.0, None);
+            }
             surf.draw_text(
                 ctx,
                 &badge,
@@ -236,7 +238,17 @@ pub fn render(
         th.border_subtle,
     );
 
-    controls::draw_seek_bar(ctx, surf, &mut popup.hits, s, &media, w);
+    let dragging_seek = matches!(popup.dragging_slider, Some((SliderKind::MediaSeek, _)));
+    controls::draw_seek_bar(
+        ctx,
+        surf,
+        &mut popup.hits,
+        s,
+        &media,
+        w,
+        dragging_seek,
+        is_hover,
+    );
     controls::draw_transport(ctx, surf, &mut popup.hits, s, &media, is_hover);
     controls::draw_sessions(ctx, surf, &mut popup.hits, &media, w, is_hover);
 

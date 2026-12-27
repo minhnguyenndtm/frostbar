@@ -93,11 +93,22 @@ fn theme_preset_parse_is_case_insensitive_with_frost_default() {
     assert_eq!(ThemePreset::parse("NORD"), ThemePreset::Nord);
     assert_eq!(ThemePreset::parse("gruvbox"), ThemePreset::Gruvbox);
     assert_eq!(ThemePreset::parse("Wallpaper"), ThemePreset::Wallpaper);
+    assert_eq!(
+        ThemePreset::parse(" Liquid-Glass "),
+        ThemePreset::LiquidGlass
+    );
     assert_eq!(ThemePreset::parse("unknown"), ThemePreset::Frost);
     assert_eq!(ThemePreset::parse(""), ThemePreset::Frost);
     assert_eq!(
         PRESET_NAMES,
-        &["frost", "catppuccin", "nord", "gruvbox", "wallpaper"]
+        &[
+            "frost",
+            "catppuccin",
+            "nord",
+            "gruvbox",
+            "wallpaper",
+            "liquid-glass"
+        ]
     );
     for name in PRESET_NAMES {
         assert_eq!(ThemePreset::parse(name).as_str(), *name);
@@ -111,6 +122,7 @@ fn theme_palettes_are_distinct_and_high_contrast() {
         ("catppuccin", ThemePalette::catppuccin()),
         ("nord", ThemePalette::nord()),
         ("gruvbox", ThemePalette::gruvbox()),
+        ("liquid-glass", ThemePalette::liquid_glass()),
         (
             "wallpaper",
             ThemePalette::from_wallpaper_rgb([30, 110, 235], [240, 120, 25], [48, 36, 30]),

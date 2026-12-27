@@ -313,6 +313,82 @@ pub fn decode_supported_image(path: &Path) -> Option<DynamicImage> {
     }
 }
 
+/// Pre-blurred wallpaper buffer plus band luminance for adaptive Liquid Glass contrast.
+pub struct BlurredBackdrop {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+    pub top_luma: f32,
+    pub avg_luma: f32,
+}
+
+/// Downscale, blur, and subtly boost vibrancy of a wallpaper for the Liquid Glass backdrop.
+/// Keeps RAM tiny (~230 KB for 320x180 BGRA) while scaling blur sigma cleanly across aspect ratios.
+pub fn build_blurred_backdrop_from_image(img: &DynamicImage) -> Option<BlurredBackdrop> {
+    let (src_w, src_h) = (img.width(), img.height());
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+    const MAX_DIM: u32 = 320;
+    let scale = (MAX_DIM as f32 / src_w.max(src_h) as f32).min(1.0);
+    let w = ((src_w as f32 * scale).round() as u32).max(1);
+    let h = ((src_h as f32 * scale).round() as u32).max(1);
+    let resized = img.resize_exact(w, h, FilterType::Triangle).to_rgba8();
+    // Normalize blur radius against the shorter axis so ultrawide wallpapers don't over-blur vertically.
+    let sigma = (w.min(h) as f32 * 0.055).clamp(4.5, 11.0);
+    let mut blurred = image::imageops::fast_blur(&resized, sigma);
+    let top_rows = ((h as f32 * 0.14).ceil() as u32).clamp(1, h);
+    let mut top_sum = 0.0f64;
+    let mut top_cnt = 0u64;
+    let mut all_sum = 0.0f64;
+    let mut all_cnt = 0u64;
+    // Slight saturation lift prevents blurred glass from looking muddy gray.
+    for (y, row) in blurred.rows_mut().enumerate() {
+        let in_top = (y as u32) < top_rows;
+        for px in row {
+            let r = px[0] as f32;
+            let g = px[1] as f32;
+            let b = px[2] as f32;
+            let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            let lum_norm = (lum / 255.0) as f64;
+            all_sum += lum_norm;
+            all_cnt += 1;
+            if in_top {
+                top_sum += lum_norm;
+                top_cnt += 1;
+            }
+            let boost = 1.22;
+            px[0] = (lum + (r - lum) * boost).round().clamp(0.0, 255.0) as u8;
+            px[1] = (lum + (g - lum) * boost).round().clamp(0.0, 255.0) as u8;
+            px[2] = (lum + (b - lum) * boost).round().clamp(0.0, 255.0) as u8;
+            px[3] = 255;
+        }
+    }
+    let bgra = rgba_to_premul_bgra(blurred.as_raw());
+    let avg_luma = if all_cnt > 0 {
+        (all_sum / all_cnt as f64) as f32
+    } else {
+        0.25
+    };
+    let top_luma = if top_cnt > 0 {
+        (top_sum / top_cnt as f64) as f32
+    } else {
+        avg_luma
+    };
+    Some(BlurredBackdrop {
+        width: w,
+        height: h,
+        bgra,
+        top_luma,
+        avg_luma,
+    })
+}
+
+pub fn build_blurred_backdrop(path: &Path) -> Option<BlurredBackdrop> {
+    let img = decode_supported_image(path)?;
+    build_blurred_backdrop_from_image(&img)
+}
+
 const FROST_FALLBACK: ([u8; 3], [u8; 3], [u8; 3]) =
     ([125, 207, 255], [129, 140, 248], [10, 13, 22]);
 

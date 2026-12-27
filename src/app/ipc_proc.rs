@@ -3,17 +3,19 @@ use std::time::Instant;
 
 use frostbar::core::config::Config;
 use frostbar::core::state::{
-    WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_RELOAD_CONFIG,
-    WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+    TIMER_ANIM, WM_APP_DIRTY, WM_OPEN_CHEATSHEET, WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS,
+    WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
+use frostbar::core::theme::ThemePreset;
+use frostbar::services::actions::SysAction;
 use frostbar::services::taskbar;
 use frostbar::ui::{self, PopupKind};
 use frostbar::wm::WmCommand;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::RemoveClipboardFormatListener;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, KillTimer, PostQuitMessage, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_ENDSESSION, WM_TIMER,
+    DefWindowProcW, KillTimer, PostQuitMessage, SPI_SETDESKWALLPAPER, WM_CLIPBOARDUPDATE, WM_CLOSE,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
 };
 
 use super::dirty::handle_dirty;
@@ -91,6 +93,49 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            let param_str = if lp.0 != 0 {
+                // SAFETY: Windows passes a null-terminated UTF-16 section name in lParam.
+                let ptr = lp.0 as *const u16;
+                let mut len = 0usize;
+                while len < 64 && unsafe { *ptr.add(len) } != 0 {
+                    len += 1;
+                }
+                String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(ptr, len) })
+            } else {
+                String::new()
+            };
+            frostbar::surface::refresh_system_accessibility();
+            let wp_changed = wp.0 == SPI_SETDESKWALLPAPER.0 as usize
+                || param_str.eq_ignore_ascii_case("Wallpaper");
+            let visual_changed = wp_changed
+                || param_str.is_empty()
+                || param_str.eq_ignore_ascii_case("ImmersiveColorSet")
+                || param_str.eq_ignore_ascii_case("UserPreferencesMask")
+                || param_str.eq_ignore_ascii_case("VisualEffects")
+                || param_str.eq_ignore_ascii_case("HighContrast");
+            if visual_changed {
+                with_shell(|sh| {
+                    if wp_changed {
+                        match ThemePreset::parse(&sh.svc.state.config_snapshot().theme) {
+                            ThemePreset::LiquidGlass => {
+                                sh.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
+                            }
+                            ThemePreset::Wallpaper => {
+                                sh.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+                            }
+                            _ => {}
+                        }
+                    }
+                    sh.sync_borders();
+                    sh.render_all_bars();
+                    if sh.popup.kind.is_some() {
+                        sh.render_popup();
+                    }
+                });
+            }
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
@@ -198,12 +243,19 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 });
                 LRESULT(0)
             }
+            TIMER_ANIM => {
+                with_shell(|sh| {
+                    sh.tick_animations();
+                });
+                LRESULT(0)
+            }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         },
         WM_CLOSE => {
             let _ = KillTimer(hwnd, TIMER_GUARD);
             let _ = KillTimer(hwnd, TIMER_CLOCK);
             let _ = KillTimer(hwnd, TIMER_BRIGHT);
+            let _ = KillTimer(hwnd, TIMER_ANIM);
             PostQuitMessage(0);
             LRESULT(0)
         }
@@ -213,6 +265,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             let _ = KillTimer(hwnd, TIMER_GUARD);
             let _ = KillTimer(hwnd, TIMER_CLOCK);
             let _ = KillTimer(hwnd, TIMER_BRIGHT);
+            let _ = KillTimer(hwnd, TIMER_ANIM);
             PostQuitMessage(0);
             LRESULT(0)
         }

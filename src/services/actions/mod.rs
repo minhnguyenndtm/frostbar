@@ -25,7 +25,9 @@ use windows::Win32::System::Wmi::IWbemServices;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 use crate::core::i18n::{format_wp_applied, strings};
-use crate::core::state::{AppState, ControlState, DIRTY_BORDERS, DIRTY_SYSSTATE, DIRTY_WM};
+use crate::core::state::{
+    AppState, ControlState, DIRTY_BORDERS, DIRTY_SYSSTATE, DIRTY_THEME, DIRTY_WM,
+};
 
 pub(super) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
@@ -48,6 +50,7 @@ pub enum SysAction {
     CloseWindow(isize),
     SetWallpaper(PathBuf),
     ApplyWallpaperTheme(Option<PathBuf>),
+    RefreshGlassBackdrop(Option<PathBuf>),
     CopyText(String),
     LaunchPath(PathBuf),
 }
@@ -84,7 +87,10 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
             if t == "wallpaper" {
                 apply_wallpaper_palette(&state, None);
             } else {
-                crate::core::theme::apply_preset(&t);
+                let preset = crate::core::theme::apply_preset(&t);
+                if preset == crate::core::theme::ThemePreset::LiquidGlass {
+                    refresh_glass_backdrop(&state, None);
+                }
             }
 
             while let Ok(action) = rx.recv() {
@@ -214,8 +220,14 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         match wallpaper::apply_wallpaper(&path, lang) {
                             Ok(name) => {
                                 state.set_toast(format_wp_applied(lang, &name), false, 2200);
-                                if state.config_snapshot().theme == "wallpaper" {
-                                    apply_wallpaper_palette(&state, Some(&path));
+                                match state.config_snapshot().theme.as_str() {
+                                    "wallpaper" => {
+                                        apply_wallpaper_palette(&state, Some(&path));
+                                    }
+                                    "liquid-glass" => {
+                                        refresh_glass_backdrop(&state, Some(&path));
+                                    }
+                                    _ => {}
                                 }
                             }
                             Err(e) => state.set_toast(e, true, 2800),
@@ -224,8 +236,11 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                     SysAction::ApplyWallpaperTheme(opt_path) => {
                         if !apply_wallpaper_palette(&state, opt_path.as_deref()) {
                             crate::core::theme::apply_preset("frost");
-                            state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS);
+                            state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | DIRTY_THEME);
                         }
+                    }
+                    SysAction::RefreshGlassBackdrop(opt_path) => {
+                        refresh_glass_backdrop(&state, opt_path.as_deref());
                     }
                     SysAction::CopyText(text) => {
                         if power::copy_text_to_clipboard(&text) {
@@ -267,8 +282,29 @@ fn apply_wallpaper_palette(state: &AppState, path: Option<&Path>) -> bool {
     crate::core::theme::set_active(crate::core::theme::ThemePalette::from_wallpaper_rgb(
         primary, secondary, bg_tint,
     ));
-    state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS);
+    state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | DIRTY_THEME);
     true
+}
+
+fn refresh_glass_backdrop(state: &AppState, path: Option<&Path>) {
+    let resolved = match path {
+        Some(p) => Some(p.to_path_buf()),
+        None => wallpaper::current_desktop_wallpaper(),
+    };
+    let built = resolved
+        .as_deref()
+        .and_then(crate::services::wallpapers::build_blurred_backdrop);
+    match built {
+        Some(b) => {
+            crate::core::theme::set_glass_backdrop(
+                b.width, b.height, b.bgra, b.top_luma, b.avg_luma,
+            );
+        }
+        None => {
+            crate::core::theme::clear_glass_backdrop();
+        }
+    }
+    state.notify(DIRTY_THEME);
 }
 
 fn refresh_control_state(state: &AppState, wmi: &Option<IWbemServices>) {

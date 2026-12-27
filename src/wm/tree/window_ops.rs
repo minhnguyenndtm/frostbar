@@ -195,6 +195,12 @@ impl WmTree {
             return false;
         }
         if self.scratchpad.contains(&hwnd) {
+            if matches!(
+                self.windows.get(&hwnd).map(|w| w.mode),
+                Some(WindowMode::Minimized)
+            ) {
+                self.set_minimized(hwnd, false);
+            }
             if !self.scratchpad_visible {
                 self.toggle_scratchpad();
             }
@@ -208,6 +214,12 @@ impl WmTree {
             .find(|(_, s)| s.hwnd == Some(hwnd))
             .map(|(n, s)| (n.clone(), s.visible));
         if let Some((slot_name, vis)) = named_slot {
+            if matches!(
+                self.windows.get(&hwnd).map(|w| w.mode),
+                Some(WindowMode::Minimized)
+            ) {
+                self.set_minimized(hwnd, false);
+            }
             if !vis {
                 let _ = self.toggle_named_scratchpad(&slot_name, None);
             }
@@ -215,7 +227,7 @@ impl WmTree {
             self.touch_mru(hwnd);
             return true;
         }
-        self.set_focus(hwnd)
+        self.focus_or_restore(hwnd).is_some()
     }
 
     /// Shows or hides the scratchpad. Returns `false` when the scratchpad is empty.

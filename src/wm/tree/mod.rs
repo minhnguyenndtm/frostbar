@@ -487,6 +487,26 @@ impl WmTree {
         true
     }
 
+    /// Restores a minimized window if needed and focuses it.
+    /// Returns `Some(was_minimized)` when focus succeeded.
+    pub fn focus_or_restore(&mut self, hwnd: isize) -> Option<bool> {
+        let was_min = matches!(
+            self.windows.get(&hwnd).map(|w| w.mode),
+            Some(WindowMode::Minimized)
+        );
+        if was_min {
+            self.set_minimized(hwnd, false);
+        }
+        if self.set_focus(hwnd) {
+            Some(was_min)
+        } else {
+            if was_min {
+                self.set_minimized(hwnd, true);
+            }
+            None
+        }
+    }
+
     pub fn toggle_tiling_dir(&mut self) {
         self.tiling_direction = self.tiling_direction.toggled();
     }

@@ -1,11 +1,16 @@
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 
+use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_RECT_F,
+    D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1DCRenderTarget, ID2D1SolidColorBrush, D2D1_FEATURE_LEVEL_DEFAULT,
+    ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1GradientStopCollection, ID2D1SolidColorBrush,
+    D2D1_BITMAP_PROPERTIES, D2D1_EXTEND_MODE_CLAMP, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1_RENDER_TARGET_USAGE_NONE,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
@@ -22,8 +27,14 @@ use crate::core::theme;
 mod draw;
 mod effects;
 pub mod font;
+mod motion;
 pub mod tooltip;
+pub use effects::{
+    adaptive_glass_scrim, compute_backdrop_transform, GlassControlStyle, GlassKind, GlassPointer,
+    ScreenRegion,
+};
 pub use font::*;
+pub use motion::*;
 pub use tooltip::*;
 
 pub fn scale_px(logical: i32, dpi: f32) -> i32 {
@@ -46,6 +57,14 @@ pub struct LayeredSurface {
     /// Physical backing DIB height in device pixels.
     pub phys_height: i32,
     pub dpi: f32,
+    pub(crate) glass_bmp: RefCell<Option<(u64, ID2D1Bitmap, f32, f32)>>,
+    pub(crate) grad_stops_cache: RefCell<HashMap<u64, ID2D1GradientStopCollection>>,
+    pub(crate) backdrop_region: Cell<Option<ScreenRegion>>,
+    pub(crate) glass_pointer: Cell<Option<GlassPointer>>,
+    pub(crate) glass_press: Cell<Option<GlassPress>>,
+    present_alpha: Cell<u8>,
+    present_offset_y: Cell<i32>,
+    transform: Cell<Matrix3x2>,
 }
 
 impl LayeredSurface {
@@ -108,6 +127,14 @@ impl LayeredSurface {
                 phys_width: pw,
                 phys_height: ph,
                 dpi: safe_dpi,
+                glass_bmp: RefCell::new(None),
+                grad_stops_cache: RefCell::new(HashMap::new()),
+                backdrop_region: Cell::new(None),
+                glass_pointer: Cell::new(None),
+                glass_press: Cell::new(None),
+                present_alpha: Cell::new(255),
+                present_offset_y: Cell::new(0),
+                transform: Cell::new(Matrix3x2::identity()),
             })
         }
     }
@@ -160,21 +187,67 @@ impl LayeredSurface {
         Ok(())
     }
 
-    pub fn begin(&self) {
-        unsafe {
-            self.target.BeginDraw();
-            self.target.Clear(Some(&D2D1_COLOR_F {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 0.0,
-            }));
-        }
+    pub fn set_backdrop_region(&self, region: Option<ScreenRegion>) {
+        self.backdrop_region.set(region);
     }
 
-    pub fn end_and_present(&self, hwnd: HWND, x: i32, y: i32) -> windows::core::Result<()> {
+    /// Maps a child rect in logical surface coordinates to its exact sub-slice of `backdrop_region`.
+    pub fn sub_backdrop_region(&self, child: D2D_RECT_F) -> Option<ScreenRegion> {
+        self.backdrop_region
+            .get()?
+            .sub_region(self.width as f32, self.height as f32, child)
+    }
+
+    pub(crate) fn cached_gradient_stops(
+        &self,
+        stops: &[D2D1_GRADIENT_STOP],
+    ) -> Option<ID2D1GradientStopCollection> {
+        if stops.is_empty() {
+            return None;
+        }
+        let mut h: u64 = 0xcbf29ce484222325 ^ (stops.len() as u64);
+        let mut mix = |v: u32| {
+            h ^= v as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        };
+        for st in stops {
+            mix(st.position.to_bits());
+            mix(st.color.r.to_bits());
+            mix(st.color.g.to_bits());
+            mix(st.color.b.to_bits());
+            mix(st.color.a.to_bits());
+        }
+        if let Some(existing) = self.grad_stops_cache.borrow().get(&h) {
+            return Some(existing.clone());
+        }
+        let col = unsafe {
+            self.target
+                .CreateGradientStopCollection(stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                .ok()?
+        };
+        let mut cache = self.grad_stops_cache.borrow_mut();
+        if cache.len() >= 96 {
+            cache.clear();
+        }
+        cache.insert(h, col.clone());
+        Some(col)
+    }
+
+    pub fn set_glass_pointer(&self, pointer: Option<GlassPointer>) {
+        self.glass_pointer.set(pointer);
+    }
+
+    pub fn set_glass_press(&self, press: Option<GlassPress>) {
+        self.glass_press.set(press);
+    }
+
+    pub fn set_present_transform(&self, offset_y: i32, alpha: u8) {
+        self.present_offset_y.set(offset_y);
+        self.present_alpha.set(alpha);
+    }
+
+    pub fn present_only(&self, hwnd: HWND, x: i32, y: i32, alpha: u8) -> windows::core::Result<()> {
         unsafe {
-            self.target.EndDraw(None, None)?;
             let screen_dc = GetDC(HWND::default());
             let dst_pt = POINT { x, y };
             let size = SIZE {
@@ -185,7 +258,7 @@ impl LayeredSurface {
             let blend = BLENDFUNCTION {
                 BlendOp: AC_SRC_OVER as u8,
                 BlendFlags: 0,
-                SourceConstantAlpha: 255,
+                SourceConstantAlpha: alpha,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
             let _ = UpdateLayeredWindow(
@@ -203,10 +276,90 @@ impl LayeredSurface {
         }
         Ok(())
     }
+
+    pub(crate) fn sync_glass_bitmap(&self) -> Option<(ID2D1Bitmap, f32, f32)> {
+        if !theme::active().liquid_glass {
+            self.glass_bmp.borrow_mut().take();
+            return None;
+        }
+        let Some(backdrop) = theme::glass_backdrop() else {
+            self.glass_bmp.borrow_mut().take();
+            return None;
+        };
+        if let Some((rev, ref bmp, top_luma, avg_luma)) = *self.glass_bmp.borrow() {
+            if rev == backdrop.rev {
+                return Some((bmp.clone(), top_luma, avg_luma));
+            }
+        }
+        let (stride, total) = checked_bgra_len(backdrop.width, backdrop.height)?;
+        if backdrop.bgra.len() < total {
+            return None;
+        }
+        // Keep backdrop bitmap at 96 DPI so brush coordinates map 1:1 to bitmap pixels.
+        let props = D2D1_BITMAP_PROPERTIES {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+        };
+        let size = D2D_SIZE_U {
+            width: backdrop.width,
+            height: backdrop.height,
+        };
+        let bmp = unsafe {
+            self.target
+                .CreateBitmap(
+                    size,
+                    Some(backdrop.bgra.as_ptr() as *const _),
+                    stride,
+                    &props,
+                )
+                .ok()
+        }?;
+        *self.glass_bmp.borrow_mut() = Some((
+            backdrop.rev,
+            bmp.clone(),
+            backdrop.top_luma,
+            backdrop.avg_luma,
+        ));
+        Some((bmp, backdrop.top_luma, backdrop.avg_luma))
+    }
+
+    pub fn begin(&self) {
+        if !theme::active().liquid_glass {
+            self.glass_bmp.borrow_mut().take();
+        }
+        let id = Matrix3x2::identity();
+        self.transform.set(id);
+        unsafe {
+            self.target.BeginDraw();
+            self.target.SetTransform(&id);
+            self.target.Clear(Some(&D2D1_COLOR_F {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            }));
+        }
+    }
+
+    pub fn end_and_present(&self, hwnd: HWND, x: i32, y: i32) -> windows::core::Result<()> {
+        unsafe {
+            self.target.EndDraw(None, None)?;
+        }
+        let dy = self.present_offset_y.get();
+        let alpha = self.present_alpha.get();
+        self.present_only(hwnd, x, y + dy, alpha)
+    }
 }
 
 impl Drop for LayeredSurface {
     fn drop(&mut self) {
+        // Release render-target-bound COM resources before dropping target.
+        self.glass_bmp.borrow_mut().take();
+        self.grad_stops_cache.borrow_mut().clear();
         unsafe {
             ManuallyDrop::drop(&mut self.brush);
             ManuallyDrop::drop(&mut self.target);

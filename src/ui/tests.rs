@@ -44,6 +44,16 @@ fn offscreen_bar_at_dpi(ctx: &D2DContext, dpi: f32) -> BarWindow {
         media_full_w: 0.0,
         media_marquee_overflows: false,
         media_marquee_title: String::new(),
+        ws_droplet: crate::surface::LiquidDroplet::default(),
+        hover_droplet: crate::surface::LiquidDroplet::default(),
+        tray_anim: crate::surface::LiquidDroplet::default(),
+        hover_island: 0,
+        hover_vband: (0.0, 0.0),
+        glass_pointer: crate::surface::SmoothPointer::default(),
+        press_pulse: crate::surface::PressPulse::default(),
+        bleed_top: 0.0,
+        island_rects: [D2D_RECT_F::default(); 3],
+        dock_hover: crate::surface::DockHover::default(),
     }
 }
 
@@ -375,10 +385,11 @@ fn bar_render_offscreen_at_125_percent_dpi_with_window_counts_and_custom_names()
 #[test]
 fn render_bar_across_all_theme_presets() {
     use crate::core::theme::{self, ThemePalette};
+    use crate::surface::ScreenRegion;
 
     let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
     let state = populated_state(Lang::En);
-    for preset in ["frost", "catppuccin", "nord", "gruvbox"] {
+    for preset in ["frost", "catppuccin", "nord", "gruvbox", "liquid-glass"] {
         theme::apply_preset(preset);
         let mut bw = offscreen_bar(&ctx);
         crate::ui::bar::render(&ctx, &state, &mut bw);
@@ -387,6 +398,62 @@ fn render_bar_across_all_theme_presets() {
             "{preset} bar should register hit rects"
         );
     }
+
+    // Exercise Liquid Glass with a real blurred backdrop across bar, popup, and OSD.
+    let synthetic = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(64, 36, |x, y| {
+        image::Rgba([(x * 4) as u8, (y * 7) as u8, 210, 255])
+    }));
+    let built = crate::services::wallpapers::build_blurred_backdrop_from_image(&synthetic)
+        .expect("synthetic backdrop should build");
+    theme::apply_preset("liquid-glass");
+    theme::set_glass_backdrop(
+        built.width,
+        built.height,
+        built.bgra,
+        built.top_luma,
+        built.avg_luma,
+    );
+    assert!(theme::active().liquid_glass);
+    assert!(theme::glass_backdrop().is_some());
+
+    let mut bw = offscreen_bar(&ctx);
+    crate::ui::bar::render(&ctx, &state, &mut bw);
+    assert!(
+        !bw.hits.is_empty(),
+        "liquid-glass bar with backdrop should render"
+    );
+
+    let mut popup = PopupState {
+        surface: LayeredSurface::new(&ctx, 344, 420, 96.0).ok(),
+        ..Default::default()
+    };
+    if let Some(s) = popup.surface.as_ref() {
+        s.set_backdrop_region(ScreenRegion::from_phys_rect(
+            1500, 46, 1844, 466, 0, 0, 1920, 1080,
+        ));
+    }
+    crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 1500, 46);
+    assert!(
+        !popup.hits.is_empty(),
+        "liquid-glass popup should register hits"
+    );
+
+    let osd_surf = LayeredSurface::new(&ctx, 220, 44, 96.0).expect("OSD surface");
+    osd_surf.set_backdrop_region(ScreenRegion::from_phys_rect(
+        850, 960, 1070, 1004, 0, 0, 1920, 1080,
+    ));
+    osd_surf.begin();
+    crate::ui::osd::draw_osd(
+        &ctx,
+        &osd_surf,
+        &crate::ui::osd::OsdPayload::Volume {
+            pct: 65,
+            muted: false,
+        },
+        Lang::En,
+    );
+    let _ = osd_surf.end_and_present(HWND::default(), 0, 0);
+
     theme::set_active(ThemePalette::from_wallpaper_rgb(
         [220, 90, 40],
         [60, 180, 210],
@@ -399,6 +466,254 @@ fn render_bar_across_all_theme_presets() {
         "wallpaper bar should register hit rects"
     );
     theme::apply_preset("frost");
+    assert!(
+        theme::glass_backdrop().is_none(),
+        "switching away from liquid-glass must release backdrop RAM"
+    );
+}
+
+#[test]
+fn render_bar_dock_hover_across_three_islands_and_themes() {
+    use windows::Foundation::Numerics::Matrix3x2;
+
+    use crate::core::theme;
+
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let state = populated_state(Lang::En);
+    let pad_top = crate::ui::bar::bleed_top(6);
+    let surf_h = 32 + pad_top + crate::ui::bar::BAR_BLEED_BOTTOM;
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        let mut bw = offscreen_bar(&ctx);
+        bw.surface
+            .resize(1920, surf_h, 96.0)
+            .expect("resize bar surface with bleed");
+        bw.bleed_top = pad_top as f32;
+
+        // Baseline render populates island_rects & hits
+        crate::ui::bar::render(&ctx, &state, &mut bw);
+        let baseline_hits: Vec<(f32, f32, f32, f32)> = bw
+            .hits
+            .iter()
+            .map(|h| (h.rect.left, h.rect.top, h.rect.right, h.rect.bottom))
+            .collect();
+        assert!(!baseline_hits.is_empty());
+        assert!(bw.island_rects[0].right < bw.island_rects[1].left);
+        assert!(bw.island_rects[1].right < bw.island_rects[2].left);
+
+        // Hover across each of the 3 islands and verify transform resets & hit rects stay stable
+        for isl_idx in 0..3 {
+            let r = bw.island_rects[isl_idx];
+            let cx = (r.left + r.right) * 0.5;
+            let cy = (r.top + r.bottom) * 0.5;
+            bw.hover_pt = Some((cx, cy));
+            bw.dock_hover.set_target(isl_idx, cx);
+            for _ in 0..30 {
+                bw.dock_hover.step(0.016);
+            }
+            crate::ui::bar::render(&ctx, &state, &mut bw);
+
+            let cur_hits: Vec<(f32, f32, f32, f32)> = bw
+                .hits
+                .iter()
+                .map(|h| (h.rect.left, h.rect.top, h.rect.right, h.rect.bottom))
+                .collect();
+            assert_eq!(
+                cur_hits, baseline_hits,
+                "dock lift must not shift hit rects ({preset}, island {isl_idx})"
+            );
+            assert_eq!(
+                bw.surface.get_transform(),
+                Matrix3x2::identity(),
+                "render must restore identity transform"
+            );
+        }
+    }
+    theme::apply_preset("frost");
+}
+
+#[test]
+fn liquid_glass_preset_and_backdrop_math() {
+    use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+    use crate::core::theme::{ThemePalette, ThemePreset};
+    use crate::surface::{compute_backdrop_transform, ScreenRegion};
+
+    assert_eq!(ThemePreset::parse("liquid-glass"), ThemePreset::LiquidGlass);
+    assert_eq!(ThemePreset::parse("liquid_glass"), ThemePreset::LiquidGlass);
+    assert_eq!(ThemePreset::parse("LIQUIDGLASS"), ThemePreset::LiquidGlass);
+    assert_eq!(ThemePreset::LiquidGlass.as_str(), "liquid-glass");
+    assert!(ThemePalette::liquid_glass().liquid_glass);
+    assert!(!ThemePalette::frost().liquid_glass);
+
+    // Negative secondary monitor coordinates (-1920..0) must normalize into [0, 1].
+    let reg = ScreenRegion::from_phys_rect(-1900, 8, -1400, 40, -1920, 0, 0, 1080)
+        .expect("negative monitor coords should produce valid region");
+    assert!(reg.u0 > 0.0 && reg.u1 < 1.0 && reg.u0 < reg.u1);
+    assert!(reg.v0 > 0.0 && reg.v1 < 1.0 && reg.v0 < reg.v1);
+
+    let dst = D2D_RECT_F {
+        left: 20.0,
+        top: 0.0,
+        right: 520.0,
+        bottom: 32.0,
+    };
+    let xf =
+        compute_backdrop_transform(320.0, 180.0, reg, dst, 1.04).expect("transform should succeed");
+    assert!(xf.M11.is_finite() && xf.M11 > 0.0);
+    assert!(xf.M22.is_finite() && xf.M22 > 0.0);
+    assert!(compute_backdrop_transform(0.0, 180.0, reg, dst, 1.04).is_none());
+
+    // Sub-region mapping keeps nested overlays (e.g. audio device dropdowns) aligned with parent.
+    let sub = reg
+        .sub_region(
+            344.0,
+            540.0,
+            D2D_RECT_F {
+                left: 22.0,
+                top: 260.0,
+                right: 322.0,
+                bottom: 340.0,
+            },
+        )
+        .expect("sub_region should succeed");
+    assert!(sub.u0 > reg.u0 && sub.u1 < reg.u1 && sub.v0 > reg.v0 && sub.v1 < reg.v1);
+    assert!((sub.mon_aspect - reg.mon_aspect).abs() < 1e-6);
+
+    // Adaptive scrim darkens and softens sheen on bright wallpapers vs dark wallpapers.
+    let (dark_top, dark_bot, dark_sheen) =
+        crate::surface::adaptive_glass_scrim(crate::surface::GlassKind::Bar, 0.10);
+    let (bright_top, bright_bot, bright_sheen) =
+        crate::surface::adaptive_glass_scrim(crate::surface::GlassKind::Bar, 0.90);
+    assert!(bright_top > dark_top + 0.15 && bright_bot > dark_bot + 0.15);
+    assert!(bright_sheen < dark_sheen - 0.20);
+
+    // Backdrop builder downscales large images, emits premultiplied BGRA, and measures luminance.
+    let dark_img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        640,
+        360,
+        image::Rgba([20, 40, 80, 255]),
+    ));
+    let built_dark = crate::services::wallpapers::build_blurred_backdrop_from_image(&dark_img)
+        .expect("dark backdrop builder should succeed");
+    assert_eq!((built_dark.width, built_dark.height), (320, 180));
+    assert_eq!(
+        built_dark.bgra.len(),
+        (built_dark.width * built_dark.height * 4) as usize
+    );
+    assert_eq!(built_dark.bgra[3], 255);
+    assert!(built_dark.avg_luma < 0.30 && built_dark.top_luma < 0.30);
+
+    let bright_img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+        640,
+        360,
+        image::Rgba([235, 240, 245, 255]),
+    ));
+    let built_bright = crate::services::wallpapers::build_blurred_backdrop_from_image(&bright_img)
+        .expect("bright backdrop builder should succeed");
+    assert!(built_bright.avg_luma > 0.85 && built_bright.top_luma > 0.85);
+
+    // Liquid Glass focus border uses specular rim palette when auto_sync_theme is enabled.
+    let border_cfg = crate::core::config::BorderConfig {
+        auto_sync_theme: true,
+        ..Default::default()
+    };
+    let (lg_active, lg_inactive) =
+        crate::ui::borders::resolve_border_colors(&border_cfg, &ThemePalette::liquid_glass());
+    assert_eq!(lg_active.len(), 4);
+    assert!(lg_active[0].r > 0.95 && lg_inactive.a < 0.30);
+}
+
+#[test]
+fn liquid_motion_droplet_pointer_and_entrance_settle_smoothly() {
+    use std::time::{Duration, Instant};
+
+    use crate::surface::{FlowEntrance, LiquidDroplet, SmoothPointer};
+
+    // Droplet snaps on first target, stretches while flowing slowly, and settles cleanly.
+    let mut drop = LiquidDroplet::default();
+    drop.set_target(10.0, 24.0);
+    assert!(!drop.active);
+    drop.set_target(90.0, 32.0);
+    assert!(drop.active);
+    let mut saw_stretch = false;
+    let mut steps = 0;
+    while drop.step(1.0 / 60.0) && steps < 120 {
+        steps += 1;
+        if let Some(r) = drop.render_rect(5.0, 27.0) {
+            if (r.right - r.left) > drop.w + 0.5 && (r.bottom - r.top) < 22.0 {
+                saw_stretch = true;
+            }
+        }
+    }
+    assert!(
+        saw_stretch,
+        "droplet should stretch and pinch while flowing"
+    );
+    assert!(
+        steps > 10 && steps < 120,
+        "droplet should settle slowly ({steps} frames)"
+    );
+    assert!(!drop.active);
+    assert!((drop.x - 90.0).abs() < 0.1);
+    assert!((drop.w - 32.0).abs() < 0.1);
+    let vr = drop
+        .render_rect_vertical(10.0, 500.0)
+        .expect("vertical droplet rect should be valid");
+    assert!(vr.bottom > vr.top && vr.right > vr.left);
+
+    // SmoothPointer chases target and fades cleanly to None on leave.
+    let mut ptr = SmoothPointer::default();
+    ptr.set_target(40.0, 16.0);
+    for _ in 0..30 {
+        ptr.step(1.0 / 60.0);
+    }
+    assert!(ptr.glass_pointer().is_some());
+    ptr.set_target(180.0, 16.0);
+    ptr.step(1.0 / 60.0);
+    assert!(
+        ptr.x > 40.0 && ptr.x < 180.0,
+        "pointer should chase smoothly"
+    );
+    ptr.clear_target();
+    let mut fade_steps = 0;
+    while ptr.step(1.0 / 60.0) && fade_steps < 120 {
+        fade_steps += 1;
+    }
+    assert!(!ptr.active);
+    assert!(ptr.glass_pointer().is_none());
+
+    // FlowEntrance starts offset/translucent and ends at (0, 255, false).
+    let mut flow = FlowEntrance::default();
+    let t0 = Instant::now();
+    flow.start(-10.0, 280);
+    let (dy0, a0, active0) = flow.sample(t0);
+    assert!(active0 && dy0 <= 0 && a0 < 255);
+    let (dy1, a1, active1) = flow.sample(t0 + Duration::from_millis(320));
+    assert_eq!((dy1, a1, active1), (0, 255, false));
+
+    // PressPulse swells and flashes on trigger, then settles cleanly to None.
+    let mut pulse = crate::surface::PressPulse::default();
+    let btn = windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+        left: 10.0,
+        top: 5.0,
+        right: 40.0,
+        bottom: 27.0,
+    };
+    pulse.trigger(btn);
+    let mid = pulse
+        .sample(Instant::now() + Duration::from_millis(60))
+        .expect("press pulse should be active mid-envelope");
+    assert!(mid.inflate_px > 0.2 && mid.glow > 0.05);
+    assert!(pulse
+        .sample(Instant::now() + Duration::from_millis(300))
+        .is_none());
+    assert!(!pulse.is_active());
+
+    // snap_to settles droplet immediately for Reduce Motion.
+    drop.snap_to(200.0, 40.0);
+    assert!(!drop.active && (drop.x - 200.0).abs() < 0.01 && (drop.w - 40.0).abs() < 0.01);
 }
 
 #[test]

@@ -192,17 +192,26 @@ pub fn dispatch_cmd_text(
         return json!({ "ok": true, "inspect": info });
     }
     if tokens[0].eq_ignore_ascii_case("theme") && tokens.len() == 2 {
-        let preset = crate::core::theme::ThemePreset::parse(tokens[1])
-            .as_str()
-            .to_string();
+        let preset_enum = crate::core::theme::apply_preset(tokens[1]);
+        let preset = preset_enum.as_str().to_string();
         if let Ok(mut cfg) = state.config.write() {
             cfg.theme = preset.clone();
         }
-        crate::core::theme::apply_preset(&preset);
-        if preset == "wallpaper" {
-            actions.send(SysAction::ApplyWallpaperTheme(None));
-        } else {
-            state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS);
+        match preset_enum {
+            crate::core::theme::ThemePreset::Wallpaper => {
+                actions.send(SysAction::ApplyWallpaperTheme(None));
+            }
+            crate::core::theme::ThemePreset::LiquidGlass => {
+                actions.send(SysAction::RefreshGlassBackdrop(None));
+                state.notify(
+                    DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | crate::core::state::DIRTY_THEME,
+                );
+            }
+            _ => {
+                state.notify(
+                    DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | crate::core::state::DIRTY_THEME,
+                );
+            }
         }
         return json!({ "ok": true, "theme": preset });
     }
