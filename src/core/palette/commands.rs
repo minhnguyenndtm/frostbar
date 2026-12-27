@@ -1337,6 +1337,19 @@ pub(super) fn push_commands(
             ][..],
             WmCommand::CycleTheme,
         ),
+        (
+            "Language: Toggle EN/VI",
+            "Ngôn ngữ: Đổi EN/VI",
+            "lang-toggle · toggle lang · switch language · doi ngon ngu · ngon ngu",
+            &[
+                "lang-toggle",
+                "toggle lang",
+                "switch language",
+                "doi ngon ngu",
+                "ngon ngu",
+            ][..],
+            WmCommand::ToggleLanguage,
+        ),
     ] {
         let before = out.len();
         push_command(

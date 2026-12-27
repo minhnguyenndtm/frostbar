@@ -300,7 +300,8 @@ impl super::WmRuntime {
             | WmCommand::RandomWallpaper
             | WmCommand::CycleGlassVariant
             | WmCommand::CycleGlassAppearance
-            | WmCommand::CycleTheme => {
+            | WmCommand::CycleTheme
+            | WmCommand::ToggleLanguage => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {
                     let code = match cmd {
@@ -318,6 +319,7 @@ impl super::WmRuntime {
                         WmCommand::CycleGlassVariant => 11,
                         WmCommand::CycleGlassAppearance => 12,
                         WmCommand::CycleTheme => 13,
+                        WmCommand::ToggleLanguage => 14,
                         _ => unreachable!(),
                     };
                     unsafe {

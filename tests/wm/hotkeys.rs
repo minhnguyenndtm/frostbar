@@ -693,6 +693,7 @@ fn system_utility_commands_parse_strictly() {
         ("glass-variant-next", WmCommand::CycleGlassVariant),
         ("glass-appearance-next", WmCommand::CycleGlassAppearance),
         ("theme-next", WmCommand::CycleTheme),
+        ("lang-toggle", WmCommand::ToggleLanguage),
     ] {
         assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
         assert_eq!(

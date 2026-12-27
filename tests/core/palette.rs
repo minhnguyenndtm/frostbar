@@ -815,3 +815,25 @@ fn palette_theme_cycle_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_lang_toggle_matches_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title) in [
+        (Lang::En, ">lang-toggle", "Language: Toggle EN/VI"),
+        (Lang::En, ">toggle lang", "Language: Toggle EN/VI"),
+        (Lang::En, ">switch language", "Language: Toggle EN/VI"),
+        (Lang::Vi, ">lang-toggle", "Ngôn ngữ: Đổi EN/VI"),
+        (Lang::Vi, ">doi ngon ngu", "Ngôn ngữ: Đổi EN/VI"),
+        (Lang::Vi, ">ngon ngu", "Ngôn ngữ: Đổi EN/VI"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries.iter().any(|e| {
+                e.action == PaletteAction::WmCmd(WmCommand::ToggleLanguage) && e.title == title
+            }),
+            "missing ToggleLanguage ({title}) for {lang:?} {q}"
+        );
+    }
+}

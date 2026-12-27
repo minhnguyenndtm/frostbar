@@ -204,6 +204,29 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 });
                 return LRESULT(0);
             }
+            if wp.0 == 14 {
+                with_shell(|sh| {
+                    let next = sh.svc.state.lang().toggle();
+                    sh.svc.state.set_lang(next);
+                    if let Ok(mut cfg) = sh.svc.state.config.write() {
+                        cfg.language = next.as_str().to_string();
+                    }
+                    let label = if next == frostbar::core::i18n::Lang::Vi {
+                        "Tiếng Việt"
+                    } else {
+                        "English"
+                    };
+                    sh.svc.state.set_toast(label, false, 1500);
+                    sh.render_all_bars();
+                    if sh.popup.kind == Some(PopupKind::Palette) {
+                        sh.refresh_palette_entries();
+                    }
+                    if sh.popup.kind.is_some() {
+                        sh.render_popup();
+                    }
+                });
+                return LRESULT(0);
+            }
             let action = match wp.0 {
                 0 => SysAction::ToggleCaffeine,
                 1 => SysAction::ToggleDnd,

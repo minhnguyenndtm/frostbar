@@ -93,6 +93,7 @@ pub enum WmCommand {
     CycleGlassVariant,
     CycleGlassAppearance,
     CycleTheme,
+    ToggleLanguage,
     WmExit,
     Shutdown,
 }
@@ -346,6 +347,7 @@ impl WmCommand {
             "glass-variant-next" => (tokens.len() == 1).then_some(Self::CycleGlassVariant),
             "glass-appearance-next" => (tokens.len() == 1).then_some(Self::CycleGlassAppearance),
             "theme-next" => (tokens.len() == 1).then_some(Self::CycleTheme),
+            "lang-toggle" => (tokens.len() == 1).then_some(Self::ToggleLanguage),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

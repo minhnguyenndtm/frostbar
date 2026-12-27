@@ -4,6 +4,22 @@ pub enum Lang {
     Vi,
 }
 
+impl Lang {
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::En => Self::Vi,
+            Self::Vi => Self::En,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Vi => "vi",
+        }
+    }
+}
+
 pub struct Strings {
     pub ws_prev_tip: &'static str,
     pub wm_resume_tip: &'static str,

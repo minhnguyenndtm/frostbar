@@ -209,3 +209,12 @@ fn en_and_vi_strings_non_empty() {
     assert_eq!(strings(Lang::En).wp_all, "All");
     assert_eq!(strings(Lang::Vi).wp_all, "Tất cả");
 }
+
+#[test]
+fn lang_toggle_and_as_str_round_trip() {
+    assert_eq!(Lang::En.as_str(), "en");
+    assert_eq!(Lang::Vi.as_str(), "vi");
+    assert_eq!(Lang::En.toggle(), Lang::Vi);
+    assert_eq!(Lang::Vi.toggle(), Lang::En);
+    assert_eq!(Lang::En.toggle().toggle(), Lang::En);
+}
