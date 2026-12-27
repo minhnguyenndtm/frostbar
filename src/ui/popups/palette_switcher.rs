@@ -207,23 +207,7 @@ impl UiShell {
                 self.svc.actions.send(SysAction::LaunchPath(path));
             }
             PaletteAction::SetTheme(name) => {
-                let preset = crate::core::theme::apply_preset(&name);
-                if let Ok(mut cfg) = self.svc.state.config.write() {
-                    cfg.theme = preset.as_str().to_string();
-                }
-                match preset {
-                    crate::core::theme::ThemePreset::Wallpaper => {
-                        self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
-                    }
-                    crate::core::theme::ThemePreset::LiquidGlass => {
-                        self.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
-                    }
-                    _ => {}
-                }
-                let msg = strings(self.svc.state.lang()).toast_theme_applied;
-                self.svc.state.set_toast(msg, false, 2000);
-                self.sync_borders();
-                self.render_all_bars();
+                self.apply_theme(&name);
             }
             PaletteAction::SetGlassVariant(name) => {
                 self.apply_glass_variant(crate::core::theme::GlassVariant::parse(&name));
@@ -251,6 +235,33 @@ impl UiShell {
                 let msg = strings(self.svc.state.lang()).toast_clip_cleared;
                 self.svc.state.set_toast(msg, false, 1800);
             }
+        }
+    }
+
+    pub fn apply_theme(&mut self, name: &str) {
+        let preset = crate::core::theme::apply_preset(name);
+        if let Ok(mut cfg) = self.svc.state.config.write() {
+            cfg.theme = preset.as_str().to_string();
+        }
+        match preset {
+            crate::core::theme::ThemePreset::Wallpaper => {
+                self.svc.actions.send(SysAction::ApplyWallpaperTheme(None));
+            }
+            crate::core::theme::ThemePreset::LiquidGlass => {
+                self.svc.actions.send(SysAction::RefreshGlassBackdrop(None));
+            }
+            _ => {}
+        }
+        let msg = format!(
+            "{} ({})",
+            strings(self.svc.state.lang()).toast_theme_applied,
+            preset.as_str()
+        );
+        self.svc.state.set_toast(msg, false, 2000);
+        self.sync_borders();
+        self.render_all_bars();
+        if self.popup.kind.is_some() {
+            self.render_popup();
         }
     }
 

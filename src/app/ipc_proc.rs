@@ -190,6 +190,20 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 });
                 return LRESULT(0);
             }
+            if wp.0 == 13 {
+                with_shell(|sh| {
+                    let cur = sh
+                        .svc
+                        .state
+                        .config
+                        .read()
+                        .map(|c| c.theme.clone())
+                        .unwrap_or_default();
+                    let next = frostbar::core::theme::ThemePreset::parse(&cur).next();
+                    sh.apply_theme(next.as_str());
+                });
+                return LRESULT(0);
+            }
             let action = match wp.0 {
                 0 => SysAction::ToggleCaffeine,
                 1 => SysAction::ToggleDnd,

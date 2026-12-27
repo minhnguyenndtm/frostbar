@@ -1324,6 +1324,19 @@ pub(super) fn push_commands(
             &["glass-appearance-next", "appearance next", "doi tong kinh"][..],
             WmCommand::CycleGlassAppearance,
         ),
+        (
+            "Theme: Next preset",
+            "Giao diện: Đổi preset kế",
+            "theme-next · theme next · cycle theme · doi preset · doi theme",
+            &[
+                "theme-next",
+                "theme next",
+                "cycle theme",
+                "doi preset",
+                "doi theme",
+            ][..],
+            WmCommand::CycleTheme,
+        ),
     ] {
         let before = out.len();
         push_command(

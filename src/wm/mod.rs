@@ -92,6 +92,7 @@ pub enum WmCommand {
     RandomWallpaper,
     CycleGlassVariant,
     CycleGlassAppearance,
+    CycleTheme,
     WmExit,
     Shutdown,
 }
@@ -344,6 +345,7 @@ impl WmCommand {
             "wallpaper-random" => (tokens.len() == 1).then_some(Self::RandomWallpaper),
             "glass-variant-next" => (tokens.len() == 1).then_some(Self::CycleGlassVariant),
             "glass-appearance-next" => (tokens.len() == 1).then_some(Self::CycleGlassAppearance),
+            "theme-next" => (tokens.len() == 1).then_some(Self::CycleTheme),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

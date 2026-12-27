@@ -125,6 +125,12 @@ fn theme_preset_parse_is_case_insensitive_with_frost_default() {
     for name in PRESET_NAMES {
         assert_eq!(ThemePreset::parse(name).as_str(), *name);
     }
+    assert_eq!(ThemePreset::Frost.next(), ThemePreset::Catppuccin);
+    assert_eq!(ThemePreset::Catppuccin.next(), ThemePreset::Nord);
+    assert_eq!(ThemePreset::Nord.next(), ThemePreset::Gruvbox);
+    assert_eq!(ThemePreset::Gruvbox.next(), ThemePreset::Wallpaper);
+    assert_eq!(ThemePreset::Wallpaper.next(), ThemePreset::LiquidGlass);
+    assert_eq!(ThemePreset::LiquidGlass.next(), ThemePreset::Frost);
 }
 
 #[test]

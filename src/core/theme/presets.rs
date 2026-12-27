@@ -67,6 +67,17 @@ impl ThemePreset {
     pub fn uses_glass(self) -> bool {
         matches!(self, Self::LiquidGlass)
     }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Frost => Self::Catppuccin,
+            Self::Catppuccin => Self::Nord,
+            Self::Nord => Self::Gruvbox,
+            Self::Gruvbox => Self::Wallpaper,
+            Self::Wallpaper => Self::LiquidGlass,
+            Self::LiquidGlass => Self::Frost,
+        }
+    }
 }
 
 fn rgb_of(rgb: [u8; 3], a: f32) -> D2D1_COLOR_F {

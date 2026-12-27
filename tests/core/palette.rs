@@ -793,3 +793,25 @@ fn palette_glass_cycle_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_theme_cycle_matches_en_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, title) in [
+        (Lang::En, ">theme-next", "Theme: Next preset"),
+        (Lang::En, ">theme next", "Theme: Next preset"),
+        (Lang::En, ">cycle theme", "Theme: Next preset"),
+        (Lang::Vi, ">theme-next", "Giao diện: Đổi preset kế"),
+        (Lang::Vi, ">doi preset", "Giao diện: Đổi preset kế"),
+        (Lang::Vi, ">doi theme", "Giao diện: Đổi preset kế"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries.iter().any(|e| {
+                e.action == PaletteAction::WmCmd(WmCommand::CycleTheme) && e.title == title
+            }),
+            "missing CycleTheme ({title}) for {lang:?} {q}"
+        );
+    }
+}
