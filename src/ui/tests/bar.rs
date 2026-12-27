@@ -1,11 +1,12 @@
 use windows::Foundation::Numerics::Matrix3x2;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::{offscreen_bar, offscreen_bar_at_dpi, populated_state, THEME_TEST_LOCK};
 use crate::core::config::Config;
 use crate::core::i18n::Lang;
-use crate::core::theme;
+use crate::core::theme::{self, GlassAppearance, ThemePalette};
 use crate::surface::D2DContext;
-use crate::ui::bar;
+use crate::ui::{bar, HitAction};
 
 #[test]
 fn bar_render_offscreen_populates_hits_and_scroll_rects_in_en_and_vi() {
@@ -191,5 +192,104 @@ fn bar_viz_only_fast_path_runs_in_classic_and_falls_back_on_hover_or_glass() {
 
     theme::apply_preset("liquid-glass");
     assert!(!bar::render_viz_only(&state, &mut bw));
+    theme::apply_preset("frost");
+}
+
+#[test]
+fn bar_ws_prev_uses_bottom_bar_instead_of_dashed_border_across_themes() {
+    let _g = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(ctx) = D2DContext::new("Segoe UI") else {
+        return;
+    };
+
+    // Geometry checks: narrow (24px) and wide (80px) workspace buttons clamp cleanly to 10..=18px.
+    let narrow = bar::ws_prev_indicator_rect(D2D_RECT_F {
+        left: 10.0,
+        top: 5.0,
+        right: 34.0,
+        bottom: 27.0,
+    });
+    assert!((narrow.right - narrow.left - 10.0).abs() <= 2.0);
+    assert_eq!(narrow.top, 24.0);
+    assert_eq!(narrow.bottom, 26.0);
+
+    let wide = bar::ws_prev_indicator_rect(D2D_RECT_F {
+        left: 10.0,
+        top: 5.0,
+        right: 90.0,
+        bottom: 27.0,
+    });
+    assert_eq!(wide.right - wide.left, 18.0);
+
+    let scenarios: &[(&str, Option<GlassAppearance>)] = &[
+        ("liquid-glass", Some(GlassAppearance::Dark)),
+        ("liquid-glass", Some(GlassAppearance::Light)),
+        ("frost", None),
+    ];
+
+    for &(preset, app) in scenarios {
+        theme::apply_preset(preset);
+        if let Some(a) = app {
+            theme::set_glass_appearance(a);
+            let tone = match a {
+                GlassAppearance::Light => ThemePalette::apple_liquid_light(),
+                _ => ThemePalette::apple_liquid_dark(),
+            };
+            theme::set_active(tone);
+        }
+
+        let state = populated_state(Lang::En);
+        if let Ok(mut g) = state.wm.write() {
+            g.monitors[0].workspaces[0].has_focus = false;
+            g.monitors[0].workspaces[0].is_displayed = false;
+            g.monitors[0].workspaces[0].has_notification = false;
+            g.prev_workspace = None;
+        }
+        let mut bw_none = offscreen_bar(&ctx);
+        bar::render(&ctx, &state, &mut bw_none);
+        let ws1_rect = bw_none
+            .hits
+            .iter()
+            .find(|h| matches!(&h.action, HitAction::FocusWorkspace(n) if n == "1"))
+            .expect("workspace 1 hit rect")
+            .rect;
+
+        if let Ok(mut g) = state.wm.write() {
+            g.prev_workspace = Some("1".into());
+        }
+        let mut bw_prev = offscreen_bar(&ctx);
+        bar::render(&ctx, &state, &mut bw_prev);
+
+        let ind = bar::ws_prev_indicator_rect(ws1_rect);
+        let cx = ((ind.left + ind.right) * 0.5).round() as i32;
+        let cy = ((ind.top + ind.bottom) * 0.5).round() as i32;
+        let px_none = bw_none.surface.pixel_bgra(cx, cy);
+        let px_prev = bw_prev.surface.pixel_bgra(cx, cy);
+        let bottom_diff: i32 = (0..4)
+            .map(|i| (px_prev[i] as i32 - px_none[i] as i32).abs())
+            .sum();
+        assert!(
+            bottom_diff > 20,
+            "{preset}/{app:?}: bottom prev-ws indicator must visibly render at ({cx},{cy}), none={px_none:?} prev={px_prev:?}"
+        );
+
+        // Top border edge must NOT have the old dashed outline.
+        let top_y = ws1_rect.top.round() as i32;
+        let top_diff: i32 = (cx - 4..=cx + 4)
+            .map(|x| {
+                let a = bw_none.surface.pixel_bgra(x, top_y);
+                let b = bw_prev.surface.pixel_bgra(x, top_y);
+                (0..4)
+                    .map(|i| (b[i] as i32 - a[i] as i32).abs())
+                    .sum::<i32>()
+            })
+            .sum();
+        assert_eq!(
+            top_diff, 0,
+            "{preset}/{app:?}: top border edge should stay free of dashed outline"
+        );
+    }
+
+    theme::set_glass_appearance(GlassAppearance::Auto);
     theme::apply_preset("frost");
 }

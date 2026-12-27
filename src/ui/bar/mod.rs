@@ -16,6 +16,8 @@ use crate::ui::{local_systemtime, BarWindow};
 
 use dock::DockCtx;
 pub use dock::{bleed_top, vband, BAR_BLEED_BOTTOM, BAR_BLEED_TOP};
+#[cfg(test)]
+pub(crate) use left::ws_prev_indicator_rect;
 
 pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let th = theme::active();

@@ -61,6 +61,67 @@ pub(super) fn workspace_label(
     }
 }
 
+pub(crate) fn ws_prev_indicator_rect(r: D2D_RECT_F) -> D2D_RECT_F {
+    let ww = (r.right - r.left).max(0.0);
+    let bar_w = (ww * 0.45).clamp(10.0, 18.0).min((ww - 4.0).max(0.0));
+    let cx = (r.left + r.right) * 0.5;
+    let half = bar_w * 0.5;
+    D2D_RECT_F {
+        left: (cx - half).round(),
+        top: r.bottom - 3.0,
+        right: (cx + half).round(),
+        bottom: r.bottom - 1.0,
+    }
+}
+
+fn draw_ws_prev_indicator(
+    surf: &LayeredSurface,
+    r: D2D_RECT_F,
+    th: &theme::ThemePalette,
+    hovered: bool,
+) {
+    let bar = ws_prev_indicator_rect(r);
+    if bar.right - bar.left < 2.0 {
+        return;
+    }
+    let high_contrast = crate::surface::system_high_contrast();
+    let reduce_tp = crate::surface::system_reduce_transparency();
+    let mut color = th.ws_prev_border;
+    color.a = if high_contrast {
+        1.0
+    } else if th.liquid_glass {
+        if th.is_light {
+            if hovered {
+                0.90
+            } else {
+                0.72
+            }
+        } else if hovered {
+            0.95
+        } else {
+            0.80
+        }
+    } else if hovered {
+        1.0
+    } else {
+        color.a
+    };
+
+    // Subtle luminous halo on dark themes (skipped on light glass & accessibility modes).
+    if !high_contrast && !reduce_tp && !(th.liquid_glass && th.is_light) {
+        let halo = D2D_RECT_F {
+            left: bar.left - 2.0,
+            top: bar.top - 1.0,
+            right: bar.right + 2.0,
+            bottom: bar.bottom + 1.0,
+        };
+        let mut glow = color;
+        glow.a = if hovered { 0.28 } else { 0.20 };
+        surf.fill_rounded_rect(halo, 2.0, glow);
+    }
+    surf.fill_rounded_rect(bar, 1.0, color);
+}
+
 pub(super) fn draw_left(p: LeftParams<'_>) {
     let LeftParams {
         ctx,
@@ -169,13 +230,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     }
                 }
                 if is_prev {
-                    surf.stroke_rounded_rect(
-                        r,
-                        ws_r,
-                        th.ws_prev_border,
-                        1.5,
-                        Some(&ctx.dashed_stroke),
-                    );
+                    draw_ws_prev_indicator(surf, r, &th, hovered);
                 }
                 if ws.has_notification && !ws.has_focus {
                     surf.fill_circle(r.right - 4.0, r.top + 4.0, 2.0, th.ws_prev_dot);

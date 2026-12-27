@@ -414,6 +414,31 @@ impl LayeredSurface {
         let alpha = self.present_alpha.get();
         self.present_only(hwnd, x, y + dy, alpha)
     }
+
+    #[cfg(test)]
+    pub(crate) fn pixel_bgra(&self, x: i32, y: i32) -> [u8; 4] {
+        use windows::Win32::Graphics::Gdi::{GetObjectW, DIBSECTION};
+        if x < 0 || y < 0 || x >= self.phys_width || y >= self.phys_height || self.dib.0.is_null() {
+            return [0; 4];
+        }
+        let mut ds = DIBSECTION::default();
+        let got = unsafe {
+            GetObjectW(
+                HGDIOBJ(self.dib.0),
+                std::mem::size_of::<DIBSECTION>() as i32,
+                Some((&mut ds as *mut DIBSECTION).cast()),
+            )
+        };
+        if got == 0 || ds.dsBm.bmBits.is_null() {
+            return [0; 4];
+        }
+        let stride = ds.dsBm.bmWidthBytes as usize;
+        let off = (y as usize) * stride + (x as usize) * 4;
+        unsafe {
+            let ptr = ds.dsBm.bmBits.cast::<u8>().add(off);
+            [*ptr, *ptr.add(1), *ptr.add(2), *ptr.add(3)]
+        }
+    }
 }
 
 impl Drop for LayeredSurface {
