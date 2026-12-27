@@ -462,3 +462,39 @@ fn palette_audio_cycle_and_mute_match_en_and_vi_aliases() {
         "Không có thiết bị âm thanh khác"
     );
 }
+
+#[test]
+fn palette_media_quick_commands_match_en_and_vi_aliases() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, expected) in [
+        (Lang::En, ">media", WmCommand::MediaToggle),
+        (Lang::En, ">media", WmCommand::MediaNext),
+        (Lang::En, ">media", WmCommand::MediaPrev),
+        (Lang::En, ">play", WmCommand::MediaToggle),
+        (Lang::En, ">pause", WmCommand::MediaToggle),
+        (Lang::Vi, ">phat nhac", WmCommand::MediaToggle),
+        (Lang::En, ">next track", WmCommand::MediaNext),
+        (Lang::Vi, ">bai tiep", WmCommand::MediaNext),
+        (Lang::En, ">prev track", WmCommand::MediaPrev),
+        (Lang::Vi, ">bai truoc", WmCommand::MediaPrev),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone())),
+            "missing {expected:?} for {lang:?} {q}"
+        );
+    }
+    let vi_entries = build_entries(">media", &st, Lang::Vi);
+    assert!(vi_entries.iter().any(|e| e.title == "Nhạc: Phát/Tạm dừng"));
+    assert!(vi_entries.iter().any(|e| e.title == "Nhạc: Bài tiếp"));
+    assert!(vi_entries.iter().any(|e| e.title == "Nhạc: Bài trước"));
+    let en_entries = build_entries(">media", &st, Lang::En);
+    assert!(en_entries.iter().any(|e| e.title == "Media: Play/Pause"));
+    assert!(en_entries.iter().any(|e| e.title == "Media: Next track"));
+    assert!(en_entries
+        .iter()
+        .any(|e| e.title == "Media: Previous track"));
+}

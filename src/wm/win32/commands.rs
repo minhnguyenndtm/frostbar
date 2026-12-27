@@ -241,6 +241,20 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::MediaToggle | WmCommand::MediaNext | WmCommand::MediaPrev => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    let code = match cmd {
+                        WmCommand::MediaToggle => 0,
+                        WmCommand::MediaNext => 1,
+                        WmCommand::MediaPrev => 2,
+                        _ => unreachable!(),
+                    };
+                    unsafe {
+                        let _ = PostMessageW(HWND(ipc as _), WM_MEDIA_CMD, WPARAM(code), LPARAM(0));
+                    }
+                }
+            }
             WmCommand::ShellExec(command) => {
                 let resolved = if command == "__TERMINAL__" {
                     self.cfg.terminal.clone()

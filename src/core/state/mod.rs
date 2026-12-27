@@ -32,6 +32,7 @@ pub const WM_OPEN_CLIPBOARD: u32 = WM_APP + 12;
 pub const WM_PICK_COLOR: u32 = WM_APP + 13;
 pub const WM_AUDIO_NEXT_OUTPUT: u32 = WM_APP + 14;
 pub const WM_AUDIO_TOGGLE_MUTE: u32 = WM_APP + 15;
+pub const WM_MEDIA_CMD: u32 = WM_APP + 16;
 
 pub const DIRTY_WM: usize = 1 << 0;
 pub const DIRTY_SYSINFO: usize = 1 << 1;

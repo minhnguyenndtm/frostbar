@@ -1020,6 +1020,55 @@ pub(super) fn push_commands(
             }
         }
     }
+    // Quick Actions: Media playback (`> media`, `> play`, `> next`, `> prev`)
+    for (title_en, title_vi, subtitle, aliases, cmd) in [
+        (
+            "Media: Play/Pause",
+            "Nhạc: Phát/Tạm dừng",
+            "media-toggle · play · pause",
+            &["play", "pause", "phat nhac"][..],
+            WmCommand::MediaToggle,
+        ),
+        (
+            "Media: Next track",
+            "Nhạc: Bài tiếp",
+            "media-next · next track · bai tiep",
+            &["next track", "bai tiep"][..],
+            WmCommand::MediaNext,
+        ),
+        (
+            "Media: Previous track",
+            "Nhạc: Bài trước",
+            "media-prev · prev track · bai truoc",
+            &["prev track", "bai truoc"][..],
+            WmCommand::MediaPrev,
+        ),
+    ] {
+        let before = out.len();
+        push_command(
+            out,
+            term,
+            lang,
+            title_en,
+            title_vi,
+            subtitle,
+            PaletteAction::WmCmd(cmd.clone()),
+        );
+        if out.len() == before {
+            if let Some((score, _)) = aliases.iter().find_map(|a| fuzzy_score(term, a)) {
+                let title = if lang == Lang::Vi { title_vi } else { title_en };
+                out.push(PaletteEntry {
+                    mode: PaletteMode::Commands,
+                    title: title.to_string(),
+                    subtitle: subtitle.to_string(),
+                    badge: "CMD".into(),
+                    action: PaletteAction::WmCmd(cmd),
+                    score,
+                    match_indices: Vec::new(),
+                });
+            }
+        }
+    }
     let audio_filter = lower_term
         .strip_prefix("audio")
         .map(|r| r.trim())

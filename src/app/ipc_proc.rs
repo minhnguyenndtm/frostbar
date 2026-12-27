@@ -2,11 +2,12 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use frostbar::core::config::Config;
+use frostbar::core::i18n::strings;
 use frostbar::core::state::{
     TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_AUDIO_NEXT_OUTPUT, WM_AUDIO_TOGGLE_MUTE,
-    WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES, WM_OPEN_OVERVIEW, WM_OPEN_PALETTE,
-    WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT,
-    WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
+    WM_MEDIA_CMD, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES, WM_OPEN_OVERVIEW,
+    WM_OPEN_PALETTE, WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL,
+    WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_TOGGLE_DESKTOP,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
@@ -88,6 +89,33 @@ pub unsafe extern "system" fn ipc_wnd_proc(
         }
         WM_AUDIO_TOGGLE_MUTE => {
             with_shell(|sh| sh.toggle_default_playback_mute());
+            LRESULT(0)
+        }
+        WM_MEDIA_CMD => {
+            with_shell(|sh| {
+                let s = strings(sh.svc.state.lang());
+                let msg = match wp.0 {
+                    0 => {
+                        let playing = sh.svc.state.media.read().ok().is_some_and(|m| m.is_playing);
+                        sh.svc.media.toggle();
+                        if playing {
+                            s.media_pause_tip
+                        } else {
+                            s.media_play_tip
+                        }
+                    }
+                    1 => {
+                        sh.svc.media.next();
+                        s.media_next_tip
+                    }
+                    2 => {
+                        sh.svc.media.prev();
+                        s.media_prev_tip
+                    }
+                    _ => return,
+                };
+                sh.svc.state.set_toast(msg, false, 1500);
+            });
             LRESULT(0)
         }
         WM_TOGGLE_DESKTOP => {

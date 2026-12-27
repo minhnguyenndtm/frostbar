@@ -72,6 +72,9 @@ pub enum WmCommand {
     PickColor { rgb: bool },
     CycleAudioOutput,
     ToggleMute,
+    MediaToggle,
+    MediaNext,
+    MediaPrev,
     WmExit,
     Shutdown,
 }
@@ -292,6 +295,9 @@ impl WmCommand {
             },
             "audio-next-output" => (tokens.len() == 1).then_some(Self::CycleAudioOutput),
             "audio-toggle-mute" => (tokens.len() == 1).then_some(Self::ToggleMute),
+            "media-toggle" => (tokens.len() == 1).then_some(Self::MediaToggle),
+            "media-next" => (tokens.len() == 1).then_some(Self::MediaNext),
+            "media-prev" => (tokens.len() == 1).then_some(Self::MediaPrev),
             "terminal" => Some(Self::ShellExec("__TERMINAL__".into())),
             "shell-exec" => {
                 let rest = raw.strip_prefix("shell-exec")?.trim();

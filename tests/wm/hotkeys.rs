@@ -592,3 +592,16 @@ fn audio_quick_commands_parse_strictly() {
     assert_eq!(WmCommand::parse("audio-next-output extra"), None);
     assert_eq!(WmCommand::parse("audio-toggle-mute extra"), None);
 }
+
+#[test]
+fn media_quick_commands_parse_strictly() {
+    assert_eq!(
+        WmCommand::parse("media-toggle"),
+        Some(WmCommand::MediaToggle)
+    );
+    assert_eq!(WmCommand::parse("media-next"), Some(WmCommand::MediaNext));
+    assert_eq!(WmCommand::parse("media-prev"), Some(WmCommand::MediaPrev));
+    assert_eq!(WmCommand::parse("media-toggle extra"), None);
+    assert_eq!(WmCommand::parse("media-next 1"), None);
+    assert_eq!(WmCommand::parse("media-prev foo"), None);
+}
