@@ -837,3 +837,24 @@ fn palette_lang_toggle_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_open_media_matches_en_vi_aliases() {
+    use frostbar::ui::PopupKind;
+    let st = sample_state();
+    for (lang, q, title) in [
+        (Lang::En, ">open-media", "Open Media"),
+        (Lang::En, ">media player", "Open Media"),
+        (Lang::Vi, ">open-media", "Mở Trình phát nhạc"),
+        (Lang::Vi, ">trinh phat nhac", "Mở Trình phát nhạc"),
+        (Lang::Vi, ">nhac", "Mở Trình phát nhạc"),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries.iter().any(|e| {
+                e.action == PaletteAction::OpenPopup(PopupKind::Media) && e.title == title
+            }),
+            "missing OpenPopup(Media) ({title}) for {lang:?} {q}"
+        );
+    }
+}

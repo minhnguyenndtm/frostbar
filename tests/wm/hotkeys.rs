@@ -694,6 +694,10 @@ fn system_utility_commands_parse_strictly() {
         ("glass-appearance-next", WmCommand::CycleGlassAppearance),
         ("theme-next", WmCommand::CycleTheme),
         ("lang-toggle", WmCommand::ToggleLanguage),
+        ("open-calendar", WmCommand::OpenCalendar),
+        ("open-control", WmCommand::OpenControl),
+        ("open-system", WmCommand::OpenSystem),
+        ("open-media", WmCommand::OpenMedia),
     ] {
         assert_eq!(WmCommand::parse(raw), Some(expected), "failed: {raw}");
         assert_eq!(

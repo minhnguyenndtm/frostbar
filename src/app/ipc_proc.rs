@@ -227,6 +227,21 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 });
                 return LRESULT(0);
             }
+            if matches!(wp.0, 15..=18) {
+                let kind = match wp.0 {
+                    15 => PopupKind::Calendar,
+                    16 => PopupKind::Control,
+                    17 => PopupKind::System,
+                    18 => PopupKind::Media,
+                    _ => unreachable!(),
+                };
+                with_shell(|sh| {
+                    if let Some(mon) = sh.focused_or_primary_monitor() {
+                        sh.open_popup(kind, mon);
+                    }
+                });
+                return LRESULT(0);
+            }
             let action = match wp.0 {
                 0 => SysAction::ToggleCaffeine,
                 1 => SysAction::ToggleDnd,

@@ -700,6 +700,37 @@ pub(super) fn push_commands(
         "system",
         PaletteAction::OpenPopup(PopupKind::System),
     );
+    let before_media = out.len();
+    push_command(
+        out,
+        term,
+        lang,
+        "Open Media",
+        "Mở Trình phát nhạc",
+        "open-media · media player · trinh phat nhac · nhac",
+        PaletteAction::OpenPopup(PopupKind::Media),
+    );
+    if out.len() == before_media {
+        if let Some((score, _)) = ["open-media", "media player", "trinh phat nhac", "nhac"]
+            .into_iter()
+            .find_map(|a| fuzzy_score(term, a))
+        {
+            let title = if lang == Lang::Vi {
+                "Mở Trình phát nhạc"
+            } else {
+                "Open Media"
+            };
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: title.to_string(),
+                subtitle: "open-media · media player · trinh phat nhac · nhac".to_string(),
+                badge: "CMD".into(),
+                action: PaletteAction::OpenPopup(PopupKind::Media),
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     push_command(
         out,
         term,
