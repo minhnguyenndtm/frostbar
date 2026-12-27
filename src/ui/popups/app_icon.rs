@@ -260,6 +260,20 @@ pub fn extract_window_icon_bgra(hwnd_raw: isize, size: u32) -> Option<Vec<u8>> {
     }
 }
 
+fn get_or_load_icon_bmp<'a>(
+    cache: &'a mut HashMap<isize, Option<ID2D1Bitmap>>,
+    surf: &LayeredSurface,
+    hwnd_raw: isize,
+) -> Option<&'a ID2D1Bitmap> {
+    cache
+        .entry(hwnd_raw)
+        .or_insert_with(|| {
+            let bgra = extract_window_icon_bgra(hwnd_raw, ICON_BITMAP_SIZE)?;
+            surf.create_bitmap_bgra(ICON_BITMAP_SIZE, ICON_BITMAP_SIZE, &bgra)
+        })
+        .as_ref()
+}
+
 /// Draws the real window icon (cached per surface), falling back to a Nerd Font glyph
 /// when the HWND has no accessible icon (including synthetic handles in offscreen tests).
 #[allow(clippy::too_many_arguments)]
@@ -273,11 +287,7 @@ pub(crate) fn draw_app_icon_bare(
     glyph_color: D2D1_COLOR_F,
     opacity: f32,
 ) {
-    let bmp_opt = cache.entry(hwnd_raw).or_insert_with(|| {
-        let bgra = extract_window_icon_bgra(hwnd_raw, ICON_BITMAP_SIZE)?;
-        surf.create_bitmap_bgra(ICON_BITMAP_SIZE, ICON_BITMAP_SIZE, &bgra)
-    });
-    if let Some(bmp) = bmp_opt.as_ref() {
+    if let Some(bmp) = get_or_load_icon_bmp(cache, surf, hwnd_raw) {
         surf.draw_bitmap_opacity(bmp, rect, opacity);
         return;
     }
@@ -304,11 +314,7 @@ pub(crate) fn draw_app_icon(
     rect: D2D_RECT_F,
     glyph_color: D2D1_COLOR_F,
 ) {
-    let bmp_opt = cache.entry(hwnd_raw).or_insert_with(|| {
-        let bgra = extract_window_icon_bgra(hwnd_raw, ICON_BITMAP_SIZE)?;
-        surf.create_bitmap_bgra(ICON_BITMAP_SIZE, ICON_BITMAP_SIZE, &bgra)
-    });
-    if let Some(bmp) = bmp_opt.as_ref() {
+    if let Some(bmp) = get_or_load_icon_bmp(cache, surf, hwnd_raw) {
         surf.draw_bitmap(bmp, rect);
         return;
     }

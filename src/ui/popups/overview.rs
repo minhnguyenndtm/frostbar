@@ -113,6 +113,25 @@ fn card_height_for(win_count: usize) -> f32 {
     CARD_HEADER_H + 1.0 + 4.0 + rows * WIN_ROW_H + CARD_PAD_BOTTOM
 }
 
+/// Returns `(row_heights, total_content_height)` for the overview grid with `cols` columns.
+pub(crate) fn compute_overview_rows(
+    workspaces: &[OverviewWorkspaceItem],
+    cols: usize,
+) -> (Vec<f32>, f32) {
+    let cols = cols.max(1);
+    let mut row_heights = Vec::new();
+    for chunk in workspaces.chunks(cols) {
+        let max_h = chunk
+            .iter()
+            .map(|ws| card_height_for(ws.windows.len()))
+            .fold(0.0f32, f32::max);
+        row_heights.push(max_h);
+    }
+    let content_h =
+        row_heights.iter().sum::<f32>() + GRID_GAP * (row_heights.len().saturating_sub(1) as f32);
+    (row_heights, content_h)
+}
+
 pub fn draw_content(
     ctx: &D2DContext,
     surf: &LayeredSurface,
@@ -220,25 +239,20 @@ pub fn draw_content(
         );
     } else {
         let base_area_w = (w - BODY_PAD * 2.0).max(120.0);
-        let (cols, _) = compute_grid_layout(base_area_w, workspaces.len());
-        let mut row_heights = Vec::new();
-        for chunk in workspaces.chunks(cols) {
-            let max_h = chunk
-                .iter()
-                .map(|ws| card_height_for(ws.windows.len()))
-                .fold(0.0f32, f32::max);
-            row_heights.push(max_h);
+        let (base_cols, _) = compute_grid_layout(base_area_w, workspaces.len());
+        let (mut row_heights, mut content_h) = compute_overview_rows(&workspaces, base_cols);
+        let needs_scroll = (content_h - view_h) > 0.5;
+        let area_w = (base_area_w - if needs_scroll { 8.0 } else { 0.0 }).max(120.0);
+        let (cols, card_w) = compute_grid_layout(area_w, workspaces.len());
+        if cols != base_cols {
+            let (rh, ch) = compute_overview_rows(&workspaces, cols);
+            row_heights = rh;
+            content_h = ch;
         }
-        let content_h = row_heights.iter().sum::<f32>()
-            + GRID_GAP * (row_heights.len().saturating_sub(1) as f32);
         popup.overview_max_scroll_y = (content_h - view_h).max(0.0);
         popup.overview_scroll_y = popup
             .overview_scroll_y
             .clamp(0.0, popup.overview_max_scroll_y);
-
-        let needs_scroll = popup.overview_max_scroll_y > 0.5;
-        let area_w = (base_area_w - if needs_scroll { 8.0 } else { 0.0 }).max(120.0);
-        let (cols, card_w) = compute_grid_layout(area_w, workspaces.len());
 
         surf.push_clip(D2D_RECT_F {
             left: 0.0,

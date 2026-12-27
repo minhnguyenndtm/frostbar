@@ -572,3 +572,44 @@ fn bar_render_populates_network_speed_and_battery_remaining_tooltips() {
         );
     }
 }
+
+#[test]
+fn bar_minimized_focused_window_keeps_notification_dot() {
+    use crate::core::state::WmWindow;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    theme::apply_preset("frost");
+
+    let render_with_notif = |has_notification: bool| -> Vec<u8> {
+        let state = populated_state(Lang::En);
+        if let Ok(mut g) = state.wm.write() {
+            g.monitors[0].workspaces[1].windows = vec![WmWindow {
+                id: "w_min".into(),
+                handle: 4242,
+                title: "Min Focused".into(),
+                process_name: "notepad.exe".into(),
+                has_focus: true,
+                is_minimized: true,
+                has_notification,
+            }];
+        }
+        let mut bw = offscreen_bar(&ctx);
+        bar::render(&ctx, &state, &mut bw);
+        let hit = bw
+            .hits
+            .iter()
+            .find(|h| matches!(h.action, HitAction::ToggleBarWindow(4242)))
+            .expect("minimized icon hit should exist");
+        let nx = (hit.rect.right - 4.0).round() as i32;
+        let ny = (hit.rect.top + 4.0 + bw.bleed_top).round() as i32;
+        bw.surface.pixel_bgra(nx, ny).to_vec()
+    };
+
+    let without_dot = render_with_notif(false);
+    let with_dot = render_with_notif(true);
+    assert_ne!(
+        with_dot, without_dot,
+        "minimized window with stale has_focus=true should still render notification dot"
+    );
+}

@@ -510,3 +510,52 @@ fn palette_matches_overview_command_and_hotkey_in_en_and_vi() {
         Some(WmCommand::OpenOverview)
     );
 }
+
+#[test]
+fn overview_recomputes_rows_when_scrollbar_flips_columns() {
+    use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+    use crate::ui::popups::overview::{
+        collect_overview_workspaces, compute_grid_layout, compute_overview_rows,
+    };
+
+    // 6 workspaces at width 624px start at 3 cols (2 rows), then narrow to 616px -> 2 cols (3 rows).
+    let (base_cols, _) = compute_grid_layout(624.0, 6);
+    let (narrow_cols, _) = compute_grid_layout(616.0, 6);
+    assert_eq!((base_cols, narrow_cols), (3, 2));
+
+    let wm = WmState {
+        monitors: vec![WmMonitor {
+            id: "m1".into(),
+            device_name: "DISPLAY1".into(),
+            workspaces: (1..=6)
+                .map(|i| WmWorkspace {
+                    name: i.to_string(),
+                    windows: (0..if i == 1 { 4 } else { 1 })
+                        .map(|j| WmWindow {
+                            id: format!("w{i}_{j}"),
+                            handle: i * 100 + j,
+                            title: format!("App {i}-{j}"),
+                            process_name: "notepad.exe".into(),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let items = collect_overview_workspaces(&wm);
+    let (rows3, h3) = compute_overview_rows(&items, base_cols);
+    let (rows2, h2) = compute_overview_rows(&items, narrow_cols);
+    assert_eq!(rows3.len(), 2);
+    assert_eq!(rows2.len(), 3);
+    assert!(
+        h2 > h3,
+        "2-col layout ({h2}) must be taller than 3-col layout ({h3})"
+    );
+    let (rows_zero, h_zero) = compute_overview_rows(&items, 0);
+    assert_eq!(rows_zero.len(), items.len());
+    assert!(h_zero > h2);
+}

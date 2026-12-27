@@ -549,7 +549,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                         surf.fill_circle(cx, pr.bottom - 2.0, 1.35, dot);
                     }
 
-                    if win.has_notification && !win.has_focus {
+                    if win.has_notification && !is_focused {
                         let nx = pr.right - 4.0;
                         let ny = pr.top + 4.0;
                         if !high_contrast && !reduce_tp {
