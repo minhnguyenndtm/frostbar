@@ -1,10 +1,12 @@
+mod display;
 mod hook;
 mod keymap;
 
+pub use display::{effective_keybindings, format_key_combo, KeybindDisplayItem};
 pub use hook::{is_injected_key_event, FROSTBAR_INJECTED_TAG};
 pub use keymap::{
-    compile_keybindings, effective_keybindings, format_key_combo, match_hotkey, match_hotkey_ext,
-    match_hotkey_with_map, match_mark_mode_key, parse_key_combo, KeybindDisplayItem,
+    compile_keybindings, match_hotkey, match_hotkey_ext, match_hotkey_with_map,
+    match_mark_mode_key, parse_key_combo,
 };
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU8, Ordering};

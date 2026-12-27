@@ -17,6 +17,8 @@ mod layout;
 pub use layout::{LayoutPlan, WindowPlacement};
 mod monitors;
 mod navigation;
+mod resize_layout;
+mod scratchpad;
 mod state_export;
 mod window_ops;
 mod workspace;
