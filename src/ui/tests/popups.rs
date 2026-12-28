@@ -183,7 +183,9 @@ fn notes_popup_renders_offscreen_en_vi_frost_and_liquid_glass() {
             let surf = LayeredSurface::new(&ctx, 480, 420, 96.0).expect("notes surface");
             let mut popup = PopupState {
                 kind: Some(PopupKind::Notes),
-                notes_text: "Ghi chú F7\n- Hỗ trợ Tiếng Việt ă â đ ê ô ơ ư\n- Dòng thứ 3 ".into(),
+                notes_text:
+                    "Ghi chú F41\n- [ ] Hỗ trợ Tiếng Việt ă â đ ê ô ơ ư\n  - [x] Mục đã xong\n- [ ] "
+                        .into(),
                 notes_ime_comp: "tiếng".into(),
                 notes_dirty: true,
                 notes_saved_ok: Some(true),
@@ -204,8 +206,103 @@ fn notes_popup_renders_offscreen_en_vi_frost_and_liquid_glass() {
                     .any(|h| matches!(h.action, HitAction::ClosePopup)),
                 "notes popup ({preset}, {lang:?}) should register close hit rect"
             );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::ToggleNoteCheck(1))),
+                "notes popup ({preset}, {lang:?}) should register checklist hit for line 1"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::ToggleNoteCheck(2))),
+                "notes popup ({preset}, {lang:?}) should register checklist hit for indented line 2"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::ToggleNoteCheck(3))),
+                "notes popup ({preset}, {lang:?}) should register checklist hit for active IME line 3"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::NotesCopy)),
+                "notes popup ({preset}, {lang:?}) should register Copy button hit rect"
+            );
         }
     }
+
+    // Verify scrolled-out checkboxes are clipped and never leak hits outside the editor body.
+    crate::core::theme::apply_preset("frost");
+    state.set_lang(Lang::En);
+    let surf = LayeredSurface::new(&ctx, 480, 420, 96.0).expect("notes scroll surface");
+    let many_items: String = (0..40)
+        .map(|i| format!("- [ ] Task item {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut scrolled = PopupState {
+        kind: Some(PopupKind::Notes),
+        notes_text: many_items,
+        notes_follow_caret: true,
+        ..Default::default()
+    };
+    surf.begin();
+    crate::ui::popups::notes::draw_content(&ctx, &surf, &state, &mut scrolled);
+    unsafe {
+        surf.target
+            .EndDraw(None, None)
+            .expect("notes scrolled EndDraw should succeed");
+    }
+    assert!(scrolled.notes_scroll_y > 0.0);
+    assert!(
+        !scrolled
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, HitAction::ToggleNoteCheck(0))),
+        "scrolled-out line 0 checkbox must not register a hit rect"
+    );
+    assert!(
+        scrolled
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, HitAction::ToggleNoteCheck(39))),
+        "visible last line 39 checkbox should register a hit rect"
+    );
+    for hit in scrolled
+        .hits
+        .iter()
+        .filter(|h| matches!(h.action, HitAction::ToggleNoteCheck(_)))
+    {
+        assert!(hit.rect.top >= 50.0 && hit.rect.bottom <= 386.0);
+    }
+
+    // Empty notes should not register Copy hit rect.
+    let surf_empty = LayeredSurface::new(&ctx, 480, 420, 96.0).expect("notes empty surface");
+    let mut empty_popup = PopupState {
+        kind: Some(PopupKind::Notes),
+        ..Default::default()
+    };
+    surf_empty.begin();
+    crate::ui::popups::notes::draw_content(&ctx, &surf_empty, &state, &mut empty_popup);
+    unsafe {
+        surf_empty
+            .target
+            .EndDraw(None, None)
+            .expect("notes empty EndDraw should succeed");
+    }
+    assert!(
+        !empty_popup
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, HitAction::NotesCopy)),
+        "empty notes popup should disable Copy button hit"
+    );
+
     crate::core::theme::apply_preset("frost");
 }
 

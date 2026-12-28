@@ -129,6 +129,7 @@ pub struct Strings {
     pub notes_title: &'static str,
     pub notes_placeholder: &'static str,
     pub notes_hint: &'static str,
+    pub notes_copy: &'static str,
     pub notes_saved: &'static str,
     pub notes_unsaved: &'static str,
     pub notes_save_err: &'static str,
@@ -251,7 +252,8 @@ static EN: Strings = Strings {
     cheatsheet_unbound: "unbound",
     notes_title: "Quick Notes",
     notes_placeholder: "Start typing... (Vietnamese Telex IME supported)",
-    notes_hint: "Alt+N / Esc Close · Ctrl+S Save · Ctrl+V Paste",
+    notes_hint: "Ctrl+Enter Check · Ctrl+S Save · Esc Close",
+    notes_copy: "Copy",
     notes_saved: "Saved",
     notes_unsaved: "Saving…",
     notes_save_err: "Save failed",
@@ -374,7 +376,8 @@ static VI: Strings = Strings {
     cheatsheet_unbound: "đã tắt",
     notes_title: "Ghi chú nhanh",
     notes_placeholder: "Nhập ghi chú... (Hỗ trợ gõ tiếng Việt Telex)",
-    notes_hint: "Alt+N / Esc Đóng · Ctrl+S Lưu · Ctrl+V Dán",
+    notes_hint: "Ctrl+Enter Tick · Ctrl+S Lưu · Esc Đóng",
+    notes_copy: "Chép",
     notes_saved: "Đã lưu",
     notes_unsaved: "Đang lưu…",
     notes_save_err: "Lỗi lưu",
@@ -530,6 +533,17 @@ pub fn format_cal_notes_count(lang: Lang, count: usize) -> String {
             }
         }
         Lang::Vi => format!("{count} ghi chú"),
+    }
+}
+
+pub fn format_notes_stats(lang: Lang, lines: usize, chars: usize) -> String {
+    match lang {
+        Lang::En => format!(
+            "{lines} {} · {chars} {}",
+            if lines == 1 { "line" } else { "lines" },
+            if chars == 1 { "char" } else { "chars" },
+        ),
+        Lang::Vi => format!("{lines} dòng · {chars} ký tự"),
     }
 }
 

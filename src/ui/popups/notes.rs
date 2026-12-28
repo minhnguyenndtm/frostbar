@@ -4,23 +4,26 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
-use crate::core::i18n::strings;
+use crate::core::i18n::{format_notes_stats, strings};
 use crate::core::state::AppState;
 use crate::core::theme;
 use crate::surface::{
     rect_contains, D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign,
 };
 use crate::ui::ime;
-use crate::ui::{PopupKind, PopupState, UiShell};
+use crate::ui::{HitAction, HitRect, PopupKind, PopupState, UiShell};
 
 pub const MAX_NOTES_BYTES: usize = 64 * 1024;
 pub const NOTES_AUTOSAVE_MS: u64 = 1200;
 
 const HEADER_H: f32 = 44.0;
-const FOOTER_H: f32 = 28.0;
+const FOOTER_H: f32 = 34.0;
 const BODY_PAD_X: f32 = 12.0;
 const BODY_PAD_Y: f32 = 10.0;
 const LINE_H: f32 = 19.0;
+const CHECKBOX_SIZE: f32 = 13.0;
+const CHECKBOX_GAP: f32 = 6.0;
+const CHECKBOX_SLOT_W: f32 = CHECKBOX_SIZE + CHECKBOX_GAP;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WrappedLine<'a> {
@@ -185,6 +188,155 @@ pub fn apply_notes_ime_update(
     (vis_changed, eff_changed)
 }
 
+/// Recognizes a Markdown checklist line (`- [ ]`, `- [x]`, or `- [X]` with
+/// optional leading spaces/tabs and either end-of-line or a trailing space).
+/// Returns `(indent_bytes, checked)`.
+pub fn parse_checklist_line(line: &str) -> Option<(usize, bool)> {
+    let indent = line
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
+    let bytes = &line.as_bytes()[indent..];
+    if bytes.len() < 5
+        || bytes[0] != b'-'
+        || bytes[1] != b' '
+        || bytes[2] != b'['
+        || bytes[4] != b']'
+    {
+        return None;
+    }
+    let checked = match bytes[3] {
+        b' ' => false,
+        b'x' | b'X' => true,
+        _ => return None,
+    };
+    if bytes.len() > 5 && bytes[5] != b' ' {
+        return None;
+    }
+    Some((indent, checked))
+}
+
+fn checklist_content_offset(line: &str, indent: usize) -> usize {
+    if line.as_bytes().get(indent + 5) == Some(&b' ') {
+        indent + 6
+    } else {
+        indent + 5
+    }
+}
+
+/// Toggles `[ ]` <-> `[x]` on 0-based paragraph `line_idx`, preserving all UTF-8 text.
+pub fn toggle_checklist_line(text: &str, line_idx: usize) -> Option<String> {
+    let mut offset = 0usize;
+    for (idx, line) in text.split('\n').enumerate() {
+        if idx == line_idx {
+            let (indent, checked) = parse_checklist_line(line)?;
+            let mark_pos = offset + indent + 3;
+            let mut out = String::with_capacity(text.len());
+            out.push_str(&text[..mark_pos]);
+            out.push(if checked { ' ' } else { 'x' });
+            out.push_str(&text[mark_pos + 1..]);
+            return Some(out);
+        }
+        offset += line.len() + 1;
+    }
+    None
+}
+
+/// Toggles checklist state on the last line, or prefixes `- [ ] ` after leading
+/// indentation if the last line is not yet a checklist item.
+pub fn toggle_last_line_checklist(text: &str) -> Option<String> {
+    toggle_last_line_checklist_capped(text, MAX_NOTES_BYTES)
+}
+
+fn toggle_last_line_checklist_capped(text: &str, max_bytes: usize) -> Option<String> {
+    let line_start = text.rfind('\n').map_or(0, |pos| pos + 1);
+    let last_line = &text[line_start..];
+    if let Some((indent, checked)) = parse_checklist_line(last_line) {
+        let mark_pos = line_start + indent + 3;
+        let mut out = String::with_capacity(text.len());
+        out.push_str(&text[..mark_pos]);
+        out.push(if checked { ' ' } else { 'x' });
+        out.push_str(&text[mark_pos + 1..]);
+        return Some(out);
+    }
+    const PREFIX: &str = "- [ ] ";
+    if text.len() + PREFIX.len() > max_bytes {
+        return None;
+    }
+    let indent = last_line
+        .bytes()
+        .take_while(|&b| b == b' ' || b == b'\t')
+        .count();
+    let insert_at = line_start + indent;
+    let mut out = String::with_capacity(text.len() + PREFIX.len());
+    out.push_str(&text[..insert_at]);
+    out.push_str(PREFIX);
+    out.push_str(&text[insert_at..]);
+    Some(out)
+}
+
+/// Returns `(line_count, char_count)` for display in the Notes stats footer.
+pub fn notes_stats(text: &str) -> (usize, usize) {
+    if text.is_empty() {
+        return (0, 0);
+    }
+    (text.split('\n').count(), text.chars().count())
+}
+
+fn wrap_paragraph<'a>(
+    para: &'a str,
+    para_start: usize,
+    limit: f32,
+    measure: &mut impl FnMut(&str) -> f32,
+) -> Vec<WrappedLine<'a>> {
+    let mut lines = Vec::new();
+    let para_end = para_start + para.len();
+    if para.is_empty() {
+        lines.push(WrappedLine {
+            text: "",
+            start_byte: para_start,
+            end_byte: para_start,
+        });
+        return lines;
+    }
+    let mut line_start = 0usize;
+    let mut last_space_end: Option<usize> = None;
+    for (ci, ch) in para.char_indices() {
+        let char_end = ci + ch.len_utf8();
+        if ch.is_whitespace() {
+            last_space_end = Some(char_end);
+        }
+        let candidate = &para[line_start..char_end];
+        if char_end > line_start && measure(candidate) > limit {
+            if let Some(sp_end) = last_space_end.filter(|&e| e > line_start && e < char_end) {
+                lines.push(WrappedLine {
+                    text: &para[line_start..sp_end],
+                    start_byte: para_start + line_start,
+                    end_byte: para_start + sp_end,
+                });
+                line_start = sp_end;
+                last_space_end = ch.is_whitespace().then_some(char_end);
+            } else if ci > line_start {
+                lines.push(WrappedLine {
+                    text: &para[line_start..ci],
+                    start_byte: para_start + line_start,
+                    end_byte: para_start + ci,
+                });
+                line_start = ci;
+                last_space_end = ch.is_whitespace().then_some(char_end);
+            }
+        }
+    }
+    if line_start < para.len() {
+        lines.push(WrappedLine {
+            text: &para[line_start..],
+            start_byte: para_start + line_start,
+            end_byte: para_end,
+        });
+    }
+    lines
+}
+
 pub fn wrap_lines<'a>(
     text: &'a str,
     max_w: f32,
@@ -194,52 +346,8 @@ pub fn wrap_lines<'a>(
     let mut lines = Vec::new();
     let mut offset = 0usize;
     for para in text.split('\n') {
-        let para_start = offset;
-        let para_end = para_start + para.len();
-        if para.is_empty() {
-            lines.push(WrappedLine {
-                text: "",
-                start_byte: para_start,
-                end_byte: para_start,
-            });
-        } else {
-            let mut line_start = 0usize;
-            let mut last_space_end: Option<usize> = None;
-            for (ci, ch) in para.char_indices() {
-                let char_end = ci + ch.len_utf8();
-                if ch.is_whitespace() {
-                    last_space_end = Some(char_end);
-                }
-                let candidate = &para[line_start..char_end];
-                if char_end > line_start && measure(candidate) > limit {
-                    if let Some(sp_end) = last_space_end.filter(|&e| e > line_start && e < char_end)
-                    {
-                        lines.push(WrappedLine {
-                            text: &para[line_start..sp_end],
-                            start_byte: para_start + line_start,
-                            end_byte: para_start + sp_end,
-                        });
-                        line_start = sp_end;
-                        last_space_end = ch.is_whitespace().then_some(char_end);
-                    } else if ci > line_start {
-                        lines.push(WrappedLine {
-                            text: &para[line_start..ci],
-                            start_byte: para_start + line_start,
-                            end_byte: para_start + ci,
-                        });
-                        line_start = ci;
-                        last_space_end = ch.is_whitespace().then_some(char_end);
-                    }
-                }
-            }
-            if line_start < para.len() {
-                lines.push(WrappedLine {
-                    text: &para[line_start..],
-                    start_byte: para_start + line_start,
-                    end_byte: para_end,
-                });
-            }
-        }
+        let para_end = offset + para.len();
+        lines.extend(wrap_paragraph(para, offset, limit, &mut measure));
         offset = para_end + 1;
     }
     if lines.is_empty() {
@@ -250,6 +358,83 @@ pub fn wrap_lines<'a>(
         });
     }
     lines
+}
+
+struct VisualNoteLine<'a> {
+    text: &'a str,
+    start_byte: usize,
+    end_byte: usize,
+    para_idx: usize,
+    checkbox: Option<(bool, f32)>,
+    text_x_offset: f32,
+    checked_style: bool,
+}
+
+fn layout_notes_lines<'a>(
+    text: &'a str,
+    max_w: f32,
+    mut measure: impl FnMut(&str) -> f32,
+) -> Vec<VisualNoteLine<'a>> {
+    let limit = max_w.max(24.0);
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    for (para_idx, para) in text.split('\n').enumerate() {
+        let para_end = offset + para.len();
+        if let Some((indent, checked)) = parse_checklist_line(para) {
+            let max_indent = (limit - CHECKBOX_SLOT_W - 24.0).max(0.0);
+            let indent_w = if indent > 0 {
+                measure(&para[..indent]).min(max_indent)
+            } else {
+                0.0
+            };
+            let content_rel = checklist_content_offset(para, indent);
+            let x_off = indent_w + CHECKBOX_SLOT_W;
+            let avail = (limit - x_off).max(24.0);
+            let segs = wrap_paragraph(
+                &para[content_rel..],
+                offset + content_rel,
+                avail,
+                &mut measure,
+            );
+            for (i, seg) in segs.into_iter().enumerate() {
+                out.push(VisualNoteLine {
+                    text: seg.text,
+                    start_byte: seg.start_byte,
+                    end_byte: seg.end_byte,
+                    para_idx,
+                    checkbox: (i == 0).then_some((checked, indent_w)),
+                    text_x_offset: x_off,
+                    checked_style: checked,
+                });
+            }
+        } else {
+            let segs = wrap_paragraph(para, offset, limit, &mut measure);
+            for seg in segs {
+                out.push(VisualNoteLine {
+                    text: seg.text,
+                    start_byte: seg.start_byte,
+                    end_byte: seg.end_byte,
+                    para_idx,
+                    checkbox: None,
+                    text_x_offset: 0.0,
+                    checked_style: false,
+                });
+            }
+        }
+        offset = para_end + 1;
+    }
+    if out.is_empty() {
+        out.push(VisualNoteLine {
+            text: "",
+            start_byte: 0,
+            end_byte: 0,
+            para_idx: 0,
+            checkbox: None,
+            text_x_offset: 0.0,
+            checked_style: false,
+        });
+    }
+    out
 }
 
 fn format_byte_count(bytes: usize) -> String {
@@ -362,7 +547,7 @@ pub fn draw_content(
         bottom: text_bottom + 2.0,
     };
 
-    let lines = wrap_lines(&full_text, view_w, |seg| {
+    let lines = layout_notes_lines(&full_text, view_w, |seg| {
         ctx.measure_text(seg, FontKind::Regular12)
     });
     let content_h = (lines.len() as f32) * LINE_H;
@@ -402,20 +587,111 @@ pub fn draw_content(
             if y1 < text_top - 2.0 || y0 > text_bottom + 2.0 {
                 continue;
             }
+            let line_left = (text_left + line.text_x_offset).min(text_right);
+            if let Some((checked, indent_w)) = line.checkbox {
+                let cb_x = text_left + indent_w;
+                let cb_y = y0 + (LINE_H - CHECKBOX_SIZE) * 0.5;
+                let cb_r = D2D_RECT_F {
+                    left: cb_x,
+                    top: cb_y,
+                    right: cb_x + CHECKBOX_SIZE,
+                    bottom: cb_y + CHECKBOX_SIZE,
+                };
+                let hit_r = D2D_RECT_F {
+                    left: (cb_x - 2.0).max(clip_r.left),
+                    top: y0.max(clip_r.top),
+                    right: (cb_x + CHECKBOX_SIZE + 3.0).min(clip_r.right),
+                    bottom: y1.min(clip_r.bottom),
+                };
+                let hit_visible = hit_r.bottom > hit_r.top + 4.0 && hit_r.right > hit_r.left + 4.0;
+                let cb_hov = hit_visible && is_hover(hit_r);
+                if checked {
+                    surf.fill_rounded_rect(cb_r, 3.5, th.toast_ok_bg);
+                    surf.stroke_rounded_rect(
+                        cb_r,
+                        3.5,
+                        if cb_hov {
+                            th.accent_cyan
+                        } else {
+                            th.accent_teal
+                        },
+                        1.3,
+                        None,
+                    );
+                    surf.draw_line(
+                        (cb_x + 3.0, cb_y + 6.8),
+                        (cb_x + 5.6, cb_y + 9.6),
+                        th.accent_teal,
+                        1.6,
+                        None,
+                    );
+                    surf.draw_line(
+                        (cb_x + 5.6, cb_y + 9.6),
+                        (cb_x + 10.2, cb_y + 3.8),
+                        th.accent_teal,
+                        1.6,
+                        None,
+                    );
+                } else {
+                    surf.fill_rounded_rect(
+                        cb_r,
+                        3.5,
+                        if cb_hov { th.card_hover } else { th.pill_bg },
+                    );
+                    surf.stroke_rounded_rect(
+                        cb_r,
+                        3.5,
+                        if cb_hov {
+                            th.accent_cyan
+                        } else {
+                            th.text_muted
+                        },
+                        1.2,
+                        None,
+                    );
+                }
+                if hit_visible {
+                    popup.hits.push(HitRect {
+                        rect: hit_r,
+                        action: HitAction::ToggleNoteCheck(line.para_idx),
+                        tooltip: None,
+                    });
+                }
+            }
             if !line.text.is_empty() {
+                let text_col = if line.checked_style {
+                    th.text_muted
+                } else {
+                    th.text_bright
+                };
                 surf.draw_text(
                     ctx,
                     line.text,
                     D2D_RECT_F {
-                        left: text_left,
+                        left: line_left,
                         top: y0,
                         right: text_right,
                         bottom: y1,
                     },
                     FontKind::Regular12,
-                    th.text_bright,
+                    text_col,
                     TextAlign::Left,
                 );
+                if line.checked_style {
+                    let tw = ctx
+                        .measure_text(line.text, FontKind::Regular12)
+                        .min((text_right - line_left).max(0.0));
+                    if tw > 1.0 {
+                        let sy = y0 + LINE_H * 0.52;
+                        surf.draw_line(
+                            (line_left, sy),
+                            (line_left + tw, sy),
+                            th.text_muted,
+                            1.0,
+                            None,
+                        );
+                    }
+                }
             }
             // Underline active IMM32 composition range on this line.
             if !popup.notes_ime_comp.is_empty()
@@ -426,8 +702,8 @@ pub fn draw_content(
                 let ov_end = comp_end.min(line.end_byte) - line.start_byte;
                 let prefix_w = ctx.measure_text(&line.text[..ov_start], FontKind::Regular12);
                 let up_to_end_w = ctx.measure_text(&line.text[..ov_end], FontKind::Regular12);
-                let u0 = (text_left + prefix_w).min(text_right);
-                let u1 = (text_left + up_to_end_w).min(text_right);
+                let u0 = (line_left + prefix_w).min(text_right);
+                let u1 = (line_left + up_to_end_w).min(text_right);
                 if u1 > u0 {
                     surf.draw_line((u0, y1 - 2.0), (u1, y1 - 2.0), th.accent_cyan, 1.2, None);
                 }
@@ -439,7 +715,8 @@ pub fn draw_content(
             let cy0 = text_top + (last_idx as f32) * LINE_H - popup.notes_scroll_y;
             let cy1 = cy0 + LINE_H;
             if cy1 >= text_top - 2.0 && cy0 <= text_bottom + 2.0 {
-                let cx = (text_left + ctx.measure_text(last.text, FontKind::Regular12))
+                let line_left = (text_left + last.text_x_offset).min(text_right);
+                let cx = (line_left + ctx.measure_text(last.text, FontKind::Regular12))
                     .min(text_right - 1.0);
                 surf.draw_line((cx, cy0 + 2.0), (cx, cy1 - 2.0), th.accent_cyan, 1.5, None);
             }
@@ -465,7 +742,7 @@ pub fn draw_content(
         );
     }
 
-    // Footer hint
+    // Stats footer + Copy button
     let footer_top = (h - FOOTER_H).max(body_r.bottom + 4.0);
     surf.fill_rect(
         D2D_RECT_F {
@@ -476,19 +753,97 @@ pub fn draw_content(
         },
         th.divider,
     );
+
+    let (line_count, char_count) = notes_stats(&full_text);
+    let stats_text = format_notes_stats(state.lang(), line_count, char_count);
+    let copy_w = (ctx.measure_text(s.notes_copy, FontKind::Small10Semi) + 18.0).max(52.0);
+    let copy_r = D2D_RECT_F {
+        left: (w - 12.0 - copy_w).max(12.0),
+        top: footer_top + 6.0,
+        right: w - 12.0,
+        bottom: (h - 5.0).max(footer_top + 24.0),
+    };
+    let can_copy = !full_text.is_empty();
+    let copy_hov = can_copy && is_hover(copy_r);
+    if th.liquid_glass {
+        surf.draw_glass_control(
+            copy_r,
+            10.0,
+            if copy_hov {
+                GlassControlStyle::Prominent
+            } else {
+                GlassControlStyle::Regular
+            },
+        );
+    } else {
+        surf.fill_rounded_rect(
+            copy_r,
+            6.0,
+            if copy_hov { th.card_hover } else { th.card_bg },
+        );
+        surf.stroke_rounded_rect(
+            copy_r,
+            6.0,
+            if copy_hov {
+                th.accent_cyan
+            } else {
+                th.border_subtle
+            },
+            1.0,
+            None,
+        );
+    }
     surf.draw_text(
         ctx,
-        s.notes_hint,
+        s.notes_copy,
+        copy_r,
+        FontKind::Small10Semi,
+        if !can_copy {
+            th.text_dim
+        } else if copy_hov && !th.liquid_glass {
+            th.accent_cyan
+        } else {
+            th.text_bright
+        },
+        TextAlign::Center,
+    );
+    if can_copy {
+        crate::ui::popups::common::push_hit(&mut popup.hits, copy_r, HitAction::NotesCopy);
+    }
+
+    let stats_w = ctx.measure_text(&stats_text, FontKind::Small10) + 8.0;
+    let stats_right = (14.0 + stats_w).min((copy_r.left - 8.0).max(14.0));
+    surf.draw_text(
+        ctx,
+        &stats_text,
         D2D_RECT_F {
-            left: 12.0,
+            left: 14.0,
             top: footer_top + 1.0,
-            right: w - 12.0,
+            right: stats_right,
             bottom: h,
         },
         FontKind::Small10,
-        th.text_muted,
-        TextAlign::Center,
+        th.text,
+        TextAlign::Left,
     );
+
+    let hint_left = stats_right + 6.0;
+    let hint_right = copy_r.left - 8.0;
+    if hint_right - hint_left >= 120.0 {
+        surf.draw_text(
+            ctx,
+            s.notes_hint,
+            D2D_RECT_F {
+                left: hint_left,
+                top: footer_top + 1.0,
+                right: hint_right,
+                bottom: h,
+            },
+            FontKind::Small10,
+            th.text_muted,
+            TextAlign::Right,
+        );
+    }
 }
 
 pub fn render(
@@ -539,6 +894,31 @@ impl UiShell {
             }
         }
         self.ensure_bright_timer();
+    }
+
+    pub fn toggle_note_checkbox(&mut self, line_idx: usize) {
+        self.popup.notes_high_surrogate = None;
+        if !self.popup.notes_ime_comp.is_empty() {
+            self.popup.notes_ime_comp.clear();
+            ime::cancel_composition(self.popup_hwnd);
+        }
+        if let Some(updated) = toggle_checklist_line(&self.popup.notes_text, line_idx) {
+            self.popup.notes_text = updated;
+            self.mark_notes_dirty();
+            self.popup.notes_follow_caret = false;
+            self.render_popup();
+        }
+    }
+
+    pub fn toggle_last_note_checkbox(&mut self) {
+        self.popup.notes_high_surrogate = None;
+        let max_bytes = MAX_NOTES_BYTES.saturating_sub(self.popup.notes_ime_comp.len());
+        if let Some(updated) = toggle_last_line_checklist_capped(&self.popup.notes_text, max_bytes)
+        {
+            self.popup.notes_text = updated;
+            self.mark_notes_dirty();
+            self.render_popup();
+        }
     }
 
     pub fn flush_pending_notes(&mut self, force: bool) {
@@ -664,5 +1044,76 @@ mod tests {
         for line in wrapped {
             assert_eq!(&src[line.start_byte..line.end_byte], line.text);
         }
+    }
+
+    #[test]
+    fn notes_checklist_parse_and_toggle_preserves_utf8_and_indent() {
+        assert_eq!(parse_checklist_line("- [ ] task"), Some((0, false)));
+        assert_eq!(parse_checklist_line("- [x] done"), Some((0, true)));
+        assert_eq!(parse_checklist_line("  - [X] Tiếng Việt"), Some((2, true)));
+        assert_eq!(parse_checklist_line("\t- [ ] tab"), Some((1, false)));
+        assert_eq!(parse_checklist_line("- [ ]"), Some((0, false)));
+        assert_eq!(parse_checklist_line("- [x]"), Some((0, true)));
+        assert_eq!(parse_checklist_line("- [ ]no-space"), None);
+        assert_eq!(parse_checklist_line("- [?] unknown"), None);
+        assert_eq!(parse_checklist_line("plain text"), None);
+
+        let src = "Tiêu đề\n- [ ] Mua cà phê\n  - [X] Kiểm tra tiếng Việt ệ\nGhi chú\n";
+        let t1 = toggle_checklist_line(src, 1).expect("line 1 should toggle");
+        assert_eq!(
+            t1,
+            "Tiêu đề\n- [x] Mua cà phê\n  - [X] Kiểm tra tiếng Việt ệ\nGhi chú\n"
+        );
+        let t2 = toggle_checklist_line(&t1, 2).expect("line 2 should untick");
+        assert_eq!(
+            t2,
+            "Tiêu đề\n- [x] Mua cà phê\n  - [ ] Kiểm tra tiếng Việt ệ\nGhi chú\n"
+        );
+        assert_eq!(toggle_checklist_line(&t2, 0), None);
+        assert_eq!(toggle_checklist_line(&t2, 99), None);
+    }
+
+    #[test]
+    fn notes_toggle_last_line_checklist_inserts_toggles_and_respects_cap() {
+        assert_eq!(toggle_last_line_checklist(""), Some("- [ ] ".into()));
+        assert_eq!(
+            toggle_last_line_checklist("Dòng 1\n  Ghi chú tiếng Việt"),
+            Some("Dòng 1\n  - [ ] Ghi chú tiếng Việt".into())
+        );
+        assert_eq!(
+            toggle_last_line_checklist("Dòng 1\n  - [ ] Ghi chú tiếng Việt"),
+            Some("Dòng 1\n  - [x] Ghi chú tiếng Việt".into())
+        );
+        assert_eq!(
+            toggle_last_line_checklist("Dòng 1\n  - [X] Xong"),
+            Some("Dòng 1\n  - [ ] Xong".into())
+        );
+        assert_eq!(
+            toggle_last_line_checklist("line\n"),
+            Some("line\n- [ ] ".into())
+        );
+        // Byte cap prevents insertion overflow, while toggling existing item still succeeds.
+        let full_plain = "a".repeat(MAX_NOTES_BYTES - 2);
+        assert_eq!(toggle_last_line_checklist(&full_plain), None);
+        let full_check = format!("- [ ] {}", "a".repeat(MAX_NOTES_BYTES - 6));
+        assert_eq!(full_check.len(), MAX_NOTES_BYTES);
+        assert!(toggle_last_line_checklist(&full_check)
+            .expect("toggling existing checklist keeps length")
+            .starts_with("- [x] "));
+    }
+
+    #[test]
+    fn notes_stats_and_formatting_en_vi() {
+        use crate::core::i18n::Lang;
+
+        assert_eq!(notes_stats(""), (0, 0));
+        assert_eq!(notes_stats("a"), (1, 1));
+        assert_eq!(notes_stats("Tiếng Việt\n- [ ] OK 😀"), (2, 21));
+
+        assert_eq!(format_notes_stats(Lang::En, 0, 0), "0 lines · 0 chars");
+        assert_eq!(format_notes_stats(Lang::En, 1, 1), "1 line · 1 char");
+        assert_eq!(format_notes_stats(Lang::En, 3, 42), "3 lines · 42 chars");
+        assert_eq!(format_notes_stats(Lang::Vi, 1, 1), "1 dòng · 1 ký tự");
+        assert_eq!(format_notes_stats(Lang::Vi, 3, 42), "3 dòng · 42 ký tự");
     }
 }

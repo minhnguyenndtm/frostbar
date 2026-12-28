@@ -124,6 +124,9 @@ pub enum HitAction {
     ClipboardPin(String),
     ClipboardDelete(String),
     ClipboardClearAll,
+    // Notes
+    ToggleNoteCheck(usize),
+    NotesCopy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

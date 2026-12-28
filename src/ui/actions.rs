@@ -353,6 +353,20 @@ impl UiShell {
             HitAction::ClipboardClearAll => {
                 self.clipboard_clear_all();
             }
+            HitAction::ToggleNoteCheck(line_idx) => {
+                self.toggle_note_checkbox(line_idx);
+            }
+            HitAction::NotesCopy => {
+                let text = crate::ui::ime::effective_query(
+                    &self.popup.notes_text,
+                    &self.popup.notes_ime_comp,
+                );
+                if !text.is_empty() {
+                    self.svc.actions.send(SysAction::CopyText(text));
+                    let msg = crate::core::i18n::strings(self.svc.state.lang()).toast_copied;
+                    self.svc.state.set_toast(msg, false, 1600);
+                }
+            }
         }
     }
 

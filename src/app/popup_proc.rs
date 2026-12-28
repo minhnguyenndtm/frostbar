@@ -408,6 +408,8 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.mark_notes_dirty();
                             sh.render_popup();
                         }
+                    } else if vk == VK_RETURN.0 && ctrl_down {
+                        sh.toggle_last_note_checkbox();
                     } else if vk == VK_RETURN.0 {
                         sh.popup.notes_high_surrogate = None;
                         sh.popup.notes_ime_comp.clear();
