@@ -214,6 +214,15 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::OpenSwitcher => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ =
+                            PostMessageW(HWND(ipc as _), WM_OPEN_SWITCHER, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
             WmCommand::PickColor { rgb } => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {
@@ -417,6 +426,8 @@ impl super::WmRuntime {
                 let (km, _) = crate::wm::hotkeys::compile_keybindings(&self.cfg.keybindings);
                 self.hk_handle.update_keymap(km);
                 self.hk_handle.set_resize_step(self.cfg.resize_step);
+                self.hk_handle
+                    .set_workspace_alt_tab(self.cfg.workspace_alt_tab);
                 self.last_placed_rects.clear();
                 self.apply_layout(false, false);
             }

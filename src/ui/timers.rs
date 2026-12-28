@@ -467,6 +467,11 @@ impl UiShell {
                         alpha,
                     );
                 }
+                if self.popup.kind == Some(super::PopupKind::Switcher)
+                    && self.popup.switcher_live_preview_ok
+                {
+                    self.thumb.reposition_offset(dy, alpha);
+                }
             }
         }
 

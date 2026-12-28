@@ -28,6 +28,8 @@ pub struct WmConfig {
     pub focus_follows_mouse: bool,
     /// Hold Alt + left-drag to move (auto-floating tiled windows) or right-drag to resize floating windows (opt-in).
     pub alt_drag_windows: bool,
+    /// Use FrostBar's live-preview Alt+Tab switcher on all workspaces, not only `0 Desk` (opt-in).
+    pub workspace_alt_tab: bool,
     /// Derived from `Config::bar_position == "bottom"` (not persisted in `config.json`).
     #[serde(skip)]
     pub bar_at_bottom: bool,
@@ -67,6 +69,7 @@ impl Default for WmConfig {
             follow_on_move: true,
             focus_follows_mouse: false,
             alt_drag_windows: false,
+            workspace_alt_tab: false,
             bar_at_bottom: false,
             workspaces: (1..=6).map(|i| i.to_string()).collect(),
             workspace_monitors: std::collections::BTreeMap::new(),

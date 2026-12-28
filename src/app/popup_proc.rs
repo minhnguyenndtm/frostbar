@@ -14,6 +14,7 @@ use frostbar::ui::popups::notes::{
 };
 use frostbar::ui::popups::overview::{resolve_overview_key, OverviewKeyAction};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
+use frostbar::ui::popups::switcher::{self, resolve_switcher_key, SwitcherKeyAction};
 use frostbar::ui::popups::system::{resolve_system_key, SystemKeyAction};
 use frostbar::ui::popups::wallpapers::{resolve_wallpaper_key, WpKeyAction};
 use frostbar::ui::{ControlTab, HitAction, PopupKind, UiShell};
@@ -55,6 +56,7 @@ fn is_text_input_active(sh: &UiShell) -> bool {
             PopupKind::Calendar
                 | PopupKind::System
                 | PopupKind::Palette
+                | PopupKind::Switcher
                 | PopupKind::Cheatsheet
                 | PopupKind::Notes
                 | PopupKind::Clipboard
@@ -141,6 +143,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     Some(PopupKind::System) => sh.sys_sync_hover(x, y),
                     Some(PopupKind::Overview) => sh.overview_sync_hover(x, y),
                     Some(PopupKind::Wallpapers) => sh.wp_sync_hover(x, y),
+                    Some(PopupKind::Switcher) => sh.switcher_sync_hover(x, y),
                     _ => false,
                 };
                 if (changed || sel_changed)
@@ -237,6 +240,12 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         hit_app_session_for_middle_click(&sh.popup.hits, x, y).map(str::to_string)
                     {
                         sh.handle_action(HitAction::ToggleAppSessionMute(id), None, false, true);
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Switcher) {
+                    if let Some(HitAction::FocusWindow(id)) =
+                        UiShell::hit_test(&sh.popup.hits, x, y).map(|h| h.action.clone())
+                    {
+                        sh.switcher_close_window_id(&id);
                     }
                 } else if let Some(action) = UiShell::hit_test(&sh.popup.hits, x, y)
                     .map(|h| h.action.clone())
@@ -352,7 +361,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     }
                     Some(PopupKind::Switcher) => {
-                        let len = sh.popup.switcher_entries.len();
+                        let len = switcher::filtered_indices(&sh.popup).len();
                         if len > 1 {
                             let cur = sh.popup.switcher_selected.min(len - 1);
                             sh.popup.switcher_selected = if delta > 0.0 {
@@ -679,6 +688,56 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             }
                         }
                     }
+                } else if sh.popup.kind == Some(PopupKind::Switcher) {
+                    let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                    let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+                    let has_filter = !sh.popup.switcher_query.is_empty()
+                        || !sh.popup.switcher_ime_comp.is_empty();
+                    if let Some(act) =
+                        resolve_switcher_key(vk, ctrl_down, alt_down, shift_down, has_filter)
+                    {
+                        match act {
+                            SwitcherKeyAction::ClosePopup => sh.close_popup(),
+                            SwitcherKeyAction::ClearFilter => {
+                                sh.popup.switcher_high_surrogate = None;
+                                sh.popup.switcher_ime_comp.clear();
+                                sh.popup.switcher_query.clear();
+                                ime::cancel_composition(hwnd);
+                                sh.on_switcher_filter_changed();
+                            }
+                            SwitcherKeyAction::MoveSelection(delta) => {
+                                sh.switcher_move_selection(delta);
+                            }
+                            SwitcherKeyAction::ToggleScope => sh.switcher_toggle_scope(),
+                            SwitcherKeyAction::CommitSelected => sh.switcher_commit(),
+                            SwitcherKeyAction::CloseSelected => sh.switcher_close_selected(),
+                            SwitcherKeyAction::Backspace => {
+                                sh.popup.switcher_high_surrogate = None;
+                                if sh.popup.switcher_query.pop().is_some() {
+                                    sh.on_switcher_filter_changed();
+                                }
+                            }
+                            SwitcherKeyAction::ClearQuery => {
+                                sh.popup.switcher_high_surrogate = None;
+                                let had_comp = !sh.popup.switcher_ime_comp.is_empty();
+                                sh.popup.switcher_ime_comp.clear();
+                                ime::cancel_composition(hwnd);
+                                if !sh.popup.switcher_query.is_empty() || had_comp {
+                                    sh.popup.switcher_query.clear();
+                                    sh.on_switcher_filter_changed();
+                                }
+                            }
+                            SwitcherKeyAction::PasteQuery => {
+                                if let Some(text) = read_clipboard_text(hwnd) {
+                                    sh.popup.switcher_high_surrogate = None;
+                                    sh.popup.switcher_ime_comp.clear();
+                                    ime::cancel_composition(hwnd);
+                                    append_sanitized_query(&mut sh.popup.switcher_query, &text);
+                                    sh.on_switcher_filter_changed();
+                                }
+                            }
+                        }
+                    }
                 } else if vk == VK_ESCAPE.0 {
                     sh.close_popup();
                 } else if sh.popup.kind == Some(PopupKind::Media) {
@@ -992,6 +1051,19 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     } else if vis {
                         sh.render_popup();
                     }
+                } else if sh.popup.kind == Some(PopupKind::Switcher) {
+                    let (vis, eff) = ime::apply_ime_update(
+                        &mut sh.popup.switcher_query,
+                        &mut sh.popup.switcher_ime_comp,
+                        res_str.as_deref(),
+                        comp_str.as_deref(),
+                        MAX_WP_QUERY_CHARS,
+                    );
+                    if eff {
+                        sh.on_switcher_filter_changed();
+                    } else if vis {
+                        sh.render_popup();
+                    }
                 } else if sh.popup.kind == Some(PopupKind::Palette) {
                     let (vis, eff) = ime::apply_ime_update(
                         &mut sh.popup.palette_query,
@@ -1122,6 +1194,11 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 {
                     sh.popup.sys_ime_comp.clear();
                     sh.on_sys_filter_changed();
+                } else if sh.popup.kind == Some(PopupKind::Switcher)
+                    && !sh.popup.switcher_ime_comp.is_empty()
+                {
+                    sh.popup.switcher_ime_comp.clear();
+                    sh.on_switcher_filter_changed();
                 } else if sh.popup.kind == Some(PopupKind::Palette)
                     && !sh.popup.palette_ime_comp.is_empty()
                 {
@@ -1285,6 +1362,18 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.popup.clip_selected = 0;
                             sh.popup.clip_scroll = 0;
                             sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Switcher) {
+                    if let Some(ch) =
+                        decode_utf16_unit(&mut sh.popup.switcher_high_surrogate, wp.0 as u32)
+                    {
+                        if !ch.is_control()
+                            && sh.popup.switcher_query.chars().count() < MAX_WP_QUERY_CHARS
+                        {
+                            sh.popup.switcher_ime_comp.clear();
+                            sh.popup.switcher_query.push(ch);
+                            sh.on_switcher_filter_changed();
                         }
                     }
                 } else if sh.popup.kind == Some(PopupKind::Palette) {

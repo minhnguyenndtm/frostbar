@@ -34,6 +34,7 @@ pub struct UiShell {
     pub bars: Vec<BarWindow>,
     pub popup_hwnd: HWND,
     pub popup: PopupState,
+    pub thumb: popups::thumb::DwmThumbnailHost,
     pub tooltip: TooltipWindow,
     pub osd: osd::OsdWindow,
     pub borders: BorderManager,
@@ -59,6 +60,7 @@ impl UiShell {
         let cfg = svc.state.config_snapshot();
         crate::surface::set_software_render(cfg.software_render);
         let ctx = D2DContext::new(&cfg.font_family)?;
+        let thumb = popups::thumb::DwmThumbnailHost::new(hinstance)?;
         let tooltip = TooltipWindow::new(hinstance)?;
         let osd = osd::OsdWindow::new(hinstance)?;
         let popup_hwnd = unsafe {
@@ -87,6 +89,7 @@ impl UiShell {
             bars: Vec::new(),
             popup_hwnd,
             popup: PopupState::default(),
+            thumb,
             tooltip,
             osd,
             borders: BorderManager::new(hinstance),
@@ -512,6 +515,7 @@ impl UiShell {
         self.stop_bright_timer();
         self.borders.destroy_all();
         self.close_popup();
+        self.thumb.destroy();
         self.tooltip.destroy();
         self.osd.destroy();
         for mut b in self.bars.drain(..) {

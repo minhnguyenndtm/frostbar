@@ -5,8 +5,8 @@ use std::sync::{Arc, RwLock};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY, VK_DELETE, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_PACKET,
-    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_TAB,
+    VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN,
+    VK_PACKET, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, PostMessageW, HHOOK, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED,
@@ -28,6 +28,7 @@ pub(super) struct HookCtx {
     pub(super) paused: Arc<AtomicBool>,
     pub(super) keymap: Arc<RwLock<CustomKeymap>>,
     pub(super) on_desk: Arc<AtomicBool>,
+    pub(super) workspace_alt_tab: Arc<AtomicBool>,
     pub(super) switcher_active: Arc<AtomicBool>,
     pub(super) ipc_hwnd: Arc<AtomicIsize>,
     pub(super) merge_mode: Arc<AtomicBool>,
@@ -161,11 +162,12 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                         let mods = current_modifiers();
                         let active = ctx.switcher_active.load(Ordering::Acquire);
                         let on_desk = ctx.on_desk.load(Ordering::Acquire);
+                        let ws_alt_tab = ctx.workspace_alt_tab.load(Ordering::Acquire);
                         let paused = ctx.paused.load(Ordering::Acquire);
                         if mods.alt
                             && !mods.ctrl
                             && !mods.any_win()
-                            && (on_desk || active)
+                            && (on_desk || ws_alt_tab || active)
                             && !paused
                         {
                             // Mask the swallowed Alt+Tab so releasing Alt won't focus app menu bars.
@@ -182,6 +184,15 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                             }
                             return Some(LRESULT(1));
                         }
+                    } else if (vk == VK_DOWN.0 as u32 || vk == VK_UP.0 as u32)
+                        && ctx.switcher_active.load(Ordering::Acquire)
+                    {
+                        let step_wp = WPARAM(if vk == VK_UP.0 as u32 { 1 } else { 0 });
+                        unsafe {
+                            let _ =
+                                PostMessageW(HWND(ipc as _), WM_SWITCHER_STEP, step_wp, LPARAM(0));
+                        }
+                        return Some(LRESULT(1));
                     } else if is_switcher_close_key(vk)
                         && ctx.switcher_active.load(Ordering::Acquire)
                     {

@@ -3183,8 +3183,8 @@ fn switcher_popup_footer_hint_renders_en_vi_frost_and_liquid_glass() {
             "switcher hint missing Del/W: {hint}"
         );
         assert!(
-            ctx.measure_text(hint, FontKind::Small10) < 520.0 - 24.0,
-            "switcher hint overflows 520px popup: {hint}"
+            ctx.measure_text(hint, FontKind::Small10) < 760.0 - 24.0,
+            "switcher hint overflows 760px popup: {hint}"
         );
     }
 
@@ -3199,6 +3199,8 @@ fn switcher_popup_footer_hint_renders_en_vi_frost_and_liquid_glass() {
                 format!("app{i}")
             },
             workspace_label: format!("WS {}", (i % 3) + 1),
+            workspace_name: format!("{}", (i % 3) + 1),
+            is_displayed: i % 2 == 0,
             is_minimized: i % 4 == 0,
         })
         .collect();
@@ -3209,7 +3211,7 @@ fn switcher_popup_footer_hint_renders_en_vi_frost_and_liquid_glass() {
             state.set_lang(lang);
             let mut popup = PopupState {
                 kind: Some(PopupKind::Switcher),
-                surface: LayeredSurface::new(&ctx, 520, 420, 96.0).ok(),
+                surface: LayeredSurface::new(&ctx, 760, 440, 96.0).ok(),
                 switcher_entries: entries.clone(),
                 switcher_selected: 10,
                 ..Default::default()
@@ -3217,8 +3219,8 @@ fn switcher_popup_footer_hint_renders_en_vi_frost_and_liquid_glass() {
             crate::ui::popups::switcher::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
             assert_eq!(
                 popup.hits.len(),
-                9,
-                "420px switcher with 28px footer should fit 9 rows ({preset}, {lang:?})"
+                8,
+                "440px switcher with search bar and 28px footer should fit 8 rows ({preset}, {lang:?})"
             );
             for h in &popup.hits {
                 assert!(matches!(h.action, HitAction::FocusWindow(_)));
@@ -3306,7 +3308,7 @@ fn settings_hotkey_keys_and_tabs_render_cleanly() {
             for (tab, expected_toggles) in [
                 (SettingsTab::General, 11usize),
                 (SettingsTab::Bar, 13usize),
-                (SettingsTab::Wm, 7usize),
+                (SettingsTab::Wm, 8usize),
             ] {
                 let surf = LayeredSurface::new(&ctx, 520, 540, 96.0).expect("surface");
                 let mut popup = PopupState {

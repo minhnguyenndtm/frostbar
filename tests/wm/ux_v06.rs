@@ -476,7 +476,7 @@ fn popup_switcher_render_offscreen_covers_empty_single_many_and_unicode() {
             process_name: String::new(),
             title: "Tài liệu rất dài với tiếng Việt có dấu — Kiểm thử 🌟".into(),
             workspace_label: "0".into(),
-            is_minimized: false,
+            ..Default::default()
         }];
         popup.switcher_selected = 0;
         popup.hits.clear();
@@ -492,6 +492,8 @@ fn popup_switcher_render_offscreen_covers_empty_single_many_and_unicode() {
                 process_name: format!("app{i}"),
                 title: format!("Window Title Number {i} - Extra Long Text For Clipping"),
                 workspace_label: format!("{}", (i % 6) + 1),
+                workspace_name: format!("{}", (i % 6) + 1),
+                is_displayed: i % 3 == 0,
                 is_minimized: i % 5 == 0,
             })
             .collect();
@@ -519,6 +521,97 @@ fn switcher_first_open_keeps_mru_zero_and_steps_on_subsequent_tabs() {
     assert_eq!(next_switcher_index(0, 4, false, false), 1);
     assert_eq!(next_switcher_index(3, 4, false, false), 0);
     assert_eq!(next_switcher_index(0, 4, true, false), 3);
+}
+
+#[test]
+fn switcher_filter_keys_and_workspace_alt_tab_behavior() {
+    use frostbar::ui::popups::next_switcher_index_ext;
+    use frostbar::ui::popups::switcher::{
+        filter_switcher_entries, resolve_switcher_key, SwitcherKeyAction,
+    };
+    use frostbar::wm::WmCommand;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_BACK, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_TAB, VK_UP,
+    };
+
+    let entries = vec![
+        SwitcherEntry {
+            hwnd: 1,
+            win_id: "1".into(),
+            process_name: "code.exe".into(),
+            title: "frostbar — Báo cáo".into(),
+            workspace_label: "Dev".into(),
+            workspace_name: "1".into(),
+            is_displayed: true,
+            is_minimized: false,
+        },
+        SwitcherEntry {
+            hwnd: 2,
+            win_id: "2".into(),
+            process_name: "notepad.exe".into(),
+            title: "notes.md".into(),
+            workspace_label: "2".into(),
+            workspace_name: "2".into(),
+            is_displayed: false,
+            is_minimized: false,
+        },
+    ];
+    assert_eq!(filter_switcher_entries(&entries, "", None), vec![0, 1]);
+    assert_eq!(filter_switcher_entries(&entries, "báo dev", None), vec![0]);
+    assert_eq!(filter_switcher_entries(&entries, "", Some("2")), vec![1]);
+    assert!(filter_switcher_entries(&entries, "code", Some("2")).is_empty());
+
+    assert_eq!(
+        resolve_switcher_key(VK_ESCAPE.0, false, false, false, true),
+        Some(SwitcherKeyAction::ClearFilter)
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_ESCAPE.0, false, false, false, false),
+        Some(SwitcherKeyAction::ClosePopup)
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_TAB.0, true, false, false, false),
+        Some(SwitcherKeyAction::ToggleScope)
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_TAB.0, false, false, true, false),
+        Some(SwitcherKeyAction::MoveSelection(-1))
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_DOWN.0, false, false, false, false),
+        Some(SwitcherKeyAction::MoveSelection(1))
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_UP.0, false, false, false, false),
+        Some(SwitcherKeyAction::MoveSelection(-1))
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_RETURN.0, false, false, false, false),
+        Some(SwitcherKeyAction::CommitSelected)
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_DELETE.0, false, false, false, false),
+        Some(SwitcherKeyAction::CloseSelected)
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_BACK.0, false, false, false, false),
+        Some(SwitcherKeyAction::Backspace)
+    );
+    assert_eq!(
+        resolve_switcher_key(VK_BACK.0, true, false, false, false),
+        Some(SwitcherKeyAction::ClearQuery)
+    );
+
+    assert_eq!(next_switcher_index_ext(0, 3, false, true, false), 0);
+    assert_eq!(next_switcher_index_ext(0, 3, false, true, true), 1);
+    assert_eq!(next_switcher_index_ext(0, 1, false, true, true), 0);
+    assert_eq!(next_switcher_index_ext(0, 3, true, true, true), 2);
+
+    assert!(!Config::default().wm.workspace_alt_tab);
+    assert_eq!(
+        WmCommand::parse("open-switcher"),
+        Some(WmCommand::OpenSwitcher)
+    );
 }
 
 #[test]

@@ -180,6 +180,7 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         "try_mode": state.is_try_mode(),
         "bar_position": cfg.bar_position,
         "pinned_apps_count": cfg.pinned_apps.len(),
+        "workspace_alt_tab": cfg.wm.workspace_alt_tab,
         "theme": cfg.theme,
         "glass_variant": cfg.glass_variant,
         "glass_appearance": cfg.glass_appearance,

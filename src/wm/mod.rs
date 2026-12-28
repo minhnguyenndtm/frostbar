@@ -101,6 +101,7 @@ pub enum WmCommand {
     OpenOverview,
     OpenClipboard,
     OpenQuickSettings,
+    OpenSwitcher,
     PickColor {
         rgb: bool,
     },
@@ -366,6 +367,7 @@ impl WmCommand {
             "open-overview" => Some(Self::OpenOverview),
             "open-clipboard" => Some(Self::OpenClipboard),
             "open-quick-settings" => Some(Self::OpenQuickSettings),
+            "open-switcher" => Some(Self::OpenSwitcher),
             "pick-color" => match tokens.len() {
                 1 => Some(Self::PickColor { rgb: false }),
                 2 if tokens[1] == "--rgb" => Some(Self::PickColor { rgb: true }),

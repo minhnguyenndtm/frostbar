@@ -67,8 +67,8 @@ impl UiShell {
                 400.min((mon.logical_height() - 60).max(200)),
             ),
             PopupKind::Switcher => (
-                520.min((mon.logical_width() - 24).max(200)),
-                420.min((mon.logical_height() - 60).max(200)),
+                760.min((mon.logical_width() - 24).max(200)),
+                440.min((mon.logical_height() - 60).max(200)),
             ),
             PopupKind::Media => (
                 348.min((mon.logical_width() - 24).max(200)),
@@ -278,6 +278,7 @@ impl UiShell {
                 self.refresh_palette_entries();
             }
             PopupKind::Switcher => {
+                self.popup.clear_switcher_state();
                 self.popup.switcher_entries = self
                     .svc
                     .state
@@ -285,6 +286,13 @@ impl UiShell {
                     .read()
                     .map(|g| crate::core::state::build_switcher_entries(&g))
                     .unwrap_or_default();
+                self.popup.switcher_focused_ws = self
+                    .svc
+                    .state
+                    .wm
+                    .read()
+                    .ok()
+                    .and_then(|g| g.focused_workspace_name());
                 self.popup.switcher_selected = 0;
             }
             PopupKind::Media => {
@@ -396,6 +404,7 @@ impl UiShell {
                 | PopupKind::Palette
                 | PopupKind::Wallpapers
                 | PopupKind::Media
+                | PopupKind::Switcher
                 | PopupKind::Cheatsheet
                 | PopupKind::Notes
                 | PopupKind::Overview
@@ -476,7 +485,8 @@ impl UiShell {
         self.popup.palette_high_surrogate = None;
         crate::ui::ime::cancel_composition(self.popup_hwnd);
         self.popup.switcher_entries.clear();
-        self.popup.switcher_selected = 0;
+        self.popup.clear_switcher_state();
+        self.thumb.hide();
         self.popup.clear_cheatsheet_filter();
         if self.popup.notes_dirty {
             self.save_notes_now();
@@ -540,7 +550,7 @@ impl UiShell {
             0
         };
         let bar_bottom = self.svc.state.bar_is_bottom();
-        let (x, y, _lw, _lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
+        let (x, y, lw, lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
             kind,
             &mon,
             bar_offset_y,
@@ -596,6 +606,21 @@ impl UiShell {
             self.popup.last_glass_light = None;
             false
         };
+        if kind == PopupKind::Switcher {
+            let scale = mon.scale();
+            let pbox = switcher::switcher_preview_box(lw as f32, lh as f32);
+            let phys_box = (
+                x + (pbox.left * scale).round() as i32,
+                y + dy + (pbox.top * scale).round() as i32,
+                ((pbox.right - pbox.left) * scale).round() as i32,
+                ((pbox.bottom - pbox.top) * scale).round() as i32,
+            );
+            let sel_hwnd = switcher::selected_filtered_entry(&self.popup).map(|e| e.hwnd);
+            self.popup.switcher_live_preview_ok =
+                sel_hwnd.is_some_and(|src| self.thumb.sync(src, phys_box, alpha));
+        } else {
+            self.thumb.hide();
+        }
         let Some(surf) = self.popup.surface.as_ref() else {
             return;
         };

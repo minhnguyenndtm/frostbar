@@ -222,7 +222,7 @@ fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
         PopupKind::System => (420, 460),
         PopupKind::Wallpapers => (780, 540),
         PopupKind::Palette => (560, 400),
-        PopupKind::Switcher => (520, 420),
+        PopupKind::Switcher => (760, 440),
         PopupKind::Media => (380, 480),
         PopupKind::Cheatsheet => (680, 480),
         PopupKind::Notes => (480, 420),
@@ -318,6 +318,8 @@ fn popup_switcher_renders_hits_in_en_and_vi() {
                 process_name: "firefox.exe".into(),
                 title: "Example page title".into(),
                 workspace_label: "1".into(),
+                workspace_name: "1".into(),
+                is_displayed: true,
                 is_minimized: false,
             },
             frostbar::core::state::SwitcherEntry {
@@ -326,12 +328,26 @@ fn popup_switcher_renders_hits_in_en_and_vi() {
                 process_name: String::new(),
                 title: "Terminal".into(),
                 workspace_label: "2".into(),
+                workspace_name: "2".into(),
+                is_displayed: false,
                 is_minimized: true,
             },
         ];
         popup.switcher_selected = 1;
         popup_switcher::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
         assert!(!popup.hits.is_empty(), "switcher should register hit rects");
+
+        // Also exercise filtered + workspace scope pill rendering.
+        popup.switcher_focused_ws = Some("1".into());
+        popup.switcher_workspace_only = true;
+        popup.switcher_query = "fire".into();
+        popup.switcher_selected = 0;
+        popup.hits.clear();
+        popup_switcher::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        assert!(popup
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, frostbar::ui::HitAction::SwitcherToggleScope)));
     }
 }
 

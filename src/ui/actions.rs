@@ -237,6 +237,9 @@ impl UiShell {
                 self.render_popup();
             }
             HitAction::MixerAppRow(_) => {}
+            HitAction::SwitcherToggleScope => {
+                self.switcher_toggle_scope();
+            }
             HitAction::ToggleTray => {} // handled in main with specific bar index
             HitAction::TrayClick(id) => {
                 let act = if is_right {

@@ -770,6 +770,15 @@ pub fn draw_content(
                 ),
                 value: cfg.wm.alt_drag_windows,
             },
+            ToggleItem {
+                key_path: &["wm", "workspace_alt_tab"],
+                label: tr(
+                    lang,
+                    "Use FrostBar Alt+Tab on all workspaces",
+                    "Dùng Alt+Tab của FrostBar trên mọi workspace",
+                ),
+                value: cfg.wm.workspace_alt_tab,
+            },
         ],
     };
 

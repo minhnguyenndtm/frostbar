@@ -2,7 +2,7 @@ use crate::core::i18n::strings;
 use crate::core::palette::{self as core_palette, PaletteAction, PaletteContext, PaletteMode};
 use crate::services::actions::SysAction;
 use crate::ui::popups::palette;
-use crate::ui::{MonitorInfo, PopupKind, UiShell};
+use crate::ui::{HitAction, MonitorInfo, PopupKind, UiShell};
 use crate::wm::WmCommand;
 
 /// Computes the next selected row in the `0 Desk` Alt+Tab switcher.
@@ -28,6 +28,22 @@ pub fn next_switcher_index(cur: usize, len: usize, reverse: bool, just_opened: b
     }
 }
 
+/// Extends `next_switcher_index` for `wm.workspace_alt_tab`: on a normal workspace
+/// (where window #0 is already focused), start forward `Alt+Tab` on MRU #1.
+pub fn next_switcher_index_ext(
+    cur: usize,
+    len: usize,
+    reverse: bool,
+    just_opened: bool,
+    start_at_second: bool,
+) -> usize {
+    if just_opened && !reverse && start_at_second && len > 1 {
+        1
+    } else {
+        next_switcher_index(cur, len, reverse, just_opened)
+    }
+}
+
 /// Drops the entry at `selected` and returns the new selection (clamped to the last row).
 pub fn remove_switcher_entry(
     entries: &mut Vec<crate::core::state::SwitcherEntry>,
@@ -40,24 +56,99 @@ pub fn remove_switcher_entry(
 }
 
 impl UiShell {
+    pub fn open_switcher_on_focused_monitor(&mut self) {
+        if let Some(m) = self.focused_or_primary_monitor() {
+            self.open_popup(PopupKind::Switcher, m);
+        }
+    }
+
     pub fn switcher_close_selected(&mut self) {
         if self.popup.kind != Some(PopupKind::Switcher) {
             return;
         }
-        let Some(hwnd) = self
-            .popup
-            .switcher_entries
-            .get(self.popup.switcher_selected)
-            .map(|e| e.hwnd)
-        else {
+        let indices = crate::ui::popups::switcher::filtered_indices(&self.popup);
+        let Some(&real_idx) = indices.get(
+            self.popup
+                .switcher_selected
+                .min(indices.len().saturating_sub(1)),
+        ) else {
+            return;
+        };
+        let Some(hwnd) = self.popup.switcher_entries.get(real_idx).map(|e| e.hwnd) else {
             return;
         };
         self.svc.actions.send(SysAction::CloseWindow(hwnd));
-        self.popup.switcher_selected = remove_switcher_entry(
-            &mut self.popup.switcher_entries,
-            self.popup.switcher_selected,
-        );
+        let _ = remove_switcher_entry(&mut self.popup.switcher_entries, real_idx);
+        let new_len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
+        self.popup.switcher_selected = self.popup.switcher_selected.min(new_len.saturating_sub(1));
         self.render_popup();
+    }
+
+    pub fn switcher_close_window_id(&mut self, win_id: &str) {
+        if self.popup.kind != Some(PopupKind::Switcher) {
+            return;
+        }
+        let Some(real_idx) = self
+            .popup
+            .switcher_entries
+            .iter()
+            .position(|e| e.win_id == win_id)
+        else {
+            return;
+        };
+        let hwnd = self.popup.switcher_entries[real_idx].hwnd;
+        self.svc.actions.send(SysAction::CloseWindow(hwnd));
+        let _ = remove_switcher_entry(&mut self.popup.switcher_entries, real_idx);
+        let new_len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
+        self.popup.switcher_selected = self.popup.switcher_selected.min(new_len.saturating_sub(1));
+        self.render_popup();
+    }
+
+    pub fn on_switcher_filter_changed(&mut self) {
+        self.popup.switcher_selected = 0;
+        self.render_popup();
+    }
+
+    pub fn switcher_toggle_scope(&mut self) {
+        if self.popup.switcher_focused_ws.is_some() {
+            self.popup.switcher_workspace_only = !self.popup.switcher_workspace_only;
+            self.popup.switcher_selected = 0;
+            self.render_popup();
+        }
+    }
+
+    pub fn switcher_move_selection(&mut self, delta: isize) {
+        let len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
+        if len == 0 {
+            return;
+        }
+        let cur = self.popup.switcher_selected.min(len - 1) as isize;
+        let next = (cur + delta).rem_euclid(len as isize) as usize;
+        if next != self.popup.switcher_selected {
+            self.popup.switcher_selected = next;
+            self.render_popup();
+        }
+    }
+
+    pub fn switcher_sync_hover(&mut self, x: f32, y: f32) -> bool {
+        let Some(HitAction::FocusWindow(win_id)) =
+            UiShell::hit_test(&self.popup.hits, x, y).map(|h| h.action.clone())
+        else {
+            return false;
+        };
+        let indices = crate::ui::popups::switcher::filtered_indices(&self.popup);
+        let Some(pos) = indices
+            .iter()
+            .position(|&idx| self.popup.switcher_entries[idx].win_id == win_id)
+        else {
+            return false;
+        };
+        if pos != self.popup.switcher_selected {
+            self.popup.switcher_selected = pos;
+            true
+        } else {
+            false
+        }
     }
 
     pub fn open_wallpapers_on_focused_monitor(&mut self) {
@@ -356,12 +447,19 @@ impl UiShell {
                 return;
             }
         }
-        let len = self.popup.switcher_entries.len();
+        let len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
         if len == 0 {
             self.close_popup();
             return;
         }
-        let next = next_switcher_index(self.popup.switcher_selected, len, reverse, just_opened);
+        let on_desk = self.svc.state.wm.read().map(|g| g.on_desk).unwrap_or(true);
+        let next = next_switcher_index_ext(
+            self.popup.switcher_selected,
+            len,
+            reverse,
+            just_opened,
+            !on_desk,
+        );
         let changed = self.popup.switcher_selected != next;
         self.popup.switcher_selected = next;
         if !just_opened || changed {
@@ -370,11 +468,8 @@ impl UiShell {
     }
 
     pub fn switcher_commit(&mut self) {
-        let Some(entry) = self
-            .popup
-            .switcher_entries
-            .get(self.popup.switcher_selected)
-            .cloned()
+        let Some(entry) =
+            crate::ui::popups::switcher::selected_filtered_entry(&self.popup).cloned()
         else {
             self.close_popup();
             return;
@@ -401,10 +496,7 @@ mod tests {
         SwitcherEntry {
             hwnd: h,
             win_id: h.to_string(),
-            process_name: String::new(),
-            title: String::new(),
-            workspace_label: String::new(),
-            is_minimized: false,
+            ..Default::default()
         }
     }
 

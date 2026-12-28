@@ -847,6 +847,15 @@ pub(super) fn push_commands(
             });
         }
     }
+    push_command(
+        out,
+        term,
+        lang,
+        "Window: Live Switcher",
+        "Cửa sổ: Chuyển cửa sổ (Xem trước)",
+        "open-switcher · alt tab · preview",
+        PaletteAction::WmCmd(WmCommand::OpenSwitcher),
+    );
     let before_clip = out.len();
     push_command(
         out,

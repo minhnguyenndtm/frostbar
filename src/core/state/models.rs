@@ -65,13 +65,15 @@ pub struct WmState {
     pub named_scratchpads: std::collections::BTreeMap<String, (Option<isize>, bool)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SwitcherEntry {
     pub hwnd: isize,
     pub win_id: String,
     pub process_name: String,
     pub title: String,
     pub workspace_label: String,
+    pub workspace_name: String,
+    pub is_displayed: bool,
     pub is_minimized: bool,
 }
 
@@ -89,6 +91,8 @@ pub fn build_switcher_entries(wm: &WmState) -> Vec<SwitcherEntry> {
                     process_name: w.process_name.clone(),
                     title: w.title.clone(),
                     workspace_label: workspace_label.clone(),
+                    workspace_name: ws.name.clone(),
+                    is_displayed: ws.is_displayed,
                     is_minimized: w.is_minimized,
                 });
             }

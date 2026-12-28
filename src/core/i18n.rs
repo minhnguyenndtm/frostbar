@@ -246,7 +246,8 @@ static EN: Strings = Strings {
     palette_placeholder: "Type a command, > cmd, # ws, ! shell, = calc, @ clip...",
     palette_empty: "No matching results",
     palette_hint: "↑↓ Navigate · Enter Run · Esc Close",
-    switcher_hint: "Tab Next · Del/W Close · Release Alt Switch · Esc Cancel",
+    switcher_hint:
+        "Type filter · Tab/↑↓ Next · Ctrl+Tab Scope · Del/W Close · Enter/Release Alt Switch · Esc",
     palette_mode_all: "All",
     palette_mode_win: "Win",
     palette_mode_cmd: "Cmd",
@@ -399,7 +400,8 @@ static VI: Strings = Strings {
     palette_placeholder: "Tìm cửa sổ, > lệnh, # ws, ! shell, = calc, @ clip...",
     palette_empty: "Không có kết quả phù hợp",
     palette_hint: "↑↓ Chọn · Enter Chạy · Esc Đóng",
-    switcher_hint: "Tab Chọn · Del/W Đóng · Thả Alt Chuyển · Esc Hủy",
+    switcher_hint:
+        "Gõ lọc · Tab/↑↓ Chọn · Ctrl+Tab Phạm vi · Del/W Đóng · Enter/Thả Alt Chuyển · Esc",
     palette_mode_all: "Tất cả",
     palette_mode_win: "Cửa sổ",
     palette_mode_cmd: "Lệnh",

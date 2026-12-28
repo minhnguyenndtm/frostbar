@@ -167,6 +167,8 @@ pub enum HitAction {
     ToggleConfigBool(&'static [&'static str], bool),
     SetConfigString(&'static [&'static str], &'static str),
     OpenConfigFile,
+    // Switcher
+    SwitcherToggleScope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,6 +448,12 @@ pub struct PopupState {
     // Switcher
     pub switcher_entries: Vec<crate::core::state::SwitcherEntry>,
     pub switcher_selected: usize,
+    pub switcher_query: String,
+    pub switcher_ime_comp: String,
+    pub switcher_high_surrogate: Option<u16>,
+    pub switcher_workspace_only: bool,
+    pub switcher_live_preview_ok: bool,
+    pub switcher_focused_ws: Option<String>,
     // Cheatsheet
     pub cheatsheet_query: String,
     pub cheatsheet_ime_comp: String,
@@ -559,6 +567,12 @@ impl Default for PopupState {
             palette_inspect: None,
             switcher_entries: Vec::new(),
             switcher_selected: 0,
+            switcher_query: String::new(),
+            switcher_ime_comp: String::new(),
+            switcher_high_surrogate: None,
+            switcher_workspace_only: false,
+            switcher_live_preview_ok: false,
+            switcher_focused_ws: None,
             cheatsheet_query: String::new(),
             cheatsheet_ime_comp: String::new(),
             cheatsheet_high_surrogate: None,
@@ -647,6 +661,16 @@ impl PopupState {
         self.notes_search_high_surrogate = None;
         self.notes_match_idx = 0;
         self.notes_follow_match = false;
+    }
+
+    pub fn clear_switcher_state(&mut self) {
+        self.switcher_query.clear();
+        self.switcher_ime_comp.clear();
+        self.switcher_high_surrogate = None;
+        self.switcher_workspace_only = false;
+        self.switcher_live_preview_ok = false;
+        self.switcher_focused_ws = None;
+        self.switcher_selected = 0;
     }
 }
 
