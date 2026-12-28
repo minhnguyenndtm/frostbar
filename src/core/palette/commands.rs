@@ -782,6 +782,15 @@ pub(super) fn push_commands(
         "Alt+/ · open-cheatsheet",
         PaletteAction::OpenPopup(PopupKind::Cheatsheet),
     );
+    push_command(
+        out,
+        term,
+        lang,
+        "Quick Settings",
+        "Cài đặt nhanh",
+        "Alt+, · open-quick-settings · cai dat",
+        PaletteAction::OpenPopup(PopupKind::Settings),
+    );
     let before_notes = out.len();
     push_command(
         out,

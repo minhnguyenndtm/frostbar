@@ -8,8 +8,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::surface::ScreenRegion;
 use crate::ui::popups::{
-    calendar, cheatsheet, clipboard, control, media, notes, overview, palette, switcher, system,
-    wallpapers,
+    calendar, cheatsheet, clipboard, control, media, notes, overview, palette, settings,
+    switcher, system, wallpapers,
 };
 use crate::ui::*;
 
@@ -79,6 +79,10 @@ impl UiShell {
                 480.min((mon.logical_width() - 24).max(200)),
                 440.min((mon.logical_height() - 60).max(200)),
             ),
+            PopupKind::Settings => (
+                520.min((mon.logical_width() - 24).max(260)),
+                540.min((mon.logical_height() - 60).max(260)),
+            ),
         };
         let pw = scale_px(lw, mon.dpi);
         let ph = scale_px(lh, mon.dpi);
@@ -94,7 +98,8 @@ impl UiShell {
             | PopupKind::Cheatsheet
             | PopupKind::Notes
             | PopupKind::Overview
-            | PopupKind::Clipboard => (
+            | PopupKind::Clipboard
+            | PopupKind::Settings => (
                 mon.left + (mon.width() - pw) / 2,
                 mon.top + (mon.height() - ph) / 2,
             ),
@@ -289,6 +294,10 @@ impl UiShell {
                 self.popup.clip_selected = 0;
                 self.popup.clip_scroll = 0;
             }
+            PopupKind::Settings => {
+                self.popup.settings_scroll_y = 0.0;
+                self.popup.settings_max_scroll_y = 0.0;
+            }
         }
 
         let surf_opt = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
@@ -360,6 +369,7 @@ impl UiShell {
                 | PopupKind::Notes
                 | PopupKind::Overview
                 | PopupKind::Clipboard
+                | PopupKind::Settings
         ) {
             unsafe {
                 let _ = SetFocus(self.popup_hwnd);
@@ -669,6 +679,16 @@ impl UiShell {
             }
             PopupKind::Clipboard => {
                 clipboard::render(
+                    &self.ctx,
+                    self.popup_hwnd,
+                    &self.svc.state,
+                    &mut self.popup,
+                    x,
+                    y,
+                );
+            }
+            PopupKind::Settings => {
+                settings::render(
                     &self.ctx,
                     self.popup_hwnd,
                     &self.svc.state,

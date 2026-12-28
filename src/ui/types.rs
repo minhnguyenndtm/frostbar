@@ -36,6 +36,33 @@ pub enum PopupKind {
     Notes,
     Overview,
     Clipboard,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Bar,
+    Wm,
+}
+
+impl SettingsTab {
+    pub fn next(self) -> Self {
+        match self {
+            Self::General => Self::Bar,
+            Self::Bar => Self::Wm,
+            Self::Wm => Self::General,
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            Self::General => Self::Wm,
+            Self::Bar => Self::General,
+            Self::Wm => Self::Bar,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,6 +156,11 @@ pub enum HitAction {
     // Notes
     ToggleNoteCheck(usize),
     NotesCopy,
+    // Quick Settings
+    SetSettingsTab(SettingsTab),
+    ToggleConfigBool(&'static [&'static str], bool),
+    SetConfigString(&'static [&'static str], &'static str),
+    OpenConfigFile,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,6 +470,10 @@ pub struct PopupState {
     pub clip_high_surrogate: Option<u16>,
     pub clip_selected: usize,
     pub clip_scroll: usize,
+    // Quick Settings
+    pub settings_tab: SettingsTab,
+    pub settings_scroll_y: f32,
+    pub settings_max_scroll_y: f32,
 }
 
 impl Default for PopupState {
@@ -543,6 +579,9 @@ impl Default for PopupState {
             clip_high_surrogate: None,
             clip_selected: 0,
             clip_scroll: 0,
+            settings_tab: SettingsTab::General,
+            settings_scroll_y: 0.0,
+            settings_max_scroll_y: 0.0,
         }
     }
 }

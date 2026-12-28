@@ -56,6 +56,7 @@ pub fn handle_dirty(flags: usize) {
                     PopupKind::Notes => false,
                     PopupKind::Overview => (flags & DIRTY_WM) != 0,
                     PopupKind::Clipboard => false,
+                    PopupKind::Settings => false,
                 };
             if need_popup {
                 sh.render_popup();

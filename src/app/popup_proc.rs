@@ -324,6 +324,11 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             .clamp(0.0, sh.popup.cheatsheet_max_scroll_y);
                         sh.render_popup();
                     }
+                    Some(PopupKind::Settings) => {
+                        sh.popup.settings_scroll_y = (sh.popup.settings_scroll_y - delta * 0.45)
+                            .clamp(0.0, sh.popup.settings_max_scroll_y);
+                        sh.render_popup();
+                    }
                     Some(PopupKind::Notes) => {
                         sh.popup.notes_follow_caret = false;
                         sh.popup.notes_follow_match = false;
@@ -641,6 +646,37 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         {
                             sh.mark_notes_dirty();
                             sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Settings) {
+                    let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                    let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+                    if let Some(act) = frostbar::ui::popups::settings::resolve_settings_key(
+                        vk,
+                        ctrl_down,
+                        alt_down,
+                        shift_down,
+                        sh.popup.settings_tab,
+                    ) {
+                        use frostbar::ui::popups::settings::SettingsKeyAction;
+                        match act {
+                            SettingsKeyAction::ClosePopup => sh.close_popup(),
+                            SettingsKeyAction::SetTab(tab) => {
+                                if sh.popup.settings_tab != tab {
+                                    sh.popup.settings_tab = tab;
+                                    sh.popup.settings_scroll_y = 0.0;
+                                    sh.popup.settings_max_scroll_y = 0.0;
+                                    sh.render_popup();
+                                }
+                            }
+                            SettingsKeyAction::Scroll(delta) => {
+                                let next = (sh.popup.settings_scroll_y + delta)
+                                    .clamp(0.0, sh.popup.settings_max_scroll_y);
+                                if (next - sh.popup.settings_scroll_y).abs() > f32::EPSILON {
+                                    sh.popup.settings_scroll_y = next;
+                                    sh.render_popup();
+                                }
+                            }
                         }
                     }
                 } else if vk == VK_ESCAPE.0 {

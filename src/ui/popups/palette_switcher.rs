@@ -78,6 +78,12 @@ impl UiShell {
         }
     }
 
+    pub fn open_settings_on_focused_monitor(&mut self) {
+        if let Some(m) = self.focused_or_primary_monitor() {
+            self.open_popup(PopupKind::Settings, m);
+        }
+    }
+
     pub fn refresh_palette_entries(&mut self) {
         let lang = self.svc.state.lang();
         let apps = self

@@ -218,6 +218,7 @@ pub fn effective_keybindings(cfg: &WmConfig, lang: Lang) -> Vec<KeybindDisplayIt
             "Mở Command Palette",
         ),
         (cat_shell, "Alt+/", "Keybind Cheatsheet", "Mở bảng phím tắt"),
+        (cat_shell, "Alt+,", "Quick Settings", "Cài đặt nhanh"),
         (cat_shell, "Alt+N", "Quick Notes", "Ghi chú nhanh"),
         (
             cat_shell,

@@ -691,6 +691,60 @@ impl Config {
             .map_err(|e| format!("write failed: {e}"))?;
         Ok(replaced)
     }
+
+    pub fn patch_file(
+        path: &Path,
+        key_path: &[&str],
+        value: serde_json::Value,
+    ) -> Result<(), String> {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".to_string(),
+            Err(e) => return Err(format!("read failed: {e}")),
+        };
+        let updated = patch_config_json(&raw, key_path, value)?;
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
+        }
+        crate::wm::session::write_file_atomic(path, updated.as_bytes())
+            .map_err(|e| format!("write failed: {e}"))
+    }
+}
+
+/// Updates a single key or nested object path inside a raw `config.json` string
+/// while preserving all unrelated keys.
+pub fn patch_config_json(
+    raw: &str,
+    key_path: &[&str],
+    value: serde_json::Value,
+) -> Result<String, String> {
+    let Some((last, parents)) = key_path.split_last() else {
+        return Err("key path cannot be empty".into());
+    };
+    if key_path.iter().any(|k| k.trim().is_empty()) {
+        return Err("key path segment cannot be empty".into());
+    }
+    let mut root: serde_json::Value = if raw.trim().is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(raw).map_err(|e| format!("invalid json: {e}"))?
+    };
+    let mut cur = root
+        .as_object_mut()
+        .ok_or_else(|| "config root must be an object".to_string())?;
+    for seg in parents {
+        let next = cur
+            .entry((*seg).to_string())
+            .or_insert_with(|| serde_json::json!({}));
+        cur = next
+            .as_object_mut()
+            .ok_or_else(|| format!("{seg} must be an object"))?;
+    }
+    cur.insert((*last).to_string(), value);
+    let mut out =
+        serde_json::to_string_pretty(&root).map_err(|e| format!("serialize failed: {e}"))?;
+    out.push('\n');
+    Ok(out)
 }
 
 fn rule_field_trimmed(val: &Option<String>) -> Option<&str> {
@@ -923,5 +977,22 @@ mod tests {
                 .unwrap();
         high.normalize();
         assert_eq!(high.clipboard_history_limit, 50);
+    }
+
+    #[test]
+    fn patch_config_json_updates_nested_keys_and_preserves_siblings() {
+        let raw = r#"{"language":"en","wm":{"inner_gap":10,"smart_gaps":false}}"#;
+        let out = patch_config_json(raw, &["wm", "smart_gaps"], serde_json::json!(true)).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(parsed["language"], "en");
+        assert_eq!(parsed["wm"]["inner_gap"], 10);
+        assert_eq!(parsed["wm"]["smart_gaps"], true);
+
+        let created = patch_config_json("", &["bar_modules", "cpu"], serde_json::json!(false)).unwrap();
+        let parsed2: serde_json::Value = serde_json::from_str(&created).unwrap();
+        assert_eq!(parsed2["bar_modules"]["cpu"], false);
+
+        assert!(patch_config_json("{}", &[], serde_json::json!(true)).is_err());
+        assert!(patch_config_json(r#"{"wm":123}"#, &["wm", "smart_gaps"], serde_json::json!(true)).is_err());
     }
 }

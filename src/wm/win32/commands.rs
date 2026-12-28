@@ -202,6 +202,15 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::OpenQuickSettings => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ =
+                            PostMessageW(HWND(ipc as _), WM_OPEN_SETTINGS, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
             WmCommand::PickColor { rgb } => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {

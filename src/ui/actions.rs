@@ -381,6 +381,51 @@ impl UiShell {
                     self.svc.state.set_toast(msg, false, 1600);
                 }
             }
+            HitAction::SetSettingsTab(tab) => {
+                if self.popup.settings_tab != tab {
+                    self.popup.settings_tab = tab;
+                    self.popup.settings_scroll_y = 0.0;
+                    self.popup.settings_max_scroll_y = 0.0;
+                    self.render_popup();
+                }
+            }
+            HitAction::ToggleConfigBool(path, value) => {
+                self.patch_and_reload_config(path, serde_json::Value::Bool(value));
+            }
+            HitAction::SetConfigString(path, value) => {
+                self.patch_and_reload_config(path, serde_json::Value::String(value.to_string()));
+            }
+            HitAction::OpenConfigFile => {
+                self.svc.actions.send(SysAction::LaunchPath(
+                    crate::core::config::Config::config_path(),
+                ));
+                self.close_popup();
+            }
+        }
+    }
+
+    pub fn patch_and_reload_config(&mut self, key_path: &[&str], value: serde_json::Value) {
+        let path = crate::core::config::Config::config_path();
+        if let Err(err) = crate::core::config::Config::patch_file(&path, key_path, value) {
+            self.svc.state.set_toast(err, true, 3000);
+            return;
+        }
+        let ipc = self
+            .svc
+            .state
+            .ipc_hwnd
+            .load(std::sync::atomic::Ordering::Acquire) as usize;
+        if ipc != 0 {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    HWND(ipc as _),
+                    crate::core::state::WM_RELOAD_CONFIG,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
+            }
+        } else {
+            self.apply_config_reload();
         }
     }
 

@@ -20,6 +20,7 @@ fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
         PopupKind::Notes,
         PopupKind::Overview,
         PopupKind::Clipboard,
+        PopupKind::Settings,
     ];
     let monitors = [
         MonitorInfo {
@@ -3238,4 +3239,124 @@ fn switcher_popup_footer_hint_renders_en_vi_frost_and_liquid_glass() {
         }
     }
     theme::apply_preset("frost");
+}
+
+#[test]
+fn settings_hotkey_keys_and_tabs_render_cleanly() {
+    use crate::ui::popups::settings::{resolve_settings_key, SettingsKeyAction};
+    use crate::ui::SettingsTab;
+    use crate::wm::hotkeys::{match_hotkey, Modifiers};
+    use crate::wm::WmCommand;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_ESCAPE, VK_TAB, VK_UP};
+
+    assert_eq!(
+        match_hotkey(
+            0xBC,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            false,
+            false,
+            "wt"
+        ),
+        Some(WmCommand::OpenQuickSettings)
+    );
+    assert_eq!(
+        WmCommand::parse("open-quick-settings"),
+        Some(WmCommand::OpenQuickSettings)
+    );
+
+    assert_eq!(
+        resolve_settings_key(VK_ESCAPE.0, false, false, false, SettingsTab::Bar),
+        Some(SettingsKeyAction::ClosePopup)
+    );
+    assert_eq!(
+        resolve_settings_key(VK_TAB.0, false, false, false, SettingsTab::General),
+        Some(SettingsKeyAction::SetTab(SettingsTab::Bar))
+    );
+    assert_eq!(
+        resolve_settings_key(VK_TAB.0, false, false, true, SettingsTab::General),
+        Some(SettingsKeyAction::SetTab(SettingsTab::Wm))
+    );
+    assert_eq!(
+        resolve_settings_key(b'2' as u16, false, false, false, SettingsTab::General),
+        Some(SettingsKeyAction::SetTab(SettingsTab::Bar))
+    );
+    assert_eq!(
+        resolve_settings_key(VK_DOWN.0, false, false, false, SettingsTab::General),
+        Some(SettingsKeyAction::Scroll(44.0))
+    );
+    assert_eq!(
+        resolve_settings_key(VK_UP.0, false, false, false, SettingsTab::General),
+        Some(SettingsKeyAction::Scroll(-44.0))
+    );
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(crate::core::theme::FONT_FAMILY).expect("D2D context");
+    for preset in ["frost", "liquid-glass"] {
+        crate::core::theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+            let mut cfg = state.config_snapshot();
+            cfg.language = lang.as_str().into();
+            cfg.theme = preset.into();
+            state.update_config(cfg);
+
+            for (tab, expected_toggles) in [
+                (SettingsTab::General, 11usize),
+                (SettingsTab::Bar, 13usize),
+                (SettingsTab::Wm, 7usize),
+            ] {
+                let surf = LayeredSurface::new(&ctx, 520, 540, 96.0).expect("surface");
+                let mut popup = PopupState {
+                    kind: Some(PopupKind::Settings),
+                    surface: Some(surf),
+                    settings_tab: tab,
+                    ..Default::default()
+                };
+                crate::ui::popups::settings::render(
+                    &ctx,
+                    HWND::default(),
+                    &state,
+                    &mut popup,
+                    0,
+                    0,
+                );
+                assert!(popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::OpenConfigFile)));
+                assert!(popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::ClosePopup)));
+                let tab_hits = popup
+                    .hits
+                    .iter()
+                    .filter(|h| matches!(h.action, HitAction::SetSettingsTab(_)))
+                    .count();
+                assert_eq!(tab_hits, 3);
+                if tab != SettingsTab::General {
+                    let toggle_hits = popup
+                        .hits
+                        .iter()
+                        .filter(|h| matches!(h.action, HitAction::ToggleConfigBool(_, _)))
+                        .count();
+                    assert!(
+                        toggle_hits > 0 && toggle_hits <= expected_toggles,
+                        "tab {tab:?} ({preset}, {lang:?}): got {toggle_hits}"
+                    );
+                } else {
+                    let choice_hits = popup
+                        .hits
+                        .iter()
+                        .filter(|h| matches!(h.action, HitAction::SetConfigString(_, _)))
+                        .count();
+                    assert_eq!(choice_hits, 14, "2 lang + 6 theme + 3 glass + 3 appearance");
+                }
+            }
+        }
+    }
+    crate::core::theme::apply_preset("frost");
 }

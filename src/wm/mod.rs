@@ -100,6 +100,7 @@ pub enum WmCommand {
     OpenNotes,
     OpenOverview,
     OpenClipboard,
+    OpenQuickSettings,
     PickColor {
         rgb: bool,
     },
@@ -364,6 +365,7 @@ impl WmCommand {
             "open-notes" => Some(Self::OpenNotes),
             "open-overview" => Some(Self::OpenOverview),
             "open-clipboard" => Some(Self::OpenClipboard),
+            "open-quick-settings" => Some(Self::OpenQuickSettings),
             "pick-color" => match tokens.len() {
                 1 => Some(Self::PickColor { rgb: false }),
                 2 if tokens[1] == "--rgb" => Some(Self::PickColor { rgb: true }),

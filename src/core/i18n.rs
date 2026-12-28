@@ -161,6 +161,11 @@ pub struct Strings {
     pub clip_hint: &'static str,
     pub osd_muted: &'static str,
     pub osd_brightness: &'static str,
+    pub settings_title: &'static str,
+    pub settings_tab_general: &'static str,
+    pub settings_tab_bar: &'static str,
+    pub settings_tab_wm: &'static str,
+    pub settings_hint: &'static str,
 }
 
 static EN: Strings = Strings {
@@ -305,6 +310,11 @@ static EN: Strings = Strings {
     clip_hint: "Enter/Click Copy · Ctrl+B Pin · Del Remove · Esc Close",
     osd_muted: "Muted",
     osd_brightness: "Brightness",
+    settings_title: "Quick Settings",
+    settings_tab_general: "General",
+    settings_tab_bar: "Bar Modules",
+    settings_tab_wm: "Window Mgr",
+    settings_hint: "1-3 / Tab Switch · ↑↓ / Scroll · Click Toggle · Esc Close",
 };
 
 static VI: Strings = Strings {
@@ -448,6 +458,11 @@ static VI: Strings = Strings {
     clip_hint: "Enter/Click Chép · Ctrl+B Ghim · Del Xóa · Esc Đóng",
     osd_muted: "Tắt tiếng",
     osd_brightness: "Độ sáng",
+    settings_title: "Cài đặt nhanh",
+    settings_tab_general: "Chung",
+    settings_tab_bar: "Thanh Bar",
+    settings_tab_wm: "Cửa sổ (WM)",
+    settings_hint: "1-3 / Tab Đổi mục · ↑↓ / Cuộn · Click Bật/tắt · Esc Đóng",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {
