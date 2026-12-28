@@ -287,34 +287,34 @@ impl UiShell {
                 self.calendar_delete_note(idx);
             }
             HitAction::WpFocusSearch => {
-                self.popup.wp_search_focused = true;
-                self.render_popup();
+                self.wp_focus_search();
             }
             HitAction::WpRefresh => {
                 let _ = self.svc.wallpapers.scan(true);
                 self.popup.wp_bmps.clear();
                 self.svc.wallpapers.clear_memory_cache();
-                self.popup.wp_limit = 24;
-                self.popup.wp_scroll_y = 0.0;
-                self.render_popup();
+                self.on_wp_filter_changed();
             }
             HitAction::WpSelectFolder(folder) => {
                 self.popup.wp_folder = folder;
-                self.popup.wp_limit = 24;
-                self.popup.wp_scroll_y = 0.0;
                 self.popup.wp_search_focused = false;
                 self.popup.wp_ime_comp.clear();
+                self.popup.wp_high_surrogate = None;
                 crate::ui::ime::cancel_composition(self.popup_hwnd);
-                self.render_popup();
+                self.on_wp_filter_changed();
             }
             HitAction::WpApply(item) => {
+                self.popup.wp_active_path = Some(item.full_path.clone());
                 self.note_manual_wallpaper(item.full_path.clone());
                 self.svc
                     .actions
                     .send(SysAction::SetWallpaper(item.full_path));
+                if self.popup.kind == Some(PopupKind::Wallpapers) {
+                    self.render_popup();
+                }
             }
             HitAction::WpLoadMore => {
-                self.popup.wp_limit += 24;
+                self.popup.wp_limit += crate::ui::popups::wallpapers::WP_PAGE_SIZE;
                 self.render_popup();
             }
             HitAction::PaletteHover(idx) => {

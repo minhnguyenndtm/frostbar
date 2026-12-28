@@ -381,6 +381,9 @@ pub struct PopupState {
     pub wp_folder_max_scroll_x: f32,
     pub wp_folder_strip_rect: Option<D2D_RECT_F>,
     pub wp_high_surrogate: Option<u16>,
+    pub wp_selected_idx: Option<usize>,
+    pub wp_follow_selected: bool,
+    pub wp_active_path: Option<std::path::PathBuf>,
     // Palette
     pub palette_query: String,
     pub palette_ime_comp: String,
@@ -478,6 +481,9 @@ impl Default for PopupState {
             media_art_bmp: None,
             app_icon_bmps: HashMap::new(),
             wp_high_surrogate: None,
+            wp_selected_idx: None,
+            wp_follow_selected: false,
+            wp_active_path: None,
             palette_query: String::new(),
             palette_ime_comp: String::new(),
             palette_entries: Vec::new(),
@@ -535,6 +541,18 @@ impl PopupState {
         self.overview_search_active = false;
         self.overview_scroll_y = 0.0;
         self.overview_max_scroll_y = 0.0;
+    }
+
+    pub fn clear_wp_state(&mut self) {
+        self.wp_query.clear();
+        self.wp_ime_comp.clear();
+        self.wp_search_focused = false;
+        self.wp_high_surrogate = None;
+        self.wp_selected_idx = None;
+        self.wp_follow_selected = false;
+        self.wp_scroll_y = 0.0;
+        self.wp_max_scroll_y = 0.0;
+        self.wp_active_path = None;
     }
 }
 

@@ -1,5 +1,11 @@
 mod grid;
 
+pub use grid::{
+    compute_wp_auto_scroll, filter_wallpapers, resolve_wallpaper_key,
+    step_wallpaper_grid_selection, wallpaper_selection_for_hit, WpGridDir, WpKeyAction,
+    WP_FOOTER_H, WP_GRID_COLS, WP_PAGE_SIZE,
+};
+
 use std::time::Instant;
 
 use windows::Win32::Foundation::HWND;
@@ -8,10 +14,10 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::{format_wp_title, strings};
 use crate::core::state::AppState;
 use crate::core::theme::{self, icons};
-use crate::services::wallpapers::WallpaperManager;
+use crate::services::wallpapers::{WallpaperItem, WallpaperManager};
 use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::common::{draw_close_btn, draw_icon_btn, draw_panel, draw_toast, push_hit};
-use crate::ui::{HitAction, PopupState};
+use crate::ui::{HitAction, PopupState, UiShell};
 
 pub fn render(
     ctx: &D2DContext,
@@ -35,20 +41,7 @@ pub fn render(
 
     let catalog = wp_mgr.scan(false);
     let full_wp_query = crate::ui::ime::effective_query(&popup.wp_query, &popup.wp_ime_comp);
-    let q = full_wp_query.trim().to_lowercase();
-    let filtered: Vec<_> = catalog
-        .items
-        .iter()
-        .filter(|it| {
-            if popup.wp_folder != "__ALL__" && it.folder != popup.wp_folder {
-                return false;
-            }
-            if !q.is_empty() && !it.rel.to_lowercase().contains(&q) {
-                return false;
-            }
-            true
-        })
-        .collect();
+    let filtered = filter_wallpapers(&catalog.items, &popup.wp_folder, &full_wp_query);
     let toast = state.toast.read().ok().and_then(|t| {
         t.as_ref()
             .filter(|m| Instant::now() < m.expires_at)
@@ -321,5 +314,96 @@ pub fn render(
 
     if let Some(surf) = popup.surface.as_ref() {
         let _ = surf.end_and_present(hwnd, win_x, win_y);
+    }
+}
+
+impl UiShell {
+    fn wp_filtered_items(&self) -> Vec<WallpaperItem> {
+        let catalog = self.svc.wallpapers.scan(false);
+        let full_query =
+            crate::ui::ime::effective_query(&self.popup.wp_query, &self.popup.wp_ime_comp);
+        filter_wallpapers(&catalog.items, &self.popup.wp_folder, &full_query)
+            .into_iter()
+            .cloned()
+            .collect()
+    }
+
+    pub fn wp_focus_search(&mut self) {
+        self.popup.wp_search_focused = true;
+        self.render_popup();
+    }
+
+    pub fn wp_exit_and_clear_search(&mut self) {
+        self.popup.wp_query.clear();
+        self.popup.wp_ime_comp.clear();
+        self.popup.wp_high_surrogate = None;
+        self.popup.wp_search_focused = false;
+        self.on_wp_filter_changed();
+    }
+
+    pub fn on_wp_filter_changed(&mut self) {
+        let filtered = self.wp_filtered_items();
+        self.popup.wp_limit = WP_PAGE_SIZE;
+        self.popup.wp_scroll_y = 0.0;
+        self.popup.wp_selected_idx = (!filtered.is_empty()).then_some(0);
+        self.popup.wp_follow_selected = true;
+        self.render_popup();
+    }
+
+    pub fn wp_navigate(&mut self, dir: WpGridDir) {
+        let filtered = self.wp_filtered_items();
+        let next = step_wallpaper_grid_selection(
+            self.popup.wp_selected_idx,
+            filtered.len(),
+            WP_GRID_COLS,
+            dir,
+        );
+        if let Some(idx) = next {
+            if idx >= self.popup.wp_limit {
+                self.popup.wp_limit = ((idx / WP_PAGE_SIZE) + 1) * WP_PAGE_SIZE;
+            }
+        }
+        self.popup.hover_pt = None;
+        self.popup.wp_selected_idx = next;
+        self.popup.wp_follow_selected = true;
+        self.render_popup();
+    }
+
+    pub fn wp_apply_selected(&mut self) {
+        let filtered = self.wp_filtered_items();
+        if let Some(item) = self
+            .popup
+            .wp_selected_idx
+            .and_then(|idx| filtered.get(idx))
+            .cloned()
+        {
+            self.handle_action(HitAction::WpApply(item), None, false, false);
+        } else if self.popup.wp_search_focused {
+            self.popup.wp_search_focused = false;
+            self.popup.wp_ime_comp.clear();
+            self.popup.wp_high_surrogate = None;
+            crate::ui::ime::cancel_composition(self.popup_hwnd);
+            self.render_popup();
+        }
+    }
+
+    pub fn wp_sync_hover(&mut self, x: f32, y: f32) -> bool {
+        let Some(action) = UiShell::hit_test(&self.popup.hits, x, y).map(|h| h.action.clone())
+        else {
+            return false;
+        };
+        let catalog = self.svc.wallpapers.scan(false);
+        let full_query =
+            crate::ui::ime::effective_query(&self.popup.wp_query, &self.popup.wp_ime_comp);
+        let filtered = filter_wallpapers(&catalog.items, &self.popup.wp_folder, &full_query);
+        let Some(idx) = wallpaper_selection_for_hit(&filtered, &action) else {
+            return false;
+        };
+        if self.popup.wp_selected_idx == Some(idx) {
+            return false;
+        }
+        self.popup.wp_selected_idx = Some(idx);
+        self.popup.wp_follow_selected = false;
+        true
     }
 }

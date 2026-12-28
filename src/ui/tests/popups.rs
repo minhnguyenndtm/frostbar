@@ -2161,3 +2161,386 @@ fn mixer_wheel_and_middle_click_hits_and_render_en_vi_frost_and_liquid_glass() {
 
     theme::apply_preset("frost");
 }
+
+#[test]
+fn wallpapers_grid_navigation_keys_and_auto_scroll() {
+    use std::path::PathBuf;
+
+    use crate::services::wallpapers::WallpaperItem;
+    use crate::ui::popups::wallpapers::{
+        compute_wp_auto_scroll, filter_wallpapers, resolve_wallpaper_key,
+        step_wallpaper_grid_selection, wallpaper_selection_for_hit, WpGridDir, WpKeyAction,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_RETURN, VK_RIGHT, VK_UP,
+    };
+
+    // Empty and single-item grids.
+    assert_eq!(
+        step_wallpaper_grid_selection(None, 0, 3, WpGridDir::Right),
+        None
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(0), 0, 3, WpGridDir::Down),
+        None
+    );
+    for dir in [
+        WpGridDir::Left,
+        WpGridDir::Right,
+        WpGridDir::Up,
+        WpGridDir::Down,
+        WpGridDir::Home,
+        WpGridDir::End,
+    ] {
+        assert_eq!(step_wallpaper_grid_selection(Some(0), 1, 3, dir), Some(0));
+    }
+
+    // Initial selection when cur == None.
+    assert_eq!(
+        step_wallpaper_grid_selection(None, 5, 3, WpGridDir::Right),
+        Some(0)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(None, 5, 3, WpGridDir::Down),
+        Some(0)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(None, 5, 3, WpGridDir::Home),
+        Some(0)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(None, 5, 3, WpGridDir::Left),
+        Some(4)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(None, 5, 3, WpGridDir::Up),
+        Some(4)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(None, 5, 3, WpGridDir::End),
+        Some(4)
+    );
+
+    // Single row with 2 items in a 3-col grid.
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(0), 2, 3, WpGridDir::Up),
+        Some(0)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(1), 2, 3, WpGridDir::Down),
+        Some(1)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(0), 2, 3, WpGridDir::Left),
+        Some(1)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(1), 2, 3, WpGridDir::Right),
+        Some(0)
+    );
+
+    // 2 rows with incomplete last row: [0, 1, 2], [3, 4].
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(0), 5, 3, WpGridDir::Down),
+        Some(3)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(3), 5, 3, WpGridDir::Down),
+        Some(0)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(2), 5, 3, WpGridDir::Down),
+        Some(4)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(0), 5, 3, WpGridDir::Up),
+        Some(3)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(1), 5, 3, WpGridDir::Up),
+        Some(4)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(2), 5, 3, WpGridDir::Up),
+        Some(4)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(4), 5, 3, WpGridDir::Up),
+        Some(1)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(99), 5, 3, WpGridDir::Home),
+        Some(0)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(0), 5, 3, WpGridDir::End),
+        Some(4)
+    );
+
+    // 3 rows with incomplete last row: [0,1,2], [3,4,5], [6,7].
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(2), 8, 3, WpGridDir::Up),
+        Some(5)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(5), 8, 3, WpGridDir::Down),
+        Some(7)
+    );
+
+    // Zero-cols guard must not panic.
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(1), 4, 0, WpGridDir::Down),
+        Some(2)
+    );
+    assert_eq!(
+        step_wallpaper_grid_selection(Some(0), 4, 0, WpGridDir::Up),
+        Some(3)
+    );
+
+    // Auto-scroll math: card_h = 140, gap = 8 -> stride = 148, view_h = 300, max = 500.
+    assert_eq!(
+        compute_wp_auto_scroll(0, 3, 140.0, 8.0, 300.0, 0.0, 0.0),
+        0.0
+    );
+    assert_eq!(
+        compute_wp_auto_scroll(3, 3, 140.0, 8.0, 300.0, 0.0, 500.0),
+        0.0
+    );
+    // Row 2: top=296, bottom=436 -> scroll down to 436 - 300 = 136.
+    assert_eq!(
+        compute_wp_auto_scroll(6, 3, 140.0, 8.0, 300.0, 0.0, 500.0),
+        136.0
+    );
+    // Row 0 while scrolled at 200 -> scroll up to 0.
+    assert_eq!(
+        compute_wp_auto_scroll(1, 3, 140.0, 8.0, 300.0, 200.0, 500.0),
+        0.0
+    );
+    // Clamps to max_scroll_y.
+    assert_eq!(
+        compute_wp_auto_scroll(15, 3, 140.0, 8.0, 300.0, 0.0, 400.0),
+        400.0
+    );
+
+    // Key resolution: 2-step Esc, Ctrl+F, arrows, search mode editing, alt guard.
+    assert_eq!(
+        resolve_wallpaper_key(VK_ESCAPE.0, false, false, false, false, false),
+        Some(WpKeyAction::ClosePopup)
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_ESCAPE.0, false, false, false, true, false),
+        Some(WpKeyAction::ExitAndClearSearch)
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_ESCAPE.0, false, false, false, false, true),
+        Some(WpKeyAction::ExitAndClearSearch)
+    );
+    assert_eq!(
+        resolve_wallpaper_key(b'F' as u16, true, false, false, false, false),
+        Some(WpKeyAction::FocusSearch)
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_RIGHT.0, false, true, false, false, false),
+        None
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_HOME.0, false, false, false, false, false),
+        Some(WpKeyAction::Navigate(WpGridDir::Home))
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_END.0, false, false, false, false, false),
+        Some(WpKeyAction::Navigate(WpGridDir::End))
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_RETURN.0, false, false, false, false, false),
+        Some(WpKeyAction::ApplySelected)
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_DOWN.0, false, false, false, true, true),
+        Some(WpKeyAction::Navigate(WpGridDir::Down))
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_BACK.0, false, false, false, true, true),
+        Some(WpKeyAction::Backspace)
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_BACK.0, true, false, false, true, true),
+        Some(WpKeyAction::ClearQuery)
+    );
+    assert_eq!(
+        resolve_wallpaper_key(b'V' as u16, true, false, false, true, false),
+        Some(WpKeyAction::PasteQuery)
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_LEFT.0, false, false, false, false, false),
+        Some(WpKeyAction::Navigate(WpGridDir::Left))
+    );
+    assert_eq!(
+        resolve_wallpaper_key(VK_UP.0, false, false, false, false, false),
+        Some(WpKeyAction::Navigate(WpGridDir::Up))
+    );
+
+    // Filtering + hover hit index sync + state cleanup.
+    let items = vec![
+        WallpaperItem {
+            rel: "nature/forest.png".into(),
+            folder: "nature".into(),
+            name: "forest.png".into(),
+            ext: "png".into(),
+            full_path: PathBuf::from("C:/wp/nature/forest.png"),
+            cache_key: 101,
+        },
+        WallpaperItem {
+            rel: "city/tokyo.webp".into(),
+            folder: "city".into(),
+            name: "tokyo.webp".into(),
+            ext: "webp".into(),
+            full_path: PathBuf::from("C:/wp/city/tokyo.webp"),
+            cache_key: 202,
+        },
+    ];
+    let filtered = filter_wallpapers(&items, "__ALL__", "TOKYO");
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(
+        wallpaper_selection_for_hit(&filtered, &HitAction::WpApply(items[1].clone())),
+        Some(0)
+    );
+    assert_eq!(
+        wallpaper_selection_for_hit(&filtered, &HitAction::WpRefresh),
+        None
+    );
+
+    let mut popup = PopupState {
+        wp_query: "tokyo".into(),
+        wp_ime_comp: "ô".into(),
+        wp_search_focused: true,
+        wp_high_surrogate: Some(0xD83D),
+        wp_selected_idx: Some(3),
+        wp_follow_selected: true,
+        wp_scroll_y: 120.0,
+        wp_max_scroll_y: 400.0,
+        wp_active_path: Some(PathBuf::from("C:/wp/city/tokyo.webp")),
+        ..Default::default()
+    };
+    popup.clear_wp_state();
+    assert!(popup.wp_query.is_empty());
+    assert!(popup.wp_ime_comp.is_empty());
+    assert!(!popup.wp_search_focused);
+    assert_eq!(popup.wp_high_surrogate, None);
+    assert_eq!(popup.wp_selected_idx, None);
+    assert!(!popup.wp_follow_selected);
+    assert_eq!(popup.wp_scroll_y, 0.0);
+    assert_eq!(popup.wp_max_scroll_y, 0.0);
+    assert_eq!(popup.wp_active_path, None);
+}
+
+#[test]
+fn wallpapers_popup_renders_keyboard_selection_and_auto_scroll_en_vi_frost_and_liquid_glass() {
+    use std::sync::Arc;
+
+    use crate::core::config::Config;
+    use crate::core::state::AppState;
+    use crate::core::theme;
+    use crate::services::wallpapers::WallpaperManager;
+    use crate::ui::popups::wallpapers::{self, WP_FOOTER_H};
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    let dir = std::env::temp_dir().join(format!("frostbar_f49_wp_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let sub = dir.join("nature");
+    std::fs::create_dir_all(&sub).expect("temp wp dir");
+    for i in 0..15 {
+        let path = if i % 3 == 0 {
+            sub.join(format!("wall_{i:02}.webp"))
+        } else {
+            dir.join(format!("wall_{i:02}.png"))
+        };
+        std::fs::write(&path, []).expect("create dummy wallpaper file");
+    }
+
+    let cfg = Config {
+        wallpaper_dir: dir.display().to_string(),
+        ..Default::default()
+    };
+    let state = Arc::new(AppState::new(cfg));
+    let wp_mgr = WallpaperManager::new(state.clone());
+    let catalog = wp_mgr.scan(true);
+    assert_eq!(catalog.items.len(), 15);
+    let active_path = catalog.items[12].full_path.clone();
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            state.set_lang(lang);
+            let surf = LayeredSurface::new(&ctx, 780, 540, 96.0).expect("wp surface");
+            let dummy_bgra = [0u8; 4];
+            let mut wp_bmps = std::collections::HashMap::new();
+            for it in &catalog.items {
+                if let Some(bmp) = surf.create_bitmap_bgra(1, 1, &dummy_bgra) {
+                    wp_bmps.insert(it.cache_key, bmp);
+                }
+            }
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Wallpapers),
+                surface: Some(surf),
+                wp_bmps,
+                wp_selected_idx: Some(12),
+                wp_follow_selected: true,
+                wp_active_path: Some(active_path.clone()),
+                ..Default::default()
+            };
+
+            wallpapers::render(&ctx, HWND::default(), &state, &wp_mgr, &mut popup, 0, 0);
+            assert!(
+                popup.wp_max_scroll_y > 0.0,
+                "15 items should overflow viewport on {preset}/{lang:?}"
+            );
+            assert!(
+                popup.wp_scroll_y > 0.0,
+                "selecting row 4 item 12 should auto-scroll on {preset}/{lang:?}"
+            );
+            assert!(!popup.wp_follow_selected);
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::WpFocusSearch)));
+            let grid_bottom = 540.0 - WP_FOOTER_H - 4.0;
+            for h in &popup.hits {
+                if matches!(h.action, HitAction::WpApply(_)) {
+                    assert!(
+                        h.rect.bottom <= grid_bottom + 0.01,
+                        "wallpaper hit overflowed footer on {preset}/{lang:?}: {}",
+                        h.rect.bottom
+                    );
+                }
+            }
+
+            // Search-focused with Vietnamese IME composition + toast banner active.
+            popup.hits.clear();
+            popup.wp_search_focused = true;
+            popup.wp_query = "wall_0".into();
+            popup.wp_ime_comp = "1".into();
+            popup.wp_selected_idx = Some(0);
+            popup.wp_follow_selected = true;
+            state.set_toast("Applied", false, 5000);
+            wallpapers::render(&ctx, HWND::default(), &state, &wp_mgr, &mut popup, 0, 0);
+            for h in &popup.hits {
+                if matches!(h.action, HitAction::WpApply(_)) {
+                    assert!(
+                        h.rect.bottom <= 540.0 - 44.0 + 0.01,
+                        "wallpaper hit overflowed toast on {preset}/{lang:?}: {}",
+                        h.rect.bottom
+                    );
+                }
+            }
+            if let Ok(mut t) = state.toast.write() {
+                *t = None;
+            }
+        }
+    }
+
+    theme::apply_preset("frost");
+    let _ = std::fs::remove_dir_all(&dir);
+}

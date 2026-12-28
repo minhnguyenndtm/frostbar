@@ -197,12 +197,22 @@ impl UiShell {
                 crate::services::sysinfo::refresh_disks(&self.svc.state);
             }
             PopupKind::Wallpapers => {
-                self.popup.wp_limit = 24;
-                self.popup.wp_scroll_y = 0.0;
-                self.popup.wp_search_focused = false;
-                self.popup.wp_ime_comp.clear();
-                self.popup.wp_high_surrogate = None;
-                let _ = self.svc.wallpapers.scan(false);
+                self.popup.clear_wp_state();
+                self.popup.wp_limit = wallpapers::WP_PAGE_SIZE;
+                self.popup.wp_active_path = self.slideshow_last_path.clone();
+                let catalog = self.svc.wallpapers.scan(false);
+                let filtered = wallpapers::filter_wallpapers(
+                    &catalog.items,
+                    &self.popup.wp_folder,
+                    &self.popup.wp_query,
+                );
+                self.popup.wp_selected_idx = self
+                    .popup
+                    .wp_active_path
+                    .as_deref()
+                    .and_then(|active| filtered.iter().position(|it| it.full_path == active))
+                    .or_else(|| (!filtered.is_empty()).then_some(0));
+                self.popup.wp_follow_selected = self.popup.wp_selected_idx.is_some();
             }
             PopupKind::Palette => {
                 let apps_empty = self
@@ -408,9 +418,7 @@ impl UiShell {
             }
         }
         self.popup.dragging_slider = None;
-        self.popup.wp_search_focused = false;
-        self.popup.wp_ime_comp.clear();
-        self.popup.wp_high_surrogate = None;
+        self.popup.clear_wp_state();
         self.popup.wp_bmps.clear();
         self.popup.media_art_bmp = None;
         self.popup.app_icon_bmps.clear();
