@@ -420,6 +420,12 @@ impl UiShell {
                     self.render_popup();
                 }
             }
+            HitAction::SetSystemTab(tab) => {
+                if self.popup.sys_tab != tab {
+                    self.popup.sys_tab = tab;
+                    self.render_popup();
+                }
+            }
             HitAction::ToggleConfigBool(path, value) => {
                 self.patch_and_reload_config(path, serde_json::Value::Bool(value));
             }

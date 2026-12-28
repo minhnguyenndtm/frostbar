@@ -66,6 +66,22 @@ impl SettingsTab {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SystemTab {
+    #[default]
+    Performance,
+    Storage,
+}
+
+impl SystemTab {
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::Performance => Self::Storage,
+            Self::Storage => Self::Performance,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ControlTab {
     #[default]
     Controls,
@@ -164,6 +180,8 @@ pub enum HitAction {
     NotesCopy,
     // Quick Settings
     SetSettingsTab(SettingsTab),
+    // System
+    SetSystemTab(SystemTab),
     ToggleConfigBool(&'static [&'static str], bool),
     SetConfigString(&'static [&'static str], &'static str),
     OpenConfigFile,
@@ -415,6 +433,10 @@ pub struct PopupState {
     pub dragging_slider: Option<(SliderKind, D2D_RECT_F)>,
     pub pending_brightness: Option<(u8, Instant)>,
     // System
+    pub sys_tab: SystemTab,
+    pub sys_disk_scroll_y: f32,
+    pub sys_disk_max_scroll_y: f32,
+    pub sys_disk_rect: Option<D2D_RECT_F>,
     pub sys_query: String,
     pub sys_ime_comp: String,
     pub sys_high_surrogate: Option<u16>,
@@ -534,6 +556,10 @@ impl Default for PopupState {
             confirm_power: None,
             dragging_slider: None,
             pending_brightness: None,
+            sys_tab: SystemTab::Performance,
+            sys_disk_scroll_y: 0.0,
+            sys_disk_max_scroll_y: 0.0,
+            sys_disk_rect: None,
             sys_query: String::new(),
             sys_ime_comp: String::new(),
             sys_high_surrogate: None,
@@ -616,6 +642,10 @@ impl Default for PopupState {
 
 impl PopupState {
     pub fn clear_sys_state(&mut self) {
+        self.sys_tab = SystemTab::Performance;
+        self.sys_disk_scroll_y = 0.0;
+        self.sys_disk_max_scroll_y = 0.0;
+        self.sys_disk_rect = None;
         self.sys_query.clear();
         self.sys_ime_comp.clear();
         self.sys_high_surrogate = None;

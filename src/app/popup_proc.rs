@@ -281,9 +281,22 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     }
                     Some(PopupKind::System) => {
-                        sh.popup.sys_follow_selected = false;
-                        sh.popup.sys_scroll_y = (sh.popup.sys_scroll_y - delta * 0.45)
-                            .clamp(0.0, sh.popup.sys_max_scroll_y);
+                        let lx = (pt.x - sh.last_pos.0) as f32 / scale;
+                        let ly = (pt.y - sh.last_pos.1) as f32 / scale;
+                        if sh.popup.sys_tab == frostbar::ui::SystemTab::Storage
+                            && sh
+                                .popup
+                                .sys_disk_rect
+                                .is_some_and(|r| frostbar::surface::rect_contains(r, lx, ly))
+                        {
+                            sh.popup.sys_disk_scroll_y = (sh.popup.sys_disk_scroll_y
+                                - delta * 0.45)
+                                .clamp(0.0, sh.popup.sys_disk_max_scroll_y);
+                        } else {
+                            sh.popup.sys_follow_selected = false;
+                            sh.popup.sys_scroll_y = (sh.popup.sys_scroll_y - delta * 0.45)
+                                .clamp(0.0, sh.popup.sys_max_scroll_y);
+                        }
                         sh.render_popup();
                     }
                     Some(PopupKind::Control) if sh.popup.control_tab == ControlTab::Mixer => {
@@ -501,6 +514,10 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     if let Some(act) = resolve_system_key(vk, ctrl_down, alt_down, has_filter) {
                         match act {
                             SystemKeyAction::ClosePopup => sh.close_popup(),
+                            SystemKeyAction::ToggleTab => {
+                                sh.popup.sys_tab = sh.popup.sys_tab.toggle();
+                                sh.render_popup();
+                            }
                             SystemKeyAction::ClearFilter => {
                                 ime::cancel_composition(hwnd);
                                 sh.sys_clear_filter();

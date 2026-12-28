@@ -4,7 +4,9 @@ use super::{populated_state, THEME_TEST_LOCK};
 use crate::core::i18n::Lang;
 use crate::core::state::AppAudioSession;
 use crate::surface::{D2DContext, LayeredSurface};
-use crate::ui::{ControlTab, HitAction, MonitorInfo, PopupKind, PopupState, SliderKind, UiShell};
+use crate::ui::{
+    ControlTab, HitAction, MonitorInfo, PopupKind, PopupState, SliderKind, SystemTab, UiShell,
+};
 
 #[test]
 fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
@@ -1288,7 +1290,7 @@ fn system_popup_storage_renders_en_vi_frost_and_liquid_glass() {
         for lang in [Lang::En, Lang::Vi] {
             let state = populated_state(lang);
 
-            // Empty disks renders cleanly without storage card
+            // Default tab (CPU & RAM) renders cleanly without exposing disk scroll rect
             let mut popup_empty = PopupState {
                 kind: Some(PopupKind::System),
                 surface: LayeredSurface::new(&ctx, 420, 460, 96.0).ok(),
@@ -1306,14 +1308,20 @@ fn system_popup_storage_renders_en_vi_frost_and_liquid_glass() {
                 .hits
                 .iter()
                 .any(|h| matches!(h.action, HitAction::ClosePopup)));
-            let empty_max_scroll = popup_empty.sys_max_scroll_y;
+            assert!(popup_empty
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::SetSystemTab(SystemTab::Storage))));
+            assert!(popup_empty.sys_disk_rect.is_none());
+            let perf_max_scroll = popup_empty.sys_max_scroll_y;
 
-            // Populated disks renders storage bars and integrates into vertical scroll range
+            // Storage tab keeps open-windows scroll range identical and scrolls disks internally
             if let Ok(mut sys) = state.sysinfo.write() {
                 sys.disks = sample_disks.clone();
             }
             let mut popup_disks = PopupState {
                 kind: Some(PopupKind::System),
+                sys_tab: SystemTab::Storage,
                 surface: LayeredSurface::new(&ctx, 420, 460, 96.0).ok(),
                 ..Default::default()
             };
@@ -1326,9 +1334,10 @@ fn system_popup_storage_renders_en_vi_frost_and_liquid_glass() {
                 0,
             );
             assert!(
-                popup_disks.sys_max_scroll_y >= empty_max_scroll,
-                "system popup ({preset}, {lang:?}) should include storage height in scroll range"
+                (popup_disks.sys_max_scroll_y - perf_max_scroll).abs() < 0.01,
+                "system popup ({preset}, {lang:?}) should keep open-windows scroll range fixed across tabs"
             );
+            assert!(popup_disks.sys_disk_rect.is_some());
             assert!(popup_disks
                 .hits
                 .iter()
@@ -2710,9 +2719,30 @@ fn system_popup_live_filter_key_nav_and_cleanup() {
     );
     assert_eq!(resolve_system_key(VK_DOWN.0, false, true, false), None);
     assert_eq!(resolve_system_key(b'A' as u16, false, false, false), None);
+    assert_eq!(
+        resolve_system_key(
+            windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB.0,
+            false,
+            false,
+            false
+        ),
+        Some(SystemKeyAction::ToggleTab)
+    );
+    assert_eq!(
+        resolve_system_key(
+            windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB.0,
+            true,
+            false,
+            false
+        ),
+        None
+    );
 
     // State cleanup on close.
     let mut popup = PopupState {
+        sys_tab: SystemTab::Storage,
+        sys_disk_scroll_y: 42.0,
+        sys_disk_max_scroll_y: 90.0,
         sys_query: "chrome".into(),
         sys_ime_comp: "ô".into(),
         sys_high_surrogate: Some(0xD83D),
@@ -2723,6 +2753,10 @@ fn system_popup_live_filter_key_nav_and_cleanup() {
         ..Default::default()
     };
     popup.clear_sys_state();
+    assert_eq!(popup.sys_tab, SystemTab::Performance);
+    assert_eq!(popup.sys_disk_scroll_y, 0.0);
+    assert_eq!(popup.sys_disk_max_scroll_y, 0.0);
+    assert!(popup.sys_disk_rect.is_none());
     assert!(popup.sys_query.is_empty());
     assert!(popup.sys_ime_comp.is_empty());
     assert_eq!(popup.sys_high_surrogate, None);
