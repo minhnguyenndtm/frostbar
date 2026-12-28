@@ -25,6 +25,7 @@ pub const WM_OPEN_PALETTE: u32 = WM_APP + 5;
 pub const WM_SWITCHER_STEP: u32 = WM_APP + 6;
 pub const WM_SWITCHER_COMMIT: u32 = WM_APP + 7;
 pub const WM_SWITCHER_CANCEL: u32 = WM_APP + 8;
+pub const WM_SWITCHER_CLOSE: u32 = WM_APP + 21;
 pub const WM_OPEN_CHEATSHEET: u32 = WM_APP + 9;
 pub const WM_OPEN_NOTES: u32 = WM_APP + 10;
 pub const WM_OPEN_OVERVIEW: u32 = WM_APP + 11;

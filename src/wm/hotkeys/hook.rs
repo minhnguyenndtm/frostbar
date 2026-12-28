@@ -5,8 +5,8 @@ use std::sync::{Arc, RwLock};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_PACKET, VK_RCONTROL,
-    VK_RMENU, VK_RSHIFT, VK_RWIN, VK_TAB,
+    VIRTUAL_KEY, VK_DELETE, VK_ESCAPE, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_PACKET,
+    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, PostMessageW, HHOOK, KBDLLHOOKSTRUCT, KBDLLHOOKSTRUCT_FLAGS, LLKHF_INJECTED,
@@ -14,7 +14,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{match_hotkey_ext, match_mark_mode_key, CustomKeymap, Modifiers};
-use crate::core::state::{WM_SWITCHER_CANCEL, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP};
+use crate::core::state::{
+    WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP,
+};
 use crate::wm::win32::BuiltinWmSender;
 
 pub const FROSTBAR_INJECTED_TAG: usize = 0xF505_7B4A;
@@ -101,6 +103,11 @@ pub fn is_injected_key_event(
         || vk_code == VK_PACKET.0 as u32
 }
 
+/// Keys that close the selected window while the Alt+Tab switcher is held open.
+fn is_switcher_close_key(vk: u32) -> bool {
+    vk == VK_DELETE.0 as u32 || vk == 0x57 // 'W'
+}
+
 pub(super) unsafe extern "system" fn keyboard_hook_proc(
     code: i32,
     wp: WPARAM,
@@ -175,6 +182,18 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                             }
                             return Some(LRESULT(1));
                         }
+                    } else if is_switcher_close_key(vk)
+                        && ctx.switcher_active.load(Ordering::Acquire)
+                    {
+                        unsafe {
+                            let _ = PostMessageW(
+                                HWND(ipc as _),
+                                WM_SWITCHER_CLOSE,
+                                WPARAM(0),
+                                LPARAM(0),
+                            );
+                        }
+                        return Some(LRESULT(1));
                     } else if vk == VK_ESCAPE.0 as u32
                         && ctx.switcher_active.swap(false, Ordering::AcqRel)
                     {
@@ -254,4 +273,16 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
     }
 
     CallNextHookEx(HHOOK::default(), code, wp, lp)
+}
+
+#[cfg(test)]
+mod switcher_close_tests {
+    use super::is_switcher_close_key;
+
+    #[test]
+    fn del_and_w_close_only() {
+        assert!(is_switcher_close_key(0x2E));
+        assert!(is_switcher_close_key(0x57));
+        assert!(!is_switcher_close_key(0x09));
+    }
 }

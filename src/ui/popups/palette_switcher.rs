@@ -28,7 +28,38 @@ pub fn next_switcher_index(cur: usize, len: usize, reverse: bool, just_opened: b
     }
 }
 
+/// Drops the entry at `selected` and returns the new selection (clamped to the last row).
+pub fn remove_switcher_entry(
+    entries: &mut Vec<crate::core::state::SwitcherEntry>,
+    selected: usize,
+) -> usize {
+    if selected < entries.len() {
+        entries.remove(selected);
+    }
+    selected.min(entries.len().saturating_sub(1))
+}
+
 impl UiShell {
+    pub fn switcher_close_selected(&mut self) {
+        if self.popup.kind != Some(PopupKind::Switcher) {
+            return;
+        }
+        let Some(hwnd) = self
+            .popup
+            .switcher_entries
+            .get(self.popup.switcher_selected)
+            .map(|e| e.hwnd)
+        else {
+            return;
+        };
+        self.svc.actions.send(SysAction::CloseWindow(hwnd));
+        self.popup.switcher_selected = remove_switcher_entry(
+            &mut self.popup.switcher_entries,
+            self.popup.switcher_selected,
+        );
+        self.render_popup();
+    }
+
     pub fn open_wallpapers_on_focused_monitor(&mut self) {
         if let Some(m) = self.focused_or_primary_monitor() {
             self.open_popup(PopupKind::Wallpapers, m);
@@ -352,5 +383,33 @@ impl UiShell {
         if self.popup.kind == Some(PopupKind::Switcher) {
             self.close_popup();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::state::SwitcherEntry;
+
+    fn e(h: isize) -> SwitcherEntry {
+        SwitcherEntry {
+            hwnd: h,
+            win_id: h.to_string(),
+            process_name: String::new(),
+            title: String::new(),
+            workspace_label: String::new(),
+            is_minimized: false,
+        }
+    }
+
+    #[test]
+    fn remove_entry_clamps_selection() {
+        let mut v = vec![e(1), e(2), e(3)];
+        assert_eq!(remove_switcher_entry(&mut v, 2), 1);
+        assert_eq!(v.iter().map(|x| x.hwnd).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(remove_switcher_entry(&mut v, 0), 0);
+        assert_eq!(remove_switcher_entry(&mut v, 0), 0);
+        assert!(v.is_empty());
+        assert_eq!(remove_switcher_entry(&mut v, 0), 0);
     }
 }
