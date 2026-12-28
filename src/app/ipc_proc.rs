@@ -372,9 +372,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                         }
                     }
                     if wp_changed || param_str.eq_ignore_ascii_case("ImmersiveColorSet") {
-                        if let Some(s) = sh.popup.surface.as_ref() {
-                            s.invalidate_captured_backdrop();
-                        }
+                        sh.recapture_popup_backdrop();
                     }
                     sh.sync_borders();
                     sh.render_all_bars();

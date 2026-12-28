@@ -592,7 +592,7 @@ impl UiShell {
             _ => {}
         }
         if let Some(surf) = self.popup.surface.as_ref() {
-            surf.invalidate_captured_backdrop();
+            surf.clear_lens_cache();
         }
         self.sync_borders();
         self.render_all_bars();

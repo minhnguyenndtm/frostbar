@@ -32,7 +32,7 @@ pub fn handle_dirty(flags: usize) {
         if let Some(kind) = sh.popup.kind {
             if flags & DIRTY_THEME != 0 {
                 if let Some(s) = sh.popup.surface.as_ref() {
-                    s.invalidate_captured_backdrop();
+                    s.clear_lens_cache();
                 }
             }
             let need_popup = (flags & DIRTY_THEME) != 0

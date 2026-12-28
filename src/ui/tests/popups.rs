@@ -3362,3 +3362,67 @@ fn settings_hotkey_keys_and_tabs_render_cleanly() {
     }
     crate::core::theme::apply_preset("frost");
 }
+
+#[test]
+fn drm_black_live_capture_uses_neutral_dark_glass_and_clear_cache_preserves_backdrop() {
+    use std::sync::Arc;
+
+    use crate::core::theme::{self, GlassVariant};
+    use crate::surface::{CapturedBackdrop, GlassKind, ScreenRegion};
+    use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let prev_variant = theme::glass_variant();
+
+    // Install a vivid bright-blue wallpaper backdrop so any fallback bleed is unmistakable.
+    let mut blue_bgra = vec![0u8; 64 * 64 * 4];
+    for px in blue_bgra.as_chunks_mut::<4>().0 {
+        px[0] = 240; // B
+        px[1] = 60; // G
+        px[2] = 10; // R
+        px[3] = 255;
+    }
+    theme::set_glass_backdrop(64, 64, blue_bgra, 0.25, 0.25);
+    theme::set_glass_variant(GlassVariant::Regular);
+    theme::apply_preset("liquid-glass");
+
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+    let surf = LayeredSurface::new(&ctx, 120, 120, 96.0).expect("surf");
+    surf.set_backdrop_region(ScreenRegion::from_phys_rect(0, 0, 120, 120, 0, 0, 120, 120));
+    surf.set_captured_backdrop(Some(Arc::new(CapturedBackdrop {
+        rev: 1u64 << 42,
+        width: 32,
+        height: 32,
+        bgra: vec![0u8; 32 * 32 * 4],
+        luma: 0.0,
+        suspected_drm_black: true,
+    })));
+    surf.clear_lens_cache();
+    assert!(
+        surf.captured_backdrop().is_some(),
+        "clear_lens_cache must preserve live captured backdrop"
+    );
+
+    surf.begin();
+    surf.draw_apple_glass_panel(
+        D2D_RECT_F {
+            left: 8.0,
+            top: 8.0,
+            right: 112.0,
+            bottom: 112.0,
+        },
+        16.0,
+        GlassKind::Popup,
+        None,
+        false,
+    );
+    let _ = surf.end_and_present(HWND::default(), 0, 0);
+    let px = surf.pixel_bgra(60, 60);
+    assert!(
+        (px[0] as i32 - px[2] as i32) <= 16,
+        "expected neutral dark glass fallback without blue wallpaper bleed, got BGRA={px:?}"
+    );
+
+    theme::set_glass_variant(prev_variant);
+    theme::apply_preset("frost");
+}

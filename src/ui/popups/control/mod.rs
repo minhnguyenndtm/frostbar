@@ -337,23 +337,6 @@ pub fn render(
 
         y += power::draw_power_plans(ctx, surf, &mut popup.hits, s, &ctrl, y, h, cw, is_hover);
         power::draw_power_buttons(ctx, surf, &mut popup.hits, s, confirm_op, y, cw, is_hover);
-        let card4_h = if is_apple { 54.0 } else { 60.0 };
-        let footer_bottom = h - if is_apple { 6.0 } else { 4.0 };
-        if y + card4_h + 16.0 <= footer_bottom {
-            surf.draw_text(
-                ctx,
-                s.control_tab_hint,
-                D2D_RECT_F {
-                    left: mod_x + 8.0,
-                    top: (footer_bottom - 14.0).max(y + card4_h + 2.0),
-                    right: mod_x + cw - 8.0,
-                    bottom: footer_bottom,
-                },
-                FontKind::Small10,
-                th.text_muted,
-                TextAlign::Center,
-            );
-        }
         power::draw_device_menus(
             ctx,
             surf,

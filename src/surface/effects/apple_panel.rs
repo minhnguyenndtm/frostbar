@@ -18,10 +18,15 @@ impl LayeredSurface {
         let variant = theme::glass_variant();
         let is_light = th.is_light;
 
-        // Live screen capture path (Popups/OSD) — falls back cleanly to wallpaper on DRM black.
+        // Live screen capture path (Popups/OSD). When the captured frame behind the popup
+        // is uniform pitch-black/DRM, return `None` instead of falling back to the desktop
+        // wallpaper so dark windows never get tinted blue by the wallpaper behind them.
         if kind != GlassKind::Bar {
             if let Some(cap) = self.captured_backdrop.borrow().clone() {
-                if !cap.suspected_drm_black && cap.width > 0 && cap.height > 0 {
+                if cap.suspected_drm_black {
+                    return None;
+                }
+                if cap.width > 0 && cap.height > 0 {
                     let key =
                         mix_cache_key(&[1, cap.rev, variant.as_u8() as u64, is_light as u64, 0]);
                     let ready = self

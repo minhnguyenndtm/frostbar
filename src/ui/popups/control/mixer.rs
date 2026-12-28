@@ -117,31 +117,9 @@ pub(super) fn draw_mixer(
                 left: card.left + 12.0,
                 top: card.top,
                 right: card.right - 12.0,
-                bottom: list_bottom,
+                bottom: card.bottom,
             },
             FontKind::Small11,
-            th.text_muted,
-            TextAlign::Center,
-        );
-        surf.fill_rect(
-            D2D_RECT_F {
-                left: card.left + 10.0,
-                top: list_bottom,
-                right: card.right - 10.0,
-                bottom: list_bottom + 1.0,
-            },
-            th.divider,
-        );
-        surf.draw_text(
-            ctx,
-            s.control_tab_hint,
-            D2D_RECT_F {
-                left: card.left + 8.0,
-                top: list_bottom + 1.0,
-                right: card.right - 8.0,
-                bottom: card.bottom - 1.0,
-            },
-            FontKind::Small10,
             th.text_muted,
             TextAlign::Center,
         );

@@ -255,9 +255,6 @@ impl UiShell {
             HitAction::ToggleCaffeine => self.svc.actions.send(SysAction::ToggleCaffeine),
             HitAction::ToggleDnd => self.svc.actions.send(SysAction::ToggleDnd),
             HitAction::ToggleTheme => {
-                if let Some(s) = self.popup.surface.as_ref() {
-                    s.invalidate_captured_backdrop();
-                }
                 self.svc.actions.send(SysAction::ToggleTheme);
             }
             HitAction::Screenshot => {

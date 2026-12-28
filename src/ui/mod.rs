@@ -200,7 +200,7 @@ impl UiShell {
             _ => {}
         }
         if let Some(surf) = self.popup.surface.as_ref() {
-            surf.invalidate_captured_backdrop();
+            surf.clear_lens_cache();
         }
 
         if font_changed {

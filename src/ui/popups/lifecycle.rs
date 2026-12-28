@@ -341,11 +341,16 @@ impl UiShell {
 
         let surf_opt = LayeredSurface::new(&self.ctx, lw, lh, mon.dpi).ok();
         if let Some(surf) = surf_opt.as_ref() {
-            if crate::core::theme::active().liquid_glass && allow_live_capture {
-                if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
-                    if !cap.suspected_drm_black {
-                        surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
+            if crate::core::theme::active().liquid_glass {
+                // Flush DWM after closing a previous popup so BitBlt captures what is actually
+                // behind the popup instead of self-capturing or falling back to wallpaper.
+                if !allow_live_capture {
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
                     }
+                }
+                if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
+                    surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
                 }
             }
         }
@@ -534,6 +539,61 @@ impl UiShell {
         self.tick_bar_autohide();
     }
 
+    /// Temporarily hides the open popup, flushes DWM, and re-captures the screen area
+    /// behind it so theme/wallpaper changes reflect real windows instead of falling back.
+    pub fn recapture_popup_backdrop(&mut self) {
+        if self.popup.kind.is_none() || !crate::core::theme::active().liquid_glass {
+            return;
+        }
+        let (Some(kind), Some(mon)) = (self.popup.kind, self.popup.monitor.clone()) else {
+            return;
+        };
+        if self.popup.surface.is_none() {
+            return;
+        }
+        let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
+        let media_sessions = if kind == PopupKind::Media {
+            self.svc
+                .state
+                .media
+                .read()
+                .map(|m| m.sessions.len())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let bar_bottom = self.svc.state.bar_is_bottom();
+        let (x, y, _lw, _lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
+            kind,
+            &mon,
+            bar_offset_y,
+            bar_height,
+            media_sessions,
+            bar_bottom,
+        );
+        unsafe {
+            let _ = SetWindowPos(
+                self.popup_hwnd,
+                HWND_NOTOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW,
+            );
+            let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+        }
+        if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
+            if let Some(surf) = self.popup.surface.as_ref() {
+                surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
+            }
+        }
+        unsafe {
+            let _ = SetWindowPos(self.popup_hwnd, HWND_TOPMOST, x, y, pw, ph, SWP_NOACTIVATE);
+            let _ = ShowWindow(self.popup_hwnd, SW_SHOW);
+        }
+    }
+
     pub fn render_popup(&mut self) {
         let (Some(kind), Some(mon)) = (self.popup.kind, self.popup.monitor.clone()) else {
             return;
@@ -593,8 +653,7 @@ impl UiShell {
                 .surface
                 .as_ref()
                 .and_then(|s| s.captured_backdrop())
-                .filter(|c| !c.suspected_drm_black)
-                .map(|c| c.luma);
+                .map(|c| if c.suspected_drm_black { 0.0 } else { c.luma });
             let luma = live_luma.unwrap_or_else(|| {
                 crate::core::theme::glass_backdrop().map_or(0.25, |b| b.avg_luma)
             });
