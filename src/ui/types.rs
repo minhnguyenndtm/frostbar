@@ -391,6 +391,9 @@ pub struct PopupState {
     pub switcher_entries: Vec<crate::core::state::SwitcherEntry>,
     pub switcher_selected: usize,
     // Cheatsheet
+    pub cheatsheet_query: String,
+    pub cheatsheet_ime_comp: String,
+    pub cheatsheet_high_surrogate: Option<u16>,
     pub cheatsheet_scroll_y: f32,
     pub cheatsheet_max_scroll_y: f32,
     // Notes
@@ -478,6 +481,9 @@ impl Default for PopupState {
             palette_inspect: None,
             switcher_entries: Vec::new(),
             switcher_selected: 0,
+            cheatsheet_query: String::new(),
+            cheatsheet_ime_comp: String::new(),
+            cheatsheet_high_surrogate: None,
             cheatsheet_scroll_y: 0.0,
             cheatsheet_max_scroll_y: 0.0,
             notes_text: String::new(),
@@ -500,6 +506,16 @@ impl Default for PopupState {
             clip_selected: 0,
             clip_scroll: 0,
         }
+    }
+}
+
+impl PopupState {
+    pub fn clear_cheatsheet_filter(&mut self) {
+        self.cheatsheet_query.clear();
+        self.cheatsheet_ime_comp.clear();
+        self.cheatsheet_high_surrogate = None;
+        self.cheatsheet_scroll_y = 0.0;
+        self.cheatsheet_max_scroll_y = 0.0;
     }
 }
 

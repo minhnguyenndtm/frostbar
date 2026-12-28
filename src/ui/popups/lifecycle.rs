@@ -246,8 +246,7 @@ impl UiShell {
                 self.svc.media.refresh();
             }
             PopupKind::Cheatsheet => {
-                self.popup.cheatsheet_scroll_y = 0.0;
-                self.popup.cheatsheet_max_scroll_y = 0.0;
+                self.popup.clear_cheatsheet_filter();
             }
             PopupKind::Notes => {
                 self.popup.notes_text = notes::load_notes_from(&notes::notes_path());
@@ -345,6 +344,7 @@ impl UiShell {
             PopupKind::Calendar
                 | PopupKind::Palette
                 | PopupKind::Wallpapers
+                | PopupKind::Cheatsheet
                 | PopupKind::Notes
                 | PopupKind::Overview
                 | PopupKind::Clipboard
@@ -424,8 +424,7 @@ impl UiShell {
         crate::ui::ime::cancel_composition(self.popup_hwnd);
         self.popup.switcher_entries.clear();
         self.popup.switcher_selected = 0;
-        self.popup.cheatsheet_scroll_y = 0.0;
-        self.popup.cheatsheet_max_scroll_y = 0.0;
+        self.popup.clear_cheatsheet_filter();
         if self.popup.notes_dirty {
             self.save_notes_now();
         }

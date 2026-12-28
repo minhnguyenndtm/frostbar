@@ -44,7 +44,13 @@ use super::{hi_i16, lo_i16, popup_scale, track_leave, wheel_delta, with_shell, W
 fn is_text_input_active(sh: &UiShell) -> bool {
     matches!(
         sh.popup.kind,
-        Some(PopupKind::Calendar | PopupKind::Palette | PopupKind::Notes | PopupKind::Clipboard)
+        Some(
+            PopupKind::Calendar
+                | PopupKind::Palette
+                | PopupKind::Cheatsheet
+                | PopupKind::Notes
+                | PopupKind::Clipboard
+        )
     ) || (sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused)
 }
 
@@ -373,6 +379,36 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         ime::cancel_composition(hwnd);
                         sh.render_popup();
                     }
+                } else if sh.popup.kind == Some(PopupKind::Cheatsheet) {
+                    if vk == b'V' as u16 && ctrl_down {
+                        if let Some(text) = read_clipboard_text(hwnd) {
+                            sh.popup.cheatsheet_high_surrogate = None;
+                            sh.popup.cheatsheet_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
+                            append_sanitized_query(&mut sh.popup.cheatsheet_query, &text);
+                            sh.popup.cheatsheet_scroll_y = 0.0;
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 {
+                        sh.popup.cheatsheet_high_surrogate = None;
+                        let changed = if ctrl_down {
+                            let had_comp = !sh.popup.cheatsheet_ime_comp.is_empty();
+                            sh.popup.cheatsheet_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
+                            if sh.popup.cheatsheet_query.is_empty() {
+                                had_comp
+                            } else {
+                                sh.popup.cheatsheet_query.clear();
+                                true
+                            }
+                        } else {
+                            sh.popup.cheatsheet_query.pop().is_some()
+                        };
+                        if changed {
+                            sh.popup.cheatsheet_scroll_y = 0.0;
+                            sh.render_popup();
+                        }
+                    }
                 } else if sh.popup.kind == Some(PopupKind::Notes) {
                     if vk == b'S' as u16 && ctrl_down {
                         sh.save_notes_now();
@@ -679,6 +715,20 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     if vis {
                         sh.render_popup();
                     }
+                } else if sh.popup.kind == Some(PopupKind::Cheatsheet) {
+                    let (vis, eff) = ime::apply_ime_update(
+                        &mut sh.popup.cheatsheet_query,
+                        &mut sh.popup.cheatsheet_ime_comp,
+                        res_str.as_deref(),
+                        comp_str.as_deref(),
+                        MAX_WP_QUERY_CHARS,
+                    );
+                    if eff {
+                        sh.popup.cheatsheet_scroll_y = 0.0;
+                    }
+                    if vis {
+                        sh.render_popup();
+                    }
                 } else if sh.popup.kind == Some(PopupKind::Notes) {
                     let (vis, eff) = notes::apply_notes_ime_update(
                         &mut sh.popup.notes_text,
@@ -738,6 +788,12 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     sh.popup.clip_selected = 0;
                     sh.popup.clip_scroll = 0;
                     sh.render_popup();
+                } else if sh.popup.kind == Some(PopupKind::Cheatsheet)
+                    && !sh.popup.cheatsheet_ime_comp.is_empty()
+                {
+                    sh.popup.cheatsheet_ime_comp.clear();
+                    sh.popup.cheatsheet_scroll_y = 0.0;
+                    sh.render_popup();
                 } else if sh.popup.kind == Some(PopupKind::Notes)
                     && !sh.popup.notes_ime_comp.is_empty()
                 {
@@ -779,6 +835,19 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.popup.wp_query.push(ch);
                             sh.popup.wp_limit = 24;
                             sh.popup.wp_scroll_y = 0.0;
+                            sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Cheatsheet) {
+                    if let Some(ch) =
+                        decode_utf16_unit(&mut sh.popup.cheatsheet_high_surrogate, wp.0 as u32)
+                    {
+                        if !ch.is_control()
+                            && sh.popup.cheatsheet_query.chars().count() < MAX_WP_QUERY_CHARS
+                        {
+                            sh.popup.cheatsheet_ime_comp.clear();
+                            sh.popup.cheatsheet_query.push(ch);
+                            sh.popup.cheatsheet_scroll_y = 0.0;
                             sh.render_popup();
                         }
                     }

@@ -1320,3 +1320,150 @@ fn system_popup_storage_renders_en_vi_frost_and_liquid_glass() {
     }
     crate::core::theme::apply_preset("frost");
 }
+
+#[test]
+fn cheatsheet_filter_matches_combo_label_category_custom_and_multi_term() {
+    use crate::core::config::WmConfig;
+    use crate::ui::popups::cheatsheet::filter_cheatsheet_items;
+    use crate::wm::hotkeys::effective_keybindings;
+
+    let mut wm_cfg = WmConfig::default();
+    wm_cfg
+        .keybindings
+        .insert("alt+shift+k".into(), "swap-monitors".into());
+
+    let items_en = effective_keybindings(&wm_cfg, Lang::En);
+    assert_eq!(filter_cheatsheet_items(&items_en, "").len(), items_en.len());
+    assert_eq!(
+        filter_cheatsheet_items(&items_en, "   \t  ").len(),
+        items_en.len()
+    );
+
+    let alt_hits = filter_cheatsheet_items(&items_en, "ALT+/");
+    assert_eq!(alt_hits.len(), 1);
+    assert_eq!(alt_hits[0].combo, "Alt+/");
+
+    let custom_hits = filter_cheatsheet_items(&items_en, "swap-monitors");
+    assert_eq!(custom_hits.len(), 1);
+    assert_eq!(custom_hits[0].combo, "Alt+Shift+K");
+
+    let multi_en = filter_cheatsheet_items(&items_en, "alt+shift overview");
+    assert_eq!(multi_en.len(), 1);
+    assert_eq!(multi_en[0].combo, "Alt+Shift+Tab");
+
+    let cat_en = filter_cheatsheet_items(&items_en, "navigation");
+    assert!(!cat_en.is_empty());
+    assert!(cat_en.iter().all(|i| i.category == "Navigation"));
+
+    assert!(filter_cheatsheet_items(&items_en, "zzz_no_such_shortcut").is_empty());
+
+    let items_vi = effective_keybindings(&wm_cfg, Lang::Vi);
+    let vi_desc = filter_cheatsheet_items(&items_vi, "bảng phím tắt");
+    assert_eq!(vi_desc.len(), 1);
+    assert_eq!(vi_desc[0].combo, "Alt+/");
+
+    let vi_multi = filter_cheatsheet_items(&items_vi, "điều hướng trái");
+    assert!(!vi_multi.is_empty());
+    assert!(vi_multi
+        .iter()
+        .all(|i| i.category == "Điều hướng" && i.label.to_lowercase().contains("trái")));
+}
+
+#[test]
+fn cheatsheet_popup_live_search_renders_en_vi_frost_and_liquid_glass_and_clears_state() {
+    let _theme_guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    let state = populated_state(Lang::En);
+
+    // Verify clear_cheatsheet_filter resets query, IME, surrogate, and scroll state.
+    let mut dirty = PopupState {
+        cheatsheet_query: "alt+shift".into(),
+        cheatsheet_ime_comp: "tiếng".into(),
+        cheatsheet_high_surrogate: Some(0xD83D),
+        cheatsheet_scroll_y: 48.0,
+        cheatsheet_max_scroll_y: 120.0,
+        ..Default::default()
+    };
+    dirty.clear_cheatsheet_filter();
+    assert!(dirty.cheatsheet_query.is_empty());
+    assert!(dirty.cheatsheet_ime_comp.is_empty());
+    assert_eq!(dirty.cheatsheet_high_surrogate, None);
+    assert_eq!(dirty.cheatsheet_scroll_y, 0.0);
+    assert_eq!(dirty.cheatsheet_max_scroll_y, 0.0);
+
+    for preset in ["frost", "liquid-glass"] {
+        crate::core::theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            state.set_lang(lang);
+            let surf = LayeredSurface::new(&ctx, 680, 480, 96.0).expect("cheatsheet surface");
+
+            // 1. Unfiltered (empty query)
+            let mut popup_all = PopupState {
+                kind: Some(PopupKind::Cheatsheet),
+                ..Default::default()
+            };
+            surf.begin();
+            crate::ui::popups::cheatsheet::draw_content(&ctx, &surf, &state, &mut popup_all);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("cheatsheet unfiltered EndDraw should succeed");
+            }
+            assert!(popup_all
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+
+            // 2. Filtered with active IMM32 Telex composition
+            let mut popup_filt = PopupState {
+                kind: Some(PopupKind::Cheatsheet),
+                cheatsheet_query: if lang == Lang::Vi {
+                    "phím ".into()
+                } else {
+                    "alt+shift ".into()
+                },
+                cheatsheet_ime_comp: if lang == Lang::Vi {
+                    "tắt".into()
+                } else {
+                    "v".into()
+                },
+                ..Default::default()
+            };
+            surf.begin();
+            crate::ui::popups::cheatsheet::draw_content(&ctx, &surf, &state, &mut popup_filt);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("cheatsheet filtered EndDraw should succeed");
+            }
+            assert!(popup_filt.cheatsheet_max_scroll_y <= popup_all.cheatsheet_max_scroll_y);
+            assert!(popup_filt
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+
+            // 3. No matching shortcuts
+            let mut popup_empty = PopupState {
+                kind: Some(PopupKind::Cheatsheet),
+                cheatsheet_query: "zzz_nonexistent_keybind".into(),
+                cheatsheet_scroll_y: 40.0,
+                ..Default::default()
+            };
+            surf.begin();
+            crate::ui::popups::cheatsheet::draw_content(&ctx, &surf, &state, &mut popup_empty);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("cheatsheet empty EndDraw should succeed");
+            }
+            assert_eq!(popup_empty.cheatsheet_max_scroll_y, 0.0);
+            assert_eq!(popup_empty.cheatsheet_scroll_y, 0.0);
+            assert!(popup_empty
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+        }
+    }
+
+    crate::core::theme::apply_preset("frost");
+}
