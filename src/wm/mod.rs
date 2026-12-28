@@ -39,6 +39,12 @@ pub enum WmCommand {
         next: bool,
         follow: bool,
     },
+    SwapMonitorWorkspaces {
+        next: bool,
+    },
+    MoveWorkspaceToMonitor {
+        next: bool,
+    },
     FocusNextActiveWorkspace,
     FocusPrevActiveWorkspace,
     FocusRecentWorkspace,
@@ -205,6 +211,16 @@ impl WmCommand {
                 }
                 Some(Self::MoveToMonitor { next, follow })
             }
+            "swap-monitors" => match (tokens.len(), tokens.get(1).copied()) {
+                (1, None) | (2, Some("next")) => Some(Self::SwapMonitorWorkspaces { next: true }),
+                (2, Some("prev")) => Some(Self::SwapMonitorWorkspaces { next: false }),
+                _ => None,
+            },
+            "move-workspace-to-monitor" => match (tokens.len(), tokens.get(1).copied()) {
+                (2, Some("next")) => Some(Self::MoveWorkspaceToMonitor { next: true }),
+                (2, Some("prev")) => Some(Self::MoveWorkspaceToMonitor { next: false }),
+                _ => None,
+            },
             "resize" => {
                 let mut dw = 0.0f32;
                 let mut dh = 0.0f32;

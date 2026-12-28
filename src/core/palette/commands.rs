@@ -532,26 +532,29 @@ pub(super) fn push_commands(
         "focus --urgent-workspace",
         PaletteAction::WmCmd(WmCommand::FocusUrgentWorkspace),
     );
-    for (en, vi, sub, alias, cmd) in [
+    for (en, vi, sub, aliases, cmd_alias, cmd) in [
         (
             "Monitor: Focus next",
             "Màn hình: Tới màn kế",
             "focus-monitor next · man hinh",
-            "man hinh ke",
+            &["man hinh ke"][..],
+            None,
             WmCommand::FocusMonitor { next: true },
         ),
         (
             "Monitor: Focus prev",
             "Màn hình: Tới màn trước",
             "focus-monitor prev · man hinh",
-            "man hinh truoc",
+            &["man hinh truoc"][..],
+            None,
             WmCommand::FocusMonitor { next: false },
         ),
         (
             "Monitor: Move window next",
             "Màn hình: Chuyển cửa sổ kế",
             "move-to-monitor next · man hinh",
-            "man hinh ke",
+            &["man hinh ke"][..],
+            None,
             WmCommand::MoveToMonitor {
                 next: true,
                 follow: true,
@@ -561,11 +564,36 @@ pub(super) fn push_commands(
             "Monitor: Move window prev",
             "Màn hình: Chuyển cửa sổ trước",
             "move-to-monitor prev · man hinh",
-            "man hinh truoc",
+            &["man hinh truoc"][..],
+            None,
             WmCommand::MoveToMonitor {
                 next: false,
                 follow: true,
             },
+        ),
+        (
+            "Monitor: Swap active workspaces",
+            "Màn hình: Hoán đổi workspace đang mở",
+            "swap-monitors · man hinh · hoan doi",
+            &["hoan doi man hinh"][..],
+            Some("swap-monitors"),
+            WmCommand::SwapMonitorWorkspaces { next: true },
+        ),
+        (
+            "Monitor: Move workspace next",
+            "Màn hình: Chuyển workspace sang màn kế",
+            "move-workspace-to-monitor next · man hinh",
+            &["chuyen workspace man ke", "man hinh ke"][..],
+            Some("move-workspace-to-monitor next"),
+            WmCommand::MoveWorkspaceToMonitor { next: true },
+        ),
+        (
+            "Monitor: Move workspace prev",
+            "Màn hình: Chuyển workspace sang màn trước",
+            "move-workspace-to-monitor prev · man hinh",
+            &["chuyen workspace man truoc", "man hinh truoc"][..],
+            Some("move-workspace-to-monitor prev"),
+            WmCommand::MoveWorkspaceToMonitor { next: false },
         ),
     ] {
         let before = out.len();
@@ -579,7 +607,12 @@ pub(super) fn push_commands(
             PaletteAction::WmCmd(cmd.clone()),
         );
         if out.len() == before {
-            if let Some((score, _)) = fuzzy_score(term, alias) {
+            let alias_match = aliases
+                .iter()
+                .copied()
+                .chain(cmd_alias.filter(|_| mode == PaletteMode::Commands))
+                .find_map(|a| fuzzy_score(term, a));
+            if let Some((score, _)) = alias_match {
                 out.push(PaletteEntry {
                     mode: PaletteMode::Commands,
                     title: if lang == Lang::Vi { vi } else { en }.to_string(),

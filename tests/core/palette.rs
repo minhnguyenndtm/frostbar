@@ -1066,3 +1066,66 @@ fn palette_launch_startup_matches_en_vi_aliases() {
         );
     }
 }
+
+#[test]
+fn palette_f38_monitor_workspace_commands_match_en_vi_without_spot_collision() {
+    use frostbar::wm::WmCommand;
+    let st = sample_state();
+    for (lang, q, expected, title) in [
+        (
+            Lang::En,
+            ">swap-monitors",
+            WmCommand::SwapMonitorWorkspaces { next: true },
+            "Monitor: Swap active workspaces",
+        ),
+        (
+            Lang::En,
+            ">monitor",
+            WmCommand::SwapMonitorWorkspaces { next: true },
+            "Monitor: Swap active workspaces",
+        ),
+        (
+            Lang::Vi,
+            ">hoan doi man hinh",
+            WmCommand::SwapMonitorWorkspaces { next: true },
+            "Màn hình: Hoán đổi workspace đang mở",
+        ),
+        (
+            Lang::En,
+            ">move-workspace-to-monitor next",
+            WmCommand::MoveWorkspaceToMonitor { next: true },
+            "Monitor: Move workspace next",
+        ),
+        (
+            Lang::Vi,
+            ">chuyen workspace man ke",
+            WmCommand::MoveWorkspaceToMonitor { next: true },
+            "Màn hình: Chuyển workspace sang màn kế",
+        ),
+        (
+            Lang::En,
+            ">move-workspace-to-monitor prev",
+            WmCommand::MoveWorkspaceToMonitor { next: false },
+            "Monitor: Move workspace prev",
+        ),
+        (
+            Lang::Vi,
+            ">chuyen workspace man truoc",
+            WmCommand::MoveWorkspaceToMonitor { next: false },
+            "Màn hình: Chuyển workspace sang màn trước",
+        ),
+    ] {
+        let entries = build_entries(q, &st, lang);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.action == PaletteAction::WmCmd(expected.clone()) && e.title == title),
+            "missing {expected:?} ({title}) for {lang:?} {q}"
+        );
+    }
+
+    // Ensure `spot` in All mode still matches only Spotify (no fuzzy regression).
+    let spot = build_entries("spot", &st, Lang::En);
+    assert_eq!(spot.len(), 1);
+    assert_eq!(spot[0].title, "Spotify");
+}

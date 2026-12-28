@@ -524,6 +524,20 @@ impl super::WmRuntime {
                     self.apply_layout(true, true);
                 }
             }
+            WmCommand::SwapMonitorWorkspaces { next } => {
+                let delta = if next { 1 } else { -1 };
+                if self.tree.swap_active_workspaces(delta) {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(true, true);
+                }
+            }
+            WmCommand::MoveWorkspaceToMonitor { next } => {
+                let delta = if next { 1 } else { -1 };
+                if self.tree.move_workspace_to_relative_monitor(delta) {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(true, true);
+                }
+            }
             WmCommand::FocusContainerId(raw) => {
                 let iconic = unsafe { IsIconic(HWND(raw as _)).as_bool() };
                 if let Some(was_min) = self.tree.focus_or_restore(raw) {

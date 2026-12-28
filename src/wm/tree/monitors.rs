@@ -1,5 +1,35 @@
 use super::*;
 
+/// Remaps a floating window rect proportionally from `from` monitor into `to` monitor,
+/// scaling size by relative DPI and clamping safely inside `to.rect` (supports signed `i32`).
+fn remap_floating_rect(rect: Rect, from: &MonitorRect, to: &MonitorRect) -> Rect {
+    let from_w = from.rect.width().max(1);
+    let from_h = from.rect.height().max(1);
+    let to_w = to.rect.width().max(1);
+    let to_h = to.rect.height().max(1);
+    let dpi_ratio = if from.dpi > 0.0 && to.dpi > 0.0 {
+        (to.dpi / from.dpi).clamp(0.25, 4.0) as f64
+    } else {
+        1.0
+    };
+    let min_w = 120.min(to_w);
+    let min_h = 80.min(to_h);
+    let new_w = ((rect.width() as f64 * dpi_ratio).round() as i32).clamp(min_w, to_w);
+    let new_h = ((rect.height() as f64 * dpi_ratio).round() as i32).clamp(min_h, to_h);
+    let rel_x = (rect.left as f64 - from.rect.left as f64) / from_w as f64;
+    let rel_y = (rect.top as f64 - from.rect.top as f64) / from_h as f64;
+    let left = (to.rect.left + (rel_x * to_w as f64).round() as i32)
+        .clamp(to.rect.left, to.rect.right - new_w);
+    let top = (to.rect.top + (rel_y * to_h as f64).round() as i32)
+        .clamp(to.rect.top, to.rect.bottom - new_h);
+    Rect {
+        left,
+        top,
+        right: left + new_w,
+        bottom: top + new_h,
+    }
+}
+
 impl WmTree {
     pub(super) fn primary_monitor_id(&self) -> Option<&str> {
         self.monitors
@@ -247,6 +277,224 @@ impl WmTree {
             self.exit_desktop_all();
         }
         self.move_window_to_workspace(hwnd, &target_ws, follow)
+    }
+
+    fn remap_workspace_floating_windows(
+        &mut self,
+        ws_name: &str,
+        from: &MonitorRect,
+        to: &MonitorRect,
+    ) {
+        let hwnds = self
+            .workspaces
+            .get(ws_name)
+            .map(Workspace::all_hwnds)
+            .unwrap_or_default();
+        for hwnd in hwnds {
+            let Some(w) = self.windows.get_mut(&hwnd) else {
+                continue;
+            };
+            if let WindowMode::Floating(r) = w.mode {
+                w.mode = WindowMode::Floating(remap_floating_rect(r, from, to));
+            }
+            if let Some(WindowMode::Floating(r)) = w.prev_non_fs_mode {
+                w.prev_non_fs_mode = Some(WindowMode::Floating(remap_floating_rect(r, from, to)));
+            }
+            if let Some(WindowMode::Floating(r)) = w.prev_non_min_mode {
+                w.prev_non_min_mode = Some(WindowMode::Floating(remap_floating_rect(r, from, to)));
+            }
+        }
+    }
+
+    fn pick_fallback_workspace_for_monitor(
+        &mut self,
+        mon_id: &str,
+        exclude_ws: &str,
+        displaced_ws: Option<&str>,
+    ) -> String {
+        let existing = self
+            .workspaces
+            .values()
+            .filter(|w| {
+                w.monitor_id == mon_id
+                    && w.name != exclude_ws
+                    && !is_desk_name(&w.name)
+                    && !self.displayed_ws.values().any(|dw| dw == &w.name)
+            })
+            .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
+            .map(|w| w.name.clone());
+        if let Some(name) = existing {
+            return name;
+        }
+        let reusable = self
+            .workspaces
+            .values()
+            .filter(|w| {
+                w.keep_alive
+                    && w.is_empty()
+                    && !is_desk_name(&w.name)
+                    && w.name != exclude_ws
+                    && displaced_ws != Some(w.name.as_str())
+                    && !self.workspace_monitors.contains_key(&w.name)
+                    && !self.displayed_ws.values().any(|dw| dw == &w.name)
+            })
+            .min_by(|a, b| natural_ws_cmp(&a.name, &b.name))
+            .map(|w| w.name.clone());
+        if let Some(name) = reusable {
+            if let Some(ws) = self.workspaces.get_mut(&name) {
+                ws.monitor_id = mon_id.to_string();
+            }
+            return name;
+        }
+        let mut n = 1usize;
+        loop {
+            let cand = n.to_string();
+            if !self.workspaces.contains_key(&cand) {
+                let label = self.workspace_names.get(&cand).cloned();
+                self.workspaces.insert(
+                    cand.clone(),
+                    Workspace::new(cand.clone(), label, mon_id.to_string(), true),
+                );
+                return cand;
+            }
+            n += 1;
+        }
+    }
+
+    /// Swaps the active workspaces between the focused monitor and the monitor at
+    /// `focused_monitor_idx + delta` (wrapping around), preserving tiled/floating state
+    /// and refusing to swap when either monitor is on `0 Desk`.
+    pub fn swap_active_workspaces(&mut self, delta: i32) -> bool {
+        let len = self.monitors.len();
+        if len < 2 || delta == 0 {
+            return false;
+        }
+        let cur_idx = self.focused_monitor_idx;
+        let target_idx = (cur_idx as i64 + delta as i64).rem_euclid(len as i64) as usize;
+        if target_idx == cur_idx {
+            return false;
+        }
+        let cur_mon = self.monitors[cur_idx].clone();
+        let target_mon = self.monitors[target_idx].clone();
+        let (Some(cur_ws), Some(target_ws)) = (
+            self.displayed_ws.get(&cur_mon.id).cloned(),
+            self.displayed_ws.get(&target_mon.id).cloned(),
+        ) else {
+            return false;
+        };
+        if is_desk_name(&cur_ws)
+            || is_desk_name(&target_ws)
+            || cur_ws == target_ws
+            || !self.workspaces.contains_key(&cur_ws)
+            || !self.workspaces.contains_key(&target_ws)
+        {
+            return false;
+        }
+
+        if let Some(ws) = self.workspaces.get_mut(&cur_ws) {
+            ws.monitor_id = target_mon.id.clone();
+        }
+        if let Some(ws) = self.workspaces.get_mut(&target_ws) {
+            ws.monitor_id = cur_mon.id.clone();
+            ws.has_notification = false;
+        }
+        self.workspace_monitors
+            .insert(cur_ws.clone(), target_mon.id.clone());
+        self.workspace_monitors
+            .insert(target_ws.clone(), cur_mon.id.clone());
+        self.displayed_ws
+            .insert(cur_mon.id.clone(), target_ws.clone());
+        self.displayed_ws
+            .insert(target_mon.id.clone(), cur_ws.clone());
+
+        self.remap_workspace_floating_windows(&cur_ws, &cur_mon, &target_mon);
+        self.remap_workspace_floating_windows(&target_ws, &target_mon, &cur_mon);
+
+        self.focused_hwnd = self
+            .workspaces
+            .get(&target_ws)
+            .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+        if let Some(fh) = self.focused_hwnd {
+            if let Some(w) = self.windows.get_mut(&fh) {
+                w.has_notification = false;
+            }
+        }
+        true
+    }
+
+    /// Moves the focused monitor's active workspace to the monitor at
+    /// `focused_monitor_idx + delta` (wrapping around), choosing a valid fallback real
+    /// workspace for the vacated monitor and preserving `0 Desk` guards.
+    pub fn move_workspace_to_relative_monitor(&mut self, delta: i32) -> bool {
+        let len = self.monitors.len();
+        if len < 2 || delta == 0 {
+            return false;
+        }
+        let cur_idx = self.focused_monitor_idx;
+        let target_idx = (cur_idx as i64 + delta as i64).rem_euclid(len as i64) as usize;
+        if target_idx == cur_idx {
+            return false;
+        }
+        let cur_mon = self.monitors[cur_idx].clone();
+        let target_mon = self.monitors[target_idx].clone();
+        let Some(ws_name) = self.displayed_ws.get(&cur_mon.id).cloned() else {
+            return false;
+        };
+        if is_desk_name(&ws_name) || !self.workspaces.contains_key(&ws_name) {
+            return false;
+        }
+
+        let prev_target_ws = self.displayed_ws.get(&target_mon.id).cloned();
+        if let Some(ws) = self.workspaces.get_mut(&ws_name) {
+            ws.monitor_id = target_mon.id.clone();
+            ws.has_notification = false;
+        }
+        self.workspace_monitors
+            .insert(ws_name.clone(), target_mon.id.clone());
+        self.displayed_ws.remove(&cur_mon.id);
+        self.displayed_ws
+            .insert(target_mon.id.clone(), ws_name.clone());
+
+        let fallback_ws = self.pick_fallback_workspace_for_monitor(
+            &cur_mon.id,
+            &ws_name,
+            prev_target_ws.as_deref(),
+        );
+        self.displayed_ws.insert(cur_mon.id.clone(), fallback_ws);
+
+        // Drop an empty non-keep-alive workspace (such as `0 Desk`) displaced on the target monitor.
+        if let Some(prev) = prev_target_ws {
+            if prev != ws_name
+                && !self.displayed_ws.values().any(|d| d == &prev)
+                && self
+                    .workspaces
+                    .get(&prev)
+                    .is_some_and(|w| !w.keep_alive && w.is_empty())
+            {
+                self.workspaces.remove(&prev);
+            }
+        }
+
+        self.remap_workspace_floating_windows(&ws_name, &cur_mon, &target_mon);
+        self.focused_monitor_idx = target_idx;
+
+        let keep_focus = self.focused_hwnd.is_some_and(|fh| {
+            self.windows.get(&fh).is_some_and(|w| {
+                w.workspace_id == ws_name && !matches!(w.mode, WindowMode::Minimized)
+            })
+        });
+        if !keep_focus {
+            self.focused_hwnd = self
+                .workspaces
+                .get(&ws_name)
+                .and_then(|ws| Self::best_focus_in_ws(ws, &self.windows));
+        }
+        if let Some(fh) = self.focused_hwnd {
+            if let Some(w) = self.windows.get_mut(&fh) {
+                w.has_notification = false;
+            }
+        }
+        true
     }
 
     pub fn monitor_idx_for_rect(&self, rect: Rect) -> usize {

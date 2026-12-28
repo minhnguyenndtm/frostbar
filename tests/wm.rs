@@ -3,6 +3,7 @@ mod wm {
     mod f31_snap;
     mod f34_startup;
     mod f36_bar_drag;
+    mod f38_monitor_workspaces;
     mod f6_pointer;
     mod f9_layouts;
     mod fuzz;
