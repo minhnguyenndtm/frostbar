@@ -195,6 +195,7 @@ impl UiShell {
                 }
                 self.render_popup();
             }
+            HitAction::MixerAppRow(_) => {}
             HitAction::ToggleTray => {} // handled in main with specific bar index
             HitAction::TrayClick(id) => {
                 let act = if is_right {
@@ -452,6 +453,24 @@ impl UiShell {
                 self.svc.audio.set_session_volume(id, pct);
                 self.render_popup();
             }
+        }
+    }
+
+    pub fn adjust_app_session_volume(&mut self, id: &str, wheel_delta: i16) {
+        let update = self.svc.state.audio.write().ok().and_then(|mut a| {
+            crate::ui::popups::control::apply_session_wheel(&mut a, id, wheel_delta)
+        });
+        let Some((next, vol_changed, unmute)) = update else {
+            return;
+        };
+        if vol_changed {
+            self.svc.audio.set_session_volume(id.to_string(), next);
+        }
+        if unmute {
+            self.svc.audio.set_session_mute(id.to_string(), false);
+        }
+        if vol_changed || unmute {
+            self.render_popup();
         }
     }
 }

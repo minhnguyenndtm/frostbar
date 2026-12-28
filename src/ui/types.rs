@@ -88,6 +88,7 @@ pub enum HitAction {
     ToggleOutDeviceMenu,
     ToggleInDeviceMenu,
     ToggleAppSessionMute(String),
+    MixerAppRow(String),
     // Systray
     ToggleTray,
     TrayClick(StableId),

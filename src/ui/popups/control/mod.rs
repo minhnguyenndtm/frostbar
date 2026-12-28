@@ -3,6 +3,11 @@ mod power;
 mod sliders;
 mod tiles;
 
+pub use mixer::{
+    apply_session_wheel, hit_app_session_for_middle_click, hit_app_session_slider,
+    step_session_volume, SESSION_VOL_WHEEL_STEP,
+};
+
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;

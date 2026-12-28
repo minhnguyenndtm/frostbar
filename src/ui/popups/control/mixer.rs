@@ -6,8 +6,69 @@ use crate::core::theme::{self, icons};
 use crate::surface::{
     D2DContext, FontKind, GlassControlStyle, GlassKind, LayeredSurface, TextAlign,
 };
-use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, SliderKind};
+
+pub const SESSION_VOL_WHEEL_STEP: i32 = 5;
+
+pub fn step_session_volume(cur: u8, wheel_delta: i16) -> u8 {
+    let cur = cur.min(100) as i32;
+    if wheel_delta > 0 {
+        (cur + SESSION_VOL_WHEEL_STEP).min(100) as u8
+    } else if wheel_delta < 0 {
+        (cur - SESSION_VOL_WHEEL_STEP).max(0) as u8
+    } else {
+        cur as u8
+    }
+}
+
+/// Applies a mouse-wheel step to a mixer app session.
+/// Returns `(next_volume, vol_changed, unmuted)` when the session exists and `wheel_delta != 0`.
+pub fn apply_session_wheel(
+    audio: &mut AudioState,
+    id: &str,
+    wheel_delta: i16,
+) -> Option<(u8, bool, bool)> {
+    if wheel_delta == 0 {
+        return None;
+    }
+    let sess = audio.sessions.iter_mut().find(|s| s.id == id)?;
+    let next = step_session_volume(sess.volume, wheel_delta);
+    let vol_changed = next != sess.volume;
+    let unmute = wheel_delta > 0 && next > 0 && sess.is_muted;
+    if vol_changed {
+        sess.volume = next;
+    }
+    if unmute {
+        sess.is_muted = false;
+    }
+    Some((next, vol_changed, unmute))
+}
+
+/// Resolves the app session ID when the pointer is directly over a mixer volume slider.
+pub fn hit_app_session_slider(hits: &[HitRect], x: f32, y: f32) -> Option<&str> {
+    match crate::ui::hit_test(hits, x, y)?.action {
+        HitAction::Slider(SliderKind::AppSession(ref id), _) => Some(id.as_str()),
+        _ => None,
+    }
+}
+
+/// Resolves the app session ID for middle-click quick mute on any part of a mixer app row.
+pub fn hit_app_session_for_middle_click(hits: &[HitRect], x: f32, y: f32) -> Option<&str> {
+    match crate::ui::hit_test(hits, x, y)?.action {
+        HitAction::ToggleAppSessionMute(ref id)
+        | HitAction::Slider(SliderKind::AppSession(ref id), _)
+        | HitAction::MixerAppRow(ref id) => Some(id.as_str()),
+        _ => None,
+    }
+}
+
+fn push_mixer_hit(hits: &mut Vec<HitRect>, rect: D2D_RECT_F, action: HitAction, tip: &str) {
+    hits.push(HitRect {
+        rect,
+        action,
+        tooltip: Some(tip.into()),
+    });
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_mixer(
@@ -62,21 +123,50 @@ pub(super) fn draw_mixer(
         return;
     }
 
+    let footer_h = 22.0;
+    let list_bottom = (card.bottom - footer_h).max(card.top);
+    let list_rect = D2D_RECT_F {
+        left: card.left,
+        top: card.top,
+        right: card.right,
+        bottom: list_bottom,
+    };
+
     let row_h = 56.0;
     let content_h = 6.0 + audio.sessions.len() as f32 * row_h + 6.0;
-    let visible_h = (card.bottom - card.top).max(0.0);
+    let visible_h = (list_rect.bottom - list_rect.top).max(0.0);
     let max_scroll = (content_h - visible_h).max(0.0);
     *max_scroll_y = max_scroll;
     let scroll = (*scroll_y).clamp(0.0, max_scroll);
     *scroll_y = scroll;
 
-    surf.push_clip(card);
-    let content_top = card.top + 6.0;
+    surf.push_clip(list_rect);
+    let content_top = list_rect.top + 6.0;
+    let row_right = if is_apple {
+        inner_x + inner_w
+    } else {
+        w - 20.0
+    };
     for (i, sess) in audio.sessions.iter().enumerate() {
         let row_top = content_top + i as f32 * row_h - scroll;
         let row_bottom = row_top + row_h;
-        if row_bottom <= card.top || row_top >= card.bottom {
+        if row_bottom <= list_rect.top || row_top >= list_rect.bottom {
             continue;
+        }
+
+        let clipped_row = D2D_RECT_F {
+            left: inner_x,
+            top: row_top.max(list_rect.top),
+            right: row_right,
+            bottom: row_bottom.min(list_rect.bottom),
+        };
+        if clipped_row.bottom > clipped_row.top {
+            push_mixer_hit(
+                hits,
+                clipped_row,
+                HitAction::MixerAppRow(sess.id.clone()),
+                s.mixer_hint,
+            );
         }
 
         surf.draw_text(
@@ -133,28 +223,30 @@ pub(super) fn draw_mixer(
             };
             let clipped_icon = D2D_RECT_F {
                 left: track_r.left,
-                top: track_r.top.max(card.top),
+                top: track_r.top.max(list_rect.top),
                 right: track_r.left + 26.0,
-                bottom: track_r.bottom.min(card.bottom),
+                bottom: track_r.bottom.min(list_rect.bottom),
             };
             let clipped_drag = D2D_RECT_F {
                 left: track_r.left + 26.0,
-                top: track_r.top.max(card.top),
+                top: track_r.top.max(list_rect.top),
                 right: track_r.right,
-                bottom: track_r.bottom.min(card.bottom),
+                bottom: track_r.bottom.min(list_rect.bottom),
             };
             if clipped_drag.bottom > clipped_drag.top {
-                push_hit(
+                push_mixer_hit(
                     hits,
                     clipped_drag,
                     HitAction::Slider(SliderKind::AppSession(sess.id.clone()), track_r),
+                    s.mixer_hint,
                 );
             }
             if clipped_icon.bottom > clipped_icon.top {
-                push_hit(
+                push_mixer_hit(
                     hits,
                     clipped_icon,
                     HitAction::ToggleAppSessionMute(sess.id.clone()),
+                    s.mixer_hint,
                 );
             }
             continue;
@@ -168,9 +260,9 @@ pub(super) fn draw_mixer(
         };
         let clipped_icon = D2D_RECT_F {
             left: icon_r.left,
-            top: icon_r.top.max(card.top),
+            top: icon_r.top.max(list_rect.top),
             right: icon_r.right,
-            bottom: icon_r.bottom.min(card.bottom),
+            bottom: icon_r.bottom.min(list_rect.bottom),
         };
         let hov = clipped_icon.bottom > clipped_icon.top && is_hover(clipped_icon);
         if th.liquid_glass {
@@ -188,10 +280,11 @@ pub(super) fn draw_mixer(
             surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
         }
         if clipped_icon.bottom > clipped_icon.top {
-            push_hit(
+            push_mixer_hit(
                 hits,
                 clipped_icon,
                 HitAction::ToggleAppSessionMute(sess.id.clone()),
+                s.mixer_hint,
             );
         }
         surf.draw_text(
@@ -257,17 +350,41 @@ pub(super) fn draw_mixer(
         );
         let clipped_track = D2D_RECT_F {
             left: hit_track.left,
-            top: hit_track.top.max(card.top),
+            top: hit_track.top.max(list_rect.top),
             right: hit_track.right,
-            bottom: hit_track.bottom.min(card.bottom),
+            bottom: hit_track.bottom.min(list_rect.bottom),
         };
         if clipped_track.bottom > clipped_track.top {
-            push_hit(
+            push_mixer_hit(
                 hits,
                 clipped_track,
                 HitAction::Slider(SliderKind::AppSession(sess.id.clone()), track_r),
+                s.mixer_hint,
             );
         }
     }
     surf.pop_clip();
+
+    surf.fill_rect(
+        D2D_RECT_F {
+            left: card.left + 10.0,
+            top: list_bottom,
+            right: card.right - 10.0,
+            bottom: list_bottom + 1.0,
+        },
+        th.divider,
+    );
+    surf.draw_text(
+        ctx,
+        s.mixer_hint,
+        D2D_RECT_F {
+            left: card.left + 8.0,
+            top: list_bottom + 1.0,
+            right: card.right - 8.0,
+            bottom: card.bottom - 1.0,
+        },
+        FontKind::Small10,
+        th.text_muted,
+        TextAlign::Center,
+    );
 }

@@ -5,6 +5,7 @@ use frostbar::ui::ime::{
 };
 use frostbar::ui::popups::calendar::{resolve_calendar_nav_key, MAX_CAL_NOTE_CHARS};
 use frostbar::ui::popups::clipboard::CLIPBOARD_VISIBLE_ROWS;
+use frostbar::ui::popups::control::{hit_app_session_for_middle_click, hit_app_session_slider};
 use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
 use frostbar::ui::popups::overview::{resolve_overview_key, OverviewKeyAction};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
@@ -183,6 +184,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     sh.update_slider_at(x);
                     return;
                 }
+                if matches!(action, HitAction::MixerAppRow(_)) {
+                    return;
+                }
                 if frostbar::core::theme::active().liquid_glass
                     && !frostbar::surface::system_reduce_motion()
                 {
@@ -215,7 +219,15 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 let scale = popup_scale(sh);
                 let x = raw_x / scale;
                 let y = raw_y / scale;
-                if let Some(action) = UiShell::hit_test(&sh.popup.hits, x, y)
+                if sh.popup.kind == Some(PopupKind::Control)
+                    && sh.popup.control_tab == ControlTab::Mixer
+                {
+                    if let Some(id) =
+                        hit_app_session_for_middle_click(&sh.popup.hits, x, y).map(str::to_string)
+                    {
+                        sh.handle_action(HitAction::ToggleAppSessionMute(id), None, false, true);
+                    }
+                } else if let Some(action) = UiShell::hit_test(&sh.popup.hits, x, y)
                     .map(|h| h.action.clone())
                     .filter(|a| matches!(a, HitAction::OverviewWindow { .. }))
                 {
@@ -254,9 +266,18 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     }
                     Some(PopupKind::Control) if sh.popup.control_tab == ControlTab::Mixer => {
-                        sh.popup.mixer_scroll_y = (sh.popup.mixer_scroll_y - delta * 0.45)
-                            .clamp(0.0, sh.popup.mixer_max_scroll_y);
-                        sh.render_popup();
+                        let lx = (pt.x - sh.last_pos.0) as f32 / scale;
+                        let ly = (pt.y - sh.last_pos.1) as f32 / scale;
+                        let raw_delta = wheel_delta(wp) as i16;
+                        if let Some(id) =
+                            hit_app_session_slider(&sh.popup.hits, lx, ly).map(str::to_string)
+                        {
+                            sh.adjust_app_session_volume(&id, raw_delta);
+                        } else {
+                            sh.popup.mixer_scroll_y = (sh.popup.mixer_scroll_y - delta * 0.45)
+                                .clamp(0.0, sh.popup.mixer_max_scroll_y);
+                            sh.render_popup();
+                        }
                     }
                     Some(PopupKind::Wallpapers) => {
                         let lx = (pt.x - sh.last_pos.0) as f32 / scale;

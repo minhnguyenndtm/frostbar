@@ -1907,3 +1907,257 @@ fn overview_popup_live_filter_renders_en_vi_frost_and_liquid_glass_and_clears_st
 
     crate::core::theme::apply_preset("frost");
 }
+
+#[test]
+fn mixer_step_session_volume_and_wheel_mutation() {
+    use crate::core::state::AudioState;
+    use crate::ui::popups::control::{apply_session_wheel, step_session_volume};
+
+    assert_eq!(step_session_volume(50, 120), 55);
+    assert_eq!(step_session_volume(50, -120), 45);
+    assert_eq!(step_session_volume(50, 30), 55);
+    assert_eq!(step_session_volume(50, -30), 45);
+    assert_eq!(step_session_volume(50, 0), 50);
+    assert_eq!(step_session_volume(98, 120), 100);
+    assert_eq!(step_session_volume(100, 120), 100);
+    assert_eq!(step_session_volume(3, -120), 0);
+    assert_eq!(step_session_volume(0, -120), 0);
+    assert_eq!(step_session_volume(120, 0), 100);
+
+    let mut audio = AudioState {
+        sessions: vec![
+            AppAudioSession {
+                id: "app-spotify".into(),
+                pid: 1001,
+                name: "Spotify".into(),
+                volume: 70,
+                is_muted: false,
+                is_active: true,
+            },
+            AppAudioSession {
+                id: "app-chrome".into(),
+                pid: 1002,
+                name: "Chrome".into(),
+                volume: 25,
+                is_muted: true,
+                is_active: false,
+            },
+            AppAudioSession {
+                id: "app-max-muted".into(),
+                pid: 1003,
+                name: "Discord".into(),
+                volume: 100,
+                is_muted: true,
+                is_active: true,
+            },
+        ],
+        ..Default::default()
+    };
+
+    // Zero delta and unknown session ID are no-ops.
+    assert_eq!(apply_session_wheel(&mut audio, "app-spotify", 0), None);
+    assert_eq!(apply_session_wheel(&mut audio, "missing", 120), None);
+
+    // Normal unmuted +/- 5%.
+    assert_eq!(
+        apply_session_wheel(&mut audio, "app-spotify", 120),
+        Some((75, true, false))
+    );
+    assert_eq!(audio.sessions[0].volume, 75);
+    assert!(!audio.sessions[0].is_muted);
+    assert_eq!(
+        apply_session_wheel(&mut audio, "app-spotify", -120),
+        Some((70, true, false))
+    );
+    assert_eq!(audio.sessions[0].volume, 70);
+
+    // Muted session: scrolling down keeps muted; scrolling up unmutes and raises volume.
+    assert_eq!(
+        apply_session_wheel(&mut audio, "app-chrome", -120),
+        Some((20, true, false))
+    );
+    assert_eq!(audio.sessions[1].volume, 20);
+    assert!(audio.sessions[1].is_muted);
+    assert_eq!(
+        apply_session_wheel(&mut audio, "app-chrome", 120),
+        Some((25, true, true))
+    );
+    assert_eq!(audio.sessions[1].volume, 25);
+    assert!(!audio.sessions[1].is_muted);
+
+    // Muted at 100%: scroll up unmutes without redundant volume change.
+    assert_eq!(
+        apply_session_wheel(&mut audio, "app-max-muted", 120),
+        Some((100, false, true))
+    );
+    assert!(!audio.sessions[2].is_muted);
+
+    // Already at 100% and unmuted: scroll up reports no change.
+    assert_eq!(
+        apply_session_wheel(&mut audio, "app-max-muted", 120),
+        Some((100, false, false))
+    );
+
+    // Already at 0%: scroll down reports no change.
+    audio.sessions[0].volume = 0;
+    assert_eq!(
+        apply_session_wheel(&mut audio, "app-spotify", -120),
+        Some((0, false, false))
+    );
+}
+
+#[test]
+fn mixer_wheel_and_middle_click_hits_and_render_en_vi_frost_and_liquid_glass() {
+    use crate::core::i18n::strings;
+    use crate::core::theme;
+    use crate::ui::popups::control::{hit_app_session_for_middle_click, hit_app_session_slider};
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        let is_apple = theme::active().liquid_glass;
+        let card_bottom = 540.0f32 - if is_apple { 6.0 } else { 14.0 };
+        let list_bottom = card_bottom - 22.0;
+
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+            if let Ok(mut audio) = state.audio.write() {
+                audio.sessions = vec![
+                    AppAudioSession {
+                        id: "app-spotify".into(),
+                        pid: 1001,
+                        name: "Spotify".into(),
+                        volume: 70,
+                        is_muted: false,
+                        is_active: true,
+                    },
+                    AppAudioSession {
+                        id: "app-chrome".into(),
+                        pid: 1002,
+                        name: "Chrome".into(),
+                        volume: 25,
+                        is_muted: true,
+                        is_active: false,
+                    },
+                ];
+            }
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Control),
+                surface: LayeredSurface::new(&ctx, 344, 540, 96.0).ok(),
+                control_tab: ControlTab::Mixer,
+                ..Default::default()
+            };
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+
+            let expected_tip = strings(lang).mixer_hint;
+            for id in ["app-spotify", "app-chrome"] {
+                let slider_hit = popup
+                    .hits
+                    .iter()
+                    .find(|h| {
+                        matches!(&h.action, HitAction::Slider(SliderKind::AppSession(sid), _) if sid == id)
+                    })
+                    .expect("slider hit should exist");
+                let icon_hit = popup
+                    .hits
+                    .iter()
+                    .find(
+                        |h| matches!(&h.action, HitAction::ToggleAppSessionMute(sid) if sid == id),
+                    )
+                    .expect("mute icon hit should exist");
+                let row_hit = popup
+                    .hits
+                    .iter()
+                    .find(|h| matches!(&h.action, HitAction::MixerAppRow(sid) if sid == id))
+                    .expect("row hit should exist");
+
+                assert_eq!(slider_hit.tooltip.as_deref(), Some(expected_tip));
+                assert_eq!(row_hit.tooltip.as_deref(), Some(expected_tip));
+                assert!(slider_hit.rect.bottom <= list_bottom);
+                assert!(row_hit.rect.bottom <= list_bottom);
+
+                // Pointer on slider: wheel adjusts session volume, middle-click mutes.
+                let sx = (slider_hit.rect.left + slider_hit.rect.right) * 0.5;
+                let sy = (slider_hit.rect.top + slider_hit.rect.bottom) * 0.5;
+                assert_eq!(hit_app_session_slider(&popup.hits, sx, sy), Some(id));
+                assert_eq!(
+                    hit_app_session_for_middle_click(&popup.hits, sx, sy),
+                    Some(id)
+                );
+
+                // Pointer on app title inside row: wheel scrolls list (None), middle-click mutes.
+                let tx = row_hit.rect.left + 8.0;
+                let ty = row_hit.rect.top + 8.0;
+                assert_eq!(hit_app_session_slider(&popup.hits, tx, ty), None);
+                assert_eq!(
+                    hit_app_session_for_middle_click(&popup.hits, tx, ty),
+                    Some(id)
+                );
+
+                // Pointer on mute icon: wheel scrolls list (None), middle-click mutes.
+                let ix = (icon_hit.rect.left + icon_hit.rect.right) * 0.5;
+                let iy = (icon_hit.rect.top + icon_hit.rect.bottom) * 0.5;
+                assert_eq!(hit_app_session_slider(&popup.hits, ix, iy), None);
+                assert_eq!(
+                    hit_app_session_for_middle_click(&popup.hits, ix, iy),
+                    Some(id)
+                );
+            }
+
+            // Pointer over footer hint region hits neither slider nor middle-click mute.
+            let fx = 172.0;
+            let fy = list_bottom + 10.0;
+            assert_eq!(hit_app_session_slider(&popup.hits, fx, fy), None);
+            assert_eq!(hit_app_session_for_middle_click(&popup.hits, fx, fy), None);
+
+            // Overflowing session list clips every hit strictly above the footer divider.
+            if let Ok(mut audio) = state.audio.write() {
+                audio.sessions = (0..12)
+                    .map(|i| AppAudioSession {
+                        id: format!("app-{i}"),
+                        pid: 2000 + i,
+                        name: format!("App {i}"),
+                        volume: 50,
+                        is_muted: false,
+                        is_active: true,
+                    })
+                    .collect();
+            }
+            popup.hits.clear();
+            popup.mixer_scroll_y = 40.0;
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(popup.mixer_max_scroll_y > 0.0);
+            for h in &popup.hits {
+                if matches!(
+                    h.action,
+                    HitAction::MixerAppRow(_)
+                        | HitAction::ToggleAppSessionMute(_)
+                        | HitAction::Slider(SliderKind::AppSession(_), _)
+                ) {
+                    assert!(
+                        h.rect.bottom <= list_bottom,
+                        "mixer hit overflowed into footer on {preset}/{lang:?}: {}",
+                        h.rect.bottom
+                    );
+                }
+            }
+
+            // Empty mixer renders cleanly with zero row/slider hits.
+            if let Ok(mut audio) = state.audio.write() {
+                audio.sessions.clear();
+            }
+            popup.hits.clear();
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert_eq!(popup.mixer_scroll_y, 0.0);
+            assert_eq!(popup.mixer_max_scroll_y, 0.0);
+            assert!(!popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::MixerAppRow(_))));
+        }
+    }
+
+    theme::apply_preset("frost");
+}
