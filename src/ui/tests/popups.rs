@@ -1105,3 +1105,121 @@ fn overview_popup_keyboard_selection_renders_and_auto_scrolls_in_en_vi() {
 
     crate::core::theme::apply_preset("frost");
 }
+
+#[test]
+fn system_popup_storage_renders_en_vi_frost_and_liquid_glass() {
+    use crate::core::i18n::format_storage_header;
+    use crate::core::state::DiskInfo;
+    use crate::ui::popups::system::{disk_severity, DiskSeverity};
+
+    assert_eq!(disk_severity(0), DiskSeverity::Normal);
+    assert_eq!(disk_severity(79), DiskSeverity::Normal);
+    assert_eq!(disk_severity(80), DiskSeverity::Warn);
+    assert_eq!(disk_severity(91), DiskSeverity::Warn);
+    assert_eq!(disk_severity(92), DiskSeverity::Danger);
+    assert_eq!(disk_severity(100), DiskSeverity::Danger);
+
+    assert_eq!(format_storage_header(Lang::En, 2), "STORAGE (2)");
+    assert_eq!(format_storage_header(Lang::Vi, 2), "Ổ ĐĨA (2)");
+
+    let _theme_guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+    const GIB: u64 = 1024 * 1024 * 1024;
+    const TIB: u64 = 1024 * 1024 * 1024 * 1024;
+    let sample_disks = vec![
+        DiskInfo {
+            mount: "C:\\".into(),
+            used_bytes: 182 * GIB,
+            total_bytes: 476 * GIB,
+        },
+        DiskInfo {
+            mount: "D:\\".into(),
+            used_bytes: 850 * GIB,
+            total_bytes: 1000 * GIB,
+        },
+        DiskInfo {
+            mount: "E:\\".into(),
+            used_bytes: 19 * TIB / 10,
+            total_bytes: 2 * TIB,
+        },
+        DiskInfo {
+            mount: "F:\\".into(),
+            used_bytes: 40 * GIB,
+            total_bytes: 256 * GIB,
+        },
+    ];
+
+    for preset in ["frost", "liquid-glass"] {
+        crate::core::theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+
+            // Empty disks renders cleanly without storage card
+            let mut popup_empty = PopupState {
+                kind: Some(PopupKind::System),
+                surface: LayeredSurface::new(&ctx, 420, 460, 96.0).ok(),
+                ..Default::default()
+            };
+            crate::ui::popups::system::render(
+                &ctx,
+                HWND::default(),
+                &state,
+                &mut popup_empty,
+                0,
+                0,
+            );
+            assert!(popup_empty
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+            let empty_max_scroll = popup_empty.sys_max_scroll_y;
+
+            // Populated disks renders storage bars and integrates into vertical scroll range
+            if let Ok(mut sys) = state.sysinfo.write() {
+                sys.disks = sample_disks.clone();
+            }
+            let mut popup_disks = PopupState {
+                kind: Some(PopupKind::System),
+                surface: LayeredSurface::new(&ctx, 420, 460, 96.0).ok(),
+                ..Default::default()
+            };
+            crate::ui::popups::system::render(
+                &ctx,
+                HWND::default(),
+                &state,
+                &mut popup_disks,
+                0,
+                0,
+            );
+            assert!(
+                popup_disks.sys_max_scroll_y >= empty_max_scroll,
+                "system popup ({preset}, {lang:?}) should include storage height in scroll range"
+            );
+            assert!(popup_disks
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+
+            // Scrolled view exposes window focus & close hit rects cleanly
+            popup_disks.hits.clear();
+            popup_disks.sys_scroll_y = popup_disks.sys_max_scroll_y;
+            crate::ui::popups::system::render(
+                &ctx,
+                HWND::default(),
+                &state,
+                &mut popup_disks,
+                0,
+                0,
+            );
+            assert!(popup_disks
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::FocusWindow(_))));
+            assert!(popup_disks
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::CloseWindow(_))));
+        }
+    }
+    crate::core::theme::apply_preset("frost");
+}

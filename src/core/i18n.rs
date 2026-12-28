@@ -513,6 +513,13 @@ pub fn format_open_windows(lang: Lang, count: usize) -> String {
     }
 }
 
+pub fn format_storage_header(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::En => format!("STORAGE ({count})"),
+        Lang::Vi => format!("Ổ ĐĨA ({count})"),
+    }
+}
+
 pub fn format_cal_notes_count(lang: Lang, count: usize) -> String {
     match lang {
         Lang::En => {

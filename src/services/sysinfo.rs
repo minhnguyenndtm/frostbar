@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, ERROR_SUCCESS, FILETIME, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetAdaptersAddresses, GetBestInterface, GetIfTable2, GAA_FLAG_INCLUDE_PREFIX,
@@ -14,11 +15,17 @@ use windows::Win32::NetworkManagement::WiFi::{
     wlan_intf_opcode_current_connection, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
     WlanOpenHandle, WlanQueryInterface, WLAN_CONNECTION_ATTRIBUTES, WLAN_INTERFACE_INFO_LIST,
 };
+use windows::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW,
+};
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
 
-use crate::core::state::{AppState, NetworkKind, DIRTY_SYSINFO};
+use crate::core::state::{AppState, DiskInfo, NetworkKind, DIRTY_SYSINFO};
+
+// Win32 winbase.h DRIVE_FIXED value — avoids extra feature crate flags.
+const DRIVE_FIXED: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BarSysSnapshot {
@@ -284,6 +291,12 @@ pub fn spawn(state: Arc<AppState>) {
                     }
                 };
 
+                let disks_opt = if state.is_system_popup_open() && tick.is_multiple_of(5) {
+                    Some(read_fixed_disks())
+                } else {
+                    None
+                };
+
                 let cur_bar = if let Ok(mut s) = state.sysinfo.write() {
                     s.cpu_usage = cpu;
                     s.mem_usage = mem_pct;
@@ -304,6 +317,9 @@ pub fn spawn(state: Arc<AppState>) {
                         s.net_kind = kind;
                         s.net_ssid = ssid;
                         s.wifi_signal = sig;
+                    }
+                    if let Some(disks) = disks_opt {
+                        s.disks = disks;
                     }
                     Some(BarSysSnapshot {
                         cpu_pct: cpu.round() as u8,
@@ -454,6 +470,134 @@ fn read_network(
         return (NetworkKind::Wifi, ssid, sig, best_opt);
     }
     (NetworkKind::Offline, String::new(), 0, None)
+}
+
+/// Parses a Win32 `GetLogicalDriveStringsW` double-NUL-terminated UTF-16 buffer into
+/// sorted root paths (e.g. `["C:\\", "D:\\"]`).
+pub fn parse_drive_strings(buf: &[u16]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut stopped = false;
+    for (i, &unit) in buf.iter().enumerate() {
+        if unit == 0 {
+            if i == start {
+                stopped = true;
+                break;
+            }
+            let s = String::from_utf16_lossy(&buf[start..i]);
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
+            }
+            start = i + 1;
+        }
+    }
+    if !stopped && start < buf.len() {
+        let s = String::from_utf16_lossy(&buf[start..]);
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_string());
+        }
+    }
+    out.sort_by_key(|a| a.to_ascii_uppercase());
+    out
+}
+
+/// Computes rounded disk usage percentage `0..=100`, guarding against `total == 0` and `used > total`.
+pub fn disk_usage_pct(used_bytes: u64, total_bytes: u64) -> u8 {
+    if total_bytes == 0 {
+        return 0;
+    }
+    let used = used_bytes.min(total_bytes) as u128;
+    let total = total_bytes as u128;
+    ((used * 100 + total / 2) / total).min(100) as u8
+}
+
+/// Formats a byte count into a compact MB / GB / TB string.
+pub fn format_storage_gb(bytes: u64) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    const TIB: f64 = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= TIB {
+        format!("{:.1} TB", b / TIB)
+    } else if b >= 10.0 * GIB {
+        format!("{:.0} GB", b / GIB)
+    } else if b >= GIB {
+        format!("{:.1} GB", b / GIB)
+    } else {
+        format!("{:.0} MB", b / MIB)
+    }
+}
+
+/// Formats `(used, total)` in a shared unit based on `total` (e.g. `182 / 476 GB`, `1.2 / 2.0 TB`).
+pub fn format_storage_pair(used_bytes: u64, total_bytes: u64) -> String {
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * 1024 * 1024;
+    const TIB: u64 = 1024 * 1024 * 1024 * 1024;
+    let used = used_bytes.min(total_bytes) as f64;
+    let total = total_bytes as f64;
+    if total_bytes >= TIB {
+        format!("{:.1} / {:.1} TB", used / TIB as f64, total / TIB as f64)
+    } else if total_bytes >= 10 * GIB {
+        format!("{:.0} / {:.0} GB", used / GIB as f64, total / GIB as f64)
+    } else if total_bytes >= GIB {
+        format!("{:.1} / {:.1} GB", used / GIB as f64, total / GIB as f64)
+    } else {
+        format!("{:.0} / {:.0} MB", used / MIB as f64, total / MIB as f64)
+    }
+}
+
+/// Enumerates local fixed drives (`DRIVE_FIXED` only — skips CD-ROM, network & removable drives).
+pub fn read_fixed_disks() -> Vec<DiskInfo> {
+    let mut buf = vec![0u16; 256];
+    let mut len = unsafe { GetLogicalDriveStringsW(Some(&mut buf)) };
+    if len == 0 {
+        return Vec::new();
+    }
+    if len as usize >= buf.len() {
+        buf.resize(len as usize + 1, 0);
+        len = unsafe { GetLogicalDriveStringsW(Some(&mut buf)) };
+        if len == 0 {
+            return Vec::new();
+        }
+    }
+    let slice_end = (len as usize).min(buf.len());
+    let roots = parse_drive_strings(&buf[..slice_end]);
+    let mut disks = Vec::with_capacity(roots.len());
+    for root in roots {
+        let wide: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+        if unsafe { GetDriveTypeW(PCWSTR(wide.as_ptr())) } != DRIVE_FIXED {
+            continue;
+        }
+        let mut total_bytes = 0u64;
+        let mut total_free_bytes = 0u64;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                PCWSTR(wide.as_ptr()),
+                None,
+                Some(&mut total_bytes),
+                Some(&mut total_free_bytes),
+            )
+            .is_ok()
+        };
+        if ok && total_bytes > 0 {
+            disks.push(DiskInfo {
+                mount: root,
+                used_bytes: total_bytes.saturating_sub(total_free_bytes),
+                total_bytes,
+            });
+        }
+    }
+    disks
+}
+
+/// Refreshes fixed local disk usage on-demand (called only when System popup opens).
+pub fn refresh_disks(state: &AppState) {
+    let disks = read_fixed_disks();
+    if let Ok(mut s) = state.sysinfo.write() {
+        s.disks = disks;
+    }
 }
 
 #[cfg(test)]
@@ -636,5 +780,77 @@ mod tests {
             format_battery_tooltip(Lang::En, 50, false, None),
             "Battery 50%"
         );
+    }
+
+    #[test]
+    fn parse_drive_strings_splits_sorts_and_stops_at_double_nul() {
+        let mut buf: Vec<u16> = Vec::new();
+        for s in ["D:\\", "c:\\", "E:\\"] {
+            buf.extend(s.encode_utf16());
+            buf.push(0);
+        }
+        buf.push(0);
+        // Trailing garbage after double-NUL must be ignored.
+        buf.extend("Z:\\".encode_utf16());
+        buf.push(0);
+
+        assert_eq!(parse_drive_strings(&buf), vec!["c:\\", "D:\\", "E:\\"]);
+        assert!(parse_drive_strings(&[]).is_empty());
+        assert!(parse_drive_strings(&[0, 0]).is_empty());
+        // Single entry without trailing NUL still decodes cleanly.
+        let single: Vec<u16> = "C:\\".encode_utf16().collect();
+        assert_eq!(parse_drive_strings(&single), vec!["C:\\"]);
+    }
+
+    #[test]
+    fn disk_usage_pct_handles_zero_normal_rounding_and_overflow() {
+        assert_eq!(disk_usage_pct(0, 0), 0);
+        assert_eq!(disk_usage_pct(100, 0), 0);
+        assert_eq!(disk_usage_pct(0, 1000), 0);
+        assert_eq!(disk_usage_pct(500, 1000), 50);
+        assert_eq!(disk_usage_pct(796, 1000), 80);
+        assert_eq!(disk_usage_pct(916, 1000), 92);
+        assert_eq!(disk_usage_pct(1000, 1000), 100);
+        // used > total must clamp to 100 instead of overflowing
+        assert_eq!(disk_usage_pct(2500, 1000), 100);
+        // Multi-TB values must not overflow u64 arithmetic
+        let tib = 1024u64 * 1024 * 1024 * 1024;
+        assert_eq!(disk_usage_pct(3 * tib, 4 * tib), 75);
+    }
+
+    #[test]
+    fn format_storage_gb_and_pair_cover_mb_gb_tb_and_clamp() {
+        const MIB: u64 = 1024 * 1024;
+        const GIB: u64 = 1024 * 1024 * 1024;
+        const TIB: u64 = 1024 * 1024 * 1024 * 1024;
+
+        assert_eq!(format_storage_gb(0), "0 MB");
+        assert_eq!(format_storage_gb(512 * MIB), "512 MB");
+        assert_eq!(format_storage_gb(2 * GIB + 512 * MIB), "2.5 GB");
+        assert_eq!(format_storage_gb(182 * GIB), "182 GB");
+        assert_eq!(format_storage_gb(2 * TIB), "2.0 TB");
+
+        assert_eq!(format_storage_pair(256 * MIB, 512 * MIB), "256 / 512 MB");
+        assert_eq!(
+            format_storage_pair(2 * GIB + 512 * MIB, 8 * GIB),
+            "2.5 / 8.0 GB"
+        );
+        assert_eq!(format_storage_pair(182 * GIB, 476 * GIB), "182 / 476 GB");
+        assert_eq!(
+            format_storage_pair(TIB + 205 * GIB, 2 * TIB),
+            "1.2 / 2.0 TB"
+        );
+        // Clamps used > total cleanly
+        assert_eq!(format_storage_pair(600 * GIB, 500 * GIB), "500 / 500 GB");
+    }
+
+    #[test]
+    fn read_fixed_disks_returns_valid_entries() {
+        let disks = read_fixed_disks();
+        for d in &disks {
+            assert!(!d.mount.is_empty());
+            assert!(d.total_bytes > 0);
+            assert!(d.used_bytes <= d.total_bytes);
+        }
     }
 }

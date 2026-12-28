@@ -184,6 +184,13 @@ pub enum NetworkKind {
     Wifi,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DiskInfo {
+    pub mount: String,
+    pub used_bytes: u64,
+    pub total_bytes: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SysInfoState {
     pub cpu_usage: f32,
@@ -200,6 +207,7 @@ pub struct SysInfoState {
     pub wifi_signal: u8,
     pub net_rx_bps: u64,
     pub net_tx_bps: u64,
+    pub disks: Vec<DiskInfo>,
 }
 
 #[derive(Clone, Debug, Default)]

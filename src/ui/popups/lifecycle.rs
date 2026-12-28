@@ -193,6 +193,8 @@ impl UiShell {
             }
             PopupKind::System => {
                 self.popup.sys_scroll_y = 0.0;
+                self.popup.sys_max_scroll_y = 0.0;
+                crate::services::sysinfo::refresh_disks(&self.svc.state);
             }
             PopupKind::Wallpapers => {
                 self.popup.wp_limit = 24;
@@ -383,6 +385,13 @@ impl UiShell {
             .state
             .set_active_popup(crate::core::state::POPUP_NONE);
         if let Some(kind) = self.popup.kind.take() {
+            if kind == PopupKind::System {
+                self.popup.sys_scroll_y = 0.0;
+                self.popup.sys_max_scroll_y = 0.0;
+                if let Ok(mut s) = self.svc.state.sysinfo.write() {
+                    s.disks.clear();
+                }
+            }
             self.popup.last_closed = Some((kind, Instant::now()));
         }
         self.popup.monitor = None;

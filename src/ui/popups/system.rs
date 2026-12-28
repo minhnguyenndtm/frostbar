@@ -1,12 +1,30 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
-use crate::core::i18n::{format_open_windows, strings};
+use crate::core::i18n::{format_open_windows, format_storage_header, strings};
 use crate::core::state::AppState;
 use crate::core::theme::{self, icons};
+use crate::services::sysinfo::{disk_usage_pct, format_storage_pair};
 use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::app_icon::draw_app_icon;
 use crate::ui::{HitAction, HitRect, PopupState};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskSeverity {
+    Normal,
+    Warn,
+    Danger,
+}
+
+pub const fn disk_severity(pct: u8) -> DiskSeverity {
+    if pct >= 92 {
+        DiskSeverity::Danger
+    } else if pct >= 80 {
+        DiskSeverity::Warn
+    } else {
+        DiskSeverity::Normal
+    }
+}
 
 fn with_alpha(mut c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
     c.a = a;
@@ -211,26 +229,11 @@ pub fn render(
         TextAlign::Right,
     );
 
-    // Scrollable window list grouped by workspace
+    // Scrollable region: Storage overview (when available) + Open windows grouped by workspace
     let total_wins = wm.total_windows();
-    let list_label_y = card_y + card_h + 10.0;
-    surf.draw_text(
-        ctx,
-        &format_open_windows(state.lang(), total_wins),
-        D2D_RECT_F {
-            left: 12.0,
-            top: list_label_y,
-            right: w - 12.0,
-            bottom: list_label_y + 16.0,
-        },
-        FontKind::Small10Semi,
-        th.text_muted,
-        TextAlign::Left,
-    );
-
     let list_rect = D2D_RECT_F {
         left: 12.0,
-        top: list_label_y + 18.0,
+        top: card_y + card_h + 10.0,
         right: w - 12.0,
         bottom: h - 12.0,
     };
@@ -241,21 +244,154 @@ pub fn render(
         .filter(|ws| !ws.windows.is_empty())
         .collect();
 
-    let mut content_h = 0.0f32;
-    for ws in &groups {
-        content_h += 22.0 + (ws.windows.len() as f32) * 44.0 + 4.0;
+    const DISK_ROW_H: f32 = 30.0;
+    const DISK_CARD_PAD: f32 = 8.0;
+    let disks_section_h = if sys.disks.is_empty() {
+        0.0
+    } else {
+        18.0 + (DISK_CARD_PAD * 2.0 + (sys.disks.len() as f32) * DISK_ROW_H) + 10.0
+    };
+    let mut content_h = disks_section_h + 18.0;
+    if groups.is_empty() {
+        content_h += 38.0;
+    } else {
+        for ws in &groups {
+            content_h += 22.0 + (ws.windows.len() as f32) * 44.0 + 4.0;
+        }
     }
     let view_h = list_rect.bottom - list_rect.top;
     popup.sys_max_scroll_y = (content_h - view_h).max(0.0);
     popup.sys_scroll_y = popup.sys_scroll_y.clamp(0.0, popup.sys_max_scroll_y);
 
     surf.push_clip(list_rect);
+    let mut cy = list_rect.top - popup.sys_scroll_y;
+
+    if !sys.disks.is_empty() {
+        surf.draw_text(
+            ctx,
+            &format_storage_header(state.lang(), sys.disks.len()),
+            D2D_RECT_F {
+                left: list_rect.left,
+                top: cy,
+                right: list_rect.right,
+                bottom: cy + 16.0,
+            },
+            FontKind::Small10Semi,
+            th.text_muted,
+            TextAlign::Left,
+        );
+        cy += 18.0;
+
+        let card_h_disks = DISK_CARD_PAD * 2.0 + (sys.disks.len() as f32) * DISK_ROW_H;
+        let storage_card = D2D_RECT_F {
+            left: list_rect.left,
+            top: cy,
+            right: list_rect.right,
+            bottom: cy + card_h_disks,
+        };
+        if storage_card.bottom >= list_rect.top && storage_card.top <= list_rect.bottom {
+            if th.liquid_glass {
+                surf.draw_glass_control(storage_card, 12.0, GlassControlStyle::Container);
+            } else {
+                surf.fill_rounded_rect(storage_card, 9.0, th.card_bg);
+                surf.stroke_rounded_rect(storage_card, 9.0, th.border_subtle, 1.0, None);
+            }
+            for (idx, disk) in sys.disks.iter().enumerate() {
+                let row_y = storage_card.top + DISK_CARD_PAD + (idx as f32) * DISK_ROW_H;
+                let pct = disk_usage_pct(disk.used_bytes, disk.total_bytes);
+                let fill_color = match disk_severity(pct) {
+                    DiskSeverity::Danger => th.accent_danger,
+                    DiskSeverity::Warn => th.accent_warn,
+                    DiskSeverity::Normal => th.accent_cyan,
+                };
+                let label = disk.mount.trim_end_matches('\\');
+                let mount_text = if label.is_empty() {
+                    disk.mount.as_str()
+                } else {
+                    label
+                };
+                surf.draw_text(
+                    ctx,
+                    mount_text,
+                    D2D_RECT_F {
+                        left: storage_card.left + 10.0,
+                        top: row_y,
+                        right: storage_card.left + 76.0,
+                        bottom: row_y + 16.0,
+                    },
+                    FontKind::Small11,
+                    th.text_bright,
+                    TextAlign::Left,
+                );
+                let stats_text = format!(
+                    "{} · {}%",
+                    format_storage_pair(disk.used_bytes, disk.total_bytes),
+                    pct
+                );
+                surf.draw_text(
+                    ctx,
+                    &stats_text,
+                    D2D_RECT_F {
+                        left: storage_card.left + 78.0,
+                        top: row_y,
+                        right: storage_card.right - 10.0,
+                        bottom: row_y + 16.0,
+                    },
+                    FontKind::Small10,
+                    if disk_severity(pct) == DiskSeverity::Normal {
+                        th.text_muted
+                    } else {
+                        fill_color
+                    },
+                    TextAlign::Right,
+                );
+                let bar_r = D2D_RECT_F {
+                    left: storage_card.left + 10.0,
+                    top: row_y + 19.0,
+                    right: storage_card.right - 10.0,
+                    bottom: row_y + 24.0,
+                };
+                surf.fill_rounded_rect(bar_r, 2.5, th.slider_track);
+                let bar_w = (bar_r.right - bar_r.left).max(0.0);
+                if pct > 0 && bar_w > 0.0 {
+                    let fill_w = (bar_w * (pct as f32 / 100.0)).max(5.0).min(bar_w);
+                    surf.fill_rounded_rect(
+                        D2D_RECT_F {
+                            left: bar_r.left,
+                            top: bar_r.top,
+                            right: bar_r.left + fill_w,
+                            bottom: bar_r.bottom,
+                        },
+                        2.5,
+                        fill_color,
+                    );
+                }
+            }
+        }
+        cy += card_h_disks + 10.0;
+    }
+
+    surf.draw_text(
+        ctx,
+        &format_open_windows(state.lang(), total_wins),
+        D2D_RECT_F {
+            left: list_rect.left,
+            top: cy,
+            right: list_rect.right,
+            bottom: cy + 16.0,
+        },
+        FontKind::Small10Semi,
+        th.text_muted,
+        TextAlign::Left,
+    );
+    cy += 18.0;
+
     if groups.is_empty() {
         let empty_r = D2D_RECT_F {
             left: list_rect.left,
-            top: list_rect.top,
+            top: cy,
             right: list_rect.right,
-            bottom: list_rect.top + 38.0,
+            bottom: cy + 38.0,
         };
         if th.liquid_glass {
             surf.draw_glass_control(empty_r, 12.0, GlassControlStyle::Container);
@@ -271,7 +407,6 @@ pub fn render(
             TextAlign::Center,
         );
     } else {
-        let mut cy = list_rect.top - popup.sys_scroll_y;
         for ws in groups {
             let label = ws.display_name.as_deref().unwrap_or(&ws.name);
             surf.draw_text(
