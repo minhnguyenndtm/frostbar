@@ -71,8 +71,8 @@ fn popup_dims_and_pos_clamps_high_dpi_and_negative_monitor_coords() {
             let max_lh = (mon.logical_height() - (32 + 16)).max(180);
             match kind {
                 PopupKind::Calendar => {
-                    assert_eq!(lw, 300.min(max_lw));
-                    assert_eq!(lh, 316.min(max_lh));
+                    assert_eq!(lw, 312.min(max_lw));
+                    assert_eq!(lh, 468.min(max_lh));
                 }
                 PopupKind::Control => {
                     assert_eq!(lw, 344.min(max_lw));
@@ -684,4 +684,94 @@ fn clipboard_popup_renders_empty_disabled_and_populated_in_en_vi() {
         }
     }
     theme::apply_preset("frost");
+}
+
+#[test]
+fn calendar_popup_daily_notes_renders_en_vi_frost_and_liquid_glass() {
+    use crate::ui::popups::calendar::{self, add_calendar_note, CalendarNotes};
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+
+    let mut notes = CalendarNotes::new();
+    add_calendar_note(&mut notes, "2026-12-28", "Standup 09:00");
+    add_calendar_note(&mut notes, "2026-12-28", "Kiểm thử Tiếng Việt ă â đ");
+    add_calendar_note(&mut notes, "2026-12-15", "Dentist");
+
+    for preset in ["frost", "liquid-glass"] {
+        crate::core::theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let surf = LayeredSurface::new(&ctx, 312, 468, 96.0).expect("calendar surface");
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Calendar),
+                cal_year: 2026,
+                cal_month: 12,
+                cal_selected: (2026, 12, 28),
+                cal_notes: notes.clone(),
+                cal_note_input: "Ghi chú ".into(),
+                cal_note_ime_comp: "mới".into(),
+                ..Default::default()
+            };
+            surf.begin();
+            calendar::draw_content(&ctx, &surf, lang, &mut popup);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("calendar EndDraw should succeed");
+            }
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::CalSelectDate(2026, 12, 28))),
+                "calendar ({preset}, {lang:?}) should expose day selection hit"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::CalAddNote)),
+                "calendar ({preset}, {lang:?}) should expose add note hit"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::CalDeleteNote(0))),
+                "calendar ({preset}, {lang:?}) should expose delete note hit"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::CalDeleteNote(1))),
+                "calendar ({preset}, {lang:?}) should expose second delete note hit"
+            );
+        }
+    }
+
+    // Compact height fallback (< 370px) should render grid cleanly without panicking.
+    let compact = LayeredSurface::new(&ctx, 300, 316, 96.0).expect("compact surface");
+    let mut popup = PopupState {
+        kind: Some(PopupKind::Calendar),
+        cal_year: 2026,
+        cal_month: 12,
+        cal_selected: (2026, 12, 28),
+        cal_notes: notes,
+        ..Default::default()
+    };
+    compact.begin();
+    calendar::draw_content(&ctx, &compact, Lang::En, &mut popup);
+    unsafe {
+        compact
+            .target
+            .EndDraw(None, None)
+            .expect("compact calendar EndDraw should succeed");
+    }
+    assert!(popup
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::CalSelectDate(2026, 12, 28))));
+
+    crate::core::theme::apply_preset("frost");
 }

@@ -3,6 +3,7 @@ use frostbar::ui::ime::{
     self, GCS_COMPSTR, GCS_RESULTSTR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_STARTCOMPOSITION,
 };
+use frostbar::ui::popups::calendar::MAX_CAL_NOTE_CHARS;
 use frostbar::ui::popups::clipboard::CLIPBOARD_VISIBLE_ROWS;
 use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
@@ -41,7 +42,7 @@ use super::{hi_i16, lo_i16, popup_scale, track_leave, wheel_delta, with_shell, W
 fn is_text_input_active(sh: &UiShell) -> bool {
     matches!(
         sh.popup.kind,
-        Some(PopupKind::Palette | PopupKind::Notes | PopupKind::Clipboard)
+        Some(PopupKind::Calendar | PopupKind::Palette | PopupKind::Notes | PopupKind::Clipboard)
     ) || (sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused)
 }
 
@@ -215,6 +216,11 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 let kind = sh.popup.kind;
                 let scale = popup_scale(sh);
                 match kind {
+                    Some(PopupKind::Calendar) => {
+                        sh.popup.cal_notes_scroll_y = (sh.popup.cal_notes_scroll_y - delta * 0.45)
+                            .clamp(0.0, sh.popup.cal_notes_max_scroll_y);
+                        sh.render_popup();
+                    }
                     Some(PopupKind::System) => {
                         sh.popup.sys_scroll_y = (sh.popup.sys_scroll_y - delta * 0.45)
                             .clamp(0.0, sh.popup.sys_max_scroll_y);
@@ -300,6 +306,36 @@ pub unsafe extern "system" fn popup_wnd_proc(
             with_shell(|sh| {
                 if vk == VK_ESCAPE.0 {
                     sh.close_popup();
+                } else if sh.popup.kind == Some(PopupKind::Calendar) {
+                    if vk == VK_RETURN.0 {
+                        sh.calendar_commit_note();
+                    } else if vk == b'V' as u16 && ctrl_down {
+                        if let Some(text) = read_clipboard_text(hwnd) {
+                            sh.popup.cal_note_high_surrogate = None;
+                            sh.popup.cal_note_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
+                            append_sanitized_query(&mut sh.popup.cal_note_input, &text);
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 {
+                        sh.popup.cal_note_high_surrogate = None;
+                        let changed = if ctrl_down {
+                            let had_comp = !sh.popup.cal_note_ime_comp.is_empty();
+                            sh.popup.cal_note_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
+                            if sh.popup.cal_note_input.is_empty() {
+                                had_comp
+                            } else {
+                                sh.popup.cal_note_input.clear();
+                                true
+                            }
+                        } else {
+                            sh.popup.cal_note_input.pop().is_some()
+                        };
+                        if changed {
+                            sh.render_popup();
+                        }
+                    }
                 } else if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused
                 {
                     if vk == b'V' as u16 && ctrl_down {
@@ -536,7 +572,18 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 } else {
                     None
                 };
-                if sh.popup.kind == Some(PopupKind::Palette) {
+                if sh.popup.kind == Some(PopupKind::Calendar) {
+                    let (vis, _) = ime::apply_ime_update(
+                        &mut sh.popup.cal_note_input,
+                        &mut sh.popup.cal_note_ime_comp,
+                        res_str.as_deref(),
+                        comp_str.as_deref(),
+                        MAX_CAL_NOTE_CHARS,
+                    );
+                    if vis {
+                        sh.render_popup();
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Palette) {
                     let (vis, eff) = ime::apply_ime_update(
                         &mut sh.popup.palette_query,
                         &mut sh.popup.palette_ime_comp,
@@ -614,7 +661,12 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 if !is_text_input_active(sh) {
                     return false;
                 }
-                if sh.popup.kind == Some(PopupKind::Palette)
+                if sh.popup.kind == Some(PopupKind::Calendar)
+                    && !sh.popup.cal_note_ime_comp.is_empty()
+                {
+                    sh.popup.cal_note_ime_comp.clear();
+                    sh.render_popup();
+                } else if sh.popup.kind == Some(PopupKind::Palette)
                     && !sh.popup.palette_ime_comp.is_empty()
                 {
                     sh.popup.palette_ime_comp.clear();
@@ -654,7 +706,20 @@ pub unsafe extern "system" fn popup_wnd_proc(
         }
         WM_CHAR => {
             with_shell(|sh| {
-                if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused {
+                if sh.popup.kind == Some(PopupKind::Calendar) {
+                    if let Some(ch) =
+                        decode_utf16_unit(&mut sh.popup.cal_note_high_surrogate, wp.0 as u32)
+                    {
+                        if !ch.is_control()
+                            && sh.popup.cal_note_input.chars().count() < MAX_CAL_NOTE_CHARS
+                        {
+                            sh.popup.cal_note_ime_comp.clear();
+                            sh.popup.cal_note_input.push(ch);
+                            sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused
+                {
                     if let Some(ch) =
                         decode_utf16_unit(&mut sh.popup.wp_high_surrogate, wp.0 as u32)
                     {

@@ -262,10 +262,25 @@ impl UiShell {
                 self.render_popup();
             }
             HitAction::CalToday => {
-                let (y, m, _) = local_ymd();
+                let (y, m, d) = local_ymd();
                 self.popup.cal_year = y;
                 self.popup.cal_month = m;
+                self.popup.cal_selected = (y, m, d);
+                self.popup.cal_notes_scroll_y = 0.0;
                 self.render_popup();
+            }
+            HitAction::CalSelectDate(y, m, d) => {
+                self.popup.cal_year = y;
+                self.popup.cal_month = m;
+                self.popup.cal_selected = (y, m, d);
+                self.popup.cal_notes_scroll_y = 0.0;
+                self.render_popup();
+            }
+            HitAction::CalAddNote => {
+                self.calendar_commit_note();
+            }
+            HitAction::CalDeleteNote(idx) => {
+                self.calendar_delete_note(idx);
             }
             HitAction::WpFocusSearch => {
                 self.popup.wp_search_focused = true;

@@ -51,6 +51,10 @@ pub struct Strings {
     pub app_fallback: &'static str,
     pub today: &'static str,
     pub dow_headers: [&'static str; 7],
+    pub cal_notes_empty: &'static str,
+    pub cal_notes_placeholder: &'static str,
+    pub cal_note_add_tip: &'static str,
+    pub cal_note_delete_tip: &'static str,
     pub control_title: &'static str,
     pub quick_controls: &'static str,
     pub dnd: &'static str,
@@ -170,6 +174,10 @@ static EN: Strings = Strings {
     app_fallback: "App",
     today: "Today",
     dow_headers: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+    cal_notes_empty: "No notes for this day",
+    cal_notes_placeholder: "Add note (Enter)...",
+    cal_note_add_tip: "Add note",
+    cal_note_delete_tip: "Delete note",
     control_title: "Control Center",
     quick_controls: "QUICK CONTROLS",
     dnd: "DND",
@@ -289,6 +297,10 @@ static VI: Strings = Strings {
     app_fallback: "App",
     today: "Hôm nay",
     dow_headers: ["T2", "T3", "T4", "T5", "T6", "T7", "CN"],
+    cal_notes_empty: "Chưa có ghi chú cho ngày này",
+    cal_notes_placeholder: "Thêm ghi chú (Enter)...",
+    cal_note_add_tip: "Thêm ghi chú",
+    cal_note_delete_tip: "Xóa ghi chú",
     control_title: "Control Center",
     quick_controls: "ĐIỀU KHIỂN NHANH",
     dnd: "DND",
@@ -498,6 +510,19 @@ pub fn format_open_windows(lang: Lang, count: usize) -> String {
     match lang {
         Lang::En => format!("OPEN WINDOWS ({count})"),
         Lang::Vi => format!("CỬA SỔ ĐANG MỞ ({count})"),
+    }
+}
+
+pub fn format_cal_notes_count(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::En => {
+            if count == 1 {
+                "1 note".into()
+            } else {
+                format!("{count} notes")
+            }
+        }
+        Lang::Vi => format!("{count} ghi chú"),
     }
 }
 

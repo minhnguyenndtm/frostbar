@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -105,6 +105,9 @@ pub enum HitAction {
     // Calendar
     CalShiftMonth(i32),
     CalToday,
+    CalSelectDate(i32, u32, u32),
+    CalAddNote,
+    CalDeleteNote(usize),
     // Wallpapers
     WpFocusSearch,
     WpRefresh,
@@ -322,6 +325,13 @@ pub struct PopupState {
     // Calendar
     pub cal_year: i32,
     pub cal_month: u32, // 1..=12
+    pub cal_selected: (i32, u32, u32),
+    pub cal_notes: BTreeMap<String, Vec<String>>,
+    pub cal_note_input: String,
+    pub cal_note_ime_comp: String,
+    pub cal_note_high_surrogate: Option<u16>,
+    pub cal_notes_scroll_y: f32,
+    pub cal_notes_max_scroll_y: f32,
     // Control
     pub control_tab: ControlTab,
     pub mixer_scroll_y: f32,
@@ -385,7 +395,7 @@ pub struct PopupState {
 
 impl Default for PopupState {
     fn default() -> Self {
-        let (y, m, _) = local_ymd();
+        let (y, m, d) = local_ymd();
         Self {
             kind: None,
             monitor: None,
@@ -402,6 +412,13 @@ impl Default for PopupState {
             last_glass_light: None,
             cal_year: y,
             cal_month: m,
+            cal_selected: (y, m, d),
+            cal_notes: BTreeMap::new(),
+            cal_note_input: String::new(),
+            cal_note_ime_comp: String::new(),
+            cal_note_high_surrogate: None,
+            cal_notes_scroll_y: 0.0,
+            cal_notes_max_scroll_y: 0.0,
             control_tab: ControlTab::Controls,
             mixer_scroll_y: 0.0,
             mixer_max_scroll_y: 0.0,

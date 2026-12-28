@@ -37,7 +37,7 @@ impl UiShell {
         let max_lw = (mon.logical_width() - 24).max(200);
         let max_lh = (mon.logical_height() - (bar_offset_y + bar_height + 16)).max(180);
         let (lw, lh) = match kind {
-            PopupKind::Calendar => (300.min(max_lw), 316.min(max_lh)),
+            PopupKind::Calendar => (312.min(max_lw), 468.min(max_lh)),
             PopupKind::Control => {
                 if crate::core::theme::active().liquid_glass {
                     (356.min(max_lw), 564.min(max_lh))
@@ -170,9 +170,17 @@ impl UiShell {
 
         match kind {
             PopupKind::Calendar => {
-                let (cy, cm, _) = local_ymd();
+                let (cy, cm, cd) = local_ymd();
                 self.popup.cal_year = cy;
                 self.popup.cal_month = cm;
+                self.popup.cal_selected = (cy, cm, cd);
+                self.popup.cal_notes =
+                    calendar::load_calendar_notes_from(&calendar::calendar_notes_path());
+                self.popup.cal_note_input.clear();
+                self.popup.cal_note_ime_comp.clear();
+                self.popup.cal_note_high_surrogate = None;
+                self.popup.cal_notes_scroll_y = 0.0;
+                self.popup.cal_notes_max_scroll_y = 0.0;
             }
             PopupKind::Control => {
                 self.popup.control_tab = ControlTab::Controls;
@@ -322,7 +330,11 @@ impl UiShell {
         crate::wm::win32::focus_window_reliable(self.popup_hwnd);
         if matches!(
             kind,
-            PopupKind::Palette | PopupKind::Wallpapers | PopupKind::Notes | PopupKind::Clipboard
+            PopupKind::Calendar
+                | PopupKind::Palette
+                | PopupKind::Wallpapers
+                | PopupKind::Notes
+                | PopupKind::Clipboard
         ) {
             unsafe {
                 let _ = SetFocus(self.popup_hwnd);
@@ -413,6 +425,12 @@ impl UiShell {
         self.popup.clip_high_surrogate = None;
         self.popup.clip_selected = 0;
         self.popup.clip_scroll = 0;
+        self.popup.cal_notes.clear();
+        self.popup.cal_note_input.clear();
+        self.popup.cal_note_ime_comp.clear();
+        self.popup.cal_note_high_surrogate = None;
+        self.popup.cal_notes_scroll_y = 0.0;
+        self.popup.cal_notes_max_scroll_y = 0.0;
         // Release popup DIB & wallpaper RAM immediately when hidden
         self.popup.last_glass_light = None;
         self.popup.surface = None;

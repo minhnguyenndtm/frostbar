@@ -217,7 +217,7 @@ fn make_state(lang: Lang, wallpaper_dir: &str) -> Arc<AppState> {
 
 fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
     let (lw, lh) = match kind {
-        PopupKind::Calendar => (300, 316),
+        PopupKind::Calendar => (312, 468),
         PopupKind::Control => (344, 540),
         PopupKind::System => (420, 460),
         PopupKind::Wallpapers => (780, 540),
