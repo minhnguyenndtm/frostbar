@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_DOWN, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP,
+};
 
 use crate::core::i18n::{
     format_cal_notes_count, format_date_long, format_month_year, strings, Lang,
@@ -17,8 +20,17 @@ use crate::ui::{local_systemtime, HitAction, HitRect, PopupState, UiShell};
 pub const MAX_CAL_NOTE_DAYS: usize = 365;
 pub const MAX_CAL_NOTES_PER_DAY: usize = 20;
 pub const MAX_CAL_NOTE_CHARS: usize = 120;
+pub const MIN_CAL_YEAR: i32 = 1970;
+pub const MAX_CAL_YEAR: i32 = 2199;
 
 pub type CalendarNotes = BTreeMap<String, Vec<String>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarKeyNav {
+    ShiftDays(i32),
+    ShiftMonths(i32),
+    JumpToday,
+}
 
 fn is_leap(y: i32) -> bool {
     (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0)
@@ -48,6 +60,122 @@ fn first_dow_monday(y: i32, m: u32) -> usize {
     }
     let sun0 = (yy + yy / 4 - yy / 100 + yy / 400 + T[(m - 1) as usize] + 1).rem_euclid(7);
     ((sun0 + 6) % 7) as usize
+}
+
+/// Howard Hinnant's proleptic Gregorian days-since-1970-01-01 conversion.
+fn days_from_civil(y: i32, m: u32, d: u32) -> i32 {
+    let y = y - i32::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = (y - era * 400) as u32;
+    let m_adj = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * m_adj + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i32 - 719_468
+}
+
+fn civil_from_days(z: i32) -> (i32, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u32;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe as i32 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = y + i32::from(m <= 2);
+    (y, m, d)
+}
+
+fn clamp_date(year: i32, month: u32, day: u32) -> (i32, u32, u32) {
+    let y = year.clamp(MIN_CAL_YEAR, MAX_CAL_YEAR);
+    let m = month.clamp(1, 12);
+    let d = day.clamp(1, days_in_month(y, m));
+    (y, m, d)
+}
+
+pub fn shift_date_days(year: i32, month: u32, day: u32, delta_days: i32) -> (i32, u32, u32) {
+    let (y, m, d) = clamp_date(year, month, day);
+    let min_days = days_from_civil(MIN_CAL_YEAR, 1, 1);
+    let max_days = days_from_civil(MAX_CAL_YEAR, 12, 31);
+    let target = days_from_civil(y, m, d)
+        .saturating_add(delta_days)
+        .clamp(min_days, max_days);
+    civil_from_days(target)
+}
+
+pub fn shift_date_months(year: i32, month: u32, day: u32, delta_months: i32) -> (i32, u32, u32) {
+    let (y, m, d) = clamp_date(year, month, day);
+    let min_total = MIN_CAL_YEAR * 12;
+    let max_total = MAX_CAL_YEAR * 12 + 11;
+    let total = (y * 12 + (m as i32 - 1))
+        .saturating_add(delta_months)
+        .clamp(min_total, max_total);
+    let ny = total / 12;
+    let nm = (total % 12 + 1) as u32;
+    let nd = d.min(days_in_month(ny, nm));
+    (ny, nm, nd)
+}
+
+/// Resolves keyboard date navigation for `PopupKind::Calendar`.
+/// Arrows and `Home` only fire when both the note input and IME composition are empty.
+/// `PageUp`/`PageDown` and `Ctrl+T`/`Alt+T` fire whenever IME is not composing.
+pub fn resolve_calendar_nav_key(
+    vk: u16,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    input_empty: bool,
+    ime_composing: bool,
+) -> Option<CalendarKeyNav> {
+    if ime_composing || shift {
+        return None;
+    }
+    if vk == b'T' as u16 && (ctrl ^ alt) {
+        return Some(CalendarKeyNav::JumpToday);
+    }
+    if ctrl || alt {
+        return None;
+    }
+    match vk {
+        v if v == VK_PRIOR.0 => Some(CalendarKeyNav::ShiftMonths(-1)),
+        v if v == VK_NEXT.0 => Some(CalendarKeyNav::ShiftMonths(1)),
+        v if input_empty && v == VK_LEFT.0 => Some(CalendarKeyNav::ShiftDays(-1)),
+        v if input_empty && v == VK_RIGHT.0 => Some(CalendarKeyNav::ShiftDays(1)),
+        v if input_empty && v == VK_UP.0 => Some(CalendarKeyNav::ShiftDays(-7)),
+        v if input_empty && v == VK_DOWN.0 => Some(CalendarKeyNav::ShiftDays(7)),
+        v if input_empty && v == VK_HOME.0 => Some(CalendarKeyNav::JumpToday),
+        _ => None,
+    }
+}
+
+pub fn apply_calendar_nav(
+    popup: &mut PopupState,
+    nav: CalendarKeyNav,
+    today: (i32, u32, u32),
+) -> bool {
+    let next = match nav {
+        CalendarKeyNav::ShiftDays(delta) => {
+            let (y, m, d) = popup.cal_selected;
+            shift_date_days(y, m, d, delta)
+        }
+        CalendarKeyNav::ShiftMonths(delta) => {
+            shift_date_months(popup.cal_year, popup.cal_month, popup.cal_selected.2, delta)
+        }
+        CalendarKeyNav::JumpToday => {
+            let (y, m, d) = today;
+            clamp_date(y, m, d)
+        }
+    };
+    let changed =
+        popup.cal_selected != next || popup.cal_year != next.0 || popup.cal_month != next.1;
+    popup.cal_year = next.0;
+    popup.cal_month = next.1;
+    popup.cal_selected = next;
+    if changed {
+        popup.cal_notes_scroll_y = 0.0;
+    }
+    changed
 }
 
 /// `%LOCALAPPDATA%\frostbar\calendar_notes.json`, falling back to
@@ -382,7 +510,7 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
     popup.hits.push(HitRect {
         rect: today_r,
         action: HitAction::CalToday,
-        tooltip: None,
+        tooltip: Some(format!("{} (Home / Ctrl+T)", s.today)),
     });
 
     surf.draw_text(
@@ -613,9 +741,11 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
         TextAlign::Right,
     );
 
-    // Quick-add input row anchored at bottom
-    let input_h = 30.0;
-    let input_bottom = h - 10.0;
+    // Keyboard navigation hint anchored at bottom, quick-add input row just above it
+    let hint_top = h - 19.0;
+    let hint_bottom = h - 5.0;
+    let input_h = 28.0;
+    let input_bottom = hint_top - 4.0;
     let input_top = (input_bottom - input_h).max(hdr_bottom + 26.0);
     let add_r = D2D_RECT_F {
         left: w - 42.0,
@@ -632,7 +762,7 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
 
     // Scrollable notes list
     let list_top = hdr_bottom + 4.0;
-    let list_bottom = (input_top - 8.0).max(list_top + 18.0);
+    let list_bottom = (input_top - 6.0).max(list_top + 18.0);
     let view_h = (list_bottom - list_top).max(18.0);
 
     if day_notes.is_empty() {
@@ -806,9 +936,9 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
         surf.fill_rect(
             D2D_RECT_F {
                 left: inner_r.left,
-                top: input_r.top + 8.0,
+                top: input_r.top + 7.0,
                 right: inner_r.left + 1.5,
-                bottom: input_r.bottom - 8.0,
+                bottom: input_r.bottom - 7.0,
             },
             th.accent_cyan,
         );
@@ -848,9 +978,9 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
         surf.fill_rect(
             D2D_RECT_F {
                 left: caret_x,
-                top: input_r.top + 8.0,
+                top: input_r.top + 7.0,
                 right: caret_x + 1.5,
-                bottom: input_r.bottom - 8.0,
+                bottom: input_r.bottom - 7.0,
             },
             th.accent_cyan,
         );
@@ -889,6 +1019,20 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
         action: HitAction::CalAddNote,
         tooltip: Some(s.cal_note_add_tip.into()),
     });
+
+    surf.draw_text(
+        ctx,
+        s.cal_nav_hint,
+        D2D_RECT_F {
+            left: 12.0,
+            top: hint_top,
+            right: w - 12.0,
+            bottom: hint_bottom,
+        },
+        FontKind::Small10,
+        th.text_muted,
+        TextAlign::Center,
+    );
 }
 
 pub fn render(
@@ -909,6 +1053,12 @@ pub fn render(
 }
 
 impl UiShell {
+    pub fn calendar_navigate(&mut self, nav: CalendarKeyNav) {
+        if apply_calendar_nav(&mut self.popup, nav, crate::ui::local_ymd()) {
+            self.render_popup();
+        }
+    }
+
     pub fn calendar_commit_note(&mut self) {
         let raw = ime::effective_query(&self.popup.cal_note_input, &self.popup.cal_note_ime_comp);
         self.popup.cal_note_ime_comp.clear();
@@ -1098,5 +1248,197 @@ mod tests {
         assert!(load_calendar_notes_from(&path).is_empty());
 
         let _ = std::fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn shift_date_days_crosses_months_years_leap_days_and_clamps_bounds() {
+        // Leap year 2024 & century 2000 vs non-leap 2025 & century 2100
+        assert_eq!(shift_date_days(2024, 2, 28, 1), (2024, 2, 29));
+        assert_eq!(shift_date_days(2024, 2, 29, 1), (2024, 3, 1));
+        assert_eq!(shift_date_days(2024, 3, 1, -1), (2024, 2, 29));
+        assert_eq!(shift_date_days(2025, 2, 28, 1), (2025, 3, 1));
+        assert_eq!(shift_date_days(2000, 2, 28, 1), (2000, 2, 29));
+        assert_eq!(shift_date_days(2100, 2, 28, 1), (2100, 3, 1));
+
+        // Year rollover & week steps (±7)
+        assert_eq!(shift_date_days(2026, 12, 31, 1), (2027, 1, 1));
+        assert_eq!(shift_date_days(2027, 1, 1, -1), (2026, 12, 31));
+        assert_eq!(shift_date_days(2026, 12, 28, 7), (2027, 1, 4));
+        assert_eq!(shift_date_days(2027, 1, 4, -7), (2026, 12, 28));
+
+        // Year bounds clamp cleanly without overflow
+        assert_eq!(
+            shift_date_days(MIN_CAL_YEAR, 1, 1, -1),
+            (MIN_CAL_YEAR, 1, 1)
+        );
+        assert_eq!(
+            shift_date_days(MIN_CAL_YEAR, 1, 3, -7),
+            (MIN_CAL_YEAR, 1, 1)
+        );
+        assert_eq!(
+            shift_date_days(MAX_CAL_YEAR, 12, 31, 1),
+            (MAX_CAL_YEAR, 12, 31)
+        );
+        assert_eq!(
+            shift_date_days(MAX_CAL_YEAR, 12, 29, 7),
+            (MAX_CAL_YEAR, 12, 31)
+        );
+    }
+
+    #[test]
+    fn shift_date_months_clamps_end_of_month_leap_and_year_bounds() {
+        assert_eq!(shift_date_months(2025, 1, 31, 1), (2025, 2, 28));
+        assert_eq!(shift_date_months(2024, 1, 31, 1), (2024, 2, 29));
+        assert_eq!(shift_date_months(2026, 3, 31, -1), (2026, 2, 28));
+        assert_eq!(shift_date_months(2026, 5, 31, -1), (2026, 4, 30));
+        assert_eq!(shift_date_months(2026, 12, 15, 1), (2027, 1, 15));
+        assert_eq!(shift_date_months(2027, 1, 15, -1), (2026, 12, 15));
+        assert_eq!(
+            shift_date_months(MIN_CAL_YEAR, 1, 10, -1),
+            (MIN_CAL_YEAR, 1, 10)
+        );
+        assert_eq!(
+            shift_date_months(MAX_CAL_YEAR, 12, 31, 1),
+            (MAX_CAL_YEAR, 12, 31)
+        );
+    }
+
+    #[test]
+    fn resolve_calendar_nav_key_guards_non_empty_input_and_ime_composition() {
+        // Empty input + idle IME allows arrows, Home, PageUp/Down, Ctrl+T, Alt+T
+        assert_eq!(
+            resolve_calendar_nav_key(VK_LEFT.0, false, false, false, true, false),
+            Some(CalendarKeyNav::ShiftDays(-1))
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(VK_RIGHT.0, false, false, false, true, false),
+            Some(CalendarKeyNav::ShiftDays(1))
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(VK_UP.0, false, false, false, true, false),
+            Some(CalendarKeyNav::ShiftDays(-7))
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(VK_DOWN.0, false, false, false, true, false),
+            Some(CalendarKeyNav::ShiftDays(7))
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(VK_HOME.0, false, false, false, true, false),
+            Some(CalendarKeyNav::JumpToday)
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(VK_PRIOR.0, false, false, false, true, false),
+            Some(CalendarKeyNav::ShiftMonths(-1))
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(VK_NEXT.0, false, false, false, true, false),
+            Some(CalendarKeyNav::ShiftMonths(1))
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(b'T' as u16, true, false, false, true, false),
+            Some(CalendarKeyNav::JumpToday)
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(b'T' as u16, false, true, false, true, false),
+            Some(CalendarKeyNav::JumpToday)
+        );
+
+        // Non-empty note input blocks arrows and Home, keeps PageUp/PageDown and Ctrl+T/Alt+T
+        for vk in [VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0, VK_HOME.0] {
+            assert_eq!(
+                resolve_calendar_nav_key(vk, false, false, false, false, false),
+                None,
+                "vk {vk:#x} must not hijack non-empty note input"
+            );
+        }
+        assert_eq!(
+            resolve_calendar_nav_key(VK_PRIOR.0, false, false, false, false, false),
+            Some(CalendarKeyNav::ShiftMonths(-1))
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(VK_NEXT.0, false, false, false, false, false),
+            Some(CalendarKeyNav::ShiftMonths(1))
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(b'T' as u16, true, false, false, false, false),
+            Some(CalendarKeyNav::JumpToday)
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(b'T' as u16, false, true, false, false, false),
+            Some(CalendarKeyNav::JumpToday)
+        );
+
+        // Active IME composition blocks all calendar navigation keys
+        for (vk, ctrl, alt) in [
+            (VK_LEFT.0, false, false),
+            (VK_PRIOR.0, false, false),
+            (VK_HOME.0, false, false),
+            (b'T' as u16, true, false),
+            (b'T' as u16, false, true),
+        ] {
+            assert_eq!(
+                resolve_calendar_nav_key(vk, ctrl, alt, false, true, true),
+                None
+            );
+        }
+
+        // Shift or Ctrl+Alt combos are ignored
+        assert_eq!(
+            resolve_calendar_nav_key(VK_LEFT.0, false, false, true, true, false),
+            None
+        );
+        assert_eq!(
+            resolve_calendar_nav_key(b'T' as u16, true, true, false, true, false),
+            None
+        );
+    }
+
+    #[test]
+    fn apply_calendar_nav_syncs_month_resets_scroll_and_jumps_today() {
+        let mut popup = PopupState {
+            cal_year: 2026,
+            cal_month: 12,
+            cal_selected: (2026, 12, 31),
+            cal_notes_scroll_y: 42.0,
+            ..Default::default()
+        };
+        let today = (2026, 12, 28);
+
+        assert!(apply_calendar_nav(
+            &mut popup,
+            CalendarKeyNav::ShiftDays(1),
+            today
+        ));
+        assert_eq!(popup.cal_selected, (2027, 1, 1));
+        assert_eq!((popup.cal_year, popup.cal_month), (2027, 1));
+        assert_eq!(popup.cal_notes_scroll_y, 0.0);
+
+        // PageDown from Jan 31 clamps cleanly into Feb 28
+        popup.cal_selected = (2025, 1, 31);
+        popup.cal_year = 2025;
+        popup.cal_month = 1;
+        popup.cal_notes_scroll_y = 20.0;
+        assert!(apply_calendar_nav(
+            &mut popup,
+            CalendarKeyNav::ShiftMonths(1),
+            today
+        ));
+        assert_eq!(popup.cal_selected, (2025, 2, 28));
+        assert_eq!((popup.cal_year, popup.cal_month), (2025, 2));
+        assert_eq!(popup.cal_notes_scroll_y, 0.0);
+
+        // JumpToday jumps to today; repeating when already on today reports unchanged
+        assert!(apply_calendar_nav(
+            &mut popup,
+            CalendarKeyNav::JumpToday,
+            today
+        ));
+        assert_eq!(popup.cal_selected, today);
+        assert_eq!((popup.cal_year, popup.cal_month), (2026, 12));
+        assert!(!apply_calendar_nav(
+            &mut popup,
+            CalendarKeyNav::JumpToday,
+            today
+        ));
     }
 }

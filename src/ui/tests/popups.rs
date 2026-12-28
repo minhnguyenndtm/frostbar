@@ -870,6 +870,42 @@ fn calendar_popup_daily_notes_renders_en_vi_frost_and_liquid_glass() {
         .iter()
         .any(|h| matches!(h.action, HitAction::CalSelectDate(2026, 12, 28))));
 
+    // Keyboard date navigation across month/year boundary renders cleanly in en/vi & both themes
+    for preset in ["frost", "liquid-glass"] {
+        crate::core::theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let surf = LayeredSurface::new(&ctx, 312, 468, 96.0).expect("calendar nav surface");
+            let mut nav_popup = PopupState {
+                kind: Some(PopupKind::Calendar),
+                cal_year: 2026,
+                cal_month: 12,
+                cal_selected: (2026, 12, 31),
+                ..Default::default()
+            };
+            assert!(calendar::apply_calendar_nav(
+                &mut nav_popup,
+                calendar::CalendarKeyNav::ShiftDays(1),
+                (2026, 12, 28)
+            ));
+            assert_eq!(nav_popup.cal_selected, (2027, 1, 1));
+            surf.begin();
+            calendar::draw_content(&ctx, &surf, lang, &mut nav_popup);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("calendar nav EndDraw should succeed");
+            }
+            assert!(nav_popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::CalSelectDate(2027, 1, 1))));
+            assert!(nav_popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::CalToday) && h.tooltip.is_some()));
+        }
+    }
+
     crate::core::theme::apply_preset("frost");
 }
 

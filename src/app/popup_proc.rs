@@ -3,7 +3,7 @@ use frostbar::ui::ime::{
     self, GCS_COMPSTR, GCS_RESULTSTR, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
     WM_IME_STARTCOMPOSITION,
 };
-use frostbar::ui::popups::calendar::MAX_CAL_NOTE_CHARS;
+use frostbar::ui::popups::calendar::{resolve_calendar_nav_key, MAX_CAL_NOTE_CHARS};
 use frostbar::ui::popups::clipboard::CLIPBOARD_VISIBLE_ROWS;
 use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
 use frostbar::ui::popups::overview::OverviewNavDir;
@@ -19,7 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetForegroundWindow, GetWindowThreadProcessId, KillTimer, SetTimer,
     WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER,
 };
 
 const POPUP_FOCUS_RECHECK_TIMER: usize = 0xF0C5;
@@ -321,6 +321,8 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 if vk == VK_ESCAPE.0 {
                     sh.close_popup();
                 } else if sh.popup.kind == Some(PopupKind::Calendar) {
+                    let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                    let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
                     if vk == VK_RETURN.0 {
                         sh.calendar_commit_note();
                     } else if vk == b'V' as u16 && ctrl_down {
@@ -349,6 +351,15 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         if changed {
                             sh.render_popup();
                         }
+                    } else if let Some(nav) = resolve_calendar_nav_key(
+                        vk,
+                        ctrl_down,
+                        alt_down,
+                        shift_down,
+                        sh.popup.cal_note_input.is_empty(),
+                        !sh.popup.cal_note_ime_comp.is_empty(),
+                    ) {
+                        sh.calendar_navigate(nav);
                     }
                 } else if sh.popup.kind == Some(PopupKind::Wallpapers) && sh.popup.wp_search_focused
                 {
@@ -631,6 +642,53 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 }
             });
             LRESULT(0)
+        }
+        WM_SYSKEYDOWN => {
+            let vk = wp.0 as u16;
+            let ctrl_down = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+            let alt_down = (lp.0 & (1 << 29)) != 0 || GetKeyState(VK_MENU.0 as i32) < 0;
+            let handled = with_shell(|sh| {
+                if sh.popup.kind != Some(PopupKind::Calendar) {
+                    return false;
+                }
+                if let Some(nav) = resolve_calendar_nav_key(
+                    vk,
+                    ctrl_down,
+                    alt_down,
+                    shift_down,
+                    sh.popup.cal_note_input.is_empty(),
+                    !sh.popup.cal_note_ime_comp.is_empty(),
+                ) {
+                    sh.calendar_navigate(nav);
+                    return true;
+                }
+                false
+            })
+            .unwrap_or(false);
+            if handled {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
+        }
+        WM_SYSCHAR => {
+            let code = wp.0 as u32;
+            let ctrl_down = GetKeyState(VK_CONTROL.0 as i32) < 0;
+            let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+            let handled = with_shell(|sh| {
+                sh.popup.kind == Some(PopupKind::Calendar)
+                    && !ctrl_down
+                    && !shift_down
+                    && sh.popup.cal_note_ime_comp.is_empty()
+                    && (code == b't' as u32 || code == b'T' as u32)
+            })
+            .unwrap_or(false);
+            if handled {
+                LRESULT(0)
+            } else {
+                DefWindowProcW(hwnd, msg, wp, lp)
+            }
         }
         WM_IME_STARTCOMPOSITION => {
             if with_shell(|sh| is_text_input_active(sh)).unwrap_or(false) {
