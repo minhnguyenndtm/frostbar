@@ -6,6 +6,7 @@ use frostbar::ui::ime::{
 use frostbar::ui::popups::calendar::{resolve_calendar_nav_key, MAX_CAL_NOTE_CHARS};
 use frostbar::ui::popups::clipboard::CLIPBOARD_VISIBLE_ROWS;
 use frostbar::ui::popups::control::{hit_app_session_for_middle_click, hit_app_session_slider};
+use frostbar::ui::popups::media::{hit_media_seek_slider, resolve_media_key, MEDIA_SEEK_STEP_MS};
 use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
 use frostbar::ui::popups::overview::{resolve_overview_key, OverviewKeyAction};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
@@ -344,6 +345,19 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.render_popup();
                         }
                     }
+                    Some(PopupKind::Media) => {
+                        let lx = (pt.x - sh.last_pos.0) as f32 / scale;
+                        let ly = (pt.y - sh.last_pos.1) as f32 / scale;
+                        let raw_delta = wheel_delta(wp) as i16;
+                        if raw_delta != 0 && hit_media_seek_slider(&sh.popup.hits, lx, ly) {
+                            let delta_ms = if raw_delta > 0 {
+                                MEDIA_SEEK_STEP_MS
+                            } else {
+                                -MEDIA_SEEK_STEP_MS
+                            };
+                            sh.seek_media_delta(delta_ms);
+                        }
+                    }
                     _ => {}
                 }
             });
@@ -406,6 +420,12 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     }
                 } else if vk == VK_ESCAPE.0 {
                     sh.close_popup();
+                } else if sh.popup.kind == Some(PopupKind::Media) {
+                    let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                    let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+                    if let Some(act) = resolve_media_key(vk, ctrl_down, alt_down, shift_down) {
+                        sh.handle_media_key(act);
+                    }
                 } else if sh.popup.kind == Some(PopupKind::Calendar) {
                     let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
                     let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;

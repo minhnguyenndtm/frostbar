@@ -473,4 +473,59 @@ impl UiShell {
             self.render_popup();
         }
     }
+
+    pub fn seek_media_delta(&mut self, delta_ms: i64) {
+        if delta_ms == 0 {
+            return;
+        }
+        let target = if let Ok(mut m) = self.svc.state.media.write() {
+            if m.title.is_empty() || !m.can_seek {
+                return;
+            }
+            let Some(next) = crate::ui::popups::media::step_media_position_ms(
+                m.position_ms,
+                m.duration_ms,
+                delta_ms,
+            ) else {
+                return;
+            };
+            if next == m.position_ms {
+                return;
+            }
+            m.position_ms = next;
+            next
+        } else {
+            return;
+        };
+        self.svc.media.seek_ms(target);
+        self.render_popup();
+    }
+
+    pub fn handle_media_key(&mut self, action: crate::ui::popups::media::MediaKeyAction) {
+        use crate::ui::popups::media::MediaKeyAction;
+        let Ok(guard) = self.svc.state.media.read() else {
+            return;
+        };
+        if guard.title.is_empty() {
+            return;
+        }
+        let (can_prev, can_next) = (guard.can_prev, guard.can_next);
+        drop(guard);
+        match action {
+            MediaKeyAction::Toggle => self.svc.media.toggle(),
+            MediaKeyAction::Prev => {
+                if can_prev {
+                    self.svc.media.prev();
+                }
+            }
+            MediaKeyAction::Next => {
+                if can_next {
+                    self.svc.media.next();
+                }
+            }
+            MediaKeyAction::SeekDelta(delta_ms) => self.seek_media_delta(delta_ms),
+            MediaKeyAction::ToggleShuffle => self.svc.media.toggle_shuffle(),
+            MediaKeyAction::CycleRepeat => self.svc.media.cycle_repeat(),
+        }
+    }
 }

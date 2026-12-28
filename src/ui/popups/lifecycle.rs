@@ -60,7 +60,7 @@ impl UiShell {
             ),
             PopupKind::Media => (
                 348.min((mon.logical_width() - 24).max(200)),
-                (if media_sessions > 1 { 256 } else { 224 })
+                (if media_sessions > 1 { 270 } else { 224 })
                     .min((mon.logical_height() - 60).max(200)),
             ),
             PopupKind::Cheatsheet => (
@@ -343,6 +343,7 @@ impl UiShell {
             PopupKind::Calendar
                 | PopupKind::Palette
                 | PopupKind::Wallpapers
+                | PopupKind::Media
                 | PopupKind::Cheatsheet
                 | PopupKind::Notes
                 | PopupKind::Overview

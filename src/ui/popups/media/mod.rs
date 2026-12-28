@@ -1,5 +1,10 @@
 mod controls;
 
+pub use controls::{
+    hit_media_seek_slider, resolve_media_key, step_media_position_ms, MediaKeyAction,
+    MEDIA_SEEK_STEP_MS,
+};
+
 #[cfg(test)]
 mod tests;
 
@@ -251,6 +256,26 @@ pub fn render(
     );
     controls::draw_transport(ctx, surf, &mut popup.hits, s, &media, is_hover);
     controls::draw_sessions(ctx, surf, &mut popup.hits, &media, w, is_hover);
+    let content_bottom = if media.sessions.len() > 1 {
+        244.0
+    } else {
+        198.0
+    };
+    if h >= content_bottom + 16.0 {
+        surf.draw_text(
+            ctx,
+            s.media_hint,
+            D2D_RECT_F {
+                left: 12.0,
+                top: h - 20.0,
+                right: w - 12.0,
+                bottom: h - 6.0,
+            },
+            FontKind::Small10,
+            th.text_muted,
+            TextAlign::Center,
+        );
+    }
 
     let _ = surf.end_and_present(hwnd, win_x, win_y);
 }

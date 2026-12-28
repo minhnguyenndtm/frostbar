@@ -1,4 +1,5 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LEFT, VK_RIGHT, VK_SPACE};
 
 use crate::core::i18n::Strings;
 use crate::core::state::{MediaRepeatMode, MediaState};
@@ -6,6 +7,58 @@ use crate::core::theme::{self, icons};
 use crate::surface::{D2DContext, FontKind, GlassControlStyle, LayeredSurface, TextAlign};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, SliderKind};
+
+pub const MEDIA_SEEK_STEP_MS: i64 = 5_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaKeyAction {
+    Toggle,
+    Prev,
+    Next,
+    SeekDelta(i64),
+    ToggleShuffle,
+    CycleRepeat,
+}
+
+/// Resolves keyboard shortcuts for `PopupKind::Media`.
+/// Ignores chords holding `Ctrl` or `Alt`.
+pub fn resolve_media_key(vk: u16, ctrl: bool, alt: bool, shift: bool) -> Option<MediaKeyAction> {
+    if ctrl || alt {
+        return None;
+    }
+    if shift {
+        return match vk {
+            v if v == VK_LEFT.0 => Some(MediaKeyAction::SeekDelta(-MEDIA_SEEK_STEP_MS)),
+            v if v == VK_RIGHT.0 => Some(MediaKeyAction::SeekDelta(MEDIA_SEEK_STEP_MS)),
+            _ => None,
+        };
+    }
+    match vk {
+        v if v == VK_SPACE.0 || v == b'K' as u16 => Some(MediaKeyAction::Toggle),
+        v if v == VK_LEFT.0 || v == b'J' as u16 => Some(MediaKeyAction::Prev),
+        v if v == VK_RIGHT.0 || v == b'L' as u16 => Some(MediaKeyAction::Next),
+        v if v == b'S' as u16 => Some(MediaKeyAction::ToggleShuffle),
+        v if v == b'R' as u16 => Some(MediaKeyAction::CycleRepeat),
+        _ => None,
+    }
+}
+
+/// Computes a clamped playback seek target in milliseconds, or `None` when duration is unknown.
+pub fn step_media_position_ms(pos_ms: u64, duration_ms: u64, delta_ms: i64) -> Option<u64> {
+    if duration_ms == 0 {
+        return None;
+    }
+    let next = (pos_ms as i128 + delta_ms as i128).clamp(0, duration_ms as i128);
+    Some(next as u64)
+}
+
+/// Returns true when the pointer `(x, y)` is directly over the media seek progress bar.
+pub fn hit_media_seek_slider(hits: &[HitRect], x: f32, y: f32) -> bool {
+    matches!(
+        crate::ui::hit_test(hits, x, y).map(|h| &h.action),
+        Some(HitAction::Slider(SliderKind::MediaSeek, _))
+    )
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_seek_bar(
