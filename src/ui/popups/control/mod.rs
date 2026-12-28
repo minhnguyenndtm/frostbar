@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_ESCAPE, VK_LEFT, VK_NUMPAD1, VK_NUMPAD2, VK_RIGHT, VK_TAB,
+};
 
 use crate::core::i18n::strings;
 use crate::core::state::AppState;
@@ -19,8 +22,52 @@ use crate::core::theme::{self, icons};
 use crate::surface::{
     rect_contains, D2DContext, FontKind, GlassControlStyle, GlassKind, TextAlign,
 };
-use crate::ui::popups::common::{draw_close_btn, draw_icon_btn, draw_panel, draw_toast, push_hit};
-use crate::ui::{ControlTab, HitAction, PopupState};
+use crate::ui::popups::common::{draw_close_btn, draw_icon_btn, draw_panel, draw_toast};
+use crate::ui::{ControlTab, HitAction, HitRect, PopupState};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlKeyAction {
+    ClosePopup,
+    DismissOverlay,
+    SetTab(ControlTab),
+}
+
+pub fn resolve_control_key(
+    vk: u16,
+    ctrl: bool,
+    alt: bool,
+    current: ControlTab,
+    menu_open: bool,
+    has_confirm: bool,
+) -> Option<ControlKeyAction> {
+    if alt {
+        return None;
+    }
+    if vk == VK_ESCAPE.0 {
+        return Some(if menu_open || has_confirm {
+            ControlKeyAction::DismissOverlay
+        } else {
+            ControlKeyAction::ClosePopup
+        });
+    }
+    let other = match current {
+        ControlTab::Controls => ControlTab::Mixer,
+        ControlTab::Mixer => ControlTab::Controls,
+    };
+    if vk == VK_TAB.0 {
+        return Some(ControlKeyAction::SetTab(other));
+    }
+    if !ctrl && (vk == VK_LEFT.0 || vk == VK_RIGHT.0) {
+        return Some(ControlKeyAction::SetTab(other));
+    }
+    if !ctrl && (vk == b'1' as u16 || vk == VK_NUMPAD1.0) {
+        return Some(ControlKeyAction::SetTab(ControlTab::Controls));
+    }
+    if !ctrl && (vk == b'2' as u16 || vk == VK_NUMPAD2.0) {
+        return Some(ControlKeyAction::SetTab(ControlTab::Mixer));
+    }
+    None
+}
 
 pub fn render(
     ctx: &D2DContext,
@@ -228,7 +275,11 @@ pub fn render(
             },
             TextAlign::Center,
         );
-        push_hit(&mut popup.hits, r, HitAction::SetControlTab(tab));
+        popup.hits.push(HitRect {
+            rect: r,
+            action: HitAction::SetControlTab(tab),
+            tooltip: Some(s.control_tab_hint.into()),
+        });
     }
     if !is_apple {
         surf.fill_rect(
@@ -286,6 +337,23 @@ pub fn render(
 
         y += power::draw_power_plans(ctx, surf, &mut popup.hits, s, &ctrl, y, h, cw, is_hover);
         power::draw_power_buttons(ctx, surf, &mut popup.hits, s, confirm_op, y, cw, is_hover);
+        let card4_h = if is_apple { 54.0 } else { 60.0 };
+        let footer_bottom = h - if is_apple { 6.0 } else { 4.0 };
+        if y + card4_h + 16.0 <= footer_bottom {
+            surf.draw_text(
+                ctx,
+                s.control_tab_hint,
+                D2D_RECT_F {
+                    left: mod_x + 8.0,
+                    top: (footer_bottom - 14.0).max(y + card4_h + 2.0),
+                    right: mod_x + cw - 8.0,
+                    bottom: footer_bottom,
+                },
+                FontKind::Small10,
+                th.text_muted,
+                TextAlign::Center,
+            );
+        }
         power::draw_device_menus(
             ctx,
             surf,

@@ -2876,3 +2876,194 @@ fn system_popup_live_filter_renders_en_vi_frost_and_liquid_glass() {
     }
     theme::apply_preset("frost");
 }
+
+#[test]
+fn control_keyboard_tab_switch_resolver_and_esc_two_step() {
+    use crate::ui::popups::control::{resolve_control_key, ControlKeyAction};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_ESCAPE, VK_LEFT, VK_NUMPAD1, VK_NUMPAD2, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB,
+    };
+
+    // Two-step Escape: dismiss dropdown/power confirm before closing popup.
+    assert_eq!(
+        resolve_control_key(VK_ESCAPE.0, false, false, ControlTab::Controls, true, false),
+        Some(ControlKeyAction::DismissOverlay)
+    );
+    assert_eq!(
+        resolve_control_key(VK_ESCAPE.0, false, false, ControlTab::Controls, false, true),
+        Some(ControlKeyAction::DismissOverlay)
+    );
+    assert_eq!(
+        resolve_control_key(
+            VK_ESCAPE.0,
+            false,
+            false,
+            ControlTab::Controls,
+            false,
+            false
+        ),
+        Some(ControlKeyAction::ClosePopup)
+    );
+    assert_eq!(
+        resolve_control_key(VK_ESCAPE.0, false, false, ControlTab::Mixer, false, false),
+        Some(ControlKeyAction::ClosePopup)
+    );
+
+    // Tab and Ctrl+Tab toggle between Controls and Mixer.
+    for ctrl in [false, true] {
+        assert_eq!(
+            resolve_control_key(VK_TAB.0, ctrl, false, ControlTab::Controls, false, false),
+            Some(ControlKeyAction::SetTab(ControlTab::Mixer))
+        );
+        assert_eq!(
+            resolve_control_key(VK_TAB.0, ctrl, false, ControlTab::Mixer, false, false),
+            Some(ControlKeyAction::SetTab(ControlTab::Controls))
+        );
+    }
+
+    // Left/Right toggle tabs only when Ctrl and Alt are not held.
+    for vk in [VK_LEFT.0, VK_RIGHT.0] {
+        assert_eq!(
+            resolve_control_key(vk, false, false, ControlTab::Controls, false, false),
+            Some(ControlKeyAction::SetTab(ControlTab::Mixer))
+        );
+        assert_eq!(
+            resolve_control_key(vk, false, false, ControlTab::Mixer, false, false),
+            Some(ControlKeyAction::SetTab(ControlTab::Controls))
+        );
+        assert_eq!(
+            resolve_control_key(vk, true, false, ControlTab::Controls, false, false),
+            None
+        );
+    }
+
+    // Direct tab selection via 1/2 and Numpad1/Numpad2 without modifiers.
+    for vk in [b'1' as u16, VK_NUMPAD1.0] {
+        assert_eq!(
+            resolve_control_key(vk, false, false, ControlTab::Mixer, false, false),
+            Some(ControlKeyAction::SetTab(ControlTab::Controls))
+        );
+        assert_eq!(
+            resolve_control_key(vk, true, false, ControlTab::Mixer, false, false),
+            None
+        );
+    }
+    for vk in [b'2' as u16, VK_NUMPAD2.0] {
+        assert_eq!(
+            resolve_control_key(vk, false, false, ControlTab::Controls, false, false),
+            Some(ControlKeyAction::SetTab(ControlTab::Mixer))
+        );
+        assert_eq!(
+            resolve_control_key(vk, true, false, ControlTab::Controls, false, false),
+            None
+        );
+    }
+
+    // Alt guard: never swallow Alt+Tab or other Alt chords.
+    for vk in [
+        VK_ESCAPE.0,
+        VK_TAB.0,
+        VK_LEFT.0,
+        VK_RIGHT.0,
+        b'1' as u16,
+        b'2' as u16,
+    ] {
+        assert_eq!(
+            resolve_control_key(vk, false, true, ControlTab::Controls, false, false),
+            None
+        );
+    }
+
+    // Unbound keys are ignored.
+    for vk in [b'A' as u16, VK_SPACE.0, VK_RETURN.0] {
+        assert_eq!(
+            resolve_control_key(vk, false, false, ControlTab::Controls, false, false),
+            None
+        );
+    }
+}
+
+#[test]
+fn control_popup_both_tabs_render_en_vi_frost_and_liquid_glass() {
+    use crate::core::i18n::strings;
+    use crate::core::state::PowerPlan;
+    use crate::core::theme;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    for (preset, lw, lh) in [("frost", 344, 540), ("liquid-glass", 356, 564)] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let s = strings(lang);
+            assert!(!s.control_tab_hint.is_empty());
+            assert!(!s.mixer_hint.is_empty());
+
+            let state = populated_state(lang);
+            if let Ok(mut ctrl) = state.control.write() {
+                ctrl.brightness = Some(75);
+                ctrl.power_plans = vec![PowerPlan {
+                    guid: "balanced".into(),
+                    name: "Balanced".into(),
+                    active: true,
+                }];
+            }
+
+            // 1. Controls tab (with overlay dropdown & confirm power active).
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Control),
+                surface: Some(LayeredSurface::new(&ctx, lw, lh, 96.0).expect("ctrl surf")),
+                control_tab: ControlTab::Controls,
+                show_out_menu: true,
+                confirm_power: Some((crate::ui::PowerOp::Lock, std::time::Instant::now())),
+                ..Default::default()
+            };
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            for tab in [ControlTab::Controls, ControlTab::Mixer] {
+                let hit = popup
+                    .hits
+                    .iter()
+                    .find(|h| matches!(h.action, HitAction::SetControlTab(t) if t == tab))
+                    .expect("tab hit rect should exist");
+                assert_eq!(hit.tooltip.as_deref(), Some(s.control_tab_hint));
+            }
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+
+            // 2. Mixer tab (empty sessions) renders hint footer cleanly.
+            popup.hits.clear();
+            popup.control_tab = ControlTab::Mixer;
+            popup.show_out_menu = false;
+            popup.confirm_power = None;
+            if let Ok(mut audio) = state.audio.write() {
+                audio.sessions.clear();
+            }
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::SetControlTab(ControlTab::Controls))));
+
+            // 3. Mixer tab (populated sessions) renders sliders & hint cleanly.
+            popup.hits.clear();
+            if let Ok(mut audio) = state.audio.write() {
+                audio.sessions = vec![AppAudioSession {
+                    id: "app-music".into(),
+                    pid: 2026,
+                    name: "Music".into(),
+                    volume: 60,
+                    is_muted: false,
+                    is_active: true,
+                }];
+            }
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(popup.hits.iter().any(|h| matches!(
+                &h.action,
+                HitAction::Slider(SliderKind::AppSession(id), _) if id == "app-music"
+            )));
+        }
+    }
+    theme::apply_preset("frost");
+}

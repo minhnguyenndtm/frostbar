@@ -32,6 +32,22 @@ impl UiShell {
         }
     }
 
+    pub fn set_control_tab(&mut self, tab: ControlTab) {
+        let changed = self.popup.control_tab != tab
+            || self.popup.show_out_menu
+            || self.popup.show_in_menu
+            || self.popup.confirm_power.is_some()
+            || self.popup.mixer_scroll_y != 0.0;
+        self.popup.control_tab = tab;
+        self.popup.show_out_menu = false;
+        self.popup.show_in_menu = false;
+        self.popup.confirm_power = None;
+        self.popup.mixer_scroll_y = 0.0;
+        if changed {
+            self.render_popup();
+        }
+    }
+
     pub fn toggle_default_playback_mute(&mut self) {
         let target = self
             .svc
@@ -115,13 +131,7 @@ impl UiShell {
                 }
             }
             HitAction::ClosePopup => self.close_popup(),
-            HitAction::SetControlTab(tab) => {
-                self.popup.control_tab = tab;
-                self.popup.show_out_menu = false;
-                self.popup.show_in_menu = false;
-                self.popup.mixer_scroll_y = 0.0;
-                self.render_popup();
-            }
+            HitAction::SetControlTab(tab) => self.set_control_tab(tab),
             HitAction::MediaPrev => self.svc.media.prev(),
             HitAction::MediaToggle => self.svc.media.toggle(),
             HitAction::MediaNext => self.svc.media.next(),

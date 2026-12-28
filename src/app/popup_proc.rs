@@ -5,7 +5,9 @@ use frostbar::ui::ime::{
 };
 use frostbar::ui::popups::calendar::{resolve_calendar_nav_key, MAX_CAL_NOTE_CHARS};
 use frostbar::ui::popups::clipboard::CLIPBOARD_VISIBLE_ROWS;
-use frostbar::ui::popups::control::{hit_app_session_for_middle_click, hit_app_session_slider};
+use frostbar::ui::popups::control::{
+    hit_app_session_for_middle_click, hit_app_session_slider, resolve_control_key, ControlKeyAction,
+};
 use frostbar::ui::popups::media::{hit_media_seek_slider, resolve_media_key, MEDIA_SEEK_STEP_MS};
 use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
 use frostbar::ui::popups::overview::{resolve_overview_key, OverviewKeyAction};
@@ -513,6 +515,32 @@ pub unsafe extern "system" fn popup_wnd_proc(
                                     sh.on_sys_filter_changed();
                                 }
                             }
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Control) {
+                    let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+                    let menu_open = sh.popup.show_out_menu || sh.popup.show_in_menu;
+                    let has_confirm = sh.popup.confirm_power.is_some();
+                    if let Some(act) = resolve_control_key(
+                        vk,
+                        ctrl_down,
+                        alt_down,
+                        sh.popup.control_tab,
+                        menu_open,
+                        has_confirm,
+                    ) {
+                        match act {
+                            ControlKeyAction::ClosePopup => sh.close_popup(),
+                            ControlKeyAction::DismissOverlay => {
+                                sh.popup.show_out_menu = false;
+                                sh.popup.show_in_menu = false;
+                                sh.popup.confirm_power = None;
+                                sh.render_popup();
+                            }
+                            ControlKeyAction::SetTab(tab) if sh.popup.dragging_slider.is_none() => {
+                                sh.set_control_tab(tab);
+                            }
+                            ControlKeyAction::SetTab(_) => {}
                         }
                     }
                 } else if vk == VK_ESCAPE.0 {

@@ -350,6 +350,7 @@ impl UiShell {
         if matches!(
             kind,
             PopupKind::Calendar
+                | PopupKind::Control
                 | PopupKind::System
                 | PopupKind::Palette
                 | PopupKind::Wallpapers
@@ -403,6 +404,9 @@ impl UiShell {
             self.popup.last_closed = Some((kind, Instant::now()));
         }
         self.popup.clear_sys_state();
+        self.popup.show_out_menu = false;
+        self.popup.show_in_menu = false;
+        self.popup.confirm_power = None;
         self.popup.monitor = None;
         self.popup.hits.clear();
         self.popup.hover_pt = None;
