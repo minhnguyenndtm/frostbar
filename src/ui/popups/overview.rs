@@ -1,5 +1,9 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    VK_BACK, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NUMPAD1, VK_NUMPAD9, VK_RETURN, VK_RIGHT,
+    VK_SPACE, VK_TAB, VK_UP,
+};
 
 use crate::core::i18n::{strings, Lang};
 use crate::core::state::{AppState, WmState};
@@ -13,6 +17,9 @@ use crate::ui::{HitAction, HitRect, PopupKind, PopupState, UiShell};
 use crate::wm::tree::is_desk_name;
 
 const HEADER_H: f32 = 44.0;
+const SEARCH_TOP: f32 = 46.0;
+const SEARCH_BOTTOM: f32 = 78.0;
+const DIVIDER_Y: f32 = 86.0;
 const FOOTER_H: f32 = 26.0;
 const BODY_PAD: f32 = 12.0;
 const GRID_GAP: f32 = 10.0;
@@ -231,6 +238,153 @@ pub fn overview_digit_workspace(digit: u8) -> Option<String> {
     (1..=9).contains(&digit).then(|| digit.to_string())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverviewKeyAction {
+    ClosePopup,
+    ExitAndClearFilter,
+    EnterSearch,
+    Navigate(OverviewNavDir),
+    ActivateSelected,
+    CloseSelected,
+    JumpDigit(u8),
+    Backspace,
+    ClearQuery,
+    PasteQuery,
+}
+
+/// Resolves `WM_KEYDOWN` for `PopupKind::Overview`, preserving F39 navigation when not filtering
+/// and enabling live search editing (`/` or `Ctrl+F`, `Esc` clears filter before closing).
+pub fn resolve_overview_key(
+    vk: u16,
+    ctrl_down: bool,
+    alt_down: bool,
+    shift_down: bool,
+    search_active: bool,
+    has_query_or_ime: bool,
+) -> Option<OverviewKeyAction> {
+    if vk == VK_ESCAPE.0 {
+        return Some(if search_active || has_query_or_ime {
+            OverviewKeyAction::ExitAndClearFilter
+        } else {
+            OverviewKeyAction::ClosePopup
+        });
+    }
+    if alt_down {
+        return None;
+    }
+    if ctrl_down && !shift_down && vk == b'F' as u16 {
+        return Some(OverviewKeyAction::EnterSearch);
+    }
+    if search_active {
+        if ctrl_down {
+            return match vk {
+                v if v == VK_BACK.0 => Some(OverviewKeyAction::ClearQuery),
+                v if v == b'V' as u16 => Some(OverviewKeyAction::PasteQuery),
+                _ => None,
+            };
+        }
+        return match vk {
+            v if v == VK_TAB.0 => Some(OverviewKeyAction::Navigate(if shift_down {
+                OverviewNavDir::Prev
+            } else {
+                OverviewNavDir::Next
+            })),
+            v if v == VK_LEFT.0 => Some(OverviewKeyAction::Navigate(OverviewNavDir::Left)),
+            v if v == VK_RIGHT.0 => Some(OverviewKeyAction::Navigate(OverviewNavDir::Right)),
+            v if v == VK_UP.0 => Some(OverviewKeyAction::Navigate(OverviewNavDir::Up)),
+            v if v == VK_DOWN.0 => Some(OverviewKeyAction::Navigate(OverviewNavDir::Down)),
+            v if v == VK_RETURN.0 => Some(OverviewKeyAction::ActivateSelected),
+            v if v == VK_BACK.0 => Some(OverviewKeyAction::Backspace),
+            _ => None,
+        };
+    }
+    if ctrl_down {
+        return None;
+    }
+    match vk {
+        v if v == VK_TAB.0 => Some(OverviewKeyAction::Navigate(if shift_down {
+            OverviewNavDir::Prev
+        } else {
+            OverviewNavDir::Next
+        })),
+        v if v == VK_LEFT.0 || v == b'H' as u16 => {
+            Some(OverviewKeyAction::Navigate(OverviewNavDir::Left))
+        }
+        v if v == VK_RIGHT.0 || v == b'L' as u16 => {
+            Some(OverviewKeyAction::Navigate(OverviewNavDir::Right))
+        }
+        v if v == VK_UP.0 || v == b'K' as u16 => {
+            Some(OverviewKeyAction::Navigate(OverviewNavDir::Up))
+        }
+        v if v == VK_DOWN.0 || v == b'J' as u16 => {
+            Some(OverviewKeyAction::Navigate(OverviewNavDir::Down))
+        }
+        v if v == VK_RETURN.0 || v == VK_SPACE.0 => Some(OverviewKeyAction::ActivateSelected),
+        v if v == VK_DELETE.0 || v == VK_BACK.0 => Some(OverviewKeyAction::CloseSelected),
+        v if (b'1' as u16..=b'9' as u16).contains(&v) => {
+            Some(OverviewKeyAction::JumpDigit((v - b'0' as u16) as u8))
+        }
+        v if (VK_NUMPAD1.0..=VK_NUMPAD9.0).contains(&v) => {
+            Some(OverviewKeyAction::JumpDigit((v - VK_NUMPAD1.0 + 1) as u8))
+        }
+        _ => None,
+    }
+}
+
+/// Filters overview workspaces using whitespace-separated case-insensitive tokens across
+/// window title, process name, workspace name/label, and monitor tag.
+/// Keeps all windows of a workspace when workspace metadata matches every token; otherwise
+/// keeps only matching windows. Preserves the `0` desk guard.
+pub fn filter_overview_workspaces(
+    workspaces: &[OverviewWorkspaceItem],
+    query: &str,
+) -> Vec<OverviewWorkspaceItem> {
+    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if terms.is_empty() {
+        return workspaces
+            .iter()
+            .filter(|ws| !(is_desk_name(&ws.name) && ws.windows.is_empty()))
+            .cloned()
+            .collect();
+    }
+    let mut out = Vec::new();
+    for ws in workspaces {
+        if is_desk_name(&ws.name) && ws.windows.is_empty() {
+            continue;
+        }
+        let ws_name = ws.name.to_lowercase();
+        let ws_label = ws.label.to_lowercase();
+        let ws_mon = ws
+            .monitor_tag
+            .as_deref()
+            .map(str::to_lowercase)
+            .unwrap_or_default();
+        let ws_has = |t: &str| ws_name.contains(t) || ws_label.contains(t) || ws_mon.contains(t);
+        if terms.iter().all(|t| ws_has(t)) {
+            out.push(ws.clone());
+            continue;
+        }
+        let matched_windows: Vec<OverviewWindowItem> = ws
+            .windows
+            .iter()
+            .filter(|win| {
+                let title = win.title.to_lowercase();
+                let proc_name = win.process_name.to_lowercase();
+                terms.iter().all(|t| {
+                    title.contains(t.as_str()) || proc_name.contains(t.as_str()) || ws_has(t)
+                })
+            })
+            .cloned()
+            .collect();
+        if !matched_windows.is_empty() {
+            let mut copy = ws.clone();
+            copy.windows = matched_windows;
+            out.push(copy);
+        }
+    }
+    out
+}
+
 fn short_layout_tag(mode: &str) -> &'static str {
     match mode.trim().to_ascii_lowercase().as_str() {
         "master-stack" | "master_stack" | "master" => "MST",
@@ -338,12 +492,18 @@ pub fn draw_content(
 
     common::draw_panel_kind(surf, w, h, crate::surface::GlassKind::Popup);
 
-    let workspaces = state
+    let all_workspaces = state
         .wm
         .read()
         .map(|wm| collect_overview_workspaces(&wm))
         .unwrap_or_default();
-    let total_wins: usize = workspaces.iter().map(|ws| ws.windows.len()).sum();
+    let total_ws = all_workspaces.len();
+    let total_wins: usize = all_workspaces.iter().map(|ws| ws.windows.len()).sum();
+    let full_query =
+        crate::ui::ime::effective_query(&popup.overview_query, &popup.overview_ime_comp);
+    let is_empty_q = full_query.is_empty();
+    let workspaces = filter_overview_workspaces(&all_workspaces, &full_query);
+    let filtered_wins: usize = workspaces.iter().map(|ws| ws.windows.len()).sum();
 
     // Header
     let title = if is_vi {
@@ -366,7 +526,7 @@ pub fn draw_content(
         TextAlign::Left,
     );
 
-    let summary = format!("{} WS · {} WIN", workspaces.len(), total_wins);
+    let summary = format!("{total_ws} WS · {total_wins} WIN");
     let sum_w = (ctx.measure_text(&summary, FontKind::Small10Semi) + 14.0).max(74.0);
     let sum_left = (16.0 + title_w + 6.0).min((w - 48.0 - sum_w).max(16.0));
     let sum_r = D2D_RECT_F {
@@ -396,17 +556,160 @@ pub fn draw_content(
     };
     common::draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
 
+    // Live filter bar
+    let search_r = D2D_RECT_F {
+        left: 12.0,
+        top: SEARCH_TOP,
+        right: w - 12.0,
+        bottom: SEARCH_BOTTOM,
+    };
+    let search_hover = is_hover(search_r);
+    if th.liquid_glass {
+        surf.draw_glass_control(
+            search_r,
+            10.0,
+            if popup.overview_search_active {
+                GlassControlStyle::Hover
+            } else {
+                GlassControlStyle::Container
+            },
+        );
+        if popup.overview_search_active {
+            surf.stroke_rounded_rect(search_r, 10.0, th.accent_cyan, 1.25, None);
+        } else if !is_empty_q || search_hover {
+            surf.stroke_rounded_rect(search_r, 10.0, th.pill_focused_border, 1.0, None);
+        }
+    } else {
+        let border = if popup.overview_search_active {
+            th.accent_cyan
+        } else if !is_empty_q || search_hover {
+            th.pill_focused_border
+        } else {
+            th.border_subtle
+        };
+        surf.fill_rounded_rect(search_r, 8.0, th.input_bg);
+        surf.stroke_rounded_rect(search_r, 8.0, border, 1.0, None);
+    }
+    popup.hits.push(HitRect {
+        rect: search_r,
+        action: HitAction::OverviewFocusSearch,
+        tooltip: None,
+    });
+
+    let badge_lbl = if !is_empty_q {
+        format!(
+            "{}/{total_ws} WS · {filtered_wins}/{total_wins}",
+            workspaces.len()
+        )
+    } else if popup.overview_search_active {
+        if is_vi {
+            "Esc: Xóa".to_string()
+        } else {
+            "Esc: Exit".to_string()
+        }
+    } else {
+        "/ · Ctrl+F".to_string()
+    };
+    let badge_w = (ctx.measure_text(&badge_lbl, FontKind::Small10Semi) + 12.0).max(52.0);
+    let badge_r = D2D_RECT_F {
+        left: (search_r.right - 6.0 - badge_w).max(search_r.left + 40.0),
+        top: search_r.top + 6.0,
+        right: search_r.right - 6.0,
+        bottom: search_r.bottom - 6.0,
+    };
+    let badge_rad = if th.liquid_glass { 7.0 } else { 5.0 };
+    surf.fill_rounded_rect(badge_r, badge_rad, th.pill_bg);
+    surf.stroke_rounded_rect(badge_r, badge_rad, th.border_subtle, 1.0, None);
+    let badge_col = if is_empty_q {
+        th.text_muted
+    } else if workspaces.is_empty() {
+        th.accent_warn
+    } else {
+        th.accent_cyan
+    };
+    surf.draw_text(
+        ctx,
+        &badge_lbl,
+        badge_r,
+        FontKind::Small10Semi,
+        badge_col,
+        TextAlign::Center,
+    );
+
+    let text_r = D2D_RECT_F {
+        left: search_r.left + 11.0,
+        top: search_r.top,
+        right: (badge_r.left - 8.0).max(search_r.left + 20.0),
+        bottom: search_r.bottom,
+    };
+    let shown_q = if is_empty_q {
+        if popup.overview_search_active {
+            s.overview_search_active_placeholder
+        } else {
+            s.overview_search_placeholder
+        }
+    } else {
+        full_query.as_str()
+    };
+    surf.push_clip(text_r);
+    surf.draw_text(
+        ctx,
+        shown_q,
+        text_r,
+        FontKind::Regular12,
+        if is_empty_q {
+            th.text_muted
+        } else {
+            th.text_bright
+        },
+        TextAlign::Left,
+    );
+    if !popup.overview_ime_comp.is_empty() {
+        let base_w = ctx.measure_text(&popup.overview_query, FontKind::Regular12);
+        let full_w = ctx.measure_text(&full_query, FontKind::Regular12);
+        let u0 = (text_r.left + base_w).min(text_r.right - 2.0);
+        let u1 = (text_r.left + full_w).min(text_r.right - 2.0);
+        if u1 > u0 {
+            surf.draw_line(
+                (u0, search_r.bottom - 7.0),
+                (u1, search_r.bottom - 7.0),
+                th.accent_cyan,
+                1.2,
+                None,
+            );
+        }
+    }
+    surf.pop_clip();
+
+    if popup.overview_search_active {
+        let caret_x = if is_empty_q {
+            text_r.left
+        } else {
+            (text_r.left + ctx.measure_text(&full_query, FontKind::Regular12) + 1.5)
+                .min(text_r.right - 2.0)
+        };
+        surf.fill_rect(
+            D2D_RECT_F {
+                left: caret_x,
+                top: search_r.top + 8.0,
+                right: caret_x + 1.5,
+                bottom: search_r.bottom - 8.0,
+            },
+            th.accent_cyan,
+        );
+    }
+
     surf.fill_rect(
         D2D_RECT_F {
             left: 12.0,
-            top: HEADER_H,
+            top: DIVIDER_Y,
             right: w - 12.0,
-            bottom: HEADER_H + 1.0,
+            bottom: DIVIDER_Y + 1.0,
         },
         th.divider,
     );
 
-    let body_top = HEADER_H + 10.0;
+    let body_top = DIVIDER_Y + 8.0;
     let body_bottom = (h - FOOTER_H - 4.0).max(body_top);
     let view_h = (body_bottom - body_top).max(1.0);
 
@@ -416,9 +719,14 @@ pub fn draw_content(
         popup.overview_selected = None;
         popup.overview_cols = 1;
         popup.overview_follow_selected = false;
+        let empty_msg = if all_workspaces.is_empty() {
+            s.no_windows
+        } else {
+            s.overview_no_matches
+        };
         surf.draw_text(
             ctx,
-            s.no_windows,
+            empty_msg,
             D2D_RECT_F {
                 left: 16.0,
                 top: body_top,
@@ -886,10 +1194,10 @@ pub fn draw_content(
         },
         th.divider,
     );
-    let hint = if is_vi {
-        "Mũi tên/Tab/HJKL: Chọn · Enter: Mở · Del: Đóng · 1-9: WS · Esc"
+    let hint = if popup.overview_search_active {
+        s.overview_search_hint
     } else {
-        "Arrows/Tab/HJKL: Navigate · Enter: Focus · Del: Close · 1-9: WS · Esc"
+        s.overview_hint
     };
     surf.draw_text(
         ctx,
@@ -931,12 +1239,39 @@ impl UiShell {
     }
 
     fn overview_workspaces(&self) -> Vec<OverviewWorkspaceItem> {
-        self.svc
+        let all = self
+            .svc
             .state
             .wm
             .read()
             .map(|wm| collect_overview_workspaces(&wm))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let full_query = crate::ui::ime::effective_query(
+            &self.popup.overview_query,
+            &self.popup.overview_ime_comp,
+        );
+        filter_overview_workspaces(&all, &full_query)
+    }
+
+    pub fn overview_enter_search(&mut self) {
+        self.popup.overview_search_active = true;
+        self.render_popup();
+    }
+
+    pub fn overview_exit_and_clear_filter(&mut self) {
+        self.popup.clear_overview_filter();
+        let all = self.overview_workspaces();
+        self.popup.overview_selected = initial_overview_selection(&all);
+        self.popup.overview_follow_selected = true;
+        self.render_popup();
+    }
+
+    pub fn on_overview_filter_changed(&mut self) {
+        let filtered = self.overview_workspaces();
+        self.popup.overview_scroll_y = 0.0;
+        self.popup.overview_selected = initial_overview_selection(&filtered);
+        self.popup.overview_follow_selected = true;
+        self.render_popup();
     }
 
     pub fn overview_navigate(&mut self, dir: OverviewNavDir) {

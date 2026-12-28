@@ -96,6 +96,9 @@ impl UiShell {
                     self.close_popup();
                 }
             }
+            HitAction::OverviewFocusSearch => {
+                self.overview_enter_search();
+            }
             HitAction::CloseWindow(hwnd) => {
                 self.svc.actions.send(SysAction::CloseWindow(hwnd));
             }

@@ -1503,3 +1503,407 @@ fn cheatsheet_popup_live_search_renders_en_vi_frost_and_liquid_glass_and_clears_
 
     crate::core::theme::apply_preset("frost");
 }
+
+#[test]
+fn overview_live_filter_matches_title_process_workspace_monitor_vietnamese_and_preserves_desk_guard(
+) {
+    use crate::ui::popups::overview::{
+        build_overview_nav_items, filter_overview_workspaces, initial_overview_selection,
+        step_overview_selection, OverviewNavDir, OverviewTarget, OverviewWindowItem,
+        OverviewWorkspaceItem,
+    };
+
+    let make_win = |hwnd: isize, proc_name: &str, title: &str, focused: bool| OverviewWindowItem {
+        hwnd,
+        process_name: proc_name.into(),
+        title: title.into(),
+        has_focus: focused,
+        is_minimized: false,
+        has_notification: false,
+    };
+
+    let workspaces = vec![
+        OverviewWorkspaceItem {
+            name: "0".into(),
+            label: "Desk".into(),
+            monitor_tag: Some("M1".into()),
+            layout_tag: "BSP",
+            has_focus: false,
+            is_displayed: false,
+            has_notification: false,
+            windows: vec![],
+        },
+        OverviewWorkspaceItem {
+            name: "1".into(),
+            label: "Dev".into(),
+            monitor_tag: Some("M1".into()),
+            layout_tag: "BSP",
+            has_focus: true,
+            is_displayed: true,
+            has_notification: false,
+            windows: vec![
+                make_win(101, "code.exe", "frostbar — main.rs", true),
+                make_win(102, "wt.exe", "PowerShell Terminal", false),
+            ],
+        },
+        OverviewWorkspaceItem {
+            name: "2".into(),
+            label: "Công việc".into(),
+            monitor_tag: Some("M2".into()),
+            layout_tag: "MST",
+            has_focus: false,
+            is_displayed: true,
+            has_notification: false,
+            windows: vec![
+                make_win(201, "chrome.exe", "Báo cáo tuần — Docs", false),
+                make_win(202, "notepad.exe", "Ghi chú nhanh", false),
+            ],
+        },
+        OverviewWorkspaceItem {
+            name: "3".into(),
+            label: "Notes".into(),
+            monitor_tag: Some("M2".into()),
+            layout_tag: "GRD",
+            has_focus: false,
+            is_displayed: false,
+            has_notification: false,
+            windows: vec![],
+        },
+    ];
+
+    // Empty / whitespace query preserves all non-desk workspaces and enforces 0 Desk guard.
+    let all = filter_overview_workspaces(&workspaces, "   ");
+    assert_eq!(all.len(), 3);
+    assert!(all.iter().all(|ws| ws.name != "0"));
+
+    // Match by window title narrows to matching window only.
+    let by_title = filter_overview_workspaces(&workspaces, "POWERSHELL");
+    assert_eq!(by_title.len(), 1);
+    assert_eq!(by_title[0].name, "1");
+    assert_eq!(by_title[0].windows.len(), 1);
+    assert_eq!(by_title[0].windows[0].hwnd, 102);
+
+    // Match by process name narrows to matching window only.
+    let by_proc = filter_overview_workspaces(&workspaces, "code.exe");
+    assert_eq!(by_proc.len(), 1);
+    assert_eq!(by_proc[0].windows.len(), 1);
+    assert_eq!(by_proc[0].windows[0].hwnd, 101);
+
+    // Match by workspace label (including Vietnamese) keeps ALL windows of that workspace.
+    let by_ws_vi = filter_overview_workspaces(&workspaces, "công việc");
+    assert_eq!(by_ws_vi.len(), 1);
+    assert_eq!(by_ws_vi[0].name, "2");
+    assert_eq!(by_ws_vi[0].windows.len(), 2);
+
+    // Empty workspace matched by label stays visible.
+    let by_empty_ws = filter_overview_workspaces(&workspaces, "notes");
+    assert_eq!(by_empty_ws.len(), 1);
+    assert_eq!(by_empty_ws[0].name, "3");
+    assert!(by_empty_ws[0].windows.is_empty());
+
+    // Match by monitor tag keeps all workspaces on that monitor with all their windows.
+    let by_mon = filter_overview_workspaces(&workspaces, "m2");
+    assert_eq!(by_mon.len(), 2);
+    assert_eq!(by_mon[0].windows.len(), 2);
+
+    // Cross-field multi-term (monitor + Vietnamese window title).
+    let multi = filter_overview_workspaces(&workspaces, "m2 báo cáo");
+    assert_eq!(multi.len(), 1);
+    assert_eq!(multi[0].windows.len(), 1);
+    assert_eq!(multi[0].windows[0].hwnd, 201);
+
+    // Navigation over filtered results selects and steps cleanly.
+    let filtered_two = filter_overview_workspaces(&workspaces, "m1");
+    let nav = build_overview_nav_items(&filtered_two);
+    assert_eq!(nav.len(), 2);
+    let init = initial_overview_selection(&filtered_two);
+    assert_eq!(init, Some(0));
+    let next = step_overview_selection(&filtered_two, 1, init, OverviewNavDir::Down);
+    assert_eq!(next, Some(1));
+    assert_eq!(
+        nav[1].target,
+        OverviewTarget::Window {
+            ws_name: "1".into(),
+            hwnd: 102
+        }
+    );
+
+    // Unmatched query returns empty list.
+    assert!(filter_overview_workspaces(&workspaces, "zzz_no_match").is_empty());
+    // Querying "desk" or "0" still never revives empty 0 Desk workspace.
+    assert!(filter_overview_workspaces(&workspaces, "desk").is_empty());
+}
+
+#[test]
+fn overview_key_resolution_preserves_f39_nav_and_handles_search_mode_and_esc() {
+    use crate::ui::popups::overview::{resolve_overview_key, OverviewKeyAction, OverviewNavDir};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_BACK, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NUMPAD3, VK_RETURN, VK_RIGHT, VK_SPACE,
+        VK_TAB, VK_UP,
+    };
+
+    // Normal mode (no filter): F39 keys stay intact, Ctrl+F enters search, Esc closes.
+    assert_eq!(
+        resolve_overview_key(VK_ESCAPE.0, false, false, false, false, false),
+        Some(OverviewKeyAction::ClosePopup)
+    );
+    assert_eq!(
+        resolve_overview_key(b'F' as u16, true, false, false, false, false),
+        Some(OverviewKeyAction::EnterSearch)
+    );
+    assert_eq!(
+        resolve_overview_key(b'H' as u16, false, false, false, false, false),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Left))
+    );
+    assert_eq!(
+        resolve_overview_key(b'J' as u16, false, false, false, false, false),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Down))
+    );
+    assert_eq!(
+        resolve_overview_key(b'K' as u16, false, false, false, false, false),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Up))
+    );
+    assert_eq!(
+        resolve_overview_key(b'L' as u16, false, false, false, false, false),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Right))
+    );
+    assert_eq!(
+        resolve_overview_key(VK_SPACE.0, false, false, false, false, false),
+        Some(OverviewKeyAction::ActivateSelected)
+    );
+    assert_eq!(
+        resolve_overview_key(VK_DELETE.0, false, false, false, false, false),
+        Some(OverviewKeyAction::CloseSelected)
+    );
+    assert_eq!(
+        resolve_overview_key(b'4' as u16, false, false, false, false, false),
+        Some(OverviewKeyAction::JumpDigit(4))
+    );
+    assert_eq!(
+        resolve_overview_key(VK_NUMPAD3.0, false, false, false, false, false),
+        Some(OverviewKeyAction::JumpDigit(3))
+    );
+    assert_eq!(
+        resolve_overview_key(b'0' as u16, false, false, false, false, false),
+        None,
+        "digit 0 must never jump to 0 Desk"
+    );
+
+    // Search mode: HJKL, Space, digits, Delete are NOT hijacked; Arrows/Tab/Enter/Back/Ctrl+Back/Ctrl+V work.
+    for vk in [
+        b'H' as u16,
+        b'J' as u16,
+        b'K' as u16,
+        b'L' as u16,
+        VK_SPACE.0,
+        b'1' as u16,
+        VK_DELETE.0,
+    ] {
+        assert_eq!(
+            resolve_overview_key(vk, false, false, false, true, false),
+            None,
+            "search mode should not hijack typing key {vk}"
+        );
+    }
+    assert_eq!(
+        resolve_overview_key(VK_UP.0, false, false, false, true, true),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Up))
+    );
+    assert_eq!(
+        resolve_overview_key(VK_DOWN.0, false, false, false, true, true),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Down))
+    );
+    assert_eq!(
+        resolve_overview_key(VK_LEFT.0, false, false, false, true, true),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Left))
+    );
+    assert_eq!(
+        resolve_overview_key(VK_RIGHT.0, false, false, false, true, true),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Right))
+    );
+    assert_eq!(
+        resolve_overview_key(VK_TAB.0, false, false, false, true, true),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Next))
+    );
+    assert_eq!(
+        resolve_overview_key(VK_TAB.0, false, false, true, true, true),
+        Some(OverviewKeyAction::Navigate(OverviewNavDir::Prev))
+    );
+    assert_eq!(
+        resolve_overview_key(VK_RETURN.0, false, false, false, true, true),
+        Some(OverviewKeyAction::ActivateSelected)
+    );
+    assert_eq!(
+        resolve_overview_key(VK_BACK.0, false, false, false, true, true),
+        Some(OverviewKeyAction::Backspace)
+    );
+    assert_eq!(
+        resolve_overview_key(VK_BACK.0, true, false, false, true, true),
+        Some(OverviewKeyAction::ClearQuery)
+    );
+    assert_eq!(
+        resolve_overview_key(b'V' as u16, true, false, false, true, false),
+        Some(OverviewKeyAction::PasteQuery)
+    );
+    // First Esc exits & clears when searching or when query exists even if blurred.
+    assert_eq!(
+        resolve_overview_key(VK_ESCAPE.0, false, false, false, true, false),
+        Some(OverviewKeyAction::ExitAndClearFilter)
+    );
+    assert_eq!(
+        resolve_overview_key(VK_ESCAPE.0, false, false, false, false, true),
+        Some(OverviewKeyAction::ExitAndClearFilter)
+    );
+    // Alt combos are ignored.
+    assert_eq!(
+        resolve_overview_key(b'F' as u16, true, true, false, false, false),
+        None
+    );
+}
+
+#[test]
+fn overview_popup_live_filter_renders_en_vi_frost_and_liquid_glass_and_clears_state() {
+    use crate::core::config::Config;
+    use crate::core::state::{AppState, WmMonitor, WmState, WmWindow, WmWorkspace};
+    use crate::core::theme;
+    use crate::ui::popups::overview;
+
+    let mut dirty = PopupState {
+        overview_query: "code".into(),
+        overview_ime_comp: "việt".into(),
+        overview_high_surrogate: Some(0xD83D),
+        overview_search_active: true,
+        overview_scroll_y: 42.0,
+        overview_max_scroll_y: 120.0,
+        ..Default::default()
+    };
+    dirty.clear_overview_filter();
+    assert!(dirty.overview_query.is_empty());
+    assert!(dirty.overview_ime_comp.is_empty());
+    assert_eq!(dirty.overview_high_surrogate, None);
+    assert!(!dirty.overview_search_active);
+    assert_eq!(dirty.overview_scroll_y, 0.0);
+    assert_eq!(dirty.overview_max_scroll_y, 0.0);
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    let wm = WmState {
+        monitors: vec![WmMonitor {
+            id: "m1".into(),
+            device_name: "DISPLAY1".into(),
+            workspaces: vec![
+                WmWorkspace {
+                    name: "1".into(),
+                    display_name: Some("Dev".into()),
+                    has_focus: true,
+                    is_displayed: true,
+                    windows: vec![
+                        WmWindow {
+                            id: "w1".into(),
+                            handle: 1001,
+                            title: "VS Code — main.rs".into(),
+                            process_name: "code.exe".into(),
+                            has_focus: true,
+                            ..Default::default()
+                        },
+                        WmWindow {
+                            id: "w2".into(),
+                            handle: 1002,
+                            title: "Tài liệu dự án".into(),
+                            process_name: "chrome.exe".into(),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                WmWorkspace {
+                    name: "2".into(),
+                    has_focus: false,
+                    is_displayed: false,
+                    windows: vec![WmWindow {
+                        id: "w3".into(),
+                        handle: 2001,
+                        title: "Spotify".into(),
+                        process_name: "spotify.exe".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let cfg = Config {
+                language: if lang == Lang::Vi { "vi" } else { "en" }.into(),
+                ..Default::default()
+            };
+            let state = AppState::new(cfg);
+            if let Ok(mut g) = state.wm.write() {
+                *g = wm.clone();
+            }
+
+            // 1. Active filter with IMM32 Telex composition narrows hits to matching window only.
+            let mut popup_filt = PopupState {
+                kind: Some(PopupKind::Overview),
+                surface: Some(LayeredSurface::new(&ctx, 720, 480, 96.0).expect("surf")),
+                overview_search_active: true,
+                overview_query: if lang == Lang::Vi {
+                    "tài ".into()
+                } else {
+                    "co".into()
+                },
+                overview_ime_comp: if lang == Lang::Vi {
+                    "liệu".into()
+                } else {
+                    "de".into()
+                },
+                overview_selected: Some(0),
+                ..Default::default()
+            };
+            overview::render(&ctx, HWND::default(), &state, &mut popup_filt, 0, 0);
+            let expected_hwnd = if lang == Lang::Vi { 1002 } else { 1001 };
+            assert!(popup_filt
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::OverviewFocusSearch)));
+            assert!(popup_filt.hits.iter().any(
+                |h| matches!(h.action, HitAction::OverviewWindow { hwnd } if hwnd == expected_hwnd)
+            ));
+            assert!(!popup_filt
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::OverviewWindow { hwnd: 2001 })));
+
+            // 2. No matching results renders cleanly, clears selection, preserves search & close hits.
+            let mut popup_empty = PopupState {
+                kind: Some(PopupKind::Overview),
+                surface: Some(LayeredSurface::new(&ctx, 720, 480, 96.0).expect("surf")),
+                overview_search_active: true,
+                overview_query: "zzz_nonexistent_window".into(),
+                overview_selected: Some(0),
+                overview_scroll_y: 20.0,
+                ..Default::default()
+            };
+            overview::render(&ctx, HWND::default(), &state, &mut popup_empty, 0, 0);
+            assert_eq!(popup_empty.overview_selected, None);
+            assert_eq!(popup_empty.overview_scroll_y, 0.0);
+            assert_eq!(popup_empty.overview_max_scroll_y, 0.0);
+            assert!(popup_empty
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::OverviewFocusSearch)));
+            assert!(popup_empty
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+        }
+    }
+
+    crate::core::theme::apply_preset("frost");
+}

@@ -260,6 +260,7 @@ impl UiShell {
                 self.popup.notes_follow_caret = true;
             }
             PopupKind::Overview => {
+                self.popup.clear_overview_filter();
                 let workspaces = self
                     .svc
                     .state
@@ -267,8 +268,6 @@ impl UiShell {
                     .read()
                     .map(|wm| overview::collect_overview_workspaces(&wm))
                     .unwrap_or_default();
-                self.popup.overview_scroll_y = 0.0;
-                self.popup.overview_max_scroll_y = 0.0;
                 self.popup.overview_selected = overview::initial_overview_selection(&workspaces);
                 self.popup.overview_cols = 1;
                 self.popup.overview_follow_selected = true;
@@ -437,8 +436,7 @@ impl UiShell {
         self.popup.notes_saved_ok = None;
         self.popup.notes_last_edit = None;
         self.popup.notes_follow_caret = false;
-        self.popup.overview_scroll_y = 0.0;
-        self.popup.overview_max_scroll_y = 0.0;
+        self.popup.clear_overview_filter();
         self.popup.overview_selected = None;
         self.popup.overview_cols = 1;
         self.popup.overview_follow_selected = false;

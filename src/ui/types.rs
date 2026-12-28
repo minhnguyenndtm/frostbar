@@ -64,7 +64,8 @@ pub enum HitAction {
     FocusWindow(String),            // container id
     ToggleBarWindow(isize),         // hwnd (bar icon click: restore / focus / minimize)
     OverviewWindow { hwnd: isize }, // left-click focus/restore, middle-click close
-    CloseWindow(isize),             // hwnd
+    OverviewFocusSearch,
+    CloseWindow(isize), // hwnd
     // Status tooltips (read-only)
     NetworkInfo,
     BatteryInfo,
@@ -407,6 +408,10 @@ pub struct PopupState {
     pub notes_last_edit: Option<Instant>,
     pub notes_follow_caret: bool,
     // Overview
+    pub overview_query: String,
+    pub overview_ime_comp: String,
+    pub overview_high_surrogate: Option<u16>,
+    pub overview_search_active: bool,
     pub overview_scroll_y: f32,
     pub overview_max_scroll_y: f32,
     pub overview_selected: Option<usize>,
@@ -495,6 +500,10 @@ impl Default for PopupState {
             notes_saved_ok: None,
             notes_last_edit: None,
             notes_follow_caret: false,
+            overview_query: String::new(),
+            overview_ime_comp: String::new(),
+            overview_high_surrogate: None,
+            overview_search_active: false,
             overview_scroll_y: 0.0,
             overview_max_scroll_y: 0.0,
             overview_selected: None,
@@ -516,6 +525,15 @@ impl PopupState {
         self.cheatsheet_high_surrogate = None;
         self.cheatsheet_scroll_y = 0.0;
         self.cheatsheet_max_scroll_y = 0.0;
+    }
+
+    pub fn clear_overview_filter(&mut self) {
+        self.overview_query.clear();
+        self.overview_ime_comp.clear();
+        self.overview_high_surrogate = None;
+        self.overview_search_active = false;
+        self.overview_scroll_y = 0.0;
+        self.overview_max_scroll_y = 0.0;
     }
 }
 
