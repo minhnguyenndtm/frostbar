@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_ESCAPE, VK_F3, VK_RETURN};
 
 use crate::core::i18n::{format_notes_stats, strings};
 use crate::core::state::AppState;
@@ -17,6 +18,7 @@ pub const MAX_NOTES_BYTES: usize = 64 * 1024;
 pub const NOTES_AUTOSAVE_MS: u64 = 1200;
 
 const HEADER_H: f32 = 44.0;
+const SEARCH_BAR_H: f32 = 30.0;
 const FOOTER_H: f32 = 34.0;
 const BODY_PAD_X: f32 = 12.0;
 const BODY_PAD_Y: f32 = 10.0;
@@ -283,6 +285,100 @@ pub fn notes_stats(text: &str) -> (usize, usize) {
     (text.split('\n').count(), text.chars().count())
 }
 
+/// Returns 0-based paragraph indices whose text contains `query` (case-insensitive UTF-8).
+pub fn find_notes_matching_lines(text: &str, query: &str) -> Vec<usize> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let needle = trimmed.to_lowercase();
+    text.split('\n')
+        .enumerate()
+        .filter_map(|(idx, line)| line.to_lowercase().contains(&needle).then_some(idx))
+        .collect()
+}
+
+/// Steps cyclically through search match indices (`forward = true` -> next, `false` -> prev).
+pub fn step_notes_match(cur: usize, count: usize, forward: bool) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    let idx = cur.min(count - 1);
+    Some(if forward {
+        (idx + 1) % count
+    } else if idx == 0 {
+        count - 1
+    } else {
+        idx - 1
+    })
+}
+
+/// Computes `notes_scroll_y` so `[line_top, line_bottom]` stays inside the editor viewport.
+pub fn compute_notes_match_scroll(
+    cur_scroll: f32,
+    max_scroll: f32,
+    line_top: f32,
+    line_bottom: f32,
+    view_h: f32,
+) -> f32 {
+    let max_s = max_scroll.max(0.0);
+    let cur = cur_scroll.clamp(0.0, max_s);
+    if line_top < cur {
+        line_top.clamp(0.0, max_s)
+    } else if line_bottom > cur + view_h {
+        (line_bottom - view_h).clamp(0.0, max_s)
+    } else {
+        cur
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotesSearchKeyAction {
+    ExitSearch,
+    NextMatch,
+    PrevMatch,
+    Backspace,
+    ClearQuery,
+    PasteQuery,
+}
+
+pub fn resolve_notes_search_key(
+    vk: u16,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+) -> Option<NotesSearchKeyAction> {
+    if alt {
+        return None;
+    }
+    if vk == VK_ESCAPE.0 {
+        return Some(NotesSearchKeyAction::ExitSearch);
+    }
+    if !ctrl && (vk == VK_RETURN.0 || vk == VK_F3.0) {
+        return Some(if shift {
+            NotesSearchKeyAction::PrevMatch
+        } else {
+            NotesSearchKeyAction::NextMatch
+        });
+    }
+    if vk == VK_BACK.0 {
+        return Some(if ctrl {
+            NotesSearchKeyAction::ClearQuery
+        } else {
+            NotesSearchKeyAction::Backspace
+        });
+    }
+    if vk == b'V' as u16 && ctrl {
+        return Some(NotesSearchKeyAction::PasteQuery);
+    }
+    None
+}
+
+fn with_alpha(mut c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
+    c.a = a;
+    c
+}
+
 fn wrap_paragraph<'a>(
     para: &'a str,
     para_start: usize,
@@ -519,12 +615,132 @@ pub fn draw_content(
         th.divider,
     );
 
+    // Optional Ctrl+F live search bar
+    let eff_search = if popup.notes_search_active {
+        ime::effective_query(&popup.notes_search_query, &popup.notes_search_ime_comp)
+    } else {
+        String::new()
+    };
+    let matches = if popup.notes_search_active {
+        find_notes_matching_lines(&full_text, &eff_search)
+    } else {
+        Vec::new()
+    };
+    if matches.is_empty() {
+        popup.notes_match_idx = 0;
+    } else {
+        popup.notes_match_idx = popup.notes_match_idx.min(matches.len() - 1);
+    }
+    let active_match_para = matches.get(popup.notes_match_idx).copied();
+
+    let mut body_top = HEADER_H + 8.0;
+    if popup.notes_search_active {
+        let search_r = D2D_RECT_F {
+            left: 12.0,
+            top: body_top,
+            right: w - 12.0,
+            bottom: body_top + SEARCH_BAR_H,
+        };
+        if th.liquid_glass {
+            surf.draw_glass_control(search_r, 10.0, GlassControlStyle::Container);
+            surf.stroke_rounded_rect(search_r, 10.0, with_alpha(th.accent_cyan, 0.55), 1.0, None);
+        } else {
+            surf.fill_rounded_rect(search_r, 7.0, th.input_bg);
+            surf.stroke_rounded_rect(search_r, 7.0, th.accent_cyan, 1.1, None);
+        }
+        let is_empty_q = eff_search.trim().is_empty();
+        let count_lbl = if matches.is_empty() {
+            "0/0".to_string()
+        } else {
+            format!("{}/{}", popup.notes_match_idx + 1, matches.len())
+        };
+        let count_w = (ctx.measure_text(&count_lbl, FontKind::Small10Semi) + 12.0).max(34.0);
+        let count_r = D2D_RECT_F {
+            left: (search_r.right - 5.0 - count_w).max(search_r.left + 40.0),
+            top: search_r.top + 5.0,
+            right: search_r.right - 5.0,
+            bottom: search_r.bottom - 5.0,
+        };
+        let count_rad = if th.liquid_glass { 6.0 } else { 5.0 };
+        surf.fill_rounded_rect(count_r, count_rad, th.pill_bg);
+        surf.stroke_rounded_rect(count_r, count_rad, th.border_subtle, 1.0, None);
+        let count_col = if is_empty_q {
+            th.text_muted
+        } else if matches.is_empty() {
+            th.accent_danger
+        } else {
+            th.accent_cyan
+        };
+        surf.draw_text(
+            ctx,
+            &count_lbl,
+            count_r,
+            FontKind::Small10Semi,
+            count_col,
+            TextAlign::Center,
+        );
+
+        let q_r = D2D_RECT_F {
+            left: search_r.left + 10.0,
+            top: search_r.top,
+            right: (count_r.left - 8.0).max(search_r.left + 20.0),
+            bottom: search_r.bottom,
+        };
+        surf.push_clip(q_r);
+        let shown_q = if eff_search.is_empty() {
+            s.notes_search_placeholder
+        } else {
+            eff_search.as_str()
+        };
+        surf.draw_text(
+            ctx,
+            shown_q,
+            q_r,
+            FontKind::Regular12,
+            if eff_search.is_empty() {
+                th.text_muted
+            } else {
+                th.text_bright
+            },
+            TextAlign::Left,
+        );
+        if !popup.notes_search_ime_comp.is_empty() {
+            let base_w = ctx.measure_text(&popup.notes_search_query, FontKind::Regular12);
+            let full_w = ctx.measure_text(&eff_search, FontKind::Regular12);
+            let u0 = (q_r.left + base_w).min(q_r.right - 2.0);
+            let u1 = (q_r.left + full_w).min(q_r.right - 2.0);
+            if u1 > u0 {
+                surf.draw_line(
+                    (u0, search_r.bottom - 6.0),
+                    (u1, search_r.bottom - 6.0),
+                    th.accent_cyan,
+                    1.2,
+                    None,
+                );
+            }
+        }
+        let caret_x = if eff_search.is_empty() {
+            q_r.left
+        } else {
+            (q_r.left + ctx.measure_text(&eff_search, FontKind::Regular12)).min(q_r.right - 1.5)
+        };
+        surf.draw_line(
+            (caret_x, search_r.top + 6.0),
+            (caret_x, search_r.bottom - 6.0),
+            th.accent_cyan,
+            1.5,
+            None,
+        );
+        surf.pop_clip();
+        body_top += SEARCH_BAR_H + 6.0;
+    }
+
     // Multiline editor box
     let body_r = D2D_RECT_F {
         left: 12.0,
-        top: HEADER_H + 8.0,
+        top: body_top,
         right: w - 12.0,
-        bottom: (h - FOOTER_H - 6.0).max(HEADER_H + 60.0),
+        bottom: (h - FOOTER_H - 6.0).max(body_top + 60.0),
     };
     if th.liquid_glass {
         surf.draw_glass_control(body_r, 12.0, GlassControlStyle::Container);
@@ -552,7 +768,28 @@ pub fn draw_content(
     });
     let content_h = (lines.len() as f32) * LINE_H;
     popup.notes_max_scroll_y = (content_h - view_h).max(0.0);
-    if popup.notes_follow_caret {
+    if popup.notes_follow_match {
+        popup.notes_follow_match = false;
+        if let Some(target_para) = active_match_para {
+            if let Some(first_vis) = lines.iter().position(|l| l.para_idx == target_para) {
+                let last_vis = lines
+                    .iter()
+                    .rposition(|l| l.para_idx == target_para)
+                    .unwrap_or(first_vis);
+                let line_top = (first_vis as f32) * LINE_H;
+                let line_bottom = ((last_vis + 1) as f32) * LINE_H;
+                popup.notes_scroll_y = compute_notes_match_scroll(
+                    popup.notes_scroll_y,
+                    popup.notes_max_scroll_y,
+                    line_top,
+                    line_bottom,
+                    view_h,
+                );
+            }
+        } else {
+            popup.notes_scroll_y = popup.notes_scroll_y.clamp(0.0, popup.notes_max_scroll_y);
+        }
+    } else if popup.notes_follow_caret {
         popup.notes_scroll_y = popup.notes_max_scroll_y;
     } else {
         popup.notes_scroll_y = popup.notes_scroll_y.clamp(0.0, popup.notes_max_scroll_y);
@@ -586,6 +823,35 @@ pub fn draw_content(
             let y1 = y0 + LINE_H;
             if y1 < text_top - 2.0 || y0 > text_bottom + 2.0 {
                 continue;
+            }
+            if active_match_para == Some(line.para_idx) {
+                let hi_r = D2D_RECT_F {
+                    left: text_left - 2.0,
+                    top: y0,
+                    right: text_right + 1.0,
+                    bottom: y1,
+                };
+                surf.fill_rounded_rect(hi_r, 4.0, with_alpha(th.accent_cyan, 0.22));
+                surf.fill_rect(
+                    D2D_RECT_F {
+                        left: hi_r.left,
+                        top: y0 + 2.0,
+                        right: hi_r.left + 2.5,
+                        bottom: y1 - 2.0,
+                    },
+                    th.accent_cyan,
+                );
+            } else if matches.binary_search(&line.para_idx).is_ok() {
+                surf.fill_rounded_rect(
+                    D2D_RECT_F {
+                        left: text_left - 2.0,
+                        top: y0,
+                        right: text_right + 1.0,
+                        bottom: y1,
+                    },
+                    4.0,
+                    with_alpha(th.accent_cyan, 0.10),
+                );
             }
             let line_left = (text_left + line.text_x_offset).min(text_right);
             if let Some((checked, indent_w)) = line.checkbox {
@@ -709,16 +975,18 @@ pub fn draw_content(
                 }
             }
         }
-        // Draw caret at the end of the last wrapped line.
-        if let Some(last) = lines.last() {
-            let last_idx = lines.len() - 1;
-            let cy0 = text_top + (last_idx as f32) * LINE_H - popup.notes_scroll_y;
-            let cy1 = cy0 + LINE_H;
-            if cy1 >= text_top - 2.0 && cy0 <= text_bottom + 2.0 {
-                let line_left = (text_left + last.text_x_offset).min(text_right);
-                let cx = (line_left + ctx.measure_text(last.text, FontKind::Regular12))
-                    .min(text_right - 1.0);
-                surf.draw_line((cx, cy0 + 2.0), (cx, cy1 - 2.0), th.accent_cyan, 1.5, None);
+        // Draw caret at the end of the last wrapped line when editing (not searching).
+        if !popup.notes_search_active {
+            if let Some(last) = lines.last() {
+                let last_idx = lines.len() - 1;
+                let cy0 = text_top + (last_idx as f32) * LINE_H - popup.notes_scroll_y;
+                let cy1 = cy0 + LINE_H;
+                if cy1 >= text_top - 2.0 && cy0 <= text_bottom + 2.0 {
+                    let line_left = (text_left + last.text_x_offset).min(text_right);
+                    let cx = (line_left + ctx.measure_text(last.text, FontKind::Regular12))
+                        .min(text_right - 1.0);
+                    surf.draw_line((cx, cy0 + 2.0), (cx, cy1 - 2.0), th.accent_cyan, 1.5, None);
+                }
             }
         }
     }
@@ -830,9 +1098,14 @@ pub fn draw_content(
     let hint_left = stats_right + 6.0;
     let hint_right = copy_r.left - 8.0;
     if hint_right - hint_left >= 120.0 {
+        let hint = if popup.notes_search_active {
+            s.notes_search_hint
+        } else {
+            s.notes_hint
+        };
         surf.draw_text(
             ctx,
-            s.notes_hint,
+            hint,
             D2D_RECT_F {
                 left: hint_left,
                 top: footer_top + 1.0,
@@ -917,6 +1190,42 @@ impl UiShell {
         {
             self.popup.notes_text = updated;
             self.mark_notes_dirty();
+            self.render_popup();
+        }
+    }
+
+    pub fn notes_enter_search(&mut self) {
+        self.popup.notes_high_surrogate = None;
+        self.popup.notes_ime_comp.clear();
+        self.popup.notes_search_active = true;
+        self.popup.notes_follow_caret = false;
+        self.popup.notes_follow_match = true;
+        self.render_popup();
+    }
+
+    pub fn notes_exit_search(&mut self) {
+        self.popup.clear_notes_search();
+        self.render_popup();
+    }
+
+    pub fn on_notes_search_changed(&mut self) {
+        self.popup.notes_match_idx = 0;
+        self.popup.notes_follow_caret = false;
+        self.popup.notes_follow_match = true;
+        self.render_popup();
+    }
+
+    pub fn notes_step_match(&mut self, forward: bool) {
+        let full_text = ime::effective_query(&self.popup.notes_text, &self.popup.notes_ime_comp);
+        let eff_q = ime::effective_query(
+            &self.popup.notes_search_query,
+            &self.popup.notes_search_ime_comp,
+        );
+        let count = find_notes_matching_lines(&full_text, &eff_q).len();
+        if let Some(next) = step_notes_match(self.popup.notes_match_idx, count, forward) {
+            self.popup.notes_match_idx = next;
+            self.popup.notes_follow_caret = false;
+            self.popup.notes_follow_match = true;
             self.render_popup();
         }
     }
@@ -1115,5 +1424,100 @@ mod tests {
         assert_eq!(format_notes_stats(Lang::En, 3, 42), "3 lines · 42 chars");
         assert_eq!(format_notes_stats(Lang::Vi, 1, 1), "1 dòng · 1 ký tự");
         assert_eq!(format_notes_stats(Lang::Vi, 3, 42), "3 dòng · 42 ký tự");
+    }
+
+    #[test]
+    fn notes_live_search_matching_stepping_scroll_and_key_resolver() {
+        let doc = "Ghi chú sáng\n- [ ] Mua Cà Phê\nHọp nhóm\n- [x] uống cà phê chiều\nĐọc sách";
+        assert!(find_notes_matching_lines(doc, "").is_empty());
+        assert!(find_notes_matching_lines(doc, "   ").is_empty());
+        assert_eq!(find_notes_matching_lines(doc, "cà phê"), vec![1, 3]);
+        assert_eq!(find_notes_matching_lines(doc, "CÀ PHÊ"), vec![1, 3]);
+        assert_eq!(
+            find_notes_matching_lines(doc, "không có"),
+            Vec::<usize>::new()
+        );
+
+        assert_eq!(step_notes_match(0, 0, true), None);
+        assert_eq!(step_notes_match(0, 0, false), None);
+        assert_eq!(step_notes_match(0, 3, true), Some(1));
+        assert_eq!(step_notes_match(2, 3, true), Some(0));
+        assert_eq!(step_notes_match(0, 3, false), Some(2));
+        assert_eq!(step_notes_match(99, 3, true), Some(0));
+
+        // Auto-scroll keeps matched line inside viewport.
+        assert_eq!(
+            compute_notes_match_scroll(0.0, 200.0, 40.0, 59.0, 120.0),
+            0.0
+        );
+        assert_eq!(
+            compute_notes_match_scroll(0.0, 200.0, 150.0, 169.0, 120.0),
+            49.0
+        );
+        assert_eq!(
+            compute_notes_match_scroll(120.0, 200.0, 38.0, 57.0, 120.0),
+            38.0
+        );
+
+        // Key resolver branches.
+        assert_eq!(
+            resolve_notes_search_key(VK_ESCAPE.0, false, false, false),
+            Some(NotesSearchKeyAction::ExitSearch)
+        );
+        assert_eq!(
+            resolve_notes_search_key(VK_RETURN.0, false, false, false),
+            Some(NotesSearchKeyAction::NextMatch)
+        );
+        assert_eq!(
+            resolve_notes_search_key(VK_RETURN.0, false, false, true),
+            Some(NotesSearchKeyAction::PrevMatch)
+        );
+        assert_eq!(
+            resolve_notes_search_key(VK_F3.0, false, false, false),
+            Some(NotesSearchKeyAction::NextMatch)
+        );
+        assert_eq!(
+            resolve_notes_search_key(VK_F3.0, false, false, true),
+            Some(NotesSearchKeyAction::PrevMatch)
+        );
+        assert_eq!(
+            resolve_notes_search_key(VK_BACK.0, false, false, false),
+            Some(NotesSearchKeyAction::Backspace)
+        );
+        assert_eq!(
+            resolve_notes_search_key(VK_BACK.0, true, false, false),
+            Some(NotesSearchKeyAction::ClearQuery)
+        );
+        assert_eq!(
+            resolve_notes_search_key(b'V' as u16, true, false, false),
+            Some(NotesSearchKeyAction::PasteQuery)
+        );
+        // Alt guard & Ctrl+Enter ignored in search mode.
+        assert_eq!(
+            resolve_notes_search_key(VK_ESCAPE.0, false, true, false),
+            None
+        );
+        assert_eq!(
+            resolve_notes_search_key(VK_RETURN.0, true, false, false),
+            None
+        );
+
+        // State cleanup on close.
+        let mut popup = PopupState {
+            notes_search_active: true,
+            notes_search_query: "cà phê".into(),
+            notes_search_ime_comp: "ê".into(),
+            notes_search_high_surrogate: Some(0xD83D),
+            notes_match_idx: 2,
+            notes_follow_match: true,
+            ..Default::default()
+        };
+        popup.clear_notes_search();
+        assert!(!popup.notes_search_active);
+        assert!(popup.notes_search_query.is_empty());
+        assert!(popup.notes_search_ime_comp.is_empty());
+        assert_eq!(popup.notes_search_high_surrogate, None);
+        assert_eq!(popup.notes_match_idx, 0);
+        assert!(!popup.notes_follow_match);
     }
 }

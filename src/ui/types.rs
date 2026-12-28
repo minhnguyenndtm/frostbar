@@ -416,6 +416,12 @@ pub struct PopupState {
     pub notes_saved_ok: Option<bool>,
     pub notes_last_edit: Option<Instant>,
     pub notes_follow_caret: bool,
+    pub notes_search_active: bool,
+    pub notes_search_query: String,
+    pub notes_search_ime_comp: String,
+    pub notes_search_high_surrogate: Option<u16>,
+    pub notes_match_idx: usize,
+    pub notes_follow_match: bool,
     // Overview
     pub overview_query: String,
     pub overview_ime_comp: String,
@@ -517,6 +523,12 @@ impl Default for PopupState {
             notes_saved_ok: None,
             notes_last_edit: None,
             notes_follow_caret: false,
+            notes_search_active: false,
+            notes_search_query: String::new(),
+            notes_search_ime_comp: String::new(),
+            notes_search_high_surrogate: None,
+            notes_match_idx: 0,
+            notes_follow_match: false,
             overview_query: String::new(),
             overview_ime_comp: String::new(),
             overview_high_surrogate: None,
@@ -573,6 +585,15 @@ impl PopupState {
         self.wp_scroll_y = 0.0;
         self.wp_max_scroll_y = 0.0;
         self.wp_active_path = None;
+    }
+
+    pub fn clear_notes_search(&mut self) {
+        self.notes_search_active = false;
+        self.notes_search_query.clear();
+        self.notes_search_ime_comp.clear();
+        self.notes_search_high_surrogate = None;
+        self.notes_match_idx = 0;
+        self.notes_follow_match = false;
     }
 }
 

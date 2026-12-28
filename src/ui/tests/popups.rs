@@ -3067,3 +3067,97 @@ fn control_popup_both_tabs_render_en_vi_frost_and_liquid_glass() {
     }
     theme::apply_preset("frost");
 }
+
+#[test]
+fn notes_popup_live_search_renders_and_auto_scrolls_en_vi_frost_and_liquid_glass() {
+    use crate::core::i18n::strings;
+    use crate::core::theme;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+    let state = populated_state(Lang::En);
+
+    let mut lines: Vec<String> = (0..32)
+        .map(|i| format!("- [ ] Mục ghi chú số {i}"))
+        .collect();
+    lines[2] = "- [ ] Kiểm tra Tiếng Việt sớm".into();
+    lines[28] = "- [x] Kiểm tra Tiếng Việt cuối danh sách".into();
+    let doc = lines.join("\n");
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            state.set_lang(lang);
+            let s = strings(lang);
+            assert!(!s.notes_search_placeholder.is_empty());
+            assert!(!s.notes_search_hint.is_empty());
+
+            // 1. Active search with IMM32 Telex composition jumping to match #1 (line 28).
+            let surf = LayeredSurface::new(&ctx, 480, 420, 96.0).expect("notes search surf");
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Notes),
+                notes_text: doc.clone(),
+                notes_search_active: true,
+                notes_search_query: "tiếng ".into(),
+                notes_search_ime_comp: "Việt".into(),
+                notes_match_idx: 1,
+                notes_follow_match: true,
+                ..Default::default()
+            };
+            surf.begin();
+            crate::ui::popups::notes::draw_content(&ctx, &surf, &state, &mut popup);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("notes search EndDraw should succeed");
+            }
+            assert!(
+                !popup.notes_follow_match,
+                "follow_match should clear after auto-scroll on {preset}/{lang:?}"
+            );
+            assert!(
+                popup.notes_scroll_y > 0.0,
+                "jumping to line 28 should auto-scroll down on {preset}/{lang:?}"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(h.action, HitAction::ToggleNoteCheck(28))),
+                "matched line 28 checkbox should be scrolled into view on {preset}/{lang:?}"
+            );
+            // Checkbox hit rects must respect the lowered editor top (below search bar).
+            for h in popup
+                .hits
+                .iter()
+                .filter(|h| matches!(h.action, HitAction::ToggleNoteCheck(_)))
+            {
+                assert!(
+                    h.rect.top >= 88.0,
+                    "checkbox hit rect must stay below search bar: {}",
+                    h.rect.top
+                );
+            }
+
+            // 2. Active search with 0/0 matches renders cleanly and resets match_idx.
+            popup.hits.clear();
+            popup.notes_search_query = "zzz_no_match".into();
+            popup.notes_search_ime_comp.clear();
+            popup.notes_match_idx = 5;
+            popup.notes_follow_match = true;
+            surf.begin();
+            crate::ui::popups::notes::draw_content(&ctx, &surf, &state, &mut popup);
+            unsafe {
+                surf.target
+                    .EndDraw(None, None)
+                    .expect("notes zero-match EndDraw should succeed");
+            }
+            assert_eq!(popup.notes_match_idx, 0);
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+        }
+    }
+    theme::apply_preset("frost");
+}

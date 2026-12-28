@@ -9,7 +9,9 @@ use frostbar::ui::popups::control::{
     hit_app_session_for_middle_click, hit_app_session_slider, resolve_control_key, ControlKeyAction,
 };
 use frostbar::ui::popups::media::{hit_media_seek_slider, resolve_media_key, MEDIA_SEEK_STEP_MS};
-use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
+use frostbar::ui::popups::notes::{
+    self, resolve_notes_search_key, NotesSearchKeyAction, MAX_NOTES_BYTES,
+};
 use frostbar::ui::popups::overview::{resolve_overview_key, OverviewKeyAction};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
 use frostbar::ui::popups::system::{resolve_system_key, SystemKeyAction};
@@ -324,6 +326,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     }
                     Some(PopupKind::Notes) => {
                         sh.popup.notes_follow_caret = false;
+                        sh.popup.notes_follow_match = false;
                         sh.popup.notes_scroll_y = (sh.popup.notes_scroll_y - delta * 0.45)
                             .clamp(0.0, sh.popup.notes_max_scroll_y);
                         sh.render_popup();
@@ -543,6 +546,103 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             ControlKeyAction::SetTab(_) => {}
                         }
                     }
+                } else if sh.popup.kind == Some(PopupKind::Notes) {
+                    let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                    let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+                    if sh.popup.notes_search_active {
+                        if vk == b'S' as u16 && ctrl_down && !alt_down {
+                            sh.save_notes_now();
+                            sh.render_popup();
+                        } else if let Some(act) =
+                            resolve_notes_search_key(vk, ctrl_down, alt_down, shift_down)
+                        {
+                            match act {
+                                NotesSearchKeyAction::ExitSearch => {
+                                    ime::cancel_composition(hwnd);
+                                    sh.notes_exit_search();
+                                }
+                                NotesSearchKeyAction::NextMatch => sh.notes_step_match(true),
+                                NotesSearchKeyAction::PrevMatch => sh.notes_step_match(false),
+                                NotesSearchKeyAction::Backspace => {
+                                    sh.popup.notes_search_high_surrogate = None;
+                                    if sh.popup.notes_search_query.pop().is_some() {
+                                        sh.on_notes_search_changed();
+                                    }
+                                }
+                                NotesSearchKeyAction::ClearQuery => {
+                                    sh.popup.notes_search_high_surrogate = None;
+                                    let had_comp = !sh.popup.notes_search_ime_comp.is_empty();
+                                    sh.popup.notes_search_ime_comp.clear();
+                                    ime::cancel_composition(hwnd);
+                                    if !sh.popup.notes_search_query.is_empty() || had_comp {
+                                        sh.popup.notes_search_query.clear();
+                                        sh.on_notes_search_changed();
+                                    }
+                                }
+                                NotesSearchKeyAction::PasteQuery => {
+                                    if let Some(text) = read_clipboard_text(hwnd) {
+                                        sh.popup.notes_search_high_surrogate = None;
+                                        sh.popup.notes_search_ime_comp.clear();
+                                        ime::cancel_composition(hwnd);
+                                        append_sanitized_query(
+                                            &mut sh.popup.notes_search_query,
+                                            &text,
+                                        );
+                                        sh.on_notes_search_changed();
+                                    }
+                                }
+                            }
+                        }
+                    } else if vk == VK_ESCAPE.0 {
+                        sh.close_popup();
+                    } else if vk == b'F' as u16 && ctrl_down && !alt_down {
+                        ime::cancel_composition(hwnd);
+                        sh.notes_enter_search();
+                    } else if vk == b'S' as u16 && ctrl_down {
+                        sh.save_notes_now();
+                        sh.render_popup();
+                    } else if vk == b'V' as u16 && ctrl_down {
+                        if let Some(text) = read_clipboard_text_capped(hwnd, MAX_NOTES_BYTES / 2) {
+                            sh.popup.notes_high_surrogate = None;
+                            sh.popup.notes_ime_comp.clear();
+                            ime::cancel_composition(hwnd);
+                            if notes::append_notes_str(
+                                &mut sh.popup.notes_text,
+                                &text,
+                                MAX_NOTES_BYTES,
+                            ) {
+                                sh.mark_notes_dirty();
+                            }
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 && ctrl_down {
+                        sh.popup.notes_high_surrogate = None;
+                        let had_comp = !sh.popup.notes_ime_comp.is_empty();
+                        sh.popup.notes_ime_comp.clear();
+                        ime::cancel_composition(hwnd);
+                        if notes::backspace_word(&mut sh.popup.notes_text) {
+                            sh.mark_notes_dirty();
+                            sh.render_popup();
+                        } else if had_comp {
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_BACK.0 {
+                        sh.popup.notes_high_surrogate = None;
+                        if sh.popup.notes_text.pop().is_some() {
+                            sh.mark_notes_dirty();
+                            sh.render_popup();
+                        }
+                    } else if vk == VK_RETURN.0 && ctrl_down {
+                        sh.toggle_last_note_checkbox();
+                    } else if vk == VK_RETURN.0 {
+                        sh.popup.notes_high_surrogate = None;
+                        sh.popup.notes_ime_comp.clear();
+                        if notes::append_notes_char(&mut sh.popup.notes_text, '\n', MAX_NOTES_BYTES)
+                        {
+                            sh.mark_notes_dirty();
+                            sh.render_popup();
+                        }
+                    }
                 } else if vk == VK_ESCAPE.0 {
                     sh.close_popup();
                 } else if sh.popup.kind == Some(PopupKind::Media) {
@@ -619,52 +719,6 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         };
                         if changed {
                             sh.popup.cheatsheet_scroll_y = 0.0;
-                            sh.render_popup();
-                        }
-                    }
-                } else if sh.popup.kind == Some(PopupKind::Notes) {
-                    if vk == b'S' as u16 && ctrl_down {
-                        sh.save_notes_now();
-                        sh.render_popup();
-                    } else if vk == b'V' as u16 && ctrl_down {
-                        if let Some(text) = read_clipboard_text_capped(hwnd, MAX_NOTES_BYTES / 2) {
-                            sh.popup.notes_high_surrogate = None;
-                            sh.popup.notes_ime_comp.clear();
-                            ime::cancel_composition(hwnd);
-                            if notes::append_notes_str(
-                                &mut sh.popup.notes_text,
-                                &text,
-                                MAX_NOTES_BYTES,
-                            ) {
-                                sh.mark_notes_dirty();
-                            }
-                            sh.render_popup();
-                        }
-                    } else if vk == VK_BACK.0 && ctrl_down {
-                        sh.popup.notes_high_surrogate = None;
-                        let had_comp = !sh.popup.notes_ime_comp.is_empty();
-                        sh.popup.notes_ime_comp.clear();
-                        ime::cancel_composition(hwnd);
-                        if notes::backspace_word(&mut sh.popup.notes_text) {
-                            sh.mark_notes_dirty();
-                            sh.render_popup();
-                        } else if had_comp {
-                            sh.render_popup();
-                        }
-                    } else if vk == VK_BACK.0 {
-                        sh.popup.notes_high_surrogate = None;
-                        if sh.popup.notes_text.pop().is_some() {
-                            sh.mark_notes_dirty();
-                            sh.render_popup();
-                        }
-                    } else if vk == VK_RETURN.0 && ctrl_down {
-                        sh.toggle_last_note_checkbox();
-                    } else if vk == VK_RETURN.0 {
-                        sh.popup.notes_high_surrogate = None;
-                        sh.popup.notes_ime_comp.clear();
-                        if notes::append_notes_char(&mut sh.popup.notes_text, '\n', MAX_NOTES_BYTES)
-                        {
-                            sh.mark_notes_dirty();
                             sh.render_popup();
                         }
                     }
@@ -977,20 +1031,35 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     }
                 } else if sh.popup.kind == Some(PopupKind::Notes) {
-                    let (vis, eff) = notes::apply_notes_ime_update(
-                        &mut sh.popup.notes_text,
-                        &mut sh.popup.notes_ime_comp,
-                        res_str.as_deref(),
-                        comp_str.as_deref(),
-                        MAX_NOTES_BYTES,
-                    );
-                    if eff && res_str.is_some() {
-                        sh.mark_notes_dirty();
-                    } else if eff {
-                        sh.popup.notes_follow_caret = true;
-                    }
-                    if vis {
-                        sh.render_popup();
+                    if sh.popup.notes_search_active {
+                        let (vis, eff) = ime::apply_ime_update(
+                            &mut sh.popup.notes_search_query,
+                            &mut sh.popup.notes_search_ime_comp,
+                            res_str.as_deref(),
+                            comp_str.as_deref(),
+                            MAX_WP_QUERY_CHARS,
+                        );
+                        if eff {
+                            sh.on_notes_search_changed();
+                        } else if vis {
+                            sh.render_popup();
+                        }
+                    } else {
+                        let (vis, eff) = notes::apply_notes_ime_update(
+                            &mut sh.popup.notes_text,
+                            &mut sh.popup.notes_ime_comp,
+                            res_str.as_deref(),
+                            comp_str.as_deref(),
+                            MAX_NOTES_BYTES,
+                        );
+                        if eff && res_str.is_some() {
+                            sh.mark_notes_dirty();
+                        } else if eff {
+                            sh.popup.notes_follow_caret = true;
+                        }
+                        if vis {
+                            sh.render_popup();
+                        }
                     }
                 }
                 true
@@ -1050,11 +1119,14 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 {
                     sh.popup.overview_ime_comp.clear();
                     sh.on_overview_filter_changed();
-                } else if sh.popup.kind == Some(PopupKind::Notes)
-                    && !sh.popup.notes_ime_comp.is_empty()
-                {
-                    sh.popup.notes_ime_comp.clear();
-                    sh.render_popup();
+                } else if sh.popup.kind == Some(PopupKind::Notes) {
+                    if sh.popup.notes_search_active && !sh.popup.notes_search_ime_comp.is_empty() {
+                        sh.popup.notes_search_ime_comp.clear();
+                        sh.on_notes_search_changed();
+                    } else if !sh.popup.notes_search_active && !sh.popup.notes_ime_comp.is_empty() {
+                        sh.popup.notes_ime_comp.clear();
+                        sh.render_popup();
+                    }
                 }
                 true
             })
@@ -1137,7 +1209,20 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         }
                     }
                 } else if sh.popup.kind == Some(PopupKind::Notes) {
-                    if let Some(ch) =
+                    if sh.popup.notes_search_active {
+                        if let Some(ch) = decode_utf16_unit(
+                            &mut sh.popup.notes_search_high_surrogate,
+                            wp.0 as u32,
+                        ) {
+                            if !ch.is_control()
+                                && sh.popup.notes_search_query.chars().count() < MAX_WP_QUERY_CHARS
+                            {
+                                sh.popup.notes_search_ime_comp.clear();
+                                sh.popup.notes_search_query.push(ch);
+                                sh.on_notes_search_changed();
+                            }
+                        }
+                    } else if let Some(ch) =
                         decode_utf16_unit(&mut sh.popup.notes_high_surrogate, wp.0 as u32)
                     {
                         if !ch.is_control() || ch == '\t' {

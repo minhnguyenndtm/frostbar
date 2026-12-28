@@ -267,6 +267,7 @@ impl UiShell {
                 self.popup.notes_saved_ok = Some(true);
                 self.popup.notes_last_edit = None;
                 self.popup.notes_follow_caret = true;
+                self.popup.clear_notes_search();
             }
             PopupKind::Overview => {
                 self.popup.clear_overview_filter();
@@ -448,6 +449,7 @@ impl UiShell {
         self.popup.notes_saved_ok = None;
         self.popup.notes_last_edit = None;
         self.popup.notes_follow_caret = false;
+        self.popup.clear_notes_search();
         self.popup.clear_overview_filter();
         self.popup.overview_selected = None;
         self.popup.overview_cols = 1;
