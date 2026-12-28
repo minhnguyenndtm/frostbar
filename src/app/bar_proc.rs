@@ -1,15 +1,28 @@
 use std::sync::atomic::Ordering;
 
 use frostbar::surface::rect_contains;
-use frostbar::ui::{HitAction, UiShell};
+use frostbar::ui::{bar, BarDragState, BarDropTarget, HitAction, MonitorInfo, UiShell};
 use frostbar::wm::WmCommand;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, PostMessageW, WM_CLOSE, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    DefWindowProcW, PostMessageW, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
 };
 
 use super::{hi_i16, lo_i16, track_leave, wheel_delta, with_shell, WM_DPICHANGED, WM_MOUSELEAVE};
+
+fn displayed_workspace_for_monitor(sh: &UiShell, mon: &MonitorInfo) -> Option<String> {
+    sh.svc.state.wm.read().ok().and_then(|wm| {
+        let m = wm
+            .find_monitor_idx(&mon.device_name, mon.left, mon.top)
+            .map(|i| &wm.monitors[i])?;
+        m.workspaces
+            .iter()
+            .find(|w| w.is_displayed)
+            .map(|w| w.name.clone())
+    })
+}
 
 pub unsafe extern "system" fn bar_wnd_proc(
     hwnd: HWND,
@@ -44,13 +57,43 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 let Some(idx) = sh.find_bar_idx(hwnd) else {
                     return;
                 };
-                let (changed, tip_info) = {
+                let displayed_ws = if sh.bars[idx].drag.is_some() {
+                    let mon = sh.bars[idx].monitor.clone();
+                    displayed_workspace_for_monitor(sh, &mon)
+                } else {
+                    None
+                };
+                let (changed, dragging_active, tip_info) = {
                     let bw = &mut sh.bars[idx];
                     let scale = bw.monitor.scale();
                     let x = raw_x / scale;
                     let y = raw_y / scale - bw.bleed_top;
                     let prev = bw.hover_pt;
                     bw.hover_pt = Some((x, y));
+                    let mut drag_changed = false;
+                    let mut dragging_active = false;
+                    if let Some(mut drag) = bw.drag.take() {
+                        drag.current_pt = (x, y);
+                        if !drag.active && bar::exceeded_drag_threshold(drag.start_pt, (x, y)) {
+                            drag.active = true;
+                            drag_changed = true;
+                        }
+                        if drag.active {
+                            dragging_active = true;
+                            let next_target = bar::resolve_bar_drop_target(
+                                &bw.hits,
+                                x,
+                                y,
+                                drag.source_hwnd,
+                                displayed_ws.as_deref(),
+                            );
+                            if next_target != drag.target {
+                                drag.target = next_target;
+                                drag_changed = true;
+                            }
+                        }
+                        bw.drag = Some(drag);
+                    }
                     if frostbar::core::theme::active().liquid_glass {
                         bw.glass_pointer.set_target(x, y);
                     }
@@ -67,62 +110,69 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     } else {
                         bw.dock_hover.clear_all();
                     }
-                    let changed = prev.is_none_or(|(px, py)| {
+                    let hover_changed = prev.is_none_or(|(px, py)| {
                         let a = UiShell::hit_test(&bw.hits, px, py).map(|h| h.rect);
                         let b = UiShell::hit_test(&bw.hits, x, y).map(|h| h.rect);
                         a.map(|r| (r.left, r.top, r.right, r.bottom))
                             != b.map(|r| (r.left, r.top, r.right, r.bottom))
                     });
-                    let tip = UiShell::hit_test(&bw.hits, x, y).and_then(|h| {
-                        // Refresh live network speed and battery remaining time without idle bar repaints.
-                        let text = match h.action {
-                            HitAction::NetworkInfo => sh.svc.state.sysinfo.read().ok().map(|s| {
-                                frostbar::core::i18n::format_net_tooltip(
-                                    sh.svc.state.lang(),
-                                    s.net_kind,
-                                    &s.net_ssid,
-                                    s.wifi_signal,
-                                    s.net_rx_bps,
-                                    s.net_tx_bps,
-                                )
-                            }),
-                            HitAction::BatteryInfo => sh.svc.state.sysinfo.read().ok().map(|s| {
-                                frostbar::core::i18n::format_battery_tooltip(
-                                    sh.svc.state.lang(),
-                                    s.battery_pct,
-                                    s.is_charging,
-                                    s.battery_secs_left,
-                                )
-                            }),
-                            _ => h.tooltip.clone(),
-                        };
-                        text.map(|t| {
-                            let sx = bw.monitor.left + (h.rect.left * scale).round() as i32;
-                            let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
-                            let sy = bw.monitor.top
-                                + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32;
-                            (
-                                t,
-                                sx,
-                                sy,
-                                bw.monitor.dpi,
+                    let tip = (!dragging_active)
+                        .then(|| UiShell::hit_test(&bw.hits, x, y))
+                        .flatten()
+                        .and_then(|h| {
+                            // Refresh live network speed and battery remaining time without idle bar repaints.
+                            let text = match h.action {
+                                HitAction::NetworkInfo => {
+                                    sh.svc.state.sysinfo.read().ok().map(|s| {
+                                        frostbar::core::i18n::format_net_tooltip(
+                                            sh.svc.state.lang(),
+                                            s.net_kind,
+                                            &s.net_ssid,
+                                            s.wifi_signal,
+                                            s.net_rx_bps,
+                                            s.net_tx_bps,
+                                        )
+                                    })
+                                }
+                                HitAction::BatteryInfo => {
+                                    sh.svc.state.sysinfo.read().ok().map(|s| {
+                                        frostbar::core::i18n::format_battery_tooltip(
+                                            sh.svc.state.lang(),
+                                            s.battery_pct,
+                                            s.is_charging,
+                                            s.battery_secs_left,
+                                        )
+                                    })
+                                }
+                                _ => h.tooltip.clone(),
+                            };
+                            text.map(|t| {
+                                let sx = bw.monitor.left + (h.rect.left * scale).round() as i32;
+                                let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
+                                let sy = bw.monitor.top
+                                    + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32;
                                 (
-                                    bw.monitor.left,
-                                    bw.monitor.top,
-                                    bw.monitor.right,
-                                    bw.monitor.bottom,
-                                ),
-                            )
-                        })
-                    });
-                    (changed, tip)
+                                    t,
+                                    sx,
+                                    sy,
+                                    bw.monitor.dpi,
+                                    (
+                                        bw.monitor.left,
+                                        bw.monitor.top,
+                                        bw.monitor.right,
+                                        bw.monitor.bottom,
+                                    ),
+                                )
+                            })
+                        });
+                    (hover_changed || drag_changed, dragging_active, tip)
                 };
                 if changed {
                     sh.render_bar_for_hwnd(hwnd);
                 } else {
                     sh.ensure_anim_timer();
                 }
-                if sh.popup.kind.is_none() {
+                if !dragging_active && sh.popup.kind.is_none() {
                     if let Some((text, sx, sy, dpi, bounds)) = tip_info {
                         sh.tooltip
                             .show_in_bounds(&sh.ctx, &text, sx, sy, dpi, Some(bounds));
@@ -159,13 +209,25 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 let Some(idx) = sh.find_bar_idx(hwnd) else {
                     return;
                 };
-                let (hit_opt, mon) = {
+                // Right- or middle-click during an active drag cancels the drag cleanly.
+                if (is_right || is_middle) && sh.bars[idx].drag.is_some() {
+                    let was_active = sh.bars[idx].drag.take().is_some_and(|d| d.active);
+                    unsafe {
+                        let _ = ReleaseCapture();
+                    }
+                    if was_active {
+                        sh.render_bar_for_hwnd(hwnd);
+                    }
+                    sh.tick_bar_autohide();
+                    return;
+                }
+                let (pt, hit_opt, mon) = {
                     let bw = &sh.bars[idx];
                     let scale = bw.monitor.scale();
                     let x = raw_x / scale;
                     let y = raw_y / scale - bw.bleed_top;
                     let hit = UiShell::hit_test(&bw.hits, x, y).map(|h| (h.rect, h.action.clone()));
-                    (hit, bw.monitor.clone())
+                    ((x, y), hit, bw.monitor.clone())
                 };
                 let Some((hit_rect, action)) = hit_opt else {
                     return;
@@ -205,12 +267,105 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     }
                     return;
                 }
+                if let HitAction::ToggleBarWindow(win_hwnd) = action {
+                    sh.bars[idx].drag = Some(BarDragState {
+                        source_hwnd: win_hwnd,
+                        start_pt: pt,
+                        current_pt: pt,
+                        active: false,
+                        target: None,
+                    });
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    if sh.bars[idx].press_pulse.is_active() {
+                        sh.render_bar_for_hwnd(hwnd);
+                    }
+                    return;
+                }
                 if sh.bars[idx].press_pulse.is_active() {
                     sh.render_bar_for_hwnd(hwnd);
                 }
                 sh.handle_action(action, Some(mon), false, false);
             });
             LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let raw_x = lo_i16(lp);
+            let raw_y = hi_i16(lp);
+            with_shell(|sh| {
+                let Some(idx) = sh.find_bar_idx(hwnd) else {
+                    return;
+                };
+                let Some(drag) = sh.bars[idx].drag.take() else {
+                    return;
+                };
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+                let mon = sh.bars[idx].monitor.clone();
+                if !drag.active {
+                    sh.handle_action(
+                        HitAction::ToggleBarWindow(drag.source_hwnd),
+                        Some(mon),
+                        false,
+                        false,
+                    );
+                    sh.tick_bar_autohide();
+                    return;
+                }
+                let displayed_ws = displayed_workspace_for_monitor(sh, &mon);
+                let target = {
+                    let bw = &sh.bars[idx];
+                    let scale = bw.monitor.scale();
+                    let x = raw_x / scale;
+                    let y = raw_y / scale - bw.bleed_top;
+                    bar::resolve_bar_drop_target(
+                        &bw.hits,
+                        x,
+                        y,
+                        drag.source_hwnd,
+                        displayed_ws.as_deref(),
+                    )
+                };
+                sh.render_bar_for_hwnd(hwnd);
+                match target {
+                    Some(BarDropTarget::Workspace(ws_name)) => {
+                        sh.svc.wm.send_cmd(WmCommand::MoveWindowToWorkspace {
+                            hwnd: drag.source_hwnd,
+                            name: ws_name,
+                            follow: false,
+                        });
+                    }
+                    Some(BarDropTarget::Window(target_hwnd)) => {
+                        sh.svc
+                            .wm
+                            .send_cmd(WmCommand::SwapWindows(drag.source_hwnd, target_hwnd));
+                    }
+                    None => {}
+                }
+                sh.tick_bar_autohide();
+            });
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            let is_cancel = msg == WM_CANCELMODE;
+            with_shell(|sh| {
+                if let Some(idx) = sh.find_bar_idx(hwnd) {
+                    if let Some(drag) = sh.bars[idx].drag.take() {
+                        if is_cancel {
+                            unsafe {
+                                let _ = ReleaseCapture();
+                            }
+                        }
+                        if drag.active {
+                            sh.render_bar_for_hwnd(hwnd);
+                        }
+                        sh.tick_bar_autohide();
+                    }
+                }
+            });
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_MOUSEWHEEL => {
             let delta = wheel_delta(wp) as f32;

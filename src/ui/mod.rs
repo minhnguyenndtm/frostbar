@@ -350,6 +350,7 @@ impl UiShell {
                 autohide_shown: !autohide,
                 autohide_visible: !autohide,
                 autohide_progress: if autohide { 0.0 } else { 1.0 },
+                drag: None,
             };
             if !autohide {
                 bar::render(&self.ctx, &self.svc.state, &mut bw);

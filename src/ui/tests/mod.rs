@@ -71,6 +71,7 @@ fn offscreen_bar_at_dpi(ctx: &D2DContext, dpi: f32) -> BarWindow {
         autohide_shown: true,
         autohide_visible: true,
         autohide_progress: 1.0,
+        drag: None,
     }
 }
 

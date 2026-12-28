@@ -173,7 +173,7 @@ impl UiShell {
                 bar_h,
                 bar_off_y,
                 bw.autohide_shown,
-                popup_on_mon,
+                popup_on_mon || bw.drag.is_some(),
             );
             if want != bw.autohide_shown {
                 bw.autohide_shown = want;

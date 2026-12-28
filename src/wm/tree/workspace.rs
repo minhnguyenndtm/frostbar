@@ -371,7 +371,8 @@ impl WmTree {
     }
 
     pub fn move_window_to_workspace(&mut self, hwnd: isize, target_ws: &str, follow: bool) -> bool {
-        if is_desk_name(target_ws.trim()) {
+        let target_ws = target_ws.trim();
+        if target_ws.is_empty() || is_desk_name(target_ws) {
             return false;
         }
         let Some(old_ws) = self.windows.get(&hwnd).map(|w| w.workspace_id.clone()) else {

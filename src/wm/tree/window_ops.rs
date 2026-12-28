@@ -431,4 +431,39 @@ impl WmTree {
         self.set_focus(target);
         Some((target, false))
     }
+
+    /// Swaps the order/slot of two managed windows within the same non-desk workspace
+    /// (either both tiled in `ws.root` or both floating in `ws.floating_order`).
+    pub fn swap_windows(&mut self, a: isize, b: isize) -> bool {
+        if a == b || self.is_in_any_scratchpad(a) || self.is_in_any_scratchpad(b) {
+            return false;
+        }
+        let (Some(ws_a), Some(ws_b)) = (
+            self.windows.get(&a).map(|w| w.workspace_id.as_str()),
+            self.windows.get(&b).map(|w| w.workspace_id.as_str()),
+        ) else {
+            return false;
+        };
+        if ws_a != ws_b || is_desk_name(ws_a) {
+            return false;
+        }
+        let ws_name = ws_a.to_string();
+        let Some(ws) = self.workspaces.get_mut(&ws_name) else {
+            return false;
+        };
+        if let Some(root) = ws.root.as_mut() {
+            if root.contains(a) && root.contains(b) {
+                root.swap_leaves(a, b);
+                return true;
+            }
+        }
+        if let (Some(ia), Some(ib)) = (
+            ws.floating_order.iter().position(|&h| h == a),
+            ws.floating_order.iter().position(|&h| h == b),
+        ) {
+            ws.floating_order.swap(ia, ib);
+            return true;
+        }
+        false
+    }
 }

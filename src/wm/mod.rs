@@ -13,12 +13,32 @@ use crate::wm::tree::{Direction, SnapPreset};
 pub enum WmCommand {
     FocusDirection(Direction),
     MoveDirection(Direction),
-    Resize { dw_pct: f32, dh_pct: f32 },
-    ResizeEdge { dx_pct: f32, dy_pct: f32 },
+    Resize {
+        dw_pct: f32,
+        dh_pct: f32,
+    },
+    ResizeEdge {
+        dx_pct: f32,
+        dy_pct: f32,
+    },
     FocusWorkspace(String),
-    MoveToWorkspace { name: String, follow: bool },
-    FocusMonitor { next: bool },
-    MoveToMonitor { next: bool, follow: bool },
+    MoveToWorkspace {
+        name: String,
+        follow: bool,
+    },
+    MoveWindowToWorkspace {
+        hwnd: isize,
+        name: String,
+        follow: bool,
+    },
+    SwapWindows(isize, isize),
+    FocusMonitor {
+        next: bool,
+    },
+    MoveToMonitor {
+        next: bool,
+        follow: bool,
+    },
     FocusNextActiveWorkspace,
     FocusPrevActiveWorkspace,
     FocusRecentWorkspace,
@@ -27,7 +47,9 @@ pub enum WmCommand {
     FocusContainerId(isize),
     FocusOrToggleContainerId(isize),
     ToggleTilingDir,
-    ToggleFloating { centered: bool },
+    ToggleFloating {
+        centered: bool,
+    },
     SnapFloating(SnapPreset),
     SetTiling,
     ToggleFullscreen,
@@ -49,7 +71,9 @@ pub enum WmCommand {
     MarkSet(char),
     MarkJump(char),
     MarkClear(char),
-    EnterMarkMode { jump: bool },
+    EnterMarkMode {
+        jump: bool,
+    },
     CycleLayout,
     SetLayout(String),
     SwapMaster,
@@ -70,7 +94,9 @@ pub enum WmCommand {
     OpenNotes,
     OpenOverview,
     OpenClipboard,
-    PickColor { rgb: bool },
+    PickColor {
+        rgb: bool,
+    },
     CycleAudioOutput,
     ToggleMute,
     MediaToggle,

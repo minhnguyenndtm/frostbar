@@ -15,7 +15,7 @@ use crate::surface::{
     rect_contains, D2DContext, FontKind, GlassControlStyle, LayeredSurface, LiquidDroplet,
     TextAlign,
 };
-use crate::ui::{HitAction, HitRect, PopupKind};
+use crate::ui::{BarDragState, BarDropTarget, HitAction, HitRect, PopupKind};
 
 pub(super) struct LeftParams<'a> {
     pub ctx: &'a D2DContext,
@@ -37,6 +37,7 @@ pub(super) struct LeftParams<'a> {
     pub gap: f32,
     pub h: f32,
     pub hover: Option<(f32, f32)>,
+    pub drag: Option<&'a BarDragState>,
     pub dock: DockCtx,
     pub app_icon_bmps: &'a mut HashMap<isize, Option<ID2D1Bitmap>>,
     pub hits: &'a mut Vec<HitRect>,
@@ -212,6 +213,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         gap,
         h,
         hover,
+        drag,
         dock,
         app_icon_bmps,
         hits,
@@ -280,12 +282,25 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 };
                 let is_prev =
                     !ws.has_focus && wm.prev_workspace.as_deref().is_some_and(|p| p == ws.name);
+                let is_drop_target = drag.is_some_and(
+                    |d| matches!(&d.target, Some(BarDropTarget::Workspace(t)) if t == &ws.name),
+                );
                 let hovered = is_hover(r);
-                let ws_shadow = (!th.liquid_glass && (ws.has_focus || hovered || ws.is_displayed))
+                let ws_shadow = is_drop_target
+                    || (!th.liquid_glass && (ws.has_focus || hovered || ws.is_displayed))
                     || (th.liquid_glass && ws.is_displayed && !ws.has_focus && !hovered);
 
                 dock.lift(surf, r, ws_r, ws_shadow, || {
-                    if ws.has_focus {
+                    if is_drop_target {
+                        if th.liquid_glass {
+                            surf.draw_glass_control(r, ws_r, GlassControlStyle::Accent);
+                        } else {
+                            let mut fill = th.accent_cyan;
+                            fill.a = 0.24;
+                            surf.fill_rounded_rect(r, ws_r, fill);
+                        }
+                        surf.stroke_rounded_rect(r, ws_r, th.accent_cyan, 1.5, None);
+                    } else if ws.has_focus {
                         if !th.liquid_glass {
                             surf.fill_gradient_rounded_rect(
                                 r,
@@ -316,7 +331,9 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
 
                     let rendered_label = workspace_label(ws, show_ws_count, show_app_icons);
                     let rendered_label = rendered_label.as_str();
-                    let col = if ws.has_focus {
+                    let col = if is_drop_target {
+                        th.text_bright
+                    } else if ws.has_focus {
                         th.prominent_text
                     } else if ws.is_displayed || is_prev || hovered {
                         th.text
@@ -508,13 +525,17 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                 let is_focused = win.has_focus && !win.is_minimized;
                 let is_minimized = win.is_minimized;
                 let has_audio = window_has_audio(win.pid, audio_sessions);
+                let is_drag_source = drag.is_some_and(|d| d.source_hwnd == win.handle);
+                let is_drop_target = drag.is_some_and(
+                    |d| matches!(d.target, Some(BarDropTarget::Window(t)) if t == win.handle),
+                );
                 let icon_hov = is_hover(pr);
-                let base_lift = if is_focused && !reduce_motion {
+                let base_lift = if (is_focused || is_drop_target) && !reduce_motion {
                     0.52
                 } else {
                     0.0
                 };
-                let pill_shadow = is_focused || !(th.liquid_glass && icon_hov);
+                let pill_shadow = is_focused || is_drop_target || !(th.liquid_glass && icon_hov);
                 if is_focused && reduce_motion {
                     // Static elevation shadow when Reduce Motion disables transform lift.
                     surf.fill_rounded_rect(
@@ -534,7 +555,20 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                     );
                 }
                 dock.lift_with_floor(surf, pr, base_lift, icon_r, pill_shadow, || {
-                    if is_focused {
+                    if is_drop_target {
+                        if th.liquid_glass {
+                            surf.draw_glass_control(pr, icon_r, GlassControlStyle::Accent);
+                        } else {
+                            let mut fill = th.accent_cyan;
+                            fill.a = 0.22;
+                            surf.fill_rounded_rect(pr, icon_r, fill);
+                        }
+                        surf.stroke_rounded_rect(pr, icon_r, th.accent_cyan, 1.5, None);
+                    } else if is_drag_source {
+                        let mut border = th.accent_cyan;
+                        border.a = 0.65;
+                        surf.stroke_rounded_rect(pr, icon_r, border, 1.0, None);
+                    } else if is_focused {
                         if th.liquid_glass {
                             surf.draw_glass_control(pr, icon_r, GlassControlStyle::Hover);
                         } else {
@@ -556,7 +590,13 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                         right: icon_l + icon_sz,
                         bottom: icon_t + icon_sz,
                     };
-                    let opacity = if is_minimized {
+                    let opacity = if is_drag_source {
+                        if is_minimized {
+                            0.35
+                        } else {
+                            0.55
+                        }
+                    } else if is_minimized {
                         if icon_hov {
                             0.80
                         } else {

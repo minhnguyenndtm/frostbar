@@ -900,3 +900,232 @@ fn bar_autohide_monitor_isolation_and_multidpi_present_params() {
     assert_eq!(bar::autohide_present_params(32, 6, 1.5, -0.5), (-57, 0));
     assert_eq!(bar::autohide_present_params(32, 6, 1.5, 1.5), (0, 255));
 }
+
+#[test]
+fn bar_drag_threshold_distinguishes_click_from_drag() {
+    assert!(!bar::exceeded_drag_threshold((100.0, 16.0), (100.0, 16.0)));
+    assert!(!bar::exceeded_drag_threshold((100.0, 16.0), (105.9, 16.0)));
+    assert!(!bar::exceeded_drag_threshold((100.0, 16.0), (104.0, 20.0)));
+    assert!(bar::exceeded_drag_threshold((100.0, 16.0), (106.0, 16.0)));
+    assert!(bar::exceeded_drag_threshold((100.0, 16.0), (94.0, 16.0)));
+    assert!(bar::exceeded_drag_threshold((100.0, 16.0), (104.3, 20.3)));
+}
+
+#[test]
+fn bar_drag_drop_target_resolution_guards_desk_self_and_current_ws() {
+    use crate::ui::{BarDropTarget, HitRect};
+
+    let rect = |l: f32, r: f32| D2D_RECT_F {
+        left: l,
+        top: 5.0,
+        right: r,
+        bottom: 27.0,
+    };
+    let hits = vec![
+        HitRect {
+            rect: rect(10.0, 34.0),
+            action: HitAction::FocusWorkspace("0".into()),
+            tooltip: None,
+        },
+        HitRect {
+            rect: rect(38.0, 62.0),
+            action: HitAction::FocusWorkspace("0-2".into()),
+            tooltip: None,
+        },
+        HitRect {
+            rect: rect(66.0, 90.0),
+            action: HitAction::FocusWorkspace("1".into()),
+            tooltip: None,
+        },
+        HitRect {
+            rect: rect(94.0, 118.0),
+            action: HitAction::FocusWorkspace("2".into()),
+            tooltip: None,
+        },
+        HitRect {
+            rect: rect(126.0, 150.0),
+            action: HitAction::ToggleTilingDir,
+            tooltip: None,
+        },
+        HitRect {
+            rect: rect(160.0, 186.0),
+            action: HitAction::ToggleBarWindow(2001),
+            tooltip: None,
+        },
+        HitRect {
+            rect: rect(190.0, 216.0),
+            action: HitAction::ToggleBarWindow(2002),
+            tooltip: None,
+        },
+    ];
+
+    // Desk workspaces ("0", "0-2") and currently displayed workspace ("2") are rejected.
+    assert_eq!(
+        bar::resolve_bar_drop_target(&hits, 20.0, 16.0, 2001, Some("2")),
+        None
+    );
+    assert_eq!(
+        bar::resolve_bar_drop_target(&hits, 50.0, 16.0, 2001, Some("2")),
+        None
+    );
+    assert_eq!(
+        bar::resolve_bar_drop_target(&hits, 106.0, 16.0, 2001, Some("2")),
+        None
+    );
+
+    // Other valid workspace resolves cleanly.
+    assert_eq!(
+        bar::resolve_bar_drop_target(&hits, 78.0, 16.0, 2001, Some("2")),
+        Some(BarDropTarget::Workspace("1".into()))
+    );
+
+    // Non-drop button and empty space return None.
+    assert_eq!(
+        bar::resolve_bar_drop_target(&hits, 138.0, 16.0, 2001, Some("2")),
+        None
+    );
+    assert_eq!(
+        bar::resolve_bar_drop_target(&hits, 400.0, 16.0, 2001, Some("2")),
+        None
+    );
+
+    // Self icon is rejected; another app icon resolves as reorder target.
+    assert_eq!(
+        bar::resolve_bar_drop_target(&hits, 173.0, 16.0, 2001, Some("2")),
+        None
+    );
+    assert_eq!(
+        bar::resolve_bar_drop_target(&hits, 203.0, 16.0, 2001, Some("2")),
+        Some(BarDropTarget::Window(2002))
+    );
+}
+
+#[test]
+fn bar_render_app_drag_highlights_source_and_drop_targets_across_themes() {
+    use crate::core::state::WmWindow;
+    use crate::ui::{BarDragState, BarDropTarget};
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context should be created");
+
+    let sample_patch = |bw: &crate::ui::BarWindow, r: D2D_RECT_F| -> Vec<[u8; 4]> {
+        let mut out = Vec::new();
+        let x0 = r.left.round() as i32;
+        let x1 = r.right.round() as i32;
+        let y0 = (r.top + bw.bleed_top).round() as i32;
+        let y1 = (r.bottom + bw.bleed_top).round() as i32;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                out.push(bw.surface.pixel_bgra(x, y));
+            }
+        }
+        out
+    };
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+            if let Ok(mut g) = state.wm.write() {
+                g.monitors[0].workspaces[1].windows = vec![
+                    WmWindow {
+                        id: "w1".into(),
+                        handle: 3001,
+                        pid: 0,
+                        title: "Code".into(),
+                        process_name: "code.exe".into(),
+                        has_focus: true,
+                        is_minimized: false,
+                        has_notification: false,
+                    },
+                    WmWindow {
+                        id: "w2".into(),
+                        handle: 3002,
+                        pid: 0,
+                        title: "Browser".into(),
+                        process_name: "msedge.exe".into(),
+                        has_focus: false,
+                        is_minimized: false,
+                        has_notification: false,
+                    },
+                ];
+            }
+
+            let mut bw_idle = offscreen_bar(&ctx);
+            bar::render(&ctx, &state, &mut bw_idle);
+            let ws1_rect = bw_idle
+                .hits
+                .iter()
+                .find(|h| matches!(&h.action, HitAction::FocusWorkspace(n) if n == "1"))
+                .expect("ws 1 hit")
+                .rect;
+            let win1_rect = bw_idle
+                .hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::ToggleBarWindow(3001)))
+                .expect("win 1 hit")
+                .rect;
+            let win2_rect = bw_idle
+                .hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::ToggleBarWindow(3002)))
+                .expect("win 2 hit")
+                .rect;
+
+            // Pending drag (active: false) must render identically to idle.
+            let mut bw_pending = offscreen_bar(&ctx);
+            bw_pending.drag = Some(BarDragState {
+                source_hwnd: 3001,
+                start_pt: (win1_rect.left + 4.0, 16.0),
+                current_pt: (win1_rect.left + 6.0, 16.0),
+                active: false,
+                target: Some(BarDropTarget::Workspace("1".into())),
+            });
+            bar::render(&ctx, &state, &mut bw_pending);
+            assert_eq!(
+                sample_patch(&bw_idle, ws1_rect),
+                sample_patch(&bw_pending, ws1_rect),
+                "{preset}/{lang:?}: inactive drag must not highlight drop target"
+            );
+
+            // Active drag targeting workspace "1": highlights workspace 1 & source icon, disables viz-only fast path.
+            let mut bw_drag_ws = offscreen_bar(&ctx);
+            bw_drag_ws.drag = Some(BarDragState {
+                source_hwnd: 3001,
+                start_pt: (win1_rect.left + 4.0, 16.0),
+                current_pt: (ws1_rect.left + 4.0, 16.0),
+                active: true,
+                target: Some(BarDropTarget::Workspace("1".into())),
+            });
+            bar::render(&ctx, &state, &mut bw_drag_ws);
+            assert!(!bar::render_viz_only(&state, &mut bw_drag_ws));
+            assert_ne!(
+                sample_patch(&bw_idle, ws1_rect),
+                sample_patch(&bw_drag_ws, ws1_rect),
+                "{preset}/{lang:?}: workspace drop target must visibly highlight"
+            );
+            assert_ne!(
+                sample_patch(&bw_idle, win1_rect),
+                sample_patch(&bw_drag_ws, win1_rect),
+                "{preset}/{lang:?}: dragged source icon must visibly change"
+            );
+
+            // Active drag targeting another app icon (3002): highlights target icon.
+            let mut bw_drag_win = offscreen_bar(&ctx);
+            bw_drag_win.drag = Some(BarDragState {
+                source_hwnd: 3001,
+                start_pt: (win1_rect.left + 4.0, 16.0),
+                current_pt: (win2_rect.left + 4.0, 16.0),
+                active: true,
+                target: Some(BarDropTarget::Window(3002)),
+            });
+            bar::render(&ctx, &state, &mut bw_drag_win);
+            assert_ne!(
+                sample_patch(&bw_idle, win2_rect),
+                sample_patch(&bw_drag_win, win2_rect),
+                "{preset}/{lang:?}: app icon drop target must visibly highlight"
+            );
+        }
+    }
+    theme::apply_preset("frost");
+}

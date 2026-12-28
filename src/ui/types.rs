@@ -152,6 +152,23 @@ pub struct HitRect {
     pub tooltip: Option<String>,
 }
 
+/// Valid drop target while dragging a bar app icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BarDropTarget {
+    Workspace(String),
+    Window(isize),
+}
+
+/// Active or pending left-button drag state for a bar app icon.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarDragState {
+    pub source_hwnd: isize,
+    pub start_pt: (f32, f32),
+    pub current_pt: (f32, f32),
+    pub active: bool,
+    pub target: Option<BarDropTarget>,
+}
+
 #[derive(Clone, Debug)]
 pub struct MonitorInfo {
     pub device_name: String,
@@ -268,6 +285,7 @@ pub struct BarWindow {
     pub autohide_shown: bool,
     pub autohide_visible: bool,
     pub autohide_progress: f32,
+    pub drag: Option<BarDragState>,
 }
 
 impl BarWindow {

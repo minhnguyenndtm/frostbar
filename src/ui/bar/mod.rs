@@ -12,12 +12,49 @@ use crate::core::i18n::{self, strings};
 use crate::core::state::AppState;
 use crate::core::theme;
 use crate::surface::{D2DContext, DockHover, GlassControlStyle, GlassKind, ScreenRegion};
-use crate::ui::{local_systemtime, BarWindow};
+use crate::ui::{local_systemtime, BarDropTarget, BarWindow, HitAction, HitRect};
 
 use dock::DockCtx;
 pub use dock::{bleed_top, vband, BAR_BLEED_BOTTOM, BAR_BLEED_TOP};
 #[cfg(test)]
 pub(crate) use left::{app_audio_badge_rect, ws_prev_indicator_rect};
+
+/// Minimum logical pointer travel (in DIPs) before a bar app-icon press becomes a drag.
+pub const BAR_DRAG_THRESHOLD_PX: f32 = 6.0;
+
+/// Returns `true` once pointer displacement from `start` to `cur` reaches `BAR_DRAG_THRESHOLD_PX`.
+pub fn exceeded_drag_threshold(start: (f32, f32), cur: (f32, f32)) -> bool {
+    let dx = cur.0 - start.0;
+    let dy = cur.1 - start.1;
+    (dx * dx + dy * dy) >= BAR_DRAG_THRESHOLD_PX * BAR_DRAG_THRESHOLD_PX
+}
+
+/// Resolves the valid bar drop target under logical `(x, y)` while dragging `source_hwnd`.
+/// Rejects `0` / `0-*` desk workspaces, the currently displayed workspace, and `source_hwnd` itself.
+pub fn resolve_bar_drop_target(
+    hits: &[HitRect],
+    x: f32,
+    y: f32,
+    source_hwnd: isize,
+    displayed_ws_name: Option<&str>,
+) -> Option<BarDropTarget> {
+    let hit = crate::ui::hit_test(hits, x, y)?;
+    match &hit.action {
+        HitAction::FocusWorkspace(name) => {
+            if crate::wm::tree::is_desk_name(name)
+                || displayed_ws_name.is_some_and(|cur| cur == name.as_str())
+            {
+                None
+            } else {
+                Some(BarDropTarget::Workspace(name.clone()))
+            }
+        }
+        HitAction::ToggleBarWindow(target_hwnd) => {
+            (*target_hwnd != source_hwnd).then_some(BarDropTarget::Window(*target_hwnd))
+        }
+        _ => None,
+    }
+}
 
 /// Pure hysteresis check deciding whether an auto-hidden bar should be shown on a monitor.
 /// `reveal_band_px` is the top-edge trigger strip from `mon_top`; `bar_bottom_px` is the
@@ -336,7 +373,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         }
 
         // Smooth liquid hover droplet gliding between controls inside the same island.
-        if th.liquid_glass {
+        let active_drag = bw.drag.as_ref().filter(|d| d.active);
+        if th.liquid_glass && active_drag.is_none() {
             let hovered_hit = hover
                 .and_then(|(hx, hy)| crate::ui::hit_test(&prev_hits, hx, hy))
                 .filter(|hit| {
@@ -434,6 +472,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             gap,
             h,
             hover,
+            drag: active_drag,
             dock: make_dock(0),
             app_icon_bmps: &mut bw.app_icon_bmps,
             hits: &mut bw.hits,
@@ -517,7 +556,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
 /// left/right islands. Returns `false` when a full `render` is required.
 pub fn render_viz_only(state: &AppState, bw: &mut BarWindow) -> bool {
     let th = theme::active();
-    if th.liquid_glass || bw.dock_hover.is_active() || bw.hover_pt.is_some() {
+    if th.liquid_glass || bw.dock_hover.is_active() || bw.hover_pt.is_some() || bw.drag.is_some() {
         return false;
     }
     let Some(vr) = bw.viz_rect else {

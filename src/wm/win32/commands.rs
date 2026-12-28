@@ -467,6 +467,22 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::MoveWindowToWorkspace { hwnd, name, follow } => {
+                let effective_follow = follow && self.cfg.follow_on_move;
+                if self
+                    .tree
+                    .move_window_to_workspace(hwnd, &name, effective_follow)
+                {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(true, true);
+                }
+            }
+            WmCommand::SwapWindows(a, b) => {
+                if self.tree.swap_windows(a, b) {
+                    self.last_placed_rects.clear();
+                    self.apply_layout(false, false);
+                }
+            }
             WmCommand::FocusNextActiveWorkspace => {
                 if self.tree.focus_relative_active_workspace(1) {
                     self.apply_layout(true, true);
