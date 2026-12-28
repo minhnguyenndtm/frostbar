@@ -6,13 +6,15 @@ use frostbar::ui::ime::{
 use frostbar::ui::popups::calendar::MAX_CAL_NOTE_CHARS;
 use frostbar::ui::popups::clipboard::CLIPBOARD_VISIBLE_ROWS;
 use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
+use frostbar::ui::popups::overview::OverviewNavDir;
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
 use frostbar::ui::{ControlTab, HitAction, PopupKind, UiShell};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE,
-    VK_RETURN, VK_UP,
+    VK_LEFT, VK_MENU, VK_NUMPAD1, VK_NUMPAD9, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetForegroundWindow, GetWindowThreadProcessId, KillTimer, SetTimer,
@@ -120,7 +122,12 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     a.map(|r| (r.left, r.top, r.right, r.bottom))
                         != b.map(|r| (r.left, r.top, r.right, r.bottom))
                 });
-                if changed
+                let overview_sel_changed = if sh.popup.kind == Some(PopupKind::Overview) {
+                    sh.overview_sync_hover(x, y)
+                } else {
+                    false
+                };
+                if (changed || overview_sel_changed)
                     && !(frostbar::core::theme::active().liquid_glass && sh.is_anim_timer_active())
                 {
                     sh.render_popup();
@@ -270,6 +277,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     }
                     Some(PopupKind::Overview) => {
+                        sh.popup.overview_follow_selected = false;
                         sh.popup.overview_scroll_y = (sh.popup.overview_scroll_y - delta * 0.45)
                             .clamp(0.0, sh.popup.overview_max_scroll_y);
                         sh.render_popup();
@@ -407,6 +415,45 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         {
                             sh.mark_notes_dirty();
                             sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::Overview) {
+                    let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                    let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+                    if !ctrl_down && !alt_down {
+                        match vk {
+                            v if v == VK_TAB.0 => {
+                                sh.overview_navigate(if shift_down {
+                                    OverviewNavDir::Prev
+                                } else {
+                                    OverviewNavDir::Next
+                                });
+                            }
+                            v if v == VK_LEFT.0 || v == b'H' as u16 => {
+                                sh.overview_navigate(OverviewNavDir::Left);
+                            }
+                            v if v == VK_RIGHT.0 || v == b'L' as u16 => {
+                                sh.overview_navigate(OverviewNavDir::Right);
+                            }
+                            v if v == VK_UP.0 || v == b'K' as u16 => {
+                                sh.overview_navigate(OverviewNavDir::Up);
+                            }
+                            v if v == VK_DOWN.0 || v == b'J' as u16 => {
+                                sh.overview_navigate(OverviewNavDir::Down);
+                            }
+                            v if v == VK_RETURN.0 || v == VK_SPACE.0 => {
+                                sh.overview_activate_selected();
+                            }
+                            v if v == VK_DELETE.0 || v == VK_BACK.0 => {
+                                sh.overview_close_selected();
+                            }
+                            v if (b'1' as u16..=b'9' as u16).contains(&v) => {
+                                sh.overview_jump_digit((v - b'0' as u16) as u8);
+                            }
+                            v if (VK_NUMPAD1.0..=VK_NUMPAD9.0).contains(&v) => {
+                                sh.overview_jump_digit((v - VK_NUMPAD1.0 + 1) as u8);
+                            }
+                            _ => {}
                         }
                     }
                 } else if sh.popup.kind == Some(PopupKind::Clipboard) {

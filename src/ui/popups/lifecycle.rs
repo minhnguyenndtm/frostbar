@@ -259,8 +259,18 @@ impl UiShell {
                 self.popup.notes_follow_caret = true;
             }
             PopupKind::Overview => {
+                let workspaces = self
+                    .svc
+                    .state
+                    .wm
+                    .read()
+                    .map(|wm| overview::collect_overview_workspaces(&wm))
+                    .unwrap_or_default();
                 self.popup.overview_scroll_y = 0.0;
                 self.popup.overview_max_scroll_y = 0.0;
+                self.popup.overview_selected = overview::initial_overview_selection(&workspaces);
+                self.popup.overview_cols = 1;
+                self.popup.overview_follow_selected = true;
             }
             PopupKind::Clipboard => {
                 self.popup.clip_query.clear();
@@ -334,6 +344,7 @@ impl UiShell {
                 | PopupKind::Palette
                 | PopupKind::Wallpapers
                 | PopupKind::Notes
+                | PopupKind::Overview
                 | PopupKind::Clipboard
         ) {
             unsafe {
@@ -420,6 +431,9 @@ impl UiShell {
         self.popup.notes_follow_caret = false;
         self.popup.overview_scroll_y = 0.0;
         self.popup.overview_max_scroll_y = 0.0;
+        self.popup.overview_selected = None;
+        self.popup.overview_cols = 1;
+        self.popup.overview_follow_selected = false;
         self.popup.clip_query.clear();
         self.popup.clip_ime_comp.clear();
         self.popup.clip_high_surrogate = None;

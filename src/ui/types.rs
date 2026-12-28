@@ -403,6 +403,9 @@ pub struct PopupState {
     // Overview
     pub overview_scroll_y: f32,
     pub overview_max_scroll_y: f32,
+    pub overview_selected: Option<usize>,
+    pub overview_cols: usize,
+    pub overview_follow_selected: bool,
     // Clipboard
     pub clip_query: String,
     pub clip_ime_comp: String,
@@ -485,6 +488,9 @@ impl Default for PopupState {
             notes_follow_caret: false,
             overview_scroll_y: 0.0,
             overview_max_scroll_y: 0.0,
+            overview_selected: None,
+            overview_cols: 1,
+            overview_follow_selected: false,
             clip_query: String::new(),
             clip_ime_comp: String::new(),
             clip_high_surrogate: None,

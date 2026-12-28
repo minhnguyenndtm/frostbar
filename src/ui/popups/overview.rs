@@ -42,6 +42,195 @@ pub struct OverviewWorkspaceItem {
     pub windows: Vec<OverviewWindowItem>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverviewNavDir {
+    Next,
+    Prev,
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OverviewTarget {
+    Window { ws_name: String, hwnd: isize },
+    Workspace(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverviewNavItem {
+    pub ws_idx: usize,
+    pub win_idx: Option<usize>,
+    pub target: OverviewTarget,
+}
+
+/// Flattens overview workspaces into keyboard-navigable items: each window row,
+/// or a single workspace target for empty workspace cards.
+pub fn build_overview_nav_items(workspaces: &[OverviewWorkspaceItem]) -> Vec<OverviewNavItem> {
+    let mut items = Vec::new();
+    for (ws_idx, ws) in workspaces.iter().enumerate() {
+        if ws.windows.is_empty() {
+            items.push(OverviewNavItem {
+                ws_idx,
+                win_idx: None,
+                target: OverviewTarget::Workspace(ws.name.clone()),
+            });
+        } else {
+            for (win_idx, win) in ws.windows.iter().enumerate() {
+                items.push(OverviewNavItem {
+                    ws_idx,
+                    win_idx: Some(win_idx),
+                    target: OverviewTarget::Window {
+                        ws_name: ws.name.clone(),
+                        hwnd: win.hwnd,
+                    },
+                });
+            }
+        }
+    }
+    items
+}
+
+/// Picks the default selected item when opening Overview (focused window -> focused workspace -> first item).
+pub fn initial_overview_selection(workspaces: &[OverviewWorkspaceItem]) -> Option<usize> {
+    let items = build_overview_nav_items(workspaces);
+    if items.is_empty() {
+        return None;
+    }
+    if let Some(idx) = items.iter().position(|it| {
+        let ws = &workspaces[it.ws_idx];
+        ws.has_focus && it.win_idx.is_some_and(|wi| ws.windows[wi].has_focus)
+    }) {
+        return Some(idx);
+    }
+    if let Some(idx) = items.iter().position(|it| {
+        it.win_idx
+            .is_some_and(|wi| workspaces[it.ws_idx].windows[wi].has_focus)
+    }) {
+        return Some(idx);
+    }
+    if let Some(idx) = items.iter().position(|it| workspaces[it.ws_idx].has_focus) {
+        return Some(idx);
+    }
+    Some(0)
+}
+
+/// Clamps an existing selection index to the current selectable item count.
+pub fn clamp_overview_selection(selected: Option<usize>, item_count: usize) -> Option<usize> {
+    if item_count == 0 {
+        None
+    } else {
+        selected.map(|idx| idx.min(item_count - 1))
+    }
+}
+
+/// Moves keyboard selection in the Overview grid with safe wrap-around.
+pub fn step_overview_selection(
+    workspaces: &[OverviewWorkspaceItem],
+    cols: usize,
+    current: Option<usize>,
+    dir: OverviewNavDir,
+) -> Option<usize> {
+    let items = build_overview_nav_items(workspaces);
+    let len = items.len();
+    if len == 0 {
+        return None;
+    }
+    let Some(cur_idx) = current.map(|i| i.min(len - 1)) else {
+        return Some(match dir {
+            OverviewNavDir::Prev | OverviewNavDir::Up | OverviewNavDir::Left => len - 1,
+            OverviewNavDir::Next | OverviewNavDir::Down | OverviewNavDir::Right => 0,
+        });
+    };
+
+    let ws_count = workspaces.len();
+    let eff_cols = cols.max(1).min(ws_count);
+    let cur = &items[cur_idx];
+
+    let first_in_ws =
+        |ws_idx: usize| -> usize { items.iter().position(|it| it.ws_idx == ws_idx).unwrap_or(0) };
+    let last_in_ws = |ws_idx: usize| -> usize {
+        items
+            .iter()
+            .rposition(|it| it.ws_idx == ws_idx)
+            .unwrap_or(len - 1)
+    };
+    let nth_in_ws = |ws_idx: usize, row: usize| -> usize {
+        let first = first_in_ws(ws_idx);
+        let last = last_in_ws(ws_idx);
+        (first + row).min(last)
+    };
+
+    let next = match dir {
+        OverviewNavDir::Next => (cur_idx + 1) % len,
+        OverviewNavDir::Prev => (cur_idx + len - 1) % len,
+        OverviewNavDir::Right => {
+            if ws_count <= 1 {
+                (cur_idx + 1) % len
+            } else {
+                let target_ws = (cur.ws_idx + 1) % ws_count;
+                nth_in_ws(target_ws, cur.win_idx.unwrap_or(0))
+            }
+        }
+        OverviewNavDir::Left => {
+            if ws_count <= 1 {
+                (cur_idx + len - 1) % len
+            } else {
+                let target_ws = (cur.ws_idx + ws_count - 1) % ws_count;
+                nth_in_ws(target_ws, cur.win_idx.unwrap_or(0))
+            }
+        }
+        OverviewNavDir::Down => {
+            if cur_idx + 1 < len && items[cur_idx + 1].ws_idx == cur.ws_idx {
+                cur_idx + 1
+            } else if cur.ws_idx + eff_cols < ws_count {
+                first_in_ws(cur.ws_idx + eff_cols)
+            } else {
+                let next_col = (cur.ws_idx % eff_cols + 1) % eff_cols;
+                first_in_ws(next_col)
+            }
+        }
+        OverviewNavDir::Up => {
+            if cur_idx > 0 && items[cur_idx - 1].ws_idx == cur.ws_idx {
+                cur_idx - 1
+            } else if cur.ws_idx >= eff_cols {
+                last_in_ws(cur.ws_idx - eff_cols)
+            } else {
+                let prev_col = (cur.ws_idx % eff_cols + eff_cols - 1) % eff_cols;
+                let mut target_ws = prev_col;
+                while target_ws + eff_cols < ws_count {
+                    target_ws += eff_cols;
+                }
+                last_in_ws(target_ws)
+            }
+        }
+    };
+    Some(next)
+}
+
+/// Maps a hovered overview `HitAction` to its navigable item index (syncing mouse & keyboard highlight).
+pub fn overview_selection_for_hit(
+    workspaces: &[OverviewWorkspaceItem],
+    action: &HitAction,
+) -> Option<usize> {
+    let items = build_overview_nav_items(workspaces);
+    match action {
+        HitAction::OverviewWindow { hwnd } => items.iter().position(
+            |it| matches!(it.target, OverviewTarget::Window { hwnd: h, .. } if h == *hwnd),
+        ),
+        HitAction::FocusWorkspace(name) => items
+            .iter()
+            .position(|it| matches!(&it.target, OverviewTarget::Workspace(n) if n == name)),
+        _ => None,
+    }
+}
+
+/// Resolves quick-jump digit keys `1`..=`9` to workspace names `"1"`..=`"9"` (protecting `0` desk).
+pub fn overview_digit_workspace(digit: u8) -> Option<String> {
+    (1..=9).contains(&digit).then(|| digit.to_string())
+}
+
 fn short_layout_tag(mode: &str) -> &'static str {
     match mode.trim().to_ascii_lowercase().as_str() {
         "master-stack" | "master_stack" | "master" => "MST",
@@ -224,6 +413,9 @@ pub fn draw_content(
     if workspaces.is_empty() {
         popup.overview_max_scroll_y = 0.0;
         popup.overview_scroll_y = 0.0;
+        popup.overview_selected = None;
+        popup.overview_cols = 1;
+        popup.overview_follow_selected = false;
         surf.draw_text(
             ctx,
             s.no_windows,
@@ -249,10 +441,44 @@ pub fn draw_content(
             row_heights = rh;
             content_h = ch;
         }
+        popup.overview_cols = cols;
         popup.overview_max_scroll_y = (content_h - view_h).max(0.0);
         popup.overview_scroll_y = popup
             .overview_scroll_y
             .clamp(0.0, popup.overview_max_scroll_y);
+
+        let nav_items = build_overview_nav_items(&workspaces);
+        popup.overview_selected =
+            clamp_overview_selection(popup.overview_selected, nav_items.len());
+        let selected_item = popup
+            .overview_selected
+            .and_then(|idx| nav_items.get(idx))
+            .map(|it| (it.ws_idx, it.win_idx));
+
+        if popup.overview_follow_selected {
+            if let Some((sel_ws, sel_win)) = selected_item {
+                let row = sel_ws / cols;
+                let card_y: f32 =
+                    row_heights.iter().take(row).sum::<f32>() + GRID_GAP * (row as f32);
+                let row_idx = sel_win.unwrap_or(0) as f32;
+                let item_top = card_y + CARD_HEADER_H + 5.0 + row_idx * WIN_ROW_H;
+                let item_bottom = item_top + WIN_ROW_H;
+                let vis_top = if sel_win.is_none_or(|w| w == 0) {
+                    card_y
+                } else {
+                    item_top
+                };
+                if vis_top < popup.overview_scroll_y {
+                    popup.overview_scroll_y = vis_top;
+                } else if item_bottom > popup.overview_scroll_y + view_h {
+                    popup.overview_scroll_y = item_bottom - view_h;
+                }
+                popup.overview_scroll_y = popup
+                    .overview_scroll_y
+                    .clamp(0.0, popup.overview_max_scroll_y);
+            }
+            popup.overview_follow_selected = false;
+        }
 
         surf.push_clip(D2D_RECT_F {
             left: 0.0,
@@ -266,6 +492,7 @@ pub fn draw_content(
             let card_h = row_heights.get(row_idx).copied().unwrap_or(80.0);
             if y + card_h >= body_top - 4.0 && y <= body_bottom + 4.0 {
                 for (col_idx, ws) in chunk.iter().enumerate() {
+                    let ws_idx = row_idx * cols + col_idx;
                     let x = BODY_PAD + col_idx as f32 * (card_w + GRID_GAP);
                     let card_r = D2D_RECT_F {
                         left: x,
@@ -438,31 +665,79 @@ pub fn draw_content(
                     // Window list inside card
                     let mut wy = card_r.top + CARD_HEADER_H + 5.0;
                     if ws.windows.is_empty() {
+                        let empty_r = D2D_RECT_F {
+                            left: card_r.left + 6.0,
+                            top: wy,
+                            right: card_r.right - 6.0,
+                            bottom: wy + WIN_ROW_H - 2.0,
+                        };
+                        let is_selected = selected_item == Some((ws_idx, None));
+                        let eh = is_hover(empty_r);
+                        if is_selected {
+                            if th.liquid_glass {
+                                surf.draw_glass_control(empty_r, 7.0, GlassControlStyle::Prominent);
+                            } else {
+                                surf.fill_rounded_rect(empty_r, 6.0, th.pill_focused_bg);
+                            }
+                            surf.stroke_rounded_rect(empty_r, 6.0, th.accent_cyan, 1.5, None);
+                        } else if eh {
+                            surf.fill_rounded_rect(empty_r, 6.0, th.card_hover);
+                        }
                         surf.draw_text(
                             ctx,
                             if is_vi { "Trống" } else { "Empty" },
-                            D2D_RECT_F {
-                                left: card_r.left + 10.0,
-                                top: wy,
-                                right: card_r.right - 10.0,
-                                bottom: wy + WIN_ROW_H - 2.0,
-                            },
+                            empty_r,
                             FontKind::Small10,
-                            th.text_muted,
+                            if is_selected {
+                                th.text_bright
+                            } else {
+                                th.text_muted
+                            },
                             TextAlign::Center,
                         );
+                        if empty_r.bottom > body_top && empty_r.top < body_bottom {
+                            let clipped = D2D_RECT_F {
+                                left: empty_r.left,
+                                top: empty_r.top.max(body_top),
+                                right: empty_r.right,
+                                bottom: empty_r.bottom.min(body_bottom),
+                            };
+                            popup.hits.push(HitRect {
+                                rect: clipped,
+                                action: HitAction::FocusWorkspace(ws.name.clone()),
+                                tooltip: None,
+                            });
+                        }
                     } else {
-                        for win in &ws.windows {
+                        for (win_idx, win) in ws.windows.iter().enumerate() {
                             let wr = D2D_RECT_F {
                                 left: card_r.left + 6.0,
                                 top: wy,
                                 right: card_r.right - 6.0,
                                 bottom: wy + WIN_ROW_H - 2.0,
                             };
+                            let is_selected = selected_item == Some((ws_idx, Some(win_idx)));
                             let wh = is_hover(wr);
-                            if win.has_focus || wh {
+                            if is_selected {
+                                if th.liquid_glass {
+                                    surf.draw_glass_control(wr, 7.0, GlassControlStyle::Prominent);
+                                } else {
+                                    surf.fill_rounded_rect(wr, 6.0, th.pill_focused_bg);
+                                }
+                                surf.stroke_rounded_rect(wr, 6.0, th.accent_cyan, 1.5, None);
+                                surf.fill_rounded_rect(
+                                    D2D_RECT_F {
+                                        left: wr.left + 2.0,
+                                        top: wr.top + 6.0,
+                                        right: wr.left + 4.5,
+                                        bottom: wr.bottom - 6.0,
+                                    },
+                                    1.2,
+                                    th.accent_cyan,
+                                );
+                            } else if win.has_focus || wh {
                                 let row_bg = if win.has_focus {
-                                    th.pill_focused_bg
+                                    th.pill_bg
                                 } else {
                                     th.card_hover
                                 };
@@ -612,9 +887,9 @@ pub fn draw_content(
         th.divider,
     );
     let hint = if is_vi {
-        "Click trái: Chuyển / Khôi phục · Click giữa: Đóng · Esc: Đóng"
+        "Mũi tên/Tab/HJKL: Chọn · Enter: Mở · Del: Đóng · 1-9: WS · Esc"
     } else {
-        "Left-click: Focus / Restore · Middle-click: Close · Esc: Close"
+        "Arrows/Tab/HJKL: Navigate · Enter: Focus · Del: Close · 1-9: WS · Esc"
     };
     surf.draw_text(
         ctx,
@@ -653,5 +928,83 @@ impl UiShell {
         if let Some(m) = self.focused_or_primary_monitor() {
             self.open_popup(PopupKind::Overview, m);
         }
+    }
+
+    fn overview_workspaces(&self) -> Vec<OverviewWorkspaceItem> {
+        self.svc
+            .state
+            .wm
+            .read()
+            .map(|wm| collect_overview_workspaces(&wm))
+            .unwrap_or_default()
+    }
+
+    pub fn overview_navigate(&mut self, dir: OverviewNavDir) {
+        let workspaces = self.overview_workspaces();
+        let next = step_overview_selection(
+            &workspaces,
+            self.popup.overview_cols,
+            self.popup.overview_selected,
+            dir,
+        );
+        self.popup.hover_pt = None;
+        self.popup.overview_selected = next;
+        self.popup.overview_follow_selected = true;
+        self.render_popup();
+    }
+
+    pub fn overview_activate_selected(&mut self) {
+        let workspaces = self.overview_workspaces();
+        let items = build_overview_nav_items(&workspaces);
+        let Some(item) = self.popup.overview_selected.and_then(|idx| items.get(idx)) else {
+            return;
+        };
+        match &item.target {
+            OverviewTarget::Window { hwnd, .. } => {
+                self.handle_action(
+                    HitAction::OverviewWindow { hwnd: *hwnd },
+                    None,
+                    false,
+                    false,
+                );
+            }
+            OverviewTarget::Workspace(name) => {
+                self.handle_action(HitAction::FocusWorkspace(name.clone()), None, false, false);
+            }
+        }
+    }
+
+    pub fn overview_close_selected(&mut self) {
+        let workspaces = self.overview_workspaces();
+        let items = build_overview_nav_items(&workspaces);
+        let Some(item) = self.popup.overview_selected.and_then(|idx| items.get(idx)) else {
+            return;
+        };
+        if let OverviewTarget::Window { hwnd, .. } = item.target {
+            self.handle_action(HitAction::OverviewWindow { hwnd }, None, false, true);
+        }
+    }
+
+    pub fn overview_jump_digit(&mut self, digit: u8) {
+        if let Some(name) = overview_digit_workspace(digit) {
+            self.handle_action(HitAction::FocusWorkspace(name), None, false, false);
+        }
+    }
+
+    pub fn overview_sync_hover(&mut self, x: f32, y: f32) -> bool {
+        let Some(action) = UiShell::hit_test(&self.popup.hits, x, y).map(|h| h.action.clone())
+        else {
+            return false;
+        };
+        let workspaces = self.overview_workspaces();
+        let Some(idx) = overview_selection_for_hit(&workspaces, &action) else {
+            return false;
+        };
+        if self.popup.overview_selected == Some(idx) {
+            return false;
+        }
+        self.popup.overview_selected = Some(idx);
+        self.popup.overview_follow_selected = false;
+        true
     }
 }

@@ -775,3 +775,333 @@ fn calendar_popup_daily_notes_renders_en_vi_frost_and_liquid_glass() {
 
     crate::core::theme::apply_preset("frost");
 }
+
+#[test]
+fn overview_keyboard_navigation_empty_single_and_multi_workspace_wrap_around() {
+    use crate::ui::popups::overview::{
+        build_overview_nav_items, clamp_overview_selection, initial_overview_selection,
+        step_overview_selection, OverviewNavDir, OverviewTarget, OverviewWindowItem,
+        OverviewWorkspaceItem,
+    };
+
+    let make_win = |hwnd: isize, focused: bool| OverviewWindowItem {
+        hwnd,
+        process_name: "app.exe".into(),
+        title: format!("Win {hwnd}"),
+        has_focus: focused,
+        is_minimized: false,
+        has_notification: false,
+    };
+    let make_ws =
+        |name: &str, focused: bool, wins: Vec<OverviewWindowItem>| OverviewWorkspaceItem {
+            name: name.into(),
+            label: name.into(),
+            monitor_tag: None,
+            layout_tag: "BSP",
+            has_focus: focused,
+            is_displayed: focused,
+            has_notification: false,
+            windows: wins,
+        };
+
+    // Empty workspaces
+    let empty: Vec<OverviewWorkspaceItem> = Vec::new();
+    assert_eq!(initial_overview_selection(&empty), None);
+    assert_eq!(clamp_overview_selection(Some(0), 0), None);
+    for dir in [
+        OverviewNavDir::Next,
+        OverviewNavDir::Prev,
+        OverviewNavDir::Left,
+        OverviewNavDir::Right,
+        OverviewNavDir::Up,
+        OverviewNavDir::Down,
+    ] {
+        assert_eq!(step_overview_selection(&empty, 1, None, dir), None);
+    }
+
+    // Single workspace with 2 windows
+    let single = vec![make_ws(
+        "1",
+        true,
+        vec![make_win(10, false), make_win(11, true)],
+    )];
+    assert_eq!(initial_overview_selection(&single), Some(1));
+    assert_eq!(
+        step_overview_selection(&single, 1, Some(1), OverviewNavDir::Next),
+        Some(0)
+    );
+    assert_eq!(
+        step_overview_selection(&single, 1, Some(0), OverviewNavDir::Prev),
+        Some(1)
+    );
+    assert_eq!(
+        step_overview_selection(&single, 1, Some(1), OverviewNavDir::Right),
+        Some(0)
+    );
+    assert_eq!(
+        step_overview_selection(&single, 1, Some(0), OverviewNavDir::Left),
+        Some(1)
+    );
+    assert_eq!(
+        step_overview_selection(&single, 1, Some(1), OverviewNavDir::Down),
+        Some(0)
+    );
+    assert_eq!(
+        step_overview_selection(&single, 1, Some(0), OverviewNavDir::Up),
+        Some(1)
+    );
+
+    // 2x2 grid: [WS1(101, 102), WS2(201)] / [WS3(empty), WS4(401, 402)]
+    let grid = vec![
+        make_ws("1", false, vec![make_win(101, false), make_win(102, false)]),
+        make_ws("2", true, vec![make_win(201, true)]),
+        make_ws("3", false, vec![]),
+        make_ws("4", false, vec![make_win(401, false), make_win(402, false)]),
+    ];
+    let items = build_overview_nav_items(&grid);
+    assert_eq!(items.len(), 6);
+    assert_eq!(
+        items[3].target,
+        OverviewTarget::Workspace("3".into()),
+        "empty workspace should be selectable as Workspace target"
+    );
+    assert_eq!(initial_overview_selection(&grid), Some(2));
+
+    // Tab / Shift+Tab linear wrap-around
+    assert_eq!(
+        step_overview_selection(&grid, 2, Some(5), OverviewNavDir::Next),
+        Some(0)
+    );
+    assert_eq!(
+        step_overview_selection(&grid, 2, Some(0), OverviewNavDir::Prev),
+        Some(5)
+    );
+
+    // Down (J) full cycle across 2 columns: 0 -> 1 -> 3 (WS3) -> 2 (WS2) -> 4 -> 5 -> 0
+    let expected_down = [0, 1, 3, 2, 4, 5, 0];
+    let mut cur = Some(0);
+    for &exp in &expected_down[1..] {
+        cur = step_overview_selection(&grid, 2, cur, OverviewNavDir::Down);
+        assert_eq!(cur, Some(exp));
+    }
+    // Up (K) is the exact inverse of Down
+    for &exp in expected_down[..expected_down.len() - 1].iter().rev() {
+        cur = step_overview_selection(&grid, 2, cur, OverviewNavDir::Up);
+        assert_eq!(cur, Some(exp));
+    }
+
+    // Right (L) / Left (H) across cards preserving clamped row index
+    // From WS1 row 1 (idx 1) -> Right -> WS2 row 0 (idx 2, clamped) -> Right -> WS3 (idx 3) -> Right -> WS4 row 0 (idx 4) -> Right -> WS1 row 0 (idx 0)
+    assert_eq!(
+        step_overview_selection(&grid, 2, Some(1), OverviewNavDir::Right),
+        Some(2)
+    );
+    assert_eq!(
+        step_overview_selection(&grid, 2, Some(2), OverviewNavDir::Right),
+        Some(3)
+    );
+    assert_eq!(
+        step_overview_selection(&grid, 2, Some(3), OverviewNavDir::Right),
+        Some(4)
+    );
+    assert_eq!(
+        step_overview_selection(&grid, 2, Some(4), OverviewNavDir::Right),
+        Some(0)
+    );
+    assert_eq!(
+        step_overview_selection(&grid, 2, Some(1), OverviewNavDir::Left),
+        Some(5)
+    );
+
+    // None initialization and out-of-bounds clamp (e.g. after Delete removes last window)
+    assert_eq!(
+        step_overview_selection(&grid, 2, None, OverviewNavDir::Next),
+        Some(0)
+    );
+    assert_eq!(
+        step_overview_selection(&grid, 2, None, OverviewNavDir::Prev),
+        Some(5)
+    );
+    assert_eq!(clamp_overview_selection(Some(9), items.len()), Some(5));
+    assert_eq!(clamp_overview_selection(None, items.len()), None);
+}
+
+#[test]
+fn overview_hover_sync_digit_jump_and_target_actions() {
+    use crate::ui::popups::overview::{
+        build_overview_nav_items, initial_overview_selection, overview_digit_workspace,
+        overview_selection_for_hit, OverviewTarget, OverviewWindowItem, OverviewWorkspaceItem,
+    };
+
+    let workspaces = vec![
+        OverviewWorkspaceItem {
+            name: "1".into(),
+            label: "1".into(),
+            monitor_tag: None,
+            layout_tag: "BSP",
+            has_focus: false,
+            is_displayed: true,
+            has_notification: false,
+            windows: vec![OverviewWindowItem {
+                hwnd: 501,
+                process_name: "code.exe".into(),
+                title: "VS Code".into(),
+                has_focus: false,
+                is_minimized: false,
+                has_notification: false,
+            }],
+        },
+        OverviewWorkspaceItem {
+            name: "2".into(),
+            label: "2".into(),
+            monitor_tag: None,
+            layout_tag: "BSP",
+            has_focus: true,
+            is_displayed: true,
+            has_notification: false,
+            windows: vec![],
+        },
+    ];
+
+    // Focused empty workspace becomes default selection when no window has focus
+    assert_eq!(initial_overview_selection(&workspaces), Some(1));
+    let items = build_overview_nav_items(&workspaces);
+    assert!(matches!(
+        items[0].target,
+        OverviewTarget::Window { hwnd: 501, .. }
+    ));
+    assert!(matches!(items[1].target, OverviewTarget::Workspace(ref n) if n == "2"));
+
+    // Hover sync maps window rows and empty workspace cards, ignores non-empty headers & close btn
+    assert_eq!(
+        overview_selection_for_hit(&workspaces, &HitAction::OverviewWindow { hwnd: 501 }),
+        Some(0)
+    );
+    assert_eq!(
+        overview_selection_for_hit(&workspaces, &HitAction::FocusWorkspace("2".into())),
+        Some(1)
+    );
+    assert_eq!(
+        overview_selection_for_hit(&workspaces, &HitAction::FocusWorkspace("1".into())),
+        None
+    );
+    assert_eq!(
+        overview_selection_for_hit(&workspaces, &HitAction::ClosePopup),
+        None
+    );
+
+    // Quick-jump digits 1..=9 work and 0 (desk) / >=10 are rejected
+    assert_eq!(overview_digit_workspace(0), None);
+    for d in 1..=9 {
+        assert_eq!(overview_digit_workspace(d), Some(d.to_string()));
+    }
+    assert_eq!(overview_digit_workspace(10), None);
+}
+
+#[test]
+fn overview_popup_keyboard_selection_renders_and_auto_scrolls_in_en_vi() {
+    use crate::core::config::Config;
+    use crate::core::state::{AppState, WmMonitor, WmState, WmWindow, WmWorkspace};
+    use crate::core::theme;
+    use crate::ui::popups::overview;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    // 8 workspaces so grid overflows 480px height and requires vertical scrolling
+    let mut workspaces = Vec::new();
+    for i in 1..=8 {
+        let windows = if i == 2 {
+            vec![]
+        } else {
+            (0..3)
+                .map(|j| WmWindow {
+                    id: format!("w{i}_{j}"),
+                    handle: i * 100 + j,
+                    title: format!("App {i}-{j}"),
+                    process_name: "notepad.exe".into(),
+                    has_focus: i == 8 && j == 2,
+                    is_minimized: j == 1,
+                    has_notification: j == 2,
+                    ..Default::default()
+                })
+                .collect()
+        };
+        workspaces.push(WmWorkspace {
+            name: i.to_string(),
+            has_focus: i == 8,
+            is_displayed: i == 8,
+            windows,
+            ..Default::default()
+        });
+    }
+    let wm = WmState {
+        monitors: vec![WmMonitor {
+            id: "m1".into(),
+            device_name: "DISPLAY1".into(),
+            workspaces,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let cfg = Config {
+                language: if lang == Lang::Vi { "vi" } else { "en" }.into(),
+                ..Default::default()
+            };
+            let state = AppState::new(cfg);
+            if let Ok(mut g) = state.wm.write() {
+                *g = wm.clone();
+            }
+
+            let items = overview::collect_overview_workspaces(&wm);
+            let nav_items = overview::build_overview_nav_items(&items);
+            let init_sel = overview::initial_overview_selection(&items);
+            assert_eq!(init_sel, Some(nav_items.len() - 1));
+
+            // Render with last window selected + follow_selected => auto-scrolls down cleanly
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Overview),
+                surface: Some(LayeredSurface::new(&ctx, 720, 480, 96.0).expect("surf")),
+                overview_selected: init_sel,
+                overview_follow_selected: true,
+                ..Default::default()
+            };
+            overview::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(
+                popup.overview_cols >= 2,
+                "overview ({preset}, {lang:?}) should record active grid columns"
+            );
+            assert!(
+                popup.overview_max_scroll_y > 0.0 && popup.overview_scroll_y > 0.0,
+                "overview ({preset}, {lang:?}) should auto-scroll to selected bottom item"
+            );
+            assert!(!popup.overview_follow_selected);
+
+            // Render with empty workspace (WS 2, nav idx 3) selected + follow_selected => scrolls back up
+            popup.hits.clear();
+            popup.overview_selected = Some(3);
+            popup.overview_follow_selected = true;
+            overview::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert_eq!(popup.overview_scroll_y, 0.0);
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(&h.action, HitAction::FocusWorkspace(n) if n == "2")),
+                "overview ({preset}, {lang:?}) should expose FocusWorkspace hit for empty workspace"
+            );
+        }
+    }
+
+    // Default state has clean cleared overview navigation fields
+    let fresh = PopupState::default();
+    assert_eq!(fresh.overview_selected, None);
+    assert_eq!(fresh.overview_cols, 1);
+    assert!(!fresh.overview_follow_selected);
+
+    crate::core::theme::apply_preset("frost");
+}
