@@ -470,6 +470,7 @@ pub struct PopupState {
     // Switcher
     pub switcher_entries: Vec<crate::core::state::SwitcherEntry>,
     pub switcher_selected: usize,
+    pub switcher_alt_mode: bool,
     pub switcher_query: String,
     pub switcher_ime_comp: String,
     pub switcher_high_surrogate: Option<u16>,
@@ -593,6 +594,7 @@ impl Default for PopupState {
             palette_inspect: None,
             switcher_entries: Vec::new(),
             switcher_selected: 0,
+            switcher_alt_mode: false,
             switcher_query: String::new(),
             switcher_ime_comp: String::new(),
             switcher_high_surrogate: None,
@@ -694,6 +696,7 @@ impl PopupState {
     }
 
     pub fn clear_switcher_state(&mut self) {
+        self.switcher_alt_mode = false;
         self.switcher_query.clear();
         self.switcher_ime_comp.clear();
         self.switcher_high_surrogate = None;

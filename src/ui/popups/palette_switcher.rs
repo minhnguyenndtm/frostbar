@@ -446,6 +446,7 @@ impl UiShell {
             if self.popup.kind != Some(PopupKind::Switcher) {
                 return;
             }
+            self.popup.switcher_alt_mode = true;
         }
         let len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
         if len == 0 {

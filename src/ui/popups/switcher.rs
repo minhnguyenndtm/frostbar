@@ -279,76 +279,81 @@ pub fn render(
         TextAlign::Left,
     );
 
-    // Search input box (left column)
-    let search_r = D2D_RECT_F {
-        left: 10.0,
-        top: SEARCH_TOP,
-        right: split_x - 10.0,
-        bottom: SEARCH_BOTTOM,
-    };
-    surf.fill_rounded_rect(
-        search_r,
-        if th.liquid_glass { 10.0 } else { 7.0 },
-        th.card_bg,
-    );
-    surf.stroke_rounded_rect(
-        search_r,
-        if th.liquid_glass { 10.0 } else { 7.0 },
-        if !eff_query.is_empty() {
-            th.accent_cyan
+    // Search input box (hidden in Alt+Tab mode where holding Alt prevents typing)
+    let list_top = if popup.switcher_alt_mode {
+        SEARCH_TOP
+    } else {
+        let search_r = D2D_RECT_F {
+            left: 10.0,
+            top: SEARCH_TOP,
+            right: split_x - 10.0,
+            bottom: SEARCH_BOTTOM,
+        };
+        surf.fill_rounded_rect(
+            search_r,
+            if th.liquid_glass { 10.0 } else { 7.0 },
+            th.card_bg,
+        );
+        surf.stroke_rounded_rect(
+            search_r,
+            if th.liquid_glass { 10.0 } else { 7.0 },
+            if !eff_query.is_empty() {
+                th.accent_cyan
+            } else {
+                th.border_subtle
+            },
+            1.0,
+            None,
+        );
+        let placeholder = if lang == Lang::Vi {
+            "Gõ để lọc..."
         } else {
-            th.border_subtle
-        },
-        1.0,
-        None,
-    );
-    let placeholder = if lang == Lang::Vi {
-        "Gõ để lọc..."
-    } else {
-        "Type to filter..."
-    };
-    let search_text_r = D2D_RECT_F {
-        left: search_r.left + 10.0,
-        top: search_r.top,
-        right: search_r.right - 10.0,
-        bottom: search_r.bottom,
-    };
-    if eff_query.is_empty() {
-        surf.draw_text(
-            ctx,
-            placeholder,
-            search_text_r,
-            FontKind::Small11,
-            th.text_muted,
-            TextAlign::Left,
-        );
-    } else {
-        surf.draw_text(
-            ctx,
-            &eff_query,
-            search_text_r,
-            FontKind::Small11,
-            th.text_bright,
-            TextAlign::Left,
-        );
-        if !popup.switcher_ime_comp.is_empty() {
-            let prefix_w = ctx.measure_text(&popup.switcher_query, FontKind::Small11);
-            let comp_w = ctx.measure_text(&popup.switcher_ime_comp, FontKind::Small11);
-            let ux = (search_text_r.left + prefix_w).min(search_text_r.right);
-            let ux_end = (ux + comp_w).min(search_text_r.right);
-            if ux_end > ux {
-                surf.fill_rect(
-                    D2D_RECT_F {
-                        left: ux,
-                        top: search_r.bottom - 5.0,
-                        right: ux_end,
-                        bottom: search_r.bottom - 3.5,
-                    },
-                    th.accent_cyan,
-                );
+            "Type to filter..."
+        };
+        let search_text_r = D2D_RECT_F {
+            left: search_r.left + 10.0,
+            top: search_r.top,
+            right: search_r.right - 10.0,
+            bottom: search_r.bottom,
+        };
+        if eff_query.is_empty() {
+            surf.draw_text(
+                ctx,
+                placeholder,
+                search_text_r,
+                FontKind::Small11,
+                th.text_muted,
+                TextAlign::Left,
+            );
+        } else {
+            surf.draw_text(
+                ctx,
+                &eff_query,
+                search_text_r,
+                FontKind::Small11,
+                th.text_bright,
+                TextAlign::Left,
+            );
+            if !popup.switcher_ime_comp.is_empty() {
+                let prefix_w = ctx.measure_text(&popup.switcher_query, FontKind::Small11);
+                let comp_w = ctx.measure_text(&popup.switcher_ime_comp, FontKind::Small11);
+                let ux = (search_text_r.left + prefix_w).min(search_text_r.right);
+                let ux_end = (ux + comp_w).min(search_text_r.right);
+                if ux_end > ux {
+                    surf.fill_rect(
+                        D2D_RECT_F {
+                            left: ux,
+                            top: search_r.bottom - 5.0,
+                            right: ux_end,
+                            bottom: search_r.bottom - 3.5,
+                        },
+                        th.accent_cyan,
+                    );
+                }
             }
         }
-    }
+        LIST_TOP
+    };
 
     // Vertical divider between list and preview columns
     surf.fill_rect(
@@ -361,9 +366,9 @@ pub fn render(
         th.divider,
     );
 
-    let footer_top = (h - FOOTER_H).max(LIST_TOP);
-    let list_bottom = (footer_top - 4.0).max(LIST_TOP);
-    let view_h = (list_bottom - LIST_TOP).max(0.0);
+    let footer_top = (h - FOOTER_H).max(list_top);
+    let list_bottom = (footer_top - 4.0).max(list_top);
+    let view_h = (list_bottom - list_top).max(0.0);
     let visible = ((view_h / ROW_H).floor() as usize).max(1);
     let len = indices.len();
     let selected_pos = if len == 0 {
@@ -387,7 +392,7 @@ pub fn render(
             empty_msg,
             D2D_RECT_F {
                 left: 12.0,
-                top: LIST_TOP,
+                top: list_top,
                 right: split_x - 10.0,
                 bottom: list_bottom,
             },
@@ -410,13 +415,13 @@ pub fn render(
 
         surf.push_clip(D2D_RECT_F {
             left: 0.0,
-            top: LIST_TOP,
+            top: list_top,
             right: split_x,
             bottom: list_bottom,
         });
         if th.liquid_glass {
             let rel_sel = selected_pos - start;
-            let y0 = LIST_TOP + rel_sel as f32 * ROW_H;
+            let y0 = list_top + rel_sel as f32 * ROW_H;
             let rh = ((y0 + ROW_H - 2.0).min(list_bottom) - y0).max(1.0);
             if crate::surface::system_reduce_motion() {
                 popup.list_droplet.snap_to(y0, rh);
@@ -432,7 +437,7 @@ pub fn render(
 
         for (rel, pos) in (start..end).enumerate() {
             let entry = &popup.switcher_entries[indices[pos]];
-            let y0 = LIST_TOP + rel as f32 * ROW_H;
+            let y0 = list_top + rel as f32 * ROW_H;
             let rr = D2D_RECT_F {
                 left: 10.0,
                 top: y0,
@@ -577,7 +582,7 @@ pub fn render(
         if len > visible && view_h > 0.0 {
             let thumb_h = (view_h * (visible as f32 / len as f32)).max(22.0);
             let max_start = (len - visible) as f32;
-            let ty = LIST_TOP + (start as f32 / max_start) * (view_h - thumb_h);
+            let ty = list_top + (start as f32 / max_start) * (view_h - thumb_h);
             surf.fill_rounded_rect(
                 D2D_RECT_F {
                     left: split_x - 8.0,
@@ -805,9 +810,18 @@ pub fn render(
         },
         th.divider,
     );
+    let footer_hint = if popup.switcher_alt_mode {
+        if lang == Lang::Vi {
+            "Tab/Shift+Tab Chọn · Thả Alt Chuyển · Esc Hủy"
+        } else {
+            "Tab/Shift+Tab Next · Release Alt Switch · Esc Cancel"
+        }
+    } else {
+        s.switcher_hint
+    };
     surf.draw_text(
         ctx,
-        s.switcher_hint,
+        footer_hint,
         D2D_RECT_F {
             left: 12.0,
             top: footer_top + 1.0,
