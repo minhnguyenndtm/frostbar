@@ -422,11 +422,13 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
             // prior instance before scan_initial_windows() and apply_layout() overwrite it.
             unhide_all_tracked();
             rt.scan_initial_windows();
-            let session_file = crate::wm::session::session_path();
-            if let Some(snap) = crate::wm::session::load_session(&session_file) {
-                let live: HashSet<isize> = rt.tree.windows.keys().copied().collect();
-                crate::wm::session::apply_session(&mut rt.tree, &snap, &live);
-                rt.apply_layout(false, false);
+            if !rt.state.is_try_mode() {
+                let session_file = crate::wm::session::session_path();
+                if let Some(snap) = crate::wm::session::load_session(&session_file) {
+                    let live: HashSet<isize> = rt.tree.windows.keys().copied().collect();
+                    crate::wm::session::apply_session(&mut rt.tree, &snap, &live);
+                    rt.apply_layout(false, false);
+                }
             }
             rt.sync_pointer_timer();
             WM_RT.with(|cell| *cell.borrow_mut() = Some(rt));
@@ -453,7 +455,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
             WM_RT.with(|cell| {
                 if let Ok(mut b) = cell.try_borrow_mut() {
                     if let Some(rt) = b.as_mut() {
-                        if !rt.cfg.startup_apps.is_empty() {
+                        if !rt.state.is_try_mode() && !rt.cfg.startup_apps.is_empty() {
                             rt.launch_startup_apps(true);
                         }
                     }

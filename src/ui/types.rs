@@ -88,14 +88,16 @@ pub enum HitAction {
     ToggleTilingDir,
     TogglePause,
     DisableBindingMode(String),
-    FocusWindow(String),            // container id
-    ToggleBarWindow(isize),         // hwnd (bar icon click: restore / focus / minimize)
+    FocusWindow(String),    // container id
+    ToggleBarWindow(isize), // hwnd (bar icon click: restore / focus / minimize)
+    PinnedBarApp { pin_idx: usize, hwnd: Option<isize> },
     OverviewWindow { hwnd: isize }, // left-click focus/restore, middle-click close
     OverviewFocusSearch,
     CloseWindow(isize), // hwnd
     // Status tooltips (read-only)
     NetworkInfo,
     BatteryInfo,
+    TryModeInfo,
     // Custom Bar Pills (B036)
     PomodoroToggle,
     PomodoroReset,
@@ -198,12 +200,14 @@ pub struct HitRect {
 pub enum BarDropTarget {
     Workspace(String),
     Window(isize),
+    PinnedSlot(usize),
 }
 
 /// Active or pending left-button drag state for a bar app icon.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BarDragState {
     pub source_hwnd: isize,
+    pub source_pin_idx: Option<usize>,
     pub start_pt: (f32, f32),
     pub current_pt: (f32, f32),
     pub active: bool,
@@ -297,6 +301,7 @@ pub struct BarWindow {
     pub monitor: MonitorInfo,
     pub(super) tray_bmps: HashMap<String, (u64, ID2D1Bitmap)>,
     pub(super) app_icon_bmps: HashMap<isize, Option<ID2D1Bitmap>>,
+    pub(super) pinned_icon_bmps: HashMap<String, Option<ID2D1Bitmap>>,
     pub surface: LayeredSurface,
     pub hits: Vec<HitRect>,
     pub tray_scroll_rect: Option<D2D_RECT_F>,
@@ -356,6 +361,11 @@ impl BarWindow {
 
     pub fn prune_app_icon_bmps(&mut self, valid_hwnds: &[isize]) {
         self.app_icon_bmps.retain(|h, _| valid_hwnds.contains(h));
+    }
+
+    pub fn prune_pinned_icon_bmps(&mut self, valid_cmds: &[&str]) {
+        self.pinned_icon_bmps
+            .retain(|k, _| valid_cmds.iter().any(|c| c == &k.as_str()));
     }
 
     pub fn autohide_is_animating(&self) -> bool {

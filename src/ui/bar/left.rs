@@ -3,13 +3,11 @@ use std::collections::HashMap;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 
-use super::measure::{APP_EXTRA_W, APP_ICON_GAP, APP_ICON_W};
+use super::measure::{BarAppSlot, APP_EXTRA_W, APP_ICON_GAP, APP_ICON_W};
 use super::DockCtx;
 use crate::core::config::BarModulesConfig;
 use crate::core::i18n::Strings;
-use crate::core::state::{
-    window_has_audio, AppAudioSession, WmMonitor, WmState, WmWindow, WmWorkspace,
-};
+use crate::core::state::{window_has_audio, AppAudioSession, WmMonitor, WmState, WmWorkspace};
 use crate::core::theme::{self, icons};
 use crate::surface::{
     rect_contains, D2DContext, FontKind, GlassControlStyle, LayeredSurface, LiquidDroplet,
@@ -24,11 +22,12 @@ pub(super) struct LeftParams<'a> {
     pub wm: &'a WmState,
     pub gl_mon: Option<&'a WmMonitor>,
     pub mods: &'a BarModulesConfig,
+    pub try_mode: bool,
     pub show_ws_count: bool,
     pub show_app_icons: bool,
     pub left_rect: D2D_RECT_F,
     pub ws_widths: &'a [f32],
-    pub displayed_wins: &'a [WmWindow],
+    pub app_slots: &'a [BarAppSlot],
     pub audio_sessions: &'a [AppAudioSession],
     pub visible_count: usize,
     pub extra_count: usize,
@@ -40,6 +39,7 @@ pub(super) struct LeftParams<'a> {
     pub drag: Option<&'a BarDragState>,
     pub dock: DockCtx,
     pub app_icon_bmps: &'a mut HashMap<isize, Option<ID2D1Bitmap>>,
+    pub pinned_icon_bmps: &'a mut HashMap<String, Option<ID2D1Bitmap>>,
     pub hits: &'a mut Vec<HitRect>,
     pub ws_scroll_rect: &'a mut Option<D2D_RECT_F>,
     pub win_scroll_rect: &'a mut Option<D2D_RECT_F>,
@@ -200,11 +200,12 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         wm,
         gl_mon,
         mods,
+        try_mode,
         show_ws_count,
         show_app_icons,
         left_rect,
         ws_widths,
-        displayed_wins,
+        app_slots,
         audio_sessions,
         visible_count,
         extra_count,
@@ -216,6 +217,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         drag,
         dock,
         app_icon_bmps,
+        pinned_icon_bmps,
         hits,
         ws_scroll_rect,
         win_scroll_rect,
@@ -374,6 +376,41 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             ws_droplet.clear();
         }
 
+        if try_mode {
+            if has_prev {
+                lx += gap;
+            }
+            let tr = D2D_RECT_F {
+                left: lx,
+                top: v22_t,
+                right: lx + 38.0,
+                bottom: v22_b,
+            };
+            dock.lift(surf, tr, ws_r, true, || {
+                if th.liquid_glass {
+                    surf.draw_glass_control(tr, ws_r, GlassControlStyle::Accent);
+                } else {
+                    surf.fill_rounded_rect(tr, ws_r, th.binding_bg);
+                    surf.stroke_rounded_rect(tr, ws_r, th.binding_border, 1.0, None);
+                }
+                surf.draw_text(
+                    ctx,
+                    "TRY",
+                    tr,
+                    FontKind::Small10Semi,
+                    th.accent_cyan,
+                    TextAlign::Center,
+                );
+            });
+            hits.push(HitRect {
+                rect: tr,
+                action: HitAction::TryModeInfo,
+                tooltip: Some(s.toast_try_mode.into()),
+            });
+            lx += 38.0;
+            has_prev = true;
+        }
+
         if wm.paused {
             if has_prev {
                 lx += gap;
@@ -515,171 +552,279 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
             let icons_start = lx;
             let high_contrast = crate::surface::system_high_contrast();
             let reduce_tp = crate::surface::system_reduce_transparency();
-            for win in displayed_wins.iter().take(visible_count) {
+            for slot in app_slots.iter().take(visible_count) {
                 let pr = D2D_RECT_F {
                     left: lx,
                     top: v22_t,
                     right: lx + APP_ICON_W,
                     bottom: v22_b,
                 };
-                let is_focused = win.has_focus && !win.is_minimized;
-                let is_minimized = win.is_minimized;
-                let has_audio = window_has_audio(win.pid, audio_sessions);
-                let is_drag_source = drag.is_some_and(|d| d.source_hwnd == win.handle);
-                let is_drop_target = drag.is_some_and(
-                    |d| matches!(d.target, Some(BarDropTarget::Window(t)) if t == win.handle),
-                );
                 let icon_hov = is_hover(pr);
-                let base_lift = if (is_focused || is_drop_target) && !reduce_motion {
-                    0.52
-                } else {
-                    0.0
-                };
-                let pill_shadow = is_focused || is_drop_target || !(th.liquid_glass && icon_hov);
-                if is_focused && reduce_motion {
-                    // Static elevation shadow when Reduce Motion disables transform lift.
-                    surf.fill_rounded_rect(
-                        D2D_RECT_F {
-                            left: pr.left - 0.8,
-                            top: pr.top + 0.8,
-                            right: pr.right + 0.8,
-                            bottom: pr.bottom + 1.8,
-                        },
-                        icon_r + 1.0,
-                        D2D1_COLOR_F {
-                            r: 0.0,
-                            g: 0.0,
-                            b: 0.0,
-                            a: if th.is_light { 0.07 } else { 0.14 },
-                        },
-                    );
-                }
-                dock.lift_with_floor(surf, pr, base_lift, icon_r, pill_shadow, || {
-                    if is_drop_target {
-                        if th.liquid_glass {
-                            surf.draw_glass_control(pr, icon_r, GlassControlStyle::Accent);
+                match slot {
+                    BarAppSlot::PinnedIdle { pin_idx, pin } => {
+                        let is_drag_source =
+                            drag.is_some_and(|d| d.source_pin_idx == Some(*pin_idx));
+                        let is_drop_target = drag.is_some_and(|d| {
+                            matches!(d.target, Some(BarDropTarget::PinnedSlot(t)) if t == *pin_idx)
+                        });
+                        let base_lift = if is_drop_target && !reduce_motion {
+                            0.52
                         } else {
-                            let mut fill = th.accent_cyan;
-                            fill.a = 0.22;
-                            surf.fill_rounded_rect(pr, icon_r, fill);
-                        }
-                        surf.stroke_rounded_rect(pr, icon_r, th.accent_cyan, 1.5, None);
-                    } else if is_drag_source {
-                        let mut border = th.accent_cyan;
-                        border.a = 0.65;
-                        surf.stroke_rounded_rect(pr, icon_r, border, 1.0, None);
-                    } else if is_focused {
-                        if th.liquid_glass {
-                            surf.draw_glass_control(pr, icon_r, GlassControlStyle::Hover);
-                        } else {
-                            surf.fill_rounded_rect(pr, icon_r, th.ws_hover_bg);
-                            surf.stroke_rounded_rect(pr, icon_r, th.ws_hover_border, 1.0, None);
-                        }
-                    } else if !th.liquid_glass && icon_hov {
-                        surf.fill_rounded_rect(pr, icon_r, th.ws_hover_bg);
-                        surf.stroke_rounded_rect(pr, icon_r, th.ws_hover_border, 1.0, None);
-                    }
-
-                    let slot_h = (pr.bottom - pr.top).max(12.0);
-                    let icon_sz = (slot_h - 6.0).clamp(12.0, 16.0);
-                    let icon_l = ((pr.left + pr.right - icon_sz) * 0.5).round();
-                    let icon_t = (pr.top + 2.0).round();
-                    let icon_rect = D2D_RECT_F {
-                        left: icon_l,
-                        top: icon_t,
-                        right: icon_l + icon_sz,
-                        bottom: icon_t + icon_sz,
-                    };
-                    let opacity = if is_drag_source {
-                        if is_minimized {
-                            0.35
-                        } else {
-                            0.55
-                        }
-                    } else if is_minimized {
-                        if icon_hov {
-                            0.80
-                        } else {
-                            0.42
-                        }
-                    } else {
-                        1.0
-                    };
-                    let glyph_col = if is_focused {
-                        th.text_bright
-                    } else if icon_hov {
-                        th.text
-                    } else {
-                        th.text_muted
-                    };
-                    crate::ui::popups::app_icon::draw_app_icon_bare(
-                        ctx,
-                        surf,
-                        app_icon_bmps,
-                        win.handle,
-                        &win.process_name,
-                        icon_rect,
-                        glyph_col,
-                        opacity,
-                    );
-
-                    let cx = (pr.left + pr.right) * 0.5;
-                    if is_focused {
-                        let bar = D2D_RECT_F {
-                            left: (cx - 5.0).round(),
-                            top: pr.bottom - 3.0,
-                            right: (cx + 5.0).round(),
-                            bottom: pr.bottom - 1.0,
+                            0.0
                         };
-                        if !high_contrast && !reduce_tp && !(th.liquid_glass && th.is_light) {
-                            let mut glow = th.accent_cyan;
-                            glow.a = 0.28;
+                        let pill_shadow = is_drop_target || !(th.liquid_glass && icon_hov);
+                        dock.lift_with_floor(surf, pr, base_lift, icon_r, pill_shadow, || {
+                            if is_drop_target {
+                                if th.liquid_glass {
+                                    surf.draw_glass_control(pr, icon_r, GlassControlStyle::Accent);
+                                } else {
+                                    let mut fill = th.accent_cyan;
+                                    fill.a = 0.22;
+                                    surf.fill_rounded_rect(pr, icon_r, fill);
+                                }
+                                surf.stroke_rounded_rect(pr, icon_r, th.accent_cyan, 1.5, None);
+                            } else if is_drag_source {
+                                let mut border = th.accent_cyan;
+                                border.a = 0.65;
+                                surf.stroke_rounded_rect(pr, icon_r, border, 1.0, None);
+                            } else if !th.liquid_glass && icon_hov {
+                                surf.fill_rounded_rect(pr, icon_r, th.ws_hover_bg);
+                                surf.stroke_rounded_rect(pr, icon_r, th.ws_hover_border, 1.0, None);
+                            }
+                            let slot_h = (pr.bottom - pr.top).max(12.0);
+                            let icon_sz = (slot_h - 6.0).clamp(12.0, 16.0);
+                            let icon_l = ((pr.left + pr.right - icon_sz) * 0.5).round();
+                            let icon_t = (pr.top + 3.0).round();
+                            let icon_rect = D2D_RECT_F {
+                                left: icon_l,
+                                top: icon_t,
+                                right: icon_l + icon_sz,
+                                bottom: icon_t + icon_sz,
+                            };
+                            let opacity = if is_drag_source {
+                                0.40
+                            } else if icon_hov {
+                                1.0
+                            } else {
+                                0.78
+                            };
+                            let glyph_col = if icon_hov { th.text } else { th.text_muted };
+                            crate::ui::popups::app_icon::draw_pinned_app_icon(
+                                ctx,
+                                surf,
+                                pinned_icon_bmps,
+                                &pin.command,
+                                &pin.process,
+                                icon_rect,
+                                glyph_col,
+                                opacity,
+                            );
+                        });
+                        let label = if pin.label.is_empty() {
+                            &pin.process
+                        } else {
+                            &pin.label
+                        };
+                        hits.push(HitRect {
+                            rect: pr,
+                            action: HitAction::PinnedBarApp {
+                                pin_idx: *pin_idx,
+                                hwnd: None,
+                            },
+                            tooltip: Some(format!("{label} — {}", s.pinned_launch_tip)),
+                        });
+                        lx += APP_ICON_W + APP_ICON_GAP;
+                        continue;
+                    }
+                    BarAppSlot::PinnedRunning { win, .. } | BarAppSlot::Running { win } => {
+                        let pin_opt = match slot {
+                            BarAppSlot::PinnedRunning { pin_idx, .. } => Some(*pin_idx),
+                            _ => None,
+                        };
+                        let is_focused = win.has_focus && !win.is_minimized;
+                        let is_minimized = win.is_minimized;
+                        let has_audio = window_has_audio(win.pid, audio_sessions);
+                        let is_drag_source = drag.is_some_and(|d| {
+                            d.source_hwnd == win.handle
+                                || (pin_opt.is_some() && d.source_pin_idx == pin_opt)
+                        });
+                        let is_drop_target = drag.is_some_and(|d| match &d.target {
+                            Some(BarDropTarget::Window(t)) => *t == win.handle,
+                            Some(BarDropTarget::PinnedSlot(t)) => pin_opt == Some(*t),
+                            _ => false,
+                        });
+                        let base_lift = if (is_focused || is_drop_target) && !reduce_motion {
+                            0.52
+                        } else {
+                            0.0
+                        };
+                        let pill_shadow =
+                            is_focused || is_drop_target || !(th.liquid_glass && icon_hov);
+                        if is_focused && reduce_motion {
                             surf.fill_rounded_rect(
                                 D2D_RECT_F {
-                                    left: bar.left - 1.5,
-                                    top: bar.top - 0.5,
-                                    right: bar.right + 1.5,
-                                    bottom: bar.bottom + 0.5,
+                                    left: pr.left - 0.8,
+                                    top: pr.top + 0.8,
+                                    right: pr.right + 0.8,
+                                    bottom: pr.bottom + 1.8,
                                 },
-                                1.5,
-                                glow,
+                                icon_r + 1.0,
+                                D2D1_COLOR_F {
+                                    r: 0.0,
+                                    g: 0.0,
+                                    b: 0.0,
+                                    a: if th.is_light { 0.07 } else { 0.14 },
+                                },
                             );
                         }
-                        surf.fill_rounded_rect(bar, 1.0, th.accent_cyan);
-                    } else if !is_minimized {
-                        let mut dot = th.text;
-                        dot.a = if icon_hov { 0.85 } else { 0.50 };
-                        surf.fill_circle(cx, pr.bottom - 2.0, 1.35, dot);
-                    }
+                        dock.lift_with_floor(surf, pr, base_lift, icon_r, pill_shadow, || {
+                            if is_drop_target {
+                                if th.liquid_glass {
+                                    surf.draw_glass_control(pr, icon_r, GlassControlStyle::Accent);
+                                } else {
+                                    let mut fill = th.accent_cyan;
+                                    fill.a = 0.22;
+                                    surf.fill_rounded_rect(pr, icon_r, fill);
+                                }
+                                surf.stroke_rounded_rect(pr, icon_r, th.accent_cyan, 1.5, None);
+                            } else if is_drag_source {
+                                let mut border = th.accent_cyan;
+                                border.a = 0.65;
+                                surf.stroke_rounded_rect(pr, icon_r, border, 1.0, None);
+                            } else if is_focused {
+                                if th.liquid_glass {
+                                    surf.draw_glass_control(pr, icon_r, GlassControlStyle::Hover);
+                                } else {
+                                    surf.fill_rounded_rect(pr, icon_r, th.ws_hover_bg);
+                                    surf.stroke_rounded_rect(
+                                        pr,
+                                        icon_r,
+                                        th.ws_hover_border,
+                                        1.0,
+                                        None,
+                                    );
+                                }
+                            } else if !th.liquid_glass && icon_hov {
+                                surf.fill_rounded_rect(pr, icon_r, th.ws_hover_bg);
+                                surf.stroke_rounded_rect(pr, icon_r, th.ws_hover_border, 1.0, None);
+                            }
 
-                    if win.has_notification && !is_focused {
-                        let nx = pr.right - 4.0;
-                        let ny = pr.top + 4.0;
-                        if !high_contrast && !reduce_tp {
-                            let mut halo = th.ws_prev_dot;
-                            halo.a = 0.30;
-                            surf.fill_circle(nx, ny, 3.2, halo);
-                        }
-                        surf.fill_circle(nx, ny, 2.0, th.ws_prev_dot);
-                    }
+                            let slot_h = (pr.bottom - pr.top).max(12.0);
+                            let icon_sz = (slot_h - 6.0).clamp(12.0, 16.0);
+                            let icon_l = ((pr.left + pr.right - icon_sz) * 0.5).round();
+                            let icon_t = (pr.top + 2.0).round();
+                            let icon_rect = D2D_RECT_F {
+                                left: icon_l,
+                                top: icon_t,
+                                right: icon_l + icon_sz,
+                                bottom: icon_t + icon_sz,
+                            };
+                            let opacity = if is_drag_source {
+                                if is_minimized {
+                                    0.35
+                                } else {
+                                    0.55
+                                }
+                            } else if is_minimized {
+                                if icon_hov {
+                                    0.80
+                                } else {
+                                    0.42
+                                }
+                            } else {
+                                1.0
+                            };
+                            let glyph_col = if is_focused {
+                                th.text_bright
+                            } else if icon_hov {
+                                th.text
+                            } else {
+                                th.text_muted
+                            };
+                            crate::ui::popups::app_icon::draw_app_icon_bare(
+                                ctx,
+                                surf,
+                                app_icon_bmps,
+                                win.handle,
+                                &win.process_name,
+                                icon_rect,
+                                glyph_col,
+                                opacity,
+                            );
 
-                    if has_audio {
-                        draw_app_audio_badge(surf, pr, &th, high_contrast);
+                            let cx = (pr.left + pr.right) * 0.5;
+                            if is_focused {
+                                let bar = D2D_RECT_F {
+                                    left: (cx - 5.0).round(),
+                                    top: pr.bottom - 3.0,
+                                    right: (cx + 5.0).round(),
+                                    bottom: pr.bottom - 1.0,
+                                };
+                                if !high_contrast && !reduce_tp && !(th.liquid_glass && th.is_light)
+                                {
+                                    let mut glow = th.accent_cyan;
+                                    glow.a = 0.28;
+                                    surf.fill_rounded_rect(
+                                        D2D_RECT_F {
+                                            left: bar.left - 1.5,
+                                            top: bar.top - 0.5,
+                                            right: bar.right + 1.5,
+                                            bottom: bar.bottom + 0.5,
+                                        },
+                                        1.5,
+                                        glow,
+                                    );
+                                }
+                                surf.fill_rounded_rect(bar, 1.0, th.accent_cyan);
+                            } else if !is_minimized {
+                                let mut dot = th.text;
+                                dot.a = if icon_hov { 0.85 } else { 0.50 };
+                                surf.fill_circle(cx, pr.bottom - 2.0, 1.35, dot);
+                            }
+
+                            if win.has_notification && !is_focused {
+                                let nx = pr.right - 4.0;
+                                let ny = pr.top + 4.0;
+                                if !high_contrast && !reduce_tp {
+                                    let mut halo = th.ws_prev_dot;
+                                    halo.a = 0.30;
+                                    surf.fill_circle(nx, ny, 3.2, halo);
+                                }
+                                surf.fill_circle(nx, ny, 2.0, th.ws_prev_dot);
+                            }
+
+                            if has_audio {
+                                draw_app_audio_badge(surf, pr, &th, high_contrast);
+                            }
+                        });
+                        let base_tip = format_bar_window_tooltip(
+                            &win.title,
+                            &win.process_name,
+                            is_minimized,
+                            has_audio,
+                            s,
+                        );
+                        let (action, tip) = match pin_opt {
+                            Some(pin_idx) => (
+                                HitAction::PinnedBarApp {
+                                    pin_idx,
+                                    hwnd: Some(win.handle),
+                                },
+                                format!("{base_tip} · {}", s.pinned_running_hint),
+                            ),
+                            None => (
+                                HitAction::ToggleBarWindow(win.handle),
+                                format!("{base_tip} · {}", s.pin_app_hint),
+                            ),
+                        };
+                        hits.push(HitRect {
+                            rect: pr,
+                            action,
+                            tooltip: Some(tip),
+                        });
+                        lx += APP_ICON_W + APP_ICON_GAP;
                     }
-                });
-                let tip = format_bar_window_tooltip(
-                    &win.title,
-                    &win.process_name,
-                    is_minimized,
-                    has_audio,
-                    s,
-                );
-                hits.push(HitRect {
-                    rect: pr,
-                    action: HitAction::ToggleBarWindow(win.handle),
-                    tooltip: Some(tip),
-                });
-                lx += APP_ICON_W + APP_ICON_GAP;
+                }
             }
             if visible_count > 0 {
                 *win_scroll_rect = Some(D2D_RECT_F {
@@ -748,6 +893,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::state::WmWindow;
 
     fn ws_with(name: &str, processes: &[&str]) -> WmWorkspace {
         WmWorkspace {

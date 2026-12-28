@@ -1076,6 +1076,7 @@ fn bar_render_app_drag_highlights_source_and_drop_targets_across_themes() {
             let mut bw_pending = offscreen_bar(&ctx);
             bw_pending.drag = Some(BarDragState {
                 source_hwnd: 3001,
+                source_pin_idx: None,
                 start_pt: (win1_rect.left + 4.0, 16.0),
                 current_pt: (win1_rect.left + 6.0, 16.0),
                 active: false,
@@ -1092,6 +1093,7 @@ fn bar_render_app_drag_highlights_source_and_drop_targets_across_themes() {
             let mut bw_drag_ws = offscreen_bar(&ctx);
             bw_drag_ws.drag = Some(BarDragState {
                 source_hwnd: 3001,
+                source_pin_idx: None,
                 start_pt: (win1_rect.left + 4.0, 16.0),
                 current_pt: (ws1_rect.left + 4.0, 16.0),
                 active: true,
@@ -1114,6 +1116,7 @@ fn bar_render_app_drag_highlights_source_and_drop_targets_across_themes() {
             let mut bw_drag_win = offscreen_bar(&ctx);
             bw_drag_win.drag = Some(BarDragState {
                 source_hwnd: 3001,
+                source_pin_idx: None,
                 start_pt: (win1_rect.left + 4.0, 16.0),
                 current_pt: (win2_rect.left + 4.0, 16.0),
                 active: true,
@@ -1128,4 +1131,283 @@ fn bar_render_app_drag_highlights_source_and_drop_targets_across_themes() {
         }
     }
     theme::apply_preset("frost");
+}
+
+#[test]
+fn bottom_bar_geometry_autohide_and_popup_flip() {
+    use crate::ui::{MonitorInfo, PopupKind, UiShell};
+    use crate::wm::tree::{MonitorRect, Rect, WmTree};
+
+    let mon = MonitorInfo {
+        device_name: r"\\.\DISPLAY2".into(),
+        left: -1920,
+        top: -100,
+        right: 0,
+        bottom: 980,
+        is_primary: false,
+        dpi: 120.0, // 1.25x
+    };
+    let top_y = bar::bar_edge_y(&mon, 32, 6, false);
+    let bot_y = bar::bar_edge_y(&mon, 32, 6, true);
+    assert_eq!(top_y, -100 + 8);
+    assert_eq!(bot_y, 980 - 48);
+    assert_eq!(bar::bar_window_y(&mon, 32, 6, 6.0, true), bot_y - 8);
+
+    // Autohide bottom reveal / hide hysteresis
+    assert!(!bar::should_show_autohide_bar_for_monitor_edge(
+        Some((-500, -100)),
+        &mon,
+        32,
+        6,
+        false,
+        false,
+        true
+    ));
+    assert!(bar::should_show_autohide_bar_for_monitor_edge(
+        Some((-500, 978)),
+        &mon,
+        32,
+        6,
+        false,
+        false,
+        true
+    ));
+    assert!(bar::should_show_autohide_bar_for_monitor_edge(
+        Some((-500, 930)),
+        &mon,
+        32,
+        6,
+        true,
+        false,
+        true
+    ));
+    assert!(!bar::should_show_autohide_bar_for_monitor_edge(
+        Some((-500, 800)),
+        &mon,
+        32,
+        6,
+        true,
+        false,
+        true
+    ));
+    let (dy_top, a0) = bar::autohide_present_params_for_edge(32, 6, 1.0, 0.0, false);
+    let (dy_bot, _) = bar::autohide_present_params_for_edge(32, 6, 1.0, 0.0, true);
+    assert!(dy_top < 0 && dy_bot > 0 && a0 == 0);
+    assert_eq!(
+        bar::autohide_present_params_for_edge(32, 6, 1.25, 1.0, true),
+        (0, 255)
+    );
+
+    // Bar-anchored popups flip cleanly above the bottom bar at 125% DPI and negative coords
+    for kind in [
+        PopupKind::Calendar,
+        PopupKind::Media,
+        PopupKind::Control,
+        PopupKind::System,
+        PopupKind::Palette,
+    ] {
+        let (x, y, _lw, _lh, pw, ph) =
+            UiShell::popup_dims_and_pos_for_edge(kind, &mon, 6, 32, true);
+        assert!(x >= mon.left && x + pw <= mon.right);
+        assert!(
+            y >= mon.top && y + ph <= bot_y,
+            "{kind:?} overlapped bottom bar"
+        );
+    }
+
+    // WM usable_area swaps outer_top/outer_bottom when bar_at_bottom = true
+    let cfg = crate::core::config::WmConfig {
+        outer_top: 46,
+        outer_bottom: 8,
+        smart_gaps: true,
+        bar_at_bottom: true,
+        ..Default::default()
+    };
+    let wm_mon = MonitorRect {
+        id: "m1".into(),
+        device_name: r"\\.\DISPLAY1".into(),
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        },
+        is_primary: true,
+        dpi: 96.0,
+    };
+    let tree = WmTree::new(vec![wm_mon.clone()], &cfg);
+    let usable = tree.usable_area(&wm_mon, &cfg);
+    assert_eq!(usable.top, 8);
+    assert_eq!(usable.bottom, 1080 - 46);
+    // Solo workspace with smart_gaps=true & bar_at_bottom=true expands top to mon.top, keeps bottom reserved.
+    let mut tree_solo = tree;
+    tree_solo.add_window(
+        101,
+        "Solo".into(),
+        "notepad.exe".into(),
+        Rect {
+            left: 100,
+            top: 100,
+            right: 700,
+            bottom: 500,
+        },
+        false,
+        None,
+    );
+    let plan = tree_solo.compute_layout(&cfg);
+    let p = plan
+        .placements
+        .iter()
+        .find(|p| p.hwnd == 101)
+        .expect("solo placement");
+    assert_eq!(p.rect.top, 0);
+    assert_eq!(p.rect.bottom, 1080 - 46);
+}
+
+#[test]
+fn pinned_apps_smart_merge_drop_targets_and_offscreen_render() {
+    use crate::core::config::PinnedAppConfig;
+    use crate::core::state::WmWindow;
+    use crate::ui::{BarDropTarget, HitRect};
+
+    let pins = vec![
+        PinnedAppConfig {
+            process: "notepad.exe".into(),
+            command: "notepad.exe".into(),
+            label: "Notepad".into(),
+        },
+        PinnedAppConfig {
+            process: "code.exe".into(),
+            command: "code.exe".into(),
+            label: "Code".into(),
+        },
+    ];
+    let wins = vec![
+        WmWindow {
+            id: "w1".into(),
+            handle: 10,
+            pid: 1,
+            title: "Code BG".into(),
+            process_name: "Code".into(),
+            has_focus: false,
+            is_minimized: true,
+            has_notification: false,
+        },
+        WmWindow {
+            id: "w2".into(),
+            handle: 20,
+            pid: 2,
+            title: "Code Focus".into(),
+            process_name: "code.exe".into(),
+            has_focus: true,
+            is_minimized: false,
+            has_notification: false,
+        },
+        WmWindow {
+            id: "w3".into(),
+            handle: 30,
+            pid: 3,
+            title: "Browser".into(),
+            process_name: "msedge.exe".into(),
+            has_focus: false,
+            is_minimized: false,
+            has_notification: false,
+        },
+    ];
+    let merged = bar::merge_bar_app_slots(&pins, &wins);
+    assert_eq!(merged.len(), 4);
+    assert!(matches!(
+        merged[0],
+        bar::BarAppSlot::PinnedIdle { pin_idx: 0, .. }
+    ));
+    assert!(matches!(
+        &merged[1],
+        bar::BarAppSlot::PinnedRunning { pin_idx: 1, win, .. } if win.handle == 20
+    ));
+    assert!(matches!(&merged[2], bar::BarAppSlot::Running { win } if win.handle == 10));
+    assert!(matches!(&merged[3], bar::BarAppSlot::Running { win } if win.handle == 30));
+
+    let hits = vec![
+        HitRect {
+            rect: D2D_RECT_F {
+                left: 0.0,
+                top: 0.0,
+                right: 30.0,
+                bottom: 24.0,
+            },
+            action: HitAction::PinnedBarApp {
+                pin_idx: 0,
+                hwnd: None,
+            },
+            tooltip: None,
+        },
+        HitRect {
+            rect: D2D_RECT_F {
+                left: 34.0,
+                top: 0.0,
+                right: 64.0,
+                bottom: 24.0,
+            },
+            action: HitAction::PinnedBarApp {
+                pin_idx: 1,
+                hwnd: Some(20),
+            },
+            tooltip: None,
+        },
+        HitRect {
+            rect: D2D_RECT_F {
+                left: 68.0,
+                top: 0.0,
+                right: 100.0,
+                bottom: 24.0,
+            },
+            action: HitAction::FocusWorkspace("2".into()),
+            tooltip: None,
+        },
+    ];
+    assert_eq!(
+        bar::resolve_bar_drop_target_for_drag(&hits, 40.0, 10.0, 0, Some(0), Some("1")),
+        Some(BarDropTarget::PinnedSlot(1))
+    );
+    assert_eq!(
+        bar::resolve_bar_drop_target_for_drag(&hits, 10.0, 10.0, 0, Some(0), Some("1")),
+        None
+    );
+    assert_eq!(
+        bar::resolve_bar_drop_target_for_drag(&hits, 80.0, 10.0, 20, Some(1), Some("1")),
+        Some(BarDropTarget::Workspace("2".into()))
+    );
+    assert_eq!(
+        bar::resolve_bar_drop_target_for_drag(&hits, 80.0, 10.0, 0, Some(0), Some("1")),
+        None
+    );
+
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let state = populated_state(Lang::En);
+    state.set_try_mode(true);
+    let mut cfg = state.config_snapshot();
+    cfg.bar_position = "bottom".into();
+    cfg.pinned_apps = pins;
+    cfg.normalize();
+    state.update_config(cfg);
+
+    let mut bw = offscreen_bar(&ctx);
+    bar::render(&ctx, &state, &mut bw);
+    assert!(bw.hits.iter().any(|h| matches!(
+        h.action,
+        HitAction::PinnedBarApp {
+            pin_idx: 0,
+            hwnd: None
+        }
+    )));
+    assert!(bw.hits.iter().any(|h| matches!(
+        h.action,
+        HitAction::PinnedBarApp {
+            pin_idx: 1,
+            hwnd: Some(_)
+        } | HitAction::PinnedBarApp {
+            pin_idx: 1,
+            hwnd: None
+        }
+    )));
 }

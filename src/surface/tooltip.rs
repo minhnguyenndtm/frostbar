@@ -103,6 +103,20 @@ impl TooltipWindow {
         dpi: f32,
         mon_bounds: Option<(i32, i32, i32, i32)>,
     ) {
+        self.show_in_bounds_anchored(ctx, text, screen_x, screen_y, dpi, mon_bounds, false);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_in_bounds_anchored(
+        &mut self,
+        ctx: &D2DContext,
+        text: &str,
+        screen_x: i32,
+        screen_y: i32,
+        dpi: f32,
+        mon_bounds: Option<(i32, i32, i32, i32)>,
+        anchor_above: bool,
+    ) {
         let th = theme::active();
         if text.is_empty() {
             self.hide();
@@ -128,12 +142,17 @@ impl TooltipWindow {
 
         let pw = surf.phys_width;
         let ph = surf.phys_height;
+        let raw_y = if anchor_above {
+            screen_y.saturating_sub(ph)
+        } else {
+            screen_y
+        };
         let (screen_x, screen_y) = match mon_bounds {
             Some((left, top, right, bottom)) => {
                 let pad = scale_px(4, safe_dpi);
-                clamp_tooltip_pos(screen_x, screen_y, pw, ph, left, top, right, bottom, pad)
+                clamp_tooltip_pos(screen_x, raw_y, pw, ph, left, top, right, bottom, pad)
             }
-            None => (screen_x, screen_y),
+            None => (screen_x, raw_y),
         };
 
         let glass_key = (

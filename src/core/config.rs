@@ -28,6 +28,9 @@ pub struct WmConfig {
     pub focus_follows_mouse: bool,
     /// Hold Alt + left-drag to move (auto-floating tiled windows) or right-drag to resize floating windows (opt-in).
     pub alt_drag_windows: bool,
+    /// Derived from `Config::bar_position == "bottom"` (not persisted in `config.json`).
+    #[serde(skip)]
+    pub bar_at_bottom: bool,
     pub workspaces: Vec<String>,
     /// Optional pin map: workspace name -> `"primary" | "secondary" | "0" | "DISPLAY2" | "\\\\.\\DISPLAY2"`.
     pub workspace_monitors: std::collections::BTreeMap<String, String>,
@@ -64,6 +67,7 @@ impl Default for WmConfig {
             follow_on_move: true,
             focus_follows_mouse: false,
             alt_drag_windows: false,
+            bar_at_bottom: false,
             workspaces: (1..=6).map(|i| i.to_string()).collect(),
             workspace_monitors: std::collections::BTreeMap::new(),
             workspace_names: std::collections::HashMap::new(),
@@ -208,6 +212,37 @@ impl WmConfig {
             .take(MAX_STARTUP_APPS)
             .collect();
     }
+}
+
+/// Maximum number of pinned apps retained on the bar after normalization.
+pub const MAX_PINNED_APPS: usize = 16;
+
+/// Configuration for a pinned application icon on the left bar island (`pinned_apps`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PinnedAppConfig {
+    pub process: String,
+    pub command: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+/// Normalizes a process name or path to a lowercase stem without trailing `.exe`.
+pub fn normalize_process_stem(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let name = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed).trim();
+    let stem = name
+        .len()
+        .checked_sub(4)
+        .filter(|&i| name[i..].eq_ignore_ascii_case(".exe"))
+        .map_or(name, |i| &name[..i]);
+    stem.to_lowercase()
+}
+
+/// Case-insensitive comparison of two process names/paths ignoring trailing `.exe`.
+pub fn process_stem_eq(a: &str, b: &str) -> bool {
+    let sa = normalize_process_stem(a);
+    !sa.is_empty() && sa == normalize_process_stem(b)
 }
 
 /// Maximum number of configured startup app profiles retained after normalization.
@@ -613,8 +648,11 @@ pub struct Config {
     pub clipboard_history_limit: usize,
     pub hide_taskbar: bool,
     pub bar_autohide: bool,
+    pub bar_position: String,
     pub bar_height: i32,
     pub bar_offset_y: i32,
+    #[serde(default)]
+    pub pinned_apps: Vec<PinnedAppConfig>,
     pub visualizer_enabled: bool,
     #[serde(default)]
     pub show_workspace_window_count: bool,
@@ -648,8 +686,10 @@ impl Default for Config {
             clipboard_history_limit: 20,
             hide_taskbar: true,
             bar_autohide: false,
+            bar_position: "top".into(),
             bar_height: 32,
             bar_offset_y: 6,
+            pinned_apps: Vec::new(),
             visualizer_enabled: true,
             show_workspace_window_count: false,
             workspace_app_icons: false,
@@ -709,6 +749,37 @@ impl Config {
         self.clipboard_history_limit = self.clipboard_history_limit.clamp(5, 50);
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
+        self.bar_position = if self.bar_position.trim().eq_ignore_ascii_case("bottom") {
+            "bottom".into()
+        } else {
+            "top".into()
+        };
+        let mut seen_pins = std::collections::HashSet::new();
+        self.pinned_apps = std::mem::take(&mut self.pinned_apps)
+            .into_iter()
+            .filter_map(|mut p| {
+                p.command = p.command.trim().to_string();
+                if p.command.is_empty() {
+                    return None;
+                }
+                p.process = p.process.trim().to_string();
+                if p.process.is_empty() {
+                    if let Some(fname) = Path::new(&p.command).file_name() {
+                        p.process = fname.to_string_lossy().into_owned();
+                    }
+                }
+                let stem = normalize_process_stem(&p.process);
+                if stem.is_empty() || !seen_pins.insert(stem.clone()) {
+                    return None;
+                }
+                p.label = p.label.trim().chars().take(32).collect();
+                if p.label.is_empty() {
+                    p.label = stem;
+                }
+                Some(p)
+            })
+            .take(MAX_PINNED_APPS)
+            .collect();
         if self.font_family.trim().is_empty() {
             self.font_family = theme::FONT_FAMILY.into();
         }
@@ -717,7 +788,12 @@ impl Config {
         self.palette.normalize();
         self.osd.normalize();
         self.wm.normalize();
+        self.wm.bar_at_bottom = self.bar_is_bottom();
         self.borders.normalize();
+    }
+
+    pub fn bar_is_bottom(&self) -> bool {
+        self.bar_position.eq_ignore_ascii_case("bottom")
     }
 
     pub fn borders_enabled(&self) -> bool {
@@ -1064,5 +1140,34 @@ mod tests {
             serde_json::json!(true)
         )
         .is_err());
+    }
+
+    #[test]
+    fn bar_position_and_pinned_apps_normalize_cleanly() {
+        let mut cfg: Config = serde_json::from_str(
+            r#"{
+                "bar_position": " BOTTOM ",
+                "pinned_apps": [
+                    {"process": "", "command": "C:\\Windows\\notepad.exe"},
+                    {"process": "NOTEPAD", "command": "notepad.exe", "label": "Dup"},
+                    {"process": "code.exe", "command": "code.exe", "label": "VS Code"},
+                    {"process": "bad", "command": "   "}
+                ]
+            }"#,
+        )
+        .unwrap();
+        cfg.normalize();
+        assert_eq!(cfg.bar_position, "bottom");
+        assert!(cfg.bar_is_bottom());
+        assert!(cfg.wm.bar_at_bottom);
+        assert_eq!(cfg.pinned_apps.len(), 2);
+        assert_eq!(cfg.pinned_apps[0].process, "notepad.exe");
+        assert_eq!(cfg.pinned_apps[0].label, "notepad");
+        assert_eq!(cfg.pinned_apps[1].label, "VS Code");
+
+        let mut bad: Config = serde_json::from_str(r#"{"bar_position": "left"}"#).unwrap();
+        bad.normalize();
+        assert_eq!(bad.bar_position, "top");
+        assert!(!bad.wm.bar_at_bottom);
     }
 }

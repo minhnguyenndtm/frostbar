@@ -10,7 +10,7 @@ use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, SelectObject, BITMAPINFO,
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
 };
-use windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES;
+use windows::Win32::Storage::FileSystem::{SearchPathW, FILE_FLAGS_AND_ATTRIBUTES};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -118,6 +118,85 @@ unsafe fn process_exe_wide(hwnd: HWND) -> Option<Vec<u16>> {
     buf.truncate((size as usize).min(buf.len()));
     buf.push(0);
     Some(buf)
+}
+
+/// Returns the full UTF-8 executable path for a live Win32 window (resolving UWP CoreWindow first).
+pub fn query_window_exe_path(hwnd_raw: isize) -> Option<String> {
+    if hwnd_raw == 0 {
+        return None;
+    }
+    let hwnd = HWND(hwnd_raw as _);
+    unsafe {
+        if !IsWindow(hwnd).as_bool() {
+            return None;
+        }
+        let target_hwnd = FindWindowExW(
+            hwnd,
+            HWND::default(),
+            w!("Windows.UI.Core.CoreWindow"),
+            PCWSTR::null(),
+        )
+        .ok()
+        .filter(|h| !h.0.is_null())
+        .unwrap_or(hwnd);
+        let mut wide = process_exe_wide(target_hwnd).or_else(|| process_exe_wide(hwnd))?;
+        if wide.last() == Some(&0) {
+            wide.pop();
+        }
+        let path = String::from_utf16_lossy(&wide);
+        (!path.trim().is_empty()).then_some(path)
+    }
+}
+
+fn wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+unsafe fn sh_file_icon(path_w: &[u16]) -> Option<IconGuard> {
+    let mut shfi = SHFILEINFOW::default();
+    let ok = SHGetFileInfoW(
+        PCWSTR(path_w.as_ptr()),
+        FILE_FLAGS_AND_ATTRIBUTES(0),
+        Some(&mut shfi),
+        size_of::<SHFILEINFOW>() as u32,
+        SHGFI_ICON | SHGFI_LARGEICON,
+    );
+    (ok != 0 && !shfi.hIcon.0.is_null()).then_some(IconGuard {
+        hicon: shfi.hIcon,
+        owned: true,
+    })
+}
+
+/// Extracts a `size x size` premultiplied BGRA icon from an executable path or bare command on PATH.
+pub fn extract_file_icon_bgra(command: &str, size: u32) -> Option<Vec<u8>> {
+    let cmd = command.trim().trim_matches('"');
+    if cmd.is_empty() || size == 0 {
+        return None;
+    }
+    let cmd_w = wide_null(cmd);
+    unsafe {
+        if let Some(guard) = sh_file_icon(&cmd_w) {
+            return rasterize_hicon(guard.hicon, size);
+        }
+        // Fallback for bare command names like `notepad.exe` or `wt`.
+        let mut buf = vec![0u16; 520];
+        let ext_w = wide_null(".exe");
+        let n = SearchPathW(
+            PCWSTR::null(),
+            PCWSTR(cmd_w.as_ptr()),
+            PCWSTR(ext_w.as_ptr()),
+            Some(&mut buf),
+            None,
+        ) as usize;
+        if n > 0 && n < buf.len() {
+            buf.truncate(n);
+            buf.push(0);
+            if let Some(guard) = sh_file_icon(&buf) {
+                return rasterize_hicon(guard.hicon, size);
+            }
+        }
+        None
+    }
 }
 
 unsafe fn resolve_window_hicon(hwnd: HWND) -> Option<IconGuard> {
@@ -288,6 +367,41 @@ pub(crate) fn draw_app_icon_bare(
     opacity: f32,
 ) {
     if let Some(bmp) = get_or_load_icon_bmp(cache, surf, hwnd_raw) {
+        surf.draw_bitmap_opacity(bmp, rect, opacity);
+        return;
+    }
+    let mut col = glyph_color;
+    col.a = (col.a * opacity).clamp(0.0, 1.0);
+    surf.draw_text(
+        ctx,
+        theme::process_app_icon(process_name),
+        rect,
+        FontKind::Icon13,
+        col,
+        TextAlign::Center,
+    );
+}
+
+/// Draws a pinned app icon (cached by command string), falling back to a Nerd Font glyph.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_pinned_app_icon(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    cache: &mut HashMap<String, Option<ID2D1Bitmap>>,
+    command: &str,
+    process_name: &str,
+    rect: D2D_RECT_F,
+    glyph_color: D2D1_COLOR_F,
+    opacity: f32,
+) {
+    let bmp = cache
+        .entry(command.to_string())
+        .or_insert_with(|| {
+            let bgra = extract_file_icon_bgra(command, ICON_BITMAP_SIZE)?;
+            surf.create_bitmap_bgra(ICON_BITMAP_SIZE, ICON_BITMAP_SIZE, &bgra)
+        })
+        .as_ref();
+    if let Some(bmp) = bmp {
         surf.draw_bitmap_opacity(bmp, rect, opacity);
         return;
     }

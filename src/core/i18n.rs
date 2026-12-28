@@ -166,6 +166,10 @@ pub struct Strings {
     pub settings_tab_bar: &'static str,
     pub settings_tab_wm: &'static str,
     pub settings_hint: &'static str,
+    pub toast_try_mode: &'static str,
+    pub pinned_launch_tip: &'static str,
+    pub pinned_running_hint: &'static str,
+    pub pin_app_hint: &'static str,
 }
 
 static EN: Strings = Strings {
@@ -315,6 +319,10 @@ static EN: Strings = Strings {
     settings_tab_bar: "Bar Modules",
     settings_tab_wm: "Window Mgr",
     settings_hint: "1-3 / Tab Switch · ↑↓ / Scroll · Click Toggle · Esc Close",
+    toast_try_mode: "Try mode (--try): taskbar kept, config & session read-only",
+    pinned_launch_tip: "Click to launch · Right-click to unpin",
+    pinned_running_hint: "Right-click to unpin",
+    pin_app_hint: "Right-click to pin",
 };
 
 static VI: Strings = Strings {
@@ -463,6 +471,10 @@ static VI: Strings = Strings {
     settings_tab_bar: "Thanh Bar",
     settings_tab_wm: "Cửa sổ (WM)",
     settings_hint: "1-3 / Tab Đổi mục · ↑↓ / Cuộn · Click Bật/tắt · Esc Đóng",
+    toast_try_mode: "Chế độ thử (--try): giữ taskbar, không ghi config/session",
+    pinned_launch_tip: "Click để mở · Chuột phải để bỏ ghim",
+    pinned_running_hint: "Chuột phải để bỏ ghim",
+    pin_app_hint: "Chuột phải để ghim",
 };
 
 pub fn strings(lang: Lang) -> &'static Strings {
@@ -777,6 +789,15 @@ pub fn format_net_tooltip(
         format_net_speed(rx_bps),
         format_net_speed(tx_bps)
     )
+}
+
+pub fn format_pinned_toast(lang: Lang, label: &str, pinned: bool) -> String {
+    match (lang, pinned) {
+        (Lang::En, true) => format!("Pinned to bar: {label}"),
+        (Lang::En, false) => format!("Unpinned from bar: {label}"),
+        (Lang::Vi, true) => format!("Đã ghim lên bar: {label}"),
+        (Lang::Vi, false) => format!("Đã bỏ ghim: {label}"),
+    }
 }
 
 pub fn format_battery_tooltip(

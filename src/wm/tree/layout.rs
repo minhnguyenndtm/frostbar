@@ -27,9 +27,14 @@ impl super::WmTree {
         } else {
             1.0
         };
-        let top = ((cfg.outer_top as f32) * scale).round() as i32;
+        let (top_raw, bottom_raw) = if cfg.bar_at_bottom {
+            (cfg.outer_bottom, cfg.outer_top)
+        } else {
+            (cfg.outer_top, cfg.outer_bottom)
+        };
+        let top = ((top_raw as f32) * scale).round() as i32;
         let right = ((cfg.outer_right as f32) * scale).round() as i32;
-        let bottom = ((cfg.outer_bottom as f32) * scale).round() as i32;
+        let bottom = ((bottom_raw as f32) * scale).round() as i32;
         let left = ((cfg.outer_left as f32) * scale).round() as i32;
         Rect {
             left: mon.rect.left + left,
@@ -62,7 +67,11 @@ impl super::WmTree {
         if cfg.smart_gaps && self.is_solo_workspace(ws) {
             area.left = mon.rect.left;
             area.right = mon.rect.right;
-            area.bottom = mon.rect.bottom;
+            if cfg.bar_at_bottom {
+                area.top = mon.rect.top;
+            } else {
+                area.bottom = mon.rect.bottom;
+            }
         }
         area
     }

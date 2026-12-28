@@ -12,6 +12,22 @@ pub fn bleed_top(bar_offset_y: i32) -> i32 {
     bar_offset_y.clamp(0, BAR_BLEED_TOP)
 }
 
+pub fn bleed_top_for(bar_offset_y: i32, bar_bottom: bool) -> i32 {
+    if bar_bottom {
+        BAR_BLEED_TOP
+    } else {
+        bleed_top(bar_offset_y)
+    }
+}
+
+pub fn bleed_bottom_for(bar_offset_y: i32, bar_bottom: bool) -> i32 {
+    if bar_bottom {
+        bar_offset_y.clamp(0, BAR_BLEED_BOTTOM)
+    } else {
+        BAR_BLEED_BOTTOM
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct DockCtx {
     pub(super) dock: DockHover,

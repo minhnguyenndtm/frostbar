@@ -70,6 +70,10 @@ pub fn init_shell(mut shell: UiShell, init_mtime: Option<SystemTime>) {
         }
         _ => {}
     }
+    if shell.svc.state.is_try_mode() {
+        let msg = frostbar::core::i18n::strings(shell.svc.state.lang()).toast_try_mode;
+        shell.svc.state.set_toast(msg, false, 5000);
+    }
     shell.render_all_bars();
     let ipc_hwnd = HWND(shell.svc.state.ipc_hwnd.load(Ordering::Acquire) as usize as _);
     if !ipc_hwnd.0.is_null() && cfg.clipboard_history {

@@ -21,7 +21,18 @@ impl UiShell {
         bar_offset_y: i32,
         bar_height: i32,
     ) -> (i32, i32, i32, i32, i32, i32) {
-        Self::popup_dims_and_pos_with_sessions(kind, mon, bar_offset_y, bar_height, 0)
+        Self::popup_dims_and_pos_for_edge(kind, mon, bar_offset_y, bar_height, false)
+    }
+
+    /// Like `popup_dims_and_pos`, flipping bar-anchored popups upward when `bar_bottom == true`.
+    pub fn popup_dims_and_pos_for_edge(
+        kind: PopupKind,
+        mon: &MonitorInfo,
+        bar_offset_y: i32,
+        bar_height: i32,
+        bar_bottom: bool,
+    ) -> (i32, i32, i32, i32, i32, i32) {
+        Self::popup_dims_and_pos_with_sessions(kind, mon, bar_offset_y, bar_height, 0, bar_bottom)
     }
 
     fn popup_dims_and_pos_with_sessions(
@@ -30,6 +41,7 @@ impl UiShell {
         bar_offset_y: i32,
         bar_height: i32,
         media_sessions: usize,
+        bar_bottom: bool,
     ) -> (i32, i32, i32, i32, i32, i32) {
         let scale = mon.scale();
         let top_gap = ((bar_offset_y + bar_height + 6) as f32 * scale).round() as i32;
@@ -87,12 +99,22 @@ impl UiShell {
         let pw = scale_px(lw, mon.dpi);
         let ph = scale_px(lh, mon.dpi);
         let (x, y) = match kind {
-            PopupKind::Calendar | PopupKind::Media => {
-                (mon.left + (mon.width() - pw) / 2, mon.top + top_gap)
-            }
-            PopupKind::Control | PopupKind::System => {
-                (mon.right - pw - edge_pad, mon.top + top_gap)
-            }
+            PopupKind::Calendar | PopupKind::Media => (
+                mon.left + (mon.width() - pw) / 2,
+                if bar_bottom {
+                    mon.bottom - top_gap - ph
+                } else {
+                    mon.top + top_gap
+                },
+            ),
+            PopupKind::Control | PopupKind::System => (
+                mon.right - pw - edge_pad,
+                if bar_bottom {
+                    mon.bottom - top_gap - ph
+                } else {
+                    mon.top + top_gap
+                },
+            ),
             PopupKind::Wallpapers
             | PopupKind::Switcher
             | PopupKind::Cheatsheet
@@ -103,12 +125,19 @@ impl UiShell {
                 mon.left + (mon.width() - pw) / 2,
                 mon.top + (mon.height() - ph) / 2,
             ),
-            PopupKind::Palette => (
-                mon.left + (mon.width() - pw) / 2,
-                (mon.top + ((mon.height() - ph) as f32 * 0.22).round() as i32)
-                    .max(mon.top + top_gap)
-                    .min((mon.bottom - ph - edge_pad).max(mon.top)),
-            ),
+            PopupKind::Palette => {
+                let max_y = if bar_bottom {
+                    (mon.bottom - top_gap - ph).max(mon.top + edge_pad)
+                } else {
+                    (mon.bottom - ph - edge_pad).max(mon.top)
+                };
+                (
+                    mon.left + (mon.width() - pw) / 2,
+                    (mon.top + ((mon.height() - ph) as f32 * 0.22).round() as i32)
+                        .max(mon.top + if bar_bottom { edge_pad } else { top_gap })
+                        .min(max_y),
+                )
+            }
         };
         let x = x.clamp(
             mon.left + edge_pad,
@@ -146,6 +175,7 @@ impl UiShell {
 
         self.tooltip.hide();
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
+        let bar_bottom = self.svc.state.bar_is_bottom();
         let media_sessions = if kind == PopupKind::Media {
             self.svc
                 .state
@@ -162,6 +192,7 @@ impl UiShell {
             bar_offset_y,
             bar_height,
             media_sessions,
+            bar_bottom,
         );
         self.last_pos = (x, y);
 
@@ -508,12 +539,14 @@ impl UiShell {
         } else {
             0
         };
+        let bar_bottom = self.svc.state.bar_is_bottom();
         let (x, y, _lw, _lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
             kind,
             &mon,
             bar_offset_y,
             bar_height,
             media_sessions,
+            bar_bottom,
         );
         self.last_pos = (x, y);
         let is_glass = crate::core::theme::active().liquid_glass;

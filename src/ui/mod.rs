@@ -140,11 +140,18 @@ impl UiShell {
                 return;
             }
         };
+        self.apply_loaded_config(fresh);
+    }
 
+    pub fn apply_loaded_config(&mut self, mut fresh: crate::core::config::Config) {
+        if self.svc.state.is_try_mode() {
+            fresh.hide_taskbar = false;
+        }
         let old = self.svc.state.config_snapshot();
         let viz_changed = old.visualizer_enabled != fresh.visualizer_enabled;
-        let bar_geom_changed =
-            old.bar_height != fresh.bar_height || old.bar_offset_y != fresh.bar_offset_y;
+        let bar_geom_changed = old.bar_height != fresh.bar_height
+            || old.bar_offset_y != fresh.bar_offset_y
+            || old.bar_position != fresh.bar_position;
         let sw_changed = old.software_render != fresh.software_render;
         let font_changed = old.font_family != fresh.font_family;
         let hide_changed = old.hide_taskbar != fresh.hide_taskbar;
@@ -282,14 +289,16 @@ impl UiShell {
             }
         }
         let monitors = enum_monitors();
-        let autohide = self.svc.state.config_snapshot().bar_autohide;
-        let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
-        let pad_top = bar::bleed_top(bar_offset_y);
-        let surf_h = bar_height + pad_top + bar::BAR_BLEED_BOTTOM;
+        let cfg = self.svc.state.config_snapshot();
+        let autohide = cfg.bar_autohide;
+        let bar_bottom = cfg.bar_is_bottom();
+        let (bar_height, bar_offset_y) = (cfg.bar_height, cfg.bar_offset_y);
+        let pad_top = bar::bleed_top_for(bar_offset_y, bar_bottom);
+        let pad_bottom = bar::bleed_bottom_for(bar_offset_y, bar_bottom);
+        let surf_h = bar_height + pad_top + pad_bottom;
         for mon in monitors {
-            let scale = mon.scale();
             let x = mon.left;
-            let y = mon.top + (((bar_offset_y - pad_top) as f32) * scale).round() as i32;
+            let y = bar::bar_window_y(&mon, bar_height, bar_offset_y, pad_top as f32, bar_bottom);
             let phys_w = mon.width().max(200);
             let phys_h = scale_px(surf_h, mon.dpi);
             let logical_w = mon.logical_width().max(200);
@@ -331,6 +340,7 @@ impl UiShell {
                 hover_pt: None,
                 tray_bmps: HashMap::new(),
                 app_icon_bmps: HashMap::new(),
+                pinned_icon_bmps: HashMap::new(),
                 media_marquee_px: 0.0,
                 media_full_w: 0.0,
                 media_marquee_overflows: false,

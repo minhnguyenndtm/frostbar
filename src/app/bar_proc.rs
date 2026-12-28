@@ -80,11 +80,12 @@ pub unsafe extern "system" fn bar_wnd_proc(
                         }
                         if drag.active {
                             dragging_active = true;
-                            let next_target = bar::resolve_bar_drop_target(
+                            let next_target = bar::resolve_bar_drop_target_for_drag(
                                 &bw.hits,
                                 x,
                                 y,
                                 drag.source_hwnd,
+                                drag.source_pin_idx,
                                 displayed_ws.as_deref(),
                             );
                             if next_target != drag.target {
@@ -149,8 +150,14 @@ pub unsafe extern "system" fn bar_wnd_proc(
                             text.map(|t| {
                                 let sx = bw.monitor.left + (h.rect.left * scale).round() as i32;
                                 let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
-                                let sy = bw.monitor.top
-                                    + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32;
+                                let bar_bottom = sh.svc.state.bar_is_bottom();
+                                let sy = if bar_bottom {
+                                    bar::bar_edge_y(&bw.monitor, bar_h, bar_off_y, true)
+                                        - (4.0 * scale).round() as i32
+                                } else {
+                                    bw.monitor.top
+                                        + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32
+                                };
                                 (
                                     t,
                                     sx,
@@ -162,6 +169,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
                                         bw.monitor.right,
                                         bw.monitor.bottom,
                                     ),
+                                    bar_bottom,
                                 )
                             })
                         });
@@ -173,9 +181,16 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     sh.ensure_anim_timer();
                 }
                 if !dragging_active && sh.popup.kind.is_none() {
-                    if let Some((text, sx, sy, dpi, bounds)) = tip_info {
-                        sh.tooltip
-                            .show_in_bounds(&sh.ctx, &text, sx, sy, dpi, Some(bounds));
+                    if let Some((text, sx, sy, dpi, bounds, anchor_above)) = tip_info {
+                        sh.tooltip.show_in_bounds_anchored(
+                            &sh.ctx,
+                            &text,
+                            sx,
+                            sy,
+                            dpi,
+                            Some(bounds),
+                            anchor_above,
+                        );
                     } else {
                         sh.tooltip.hide();
                     }
@@ -235,7 +250,10 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 sh.tooltip.hide();
                 if !is_right
                     && !is_middle
-                    && !matches!(action, HitAction::NetworkInfo | HitAction::BatteryInfo)
+                    && !matches!(
+                        action,
+                        HitAction::NetworkInfo | HitAction::BatteryInfo | HitAction::TryModeInfo
+                    )
                     && frostbar::core::theme::active().liquid_glass
                     && !frostbar::surface::system_reduce_motion()
                 {
@@ -257,33 +275,74 @@ pub unsafe extern "system" fn bar_wnd_proc(
                         sh.handle_action(action, Some(mon), is_right, is_middle);
                     } else if matches!(action, HitAction::PomodoroToggle) {
                         sh.handle_action(HitAction::PomodoroReset, Some(mon), is_right, is_middle);
+                    } else if is_right {
+                        match action {
+                            HitAction::PinnedBarApp { pin_idx, .. } => {
+                                sh.unpin_bar_app(pin_idx);
+                            }
+                            HitAction::ToggleBarWindow(win_hwnd) => {
+                                sh.pin_window_to_bar(win_hwnd);
+                            }
+                            _ => {}
+                        }
                     } else if is_middle {
-                        if let HitAction::ToggleBarWindow(win_hwnd) = action {
-                            sh.handle_action(
-                                HitAction::CloseWindow(win_hwnd),
-                                Some(mon),
-                                false,
-                                true,
-                            );
+                        match action {
+                            HitAction::ToggleBarWindow(win_hwnd)
+                            | HitAction::PinnedBarApp {
+                                hwnd: Some(win_hwnd),
+                                ..
+                            } => {
+                                sh.handle_action(
+                                    HitAction::CloseWindow(win_hwnd),
+                                    Some(mon),
+                                    false,
+                                    true,
+                                );
+                            }
+                            _ => {}
                         }
                     }
                     return;
                 }
-                if let HitAction::ToggleBarWindow(win_hwnd) = action {
-                    sh.bars[idx].drag = Some(BarDragState {
-                        source_hwnd: win_hwnd,
-                        start_pt: pt,
-                        current_pt: pt,
-                        active: false,
-                        target: None,
-                    });
-                    unsafe {
-                        SetCapture(hwnd);
+                match action {
+                    HitAction::ToggleBarWindow(win_hwnd) => {
+                        sh.bars[idx].drag = Some(BarDragState {
+                            source_hwnd: win_hwnd,
+                            source_pin_idx: None,
+                            start_pt: pt,
+                            current_pt: pt,
+                            active: false,
+                            target: None,
+                        });
+                        unsafe {
+                            SetCapture(hwnd);
+                        }
+                        if sh.bars[idx].press_pulse.is_active() {
+                            sh.render_bar_for_hwnd(hwnd);
+                        }
+                        return;
                     }
-                    if sh.bars[idx].press_pulse.is_active() {
-                        sh.render_bar_for_hwnd(hwnd);
+                    HitAction::PinnedBarApp {
+                        pin_idx,
+                        hwnd: win_opt,
+                    } => {
+                        sh.bars[idx].drag = Some(BarDragState {
+                            source_hwnd: win_opt.unwrap_or(0),
+                            source_pin_idx: Some(pin_idx),
+                            start_pt: pt,
+                            current_pt: pt,
+                            active: false,
+                            target: None,
+                        });
+                        unsafe {
+                            SetCapture(hwnd);
+                        }
+                        if sh.bars[idx].press_pulse.is_active() {
+                            sh.render_bar_for_hwnd(hwnd);
+                        }
+                        return;
                     }
-                    return;
+                    _ => {}
                 }
                 if sh.bars[idx].press_pulse.is_active() {
                     sh.render_bar_for_hwnd(hwnd);
@@ -307,12 +366,24 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 }
                 let mon = sh.bars[idx].monitor.clone();
                 if !drag.active {
-                    sh.handle_action(
-                        HitAction::ToggleBarWindow(drag.source_hwnd),
-                        Some(mon),
-                        false,
-                        false,
-                    );
+                    if let Some(pin_idx) = drag.source_pin_idx {
+                        sh.handle_action(
+                            HitAction::PinnedBarApp {
+                                pin_idx,
+                                hwnd: (drag.source_hwnd != 0).then_some(drag.source_hwnd),
+                            },
+                            Some(mon),
+                            false,
+                            false,
+                        );
+                    } else {
+                        sh.handle_action(
+                            HitAction::ToggleBarWindow(drag.source_hwnd),
+                            Some(mon),
+                            false,
+                            false,
+                        );
+                    }
                     sh.tick_bar_autohide();
                     return;
                 }
@@ -322,29 +393,35 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     let scale = bw.monitor.scale();
                     let x = raw_x / scale;
                     let y = raw_y / scale - bw.bleed_top;
-                    bar::resolve_bar_drop_target(
+                    bar::resolve_bar_drop_target_for_drag(
                         &bw.hits,
                         x,
                         y,
                         drag.source_hwnd,
+                        drag.source_pin_idx,
                         displayed_ws.as_deref(),
                     )
                 };
                 sh.render_bar_for_hwnd(hwnd);
                 match target {
-                    Some(BarDropTarget::Workspace(ws_name)) => {
+                    Some(BarDropTarget::PinnedSlot(to)) => {
+                        if let Some(from) = drag.source_pin_idx {
+                            sh.reorder_pinned_app(from, to);
+                        }
+                    }
+                    Some(BarDropTarget::Workspace(ws_name)) if drag.source_hwnd != 0 => {
                         sh.svc.wm.send_cmd(WmCommand::MoveWindowToWorkspace {
                             hwnd: drag.source_hwnd,
                             name: ws_name,
                             follow: false,
                         });
                     }
-                    Some(BarDropTarget::Window(target_hwnd)) => {
+                    Some(BarDropTarget::Window(target_hwnd)) if drag.source_hwnd != 0 => {
                         sh.svc
                             .wm
                             .send_cmd(WmCommand::SwapWindows(drag.source_hwnd, target_hwnd));
                     }
-                    None => {}
+                    _ => {}
                 }
                 sh.tick_bar_autohide();
             });
@@ -382,8 +459,9 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 let (lx, ly, tray_r, ws_r, win_r, vol_r, mon) = {
                     let bw = &sh.bars[idx];
                     let scale = bw.monitor.scale();
-                    let (_, bar_off_y) = sh.svc.state.bar_metrics();
-                    let bar_y = bw.monitor.top + ((bar_off_y as f32) * scale).round() as i32;
+                    let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
+                    let bar_bottom = sh.svc.state.bar_is_bottom();
+                    let bar_y = bar::bar_edge_y(&bw.monitor, bar_h, bar_off_y, bar_bottom);
                     (
                         (pt.x - bw.monitor.left) as f32 / scale,
                         (pt.y - bar_y) as f32 / scale,

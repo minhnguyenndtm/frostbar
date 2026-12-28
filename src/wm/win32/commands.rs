@@ -13,6 +13,9 @@ impl super::WmRuntime {
     }
 
     fn persist_session(&self) {
+        if self.state.is_try_mode() {
+            return;
+        }
         let snap = crate::wm::session::capture_session(&self.tree);
         let path = crate::wm::session::session_path();
         let _ = crate::wm::session::save_session(&path, &snap);

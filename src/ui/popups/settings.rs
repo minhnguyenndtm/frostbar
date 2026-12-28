@@ -118,6 +118,17 @@ const APPEARANCE_OPTS: &[ChoiceOption] = &[
     },
 ];
 
+const BAR_POSITION_OPTS: &[ChoiceOption] = &[
+    ChoiceOption {
+        label: "Top",
+        value: "top",
+    },
+    ChoiceOption {
+        label: "Bottom",
+        value: "bottom",
+    },
+];
+
 const THEME_OPTS: &[ChoiceOption] = &[
     ChoiceOption {
         label: "Frost",
@@ -518,8 +529,8 @@ pub fn draw_content(
     let view_h = body_bottom - body_top;
 
     // Build rows for active tab
-    let choice_rows: Vec<ChoiceRow> = if popup.settings_tab == SettingsTab::General {
-        vec![
+    let choice_rows: Vec<ChoiceRow> = match popup.settings_tab {
+        SettingsTab::General => vec![
             ChoiceRow {
                 key_path: &["language"],
                 label: tr(lang, "Language", "Ngôn ngữ"),
@@ -544,9 +555,14 @@ pub fn draw_content(
                 current: theme::GlassAppearance::parse(&cfg.glass_appearance).as_str(),
                 options: APPEARANCE_OPTS,
             },
-        ]
-    } else {
-        Vec::new()
+        ],
+        SettingsTab::Bar => vec![ChoiceRow {
+            key_path: &["bar_position"],
+            label: tr(lang, "Bar position", "Vị trí thanh bar"),
+            current: if cfg.bar_is_bottom() { "bottom" } else { "top" },
+            options: BAR_POSITION_OPTS,
+        }],
+        SettingsTab::Wm => Vec::new(),
     };
 
     let toggles: Vec<ToggleItem> = match popup.settings_tab {

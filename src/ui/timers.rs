@@ -14,10 +14,10 @@ use crate::services::actions::SysAction;
 
 const AUTOHIDE_ANIM_SECS: f32 = 0.16;
 
-fn bar_base_win_y(bw: &BarWindow, bar_height: i32, bar_offset_y: i32) -> i32 {
+fn bar_base_win_y(bw: &BarWindow, bar_height: i32, bar_offset_y: i32, bar_bottom: bool) -> i32 {
     let extra_h = (bw.surface.height - bar_height).max(0) as f32;
     let pad_top = bw.bleed_top.clamp(0.0, extra_h);
-    bw.monitor.top + (((bar_offset_y as f32) - pad_top) * bw.monitor.scale()).round() as i32
+    bar::bar_window_y(&bw.monitor, bar_height, bar_offset_y, pad_top, bar_bottom)
 }
 
 fn monitors_match(a: &MonitorInfo, b: &MonitorInfo) -> bool {
@@ -40,11 +40,11 @@ fn show_bar_noactivate(hwnd: HWND) {
     }
 }
 
-fn snap_bar_autohide(bw: &mut BarWindow, bar_h: i32, bar_off_y: i32) {
+fn snap_bar_autohide(bw: &mut BarWindow, bar_h: i32, bar_off_y: i32, bar_bottom: bool) {
     if bw.autohide_shown {
         bw.autohide_progress = 1.0;
         bw.surface.set_present_transform(0, 255);
-        let win_y = bar_base_win_y(bw, bar_h, bar_off_y);
+        let win_y = bar_base_win_y(bw, bar_h, bar_off_y, bar_bottom);
         let _ = bw
             .surface
             .present_only(bw.hwnd, bw.monitor.left, win_y, 255);
@@ -158,6 +158,7 @@ impl UiShell {
         let mut pt = POINT::default();
         let cursor = unsafe { GetCursorPos(&mut pt).is_ok() }.then_some((pt.x, pt.y));
         let (bar_h, bar_off_y) = self.svc.state.bar_metrics();
+        let bar_bottom = self.svc.state.bar_is_bottom();
         let reduce_motion = crate::surface::system_reduce_motion();
         let popup_mon = self.popup.kind.and(self.popup.monitor.as_ref()).cloned();
 
@@ -167,13 +168,14 @@ impl UiShell {
             let popup_on_mon = popup_mon
                 .as_ref()
                 .is_some_and(|pm| monitors_match(pm, &bw.monitor));
-            let want = bar::should_show_autohide_bar_for_monitor(
+            let want = bar::should_show_autohide_bar_for_monitor_edge(
                 cursor,
                 &bw.monitor,
                 bar_h,
                 bar_off_y,
                 bw.autohide_shown,
                 popup_on_mon || bw.drag.is_some(),
+                bar_bottom,
             );
             if want != bw.autohide_shown {
                 bw.autohide_shown = want;
@@ -188,11 +190,12 @@ impl UiShell {
                         }
                     } else if !bw.autohide_visible {
                         bw.autohide_progress = bw.autohide_progress.max(0.08);
-                        let (dy, alpha) = bar::autohide_present_params(
+                        let (dy, alpha) = bar::autohide_present_params_for_edge(
                             bar_h,
                             bar_off_y,
                             bw.monitor.scale(),
                             bw.autohide_progress,
+                            bar_bottom,
                         );
                         bw.surface.set_present_transform(dy, alpha);
                         bar::render(&self.ctx, &self.svc.state, bw);
@@ -222,7 +225,7 @@ impl UiShell {
                 }
             } else if bw.autohide_is_animating() {
                 if reduce_motion {
-                    snap_bar_autohide(bw, bar_h, bar_off_y);
+                    snap_bar_autohide(bw, bar_h, bar_off_y, bar_bottom);
                 } else {
                     need_anim = true;
                 }
@@ -311,6 +314,7 @@ impl UiShell {
 
         if crate::surface::system_reduce_motion() {
             let (bar_h, bar_off_y) = self.svc.state.bar_metrics();
+            let bar_bottom = self.svc.state.bar_is_bottom();
             for bw in &mut self.bars {
                 bw.dock_hover.reset();
                 bw.ws_droplet.clear();
@@ -320,7 +324,7 @@ impl UiShell {
                 bw.glass_pointer.reset();
                 bw.press_pulse.clear();
                 if bw.autohide_is_animating() {
-                    snap_bar_autohide(bw, bar_h, bar_off_y);
+                    snap_bar_autohide(bw, bar_h, bar_off_y, bar_bottom);
                 }
             }
             self.popup.glass_pointer.reset();
@@ -350,6 +354,7 @@ impl UiShell {
         }
 
         let (bar_h, bar_off_y) = self.svc.state.bar_metrics();
+        let bar_bottom = self.svc.state.bar_is_bottom();
         let mut redraw_bars = Vec::new();
         for bw in &mut self.bars {
             if bw.autohide_is_animating() {
@@ -369,14 +374,15 @@ impl UiShell {
                         bw.autohide_visible = false;
                     }
                 } else {
-                    let (dy, alpha) = bar::autohide_present_params(
+                    let (dy, alpha) = bar::autohide_present_params_for_edge(
                         bar_h,
                         bar_off_y,
                         bw.monitor.scale(),
                         bw.autohide_progress,
+                        bar_bottom,
                     );
                     bw.surface.set_present_transform(dy, alpha);
-                    let win_y = bar_base_win_y(bw, bar_h, bar_off_y);
+                    let win_y = bar_base_win_y(bw, bar_h, bar_off_y, bar_bottom);
                     let _ = bw
                         .surface
                         .present_only(bw.hwnd, bw.monitor.left, win_y + dy, alpha);

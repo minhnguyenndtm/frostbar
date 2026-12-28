@@ -177,6 +177,9 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
     let mut out = json!({
         "ok": true,
         "version": env!("CARGO_PKG_VERSION"),
+        "try_mode": state.is_try_mode(),
+        "bar_position": cfg.bar_position,
+        "pinned_apps_count": cfg.pinned_apps.len(),
         "theme": cfg.theme,
         "glass_variant": cfg.glass_variant,
         "glass_appearance": cfg.glass_appearance,

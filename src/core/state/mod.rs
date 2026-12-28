@@ -2,7 +2,7 @@ mod models;
 pub use models::*;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -64,6 +64,7 @@ pub struct AppState {
     pub config: RwLock<Config>,
     lang: AtomicU8, // 0 = En, 1 = Vi
     active_popup: AtomicU8,
+    try_mode: AtomicBool,
     pub ipc_hwnd: AtomicU64,
     pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
@@ -90,6 +91,7 @@ impl AppState {
             config: RwLock::new(config),
             lang: AtomicU8::new(lang_code),
             active_popup: AtomicU8::new(POPUP_NONE),
+            try_mode: AtomicBool::new(false),
             ipc_hwnd: AtomicU64::new(0),
             pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
@@ -159,7 +161,25 @@ impl AppState {
             .unwrap_or((32, 6))
     }
 
+    pub fn is_try_mode(&self) -> bool {
+        self.try_mode.load(Ordering::Acquire)
+    }
+
+    pub fn set_try_mode(&self, on: bool) {
+        self.try_mode.store(on, Ordering::Release);
+    }
+
+    pub fn bar_is_bottom(&self) -> bool {
+        self.config
+            .read()
+            .map(|c| c.bar_is_bottom())
+            .unwrap_or(false)
+    }
+
     pub fn hide_taskbar(&self) -> bool {
+        if self.is_try_mode() {
+            return false;
+        }
         self.config.read().map(|c| c.hide_taskbar).unwrap_or(true)
     }
 

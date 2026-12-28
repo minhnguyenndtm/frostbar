@@ -15,9 +15,38 @@ use crate::surface::{D2DContext, DockHover, GlassControlStyle, GlassKind, Screen
 use crate::ui::{local_systemtime, BarDropTarget, BarWindow, HitAction, HitRect};
 
 use dock::DockCtx;
-pub use dock::{bleed_top, vband, BAR_BLEED_BOTTOM, BAR_BLEED_TOP};
+pub use dock::{
+    bleed_bottom_for, bleed_top, bleed_top_for, vband, BAR_BLEED_BOTTOM, BAR_BLEED_TOP,
+};
 #[cfg(test)]
 pub(crate) use left::{app_audio_badge_rect, ws_prev_indicator_rect};
+pub use measure::{merge_bar_app_slots, BarAppSlot};
+
+/// Screen-space top Y of the rendered bar islands (excluding vertical bleed padding).
+pub fn bar_edge_y(
+    mon: &crate::ui::MonitorInfo,
+    bar_height: i32,
+    bar_offset_y: i32,
+    bar_bottom: bool,
+) -> i32 {
+    let scale = mon.scale();
+    if bar_bottom {
+        mon.bottom - (((bar_offset_y + bar_height) as f32) * scale).round() as i32
+    } else {
+        mon.top + ((bar_offset_y as f32) * scale).round() as i32
+    }
+}
+
+/// Screen-space top Y of the `FrostBar` HWND (including transparent `pad_top` bleed).
+pub fn bar_window_y(
+    mon: &crate::ui::MonitorInfo,
+    bar_height: i32,
+    bar_offset_y: i32,
+    pad_top: f32,
+    bar_bottom: bool,
+) -> i32 {
+    bar_edge_y(mon, bar_height, bar_offset_y, bar_bottom) - (pad_top * mon.scale()).round() as i32
+}
 
 /// Minimum logical pointer travel (in DIPs) before a bar app-icon press becomes a drag.
 pub const BAR_DRAG_THRESHOLD_PX: f32 = 6.0;
@@ -38,10 +67,23 @@ pub fn resolve_bar_drop_target(
     source_hwnd: isize,
     displayed_ws_name: Option<&str>,
 ) -> Option<BarDropTarget> {
+    resolve_bar_drop_target_for_drag(hits, x, y, source_hwnd, None, displayed_ws_name)
+}
+
+/// Extended drop target resolver supporting both running window drags and pinned-slot reordering.
+pub fn resolve_bar_drop_target_for_drag(
+    hits: &[HitRect],
+    x: f32,
+    y: f32,
+    source_hwnd: isize,
+    source_pin_idx: Option<usize>,
+    displayed_ws_name: Option<&str>,
+) -> Option<BarDropTarget> {
     let hit = crate::ui::hit_test(hits, x, y)?;
     match &hit.action {
         HitAction::FocusWorkspace(name) => {
-            if crate::wm::tree::is_desk_name(name)
+            if source_hwnd == 0
+                || crate::wm::tree::is_desk_name(name)
                 || displayed_ws_name.is_some_and(|cur| cur == name.as_str())
             {
                 None
@@ -49,9 +91,19 @@ pub fn resolve_bar_drop_target(
                 Some(BarDropTarget::Workspace(name.clone()))
             }
         }
-        HitAction::ToggleBarWindow(target_hwnd) => {
-            (*target_hwnd != source_hwnd).then_some(BarDropTarget::Window(*target_hwnd))
+        HitAction::PinnedBarApp { pin_idx, hwnd } => {
+            if let Some(src_pin) = source_pin_idx {
+                (*pin_idx != src_pin).then_some(BarDropTarget::PinnedSlot(*pin_idx))
+            } else if source_hwnd != 0 {
+                hwnd.filter(|&h| h != source_hwnd)
+                    .map(BarDropTarget::Window)
+            } else {
+                None
+            }
         }
+        HitAction::ToggleBarWindow(target_hwnd) => (source_hwnd != 0
+            && *target_hwnd != source_hwnd)
+            .then_some(BarDropTarget::Window(*target_hwnd)),
         _ => None,
     }
 }
@@ -90,6 +142,27 @@ pub fn should_show_autohide_bar_for_monitor(
     currently_shown: bool,
     popup_open_on_mon: bool,
 ) -> bool {
+    should_show_autohide_bar_for_monitor_edge(
+        cursor,
+        mon,
+        bar_height,
+        bar_offset_y,
+        currently_shown,
+        popup_open_on_mon,
+        false,
+    )
+}
+
+/// Edge-aware auto-hide decision for either top (`bar_bottom == false`) or bottom bars.
+pub fn should_show_autohide_bar_for_monitor_edge(
+    cursor: Option<(i32, i32)>,
+    mon: &crate::ui::MonitorInfo,
+    bar_height: i32,
+    bar_offset_y: i32,
+    currently_shown: bool,
+    popup_open_on_mon: bool,
+    bar_bottom: bool,
+) -> bool {
     if popup_open_on_mon {
         return true;
     }
@@ -101,18 +174,31 @@ pub fn should_show_autohide_bar_for_monitor(
     }
     let reveal_band_px = crate::surface::scale_px(4, mon.dpi).max(2);
     let hide_margin_px = crate::surface::scale_px(10, mon.dpi);
-    let bar_bottom_px = mon
-        .top
-        .saturating_add(crate::surface::scale_px(bar_offset_y + bar_height, mon.dpi))
-        .saturating_add(hide_margin_px);
-    should_show_autohide_bar(
-        cy,
-        mon.top,
-        reveal_band_px,
-        bar_bottom_px,
-        currently_shown,
-        false,
-    )
+    if bar_bottom {
+        if currently_shown {
+            let bar_top_px = mon
+                .bottom
+                .saturating_sub(crate::surface::scale_px(bar_offset_y + bar_height, mon.dpi))
+                .saturating_sub(hide_margin_px)
+                .min(mon.bottom.saturating_sub(reveal_band_px));
+            cy >= bar_top_px && cy <= mon.bottom
+        } else {
+            cy >= mon.bottom.saturating_sub(reveal_band_px) && cy <= mon.bottom
+        }
+    } else {
+        let bar_bottom_px = mon
+            .top
+            .saturating_add(crate::surface::scale_px(bar_offset_y + bar_height, mon.dpi))
+            .saturating_add(hide_margin_px);
+        should_show_autohide_bar(
+            cy,
+            mon.top,
+            reveal_band_px,
+            bar_bottom_px,
+            currently_shown,
+            false,
+        )
+    }
 }
 
 /// Computes `(present_offset_y, alpha)` for smoothly sliding an auto-hidden bar in/out.
@@ -124,10 +210,22 @@ pub fn autohide_present_params(
     scale: f32,
     progress: f32,
 ) -> (i32, u8) {
+    autohide_present_params_for_edge(bar_height, bar_offset_y, scale, progress, false)
+}
+
+/// Edge-aware slide transform for auto-hidden bars (slides up at top, down at bottom).
+pub fn autohide_present_params_for_edge(
+    bar_height: i32,
+    bar_offset_y: i32,
+    scale: f32,
+    progress: f32,
+    bar_bottom: bool,
+) -> (i32, u8) {
     let p = progress.clamp(0.0, 1.0);
     let eased = 1.0 - (1.0 - p).powi(3);
     let slide_px = ((bar_offset_y + bar_height).max(1) as f32 * scale.max(0.5)).round();
-    let offset_y = -(((1.0 - eased) * slide_px).round() as i32);
+    let mag = ((1.0 - eased) * slide_px).round() as i32;
+    let offset_y = if bar_bottom { mag } else { -mag };
     let alpha = (eased * 255.0).round().clamp(0.0, 255.0) as u8;
     (offset_y, alpha)
 }
@@ -138,9 +236,11 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let s = strings(lang);
     let w = bw.surface.width as f32;
     let (bar_height, bar_offset_y) = state.bar_metrics();
+    let cfg = state.config_snapshot();
+    let bar_bottom = cfg.bar_is_bottom();
     let h = bar_height as f32;
     let bar_x = bw.monitor.left;
-    let bar_y = bw.monitor.top + ((bar_offset_y as f32) * bw.monitor.scale()).round() as i32;
+    let bar_y = bar_edge_y(&bw.monitor, bar_height, bar_offset_y, bar_bottom);
     let prev_hits = std::mem::take(&mut bw.hits);
     bw.tray_scroll_rect = None;
     bw.ws_scroll_rect = None;
@@ -191,6 +291,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         .map(|w| w.handle)
         .collect();
     bw.prune_app_icon_bmps(&live_hwnds);
+    let valid_pins: Vec<&str> = cfg.pinned_apps.iter().map(|p| p.command.as_str()).collect();
+    bw.prune_pinned_icon_bmps(&valid_pins);
 
     // Pre-upload tray bitmaps
     let tray_bmps: Vec<_> = tray_items
@@ -218,7 +320,6 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let gap = 6.0f32;
     let reduce_motion = crate::surface::system_reduce_motion();
     let tray_count = tray_items.len();
-    let cfg = state.config_snapshot();
     let mods = cfg.bar_modules;
     let show_ws_count = cfg.show_workspace_window_count;
     let show_app_icons = cfg.workspace_app_icons;
@@ -287,6 +388,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         &wm,
         gl_mon,
         &mods,
+        &cfg.pinned_apps,
+        state.is_try_mode(),
         show_ws_count,
         show_app_icons,
         cm.rect.left,
@@ -429,7 +532,10 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                                     .any(|ws| ws.has_focus && ws.name == *name)
                             })
                         }
-                        crate::ui::HitAction::ToggleBarWindow(hwnd) => !gl_mon.is_some_and(|m| {
+                        crate::ui::HitAction::PinnedBarApp {
+                            hwnd: Some(hwnd), ..
+                        }
+                        | crate::ui::HitAction::ToggleBarWindow(hwnd) => !gl_mon.is_some_and(|m| {
                             m.workspaces.iter().any(|ws| {
                                 ws.is_displayed
                                     && ws
@@ -439,6 +545,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                             })
                         }),
                         crate::ui::HitAction::TogglePause
+                        | crate::ui::HitAction::TryModeInfo
                         | crate::ui::HitAction::DisableBindingMode(_) => false,
                         _ => true,
                     }
@@ -501,11 +608,12 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             wm: &wm,
             gl_mon,
             mods: &mods,
+            try_mode: state.is_try_mode(),
             show_ws_count,
             show_app_icons,
             left_rect,
             ws_widths: &lm.ws_widths,
-            displayed_wins: &lm.displayed_wins,
+            app_slots: &lm.app_slots,
             audio_sessions: &audio_sessions,
             visible_count: lm.visible_count,
             extra_count: lm.extra_count,
@@ -517,6 +625,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             drag: active_drag,
             dock: make_dock(0),
             app_icon_bmps: &mut bw.app_icon_bmps,
+            pinned_icon_bmps: &mut bw.pinned_icon_bmps,
             hits: &mut bw.hits,
             ws_scroll_rect: &mut bw.ws_scroll_rect,
             win_scroll_rect: &mut bw.win_scroll_rect,
@@ -594,7 +703,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         );
 
         bw.surface.set_transform(Matrix3x2::identity());
-        let win_y = bw.monitor.top + (((bar_offset_y as f32) - pad_top) * scale).round() as i32;
+        let win_y = bar_window_y(&bw.monitor, bar_height, bar_offset_y, pad_top, bar_bottom);
         let _ = bw.surface.end_and_present(bw.hwnd, bar_x, win_y);
     });
 }
@@ -611,12 +720,12 @@ pub fn render_viz_only(state: &AppState, bw: &mut BarWindow) -> bool {
         return false;
     };
     let (bar_height, bar_offset_y) = state.bar_metrics();
+    let bar_bottom = state.bar_is_bottom();
     let h = bar_height as f32;
     let extra_h = (bw.surface.height - bar_height).max(0) as f32;
     let pad_top = bw.bleed_top.clamp(0.0, extra_h);
-    let scale = bw.monitor.scale();
     let bar_x = bw.monitor.left;
-    let win_y = bw.monitor.top + (((bar_offset_y as f32) - pad_top) * scale).round() as i32;
+    let win_y = bar_window_y(&bw.monitor, bar_height, bar_offset_y, pad_top, bar_bottom);
     let viz_bars = state.get_viz_bars();
 
     let surf = &bw.surface;

@@ -33,6 +33,7 @@ fn main() {
     if app::cli::handle_cli_args(&args) {
         return;
     }
+    let try_mode = args.iter().any(|a| a == "--try");
 
     // Single instance guard
     unsafe {
@@ -45,10 +46,16 @@ fn main() {
     let hinstance: HINSTANCE = unsafe { GetModuleHandleW(None).unwrap_or_default().into() };
     app::register_classes(hinstance);
 
-    let config = Config::load();
+    let mut config = Config::load();
+    if try_mode {
+        config.hide_taskbar = false;
+    }
     let hide_taskbar = config.hide_taskbar;
     let viz_enabled = config.visualizer_enabled;
     let state = Arc::new(AppState::new(config));
+    if try_mode {
+        state.set_try_mode(true);
+    }
 
     let ipc_hwnd = unsafe {
         CreateWindowExW(

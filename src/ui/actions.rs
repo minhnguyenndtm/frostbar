@@ -102,6 +102,15 @@ impl UiShell {
                     .wm
                     .send_cmd(crate::wm::WmCommand::FocusOrToggleContainerId(hwnd));
             }
+            HitAction::PinnedBarApp { pin_idx, hwnd } => {
+                if let Some(win_hwnd) = hwnd {
+                    self.svc
+                        .wm
+                        .send_cmd(crate::wm::WmCommand::FocusOrToggleContainerId(win_hwnd));
+                } else {
+                    self.launch_pinned_app(pin_idx);
+                }
+            }
             HitAction::OverviewWindow { hwnd } => {
                 if is_middle {
                     self.svc.actions.send(SysAction::CloseWindow(hwnd));
@@ -118,7 +127,7 @@ impl UiShell {
             HitAction::CloseWindow(hwnd) => {
                 self.svc.actions.send(SysAction::CloseWindow(hwnd));
             }
-            HitAction::NetworkInfo | HitAction::BatteryInfo => {}
+            HitAction::NetworkInfo | HitAction::BatteryInfo | HitAction::TryModeInfo => {}
             HitAction::PomodoroToggle => {
                 let work_mins = self.svc.state.config_snapshot().pomodoro.work_mins;
                 if let Ok(mut p) = self.svc.state.pomodoro.write() {
@@ -426,7 +435,116 @@ impl UiShell {
         }
     }
 
+    pub fn launch_pinned_app(&mut self, pin_idx: usize) {
+        let Some(pin) = self
+            .svc
+            .state
+            .config_snapshot()
+            .pinned_apps
+            .into_iter()
+            .nth(pin_idx)
+        else {
+            return;
+        };
+        if !pin.command.trim().is_empty() {
+            self.svc
+                .actions
+                .send(SysAction::LaunchPath(std::path::PathBuf::from(pin.command)));
+        }
+    }
+
+    pub fn pin_window_to_bar(&mut self, win_hwnd: isize) {
+        let proc_name = self.svc.state.wm.read().ok().and_then(|wm| {
+            wm.monitors
+                .iter()
+                .flat_map(|m| &m.workspaces)
+                .flat_map(|ws| &ws.windows)
+                .find(|w| w.handle == win_hwnd)
+                .map(|w| w.process_name.clone())
+        });
+        let Some(proc_name) = proc_name.filter(|p| !p.trim().is_empty()) else {
+            return;
+        };
+        let mut pins = self.svc.state.config_snapshot().pinned_apps;
+        if pins
+            .iter()
+            .any(|p| crate::core::config::process_stem_eq(&p.process, &proc_name))
+            || pins.len() >= crate::core::config::MAX_PINNED_APPS
+        {
+            return;
+        }
+        let command = crate::ui::popups::app_icon::query_window_exe_path(win_hwnd)
+            .unwrap_or_else(|| proc_name.clone());
+        let label = crate::core::config::normalize_process_stem(&proc_name);
+        pins.push(crate::core::config::PinnedAppConfig {
+            process: proc_name,
+            command,
+            label: label.clone(),
+        });
+        if let Ok(val) = serde_json::to_value(&pins) {
+            self.pending_reload_toast = Some(crate::core::i18n::format_pinned_toast(
+                self.svc.state.lang(),
+                &label,
+                true,
+            ));
+            self.patch_and_reload_config(&["pinned_apps"], val);
+        }
+    }
+
+    pub fn unpin_bar_app(&mut self, pin_idx: usize) {
+        let mut pins = self.svc.state.config_snapshot().pinned_apps;
+        if pin_idx >= pins.len() {
+            return;
+        }
+        let removed = pins.remove(pin_idx);
+        let label = if removed.label.is_empty() {
+            crate::core::config::normalize_process_stem(&removed.process)
+        } else {
+            removed.label
+        };
+        if let Ok(val) = serde_json::to_value(&pins) {
+            self.pending_reload_toast = Some(crate::core::i18n::format_pinned_toast(
+                self.svc.state.lang(),
+                &label,
+                false,
+            ));
+            self.patch_and_reload_config(&["pinned_apps"], val);
+        }
+    }
+
+    pub fn reorder_pinned_app(&mut self, from: usize, to: usize) {
+        let mut pins = self.svc.state.config_snapshot().pinned_apps;
+        if from == to || from >= pins.len() || to >= pins.len() {
+            return;
+        }
+        let item = pins.remove(from);
+        pins.insert(to, item);
+        if let Ok(val) = serde_json::to_value(&pins) {
+            self.patch_and_reload_config(&["pinned_apps"], val);
+        }
+    }
+
     pub fn patch_and_reload_config(&mut self, key_path: &[&str], value: serde_json::Value) {
+        if self.svc.state.is_try_mode() {
+            let cur = self.svc.state.config_snapshot();
+            let Ok(raw) = serde_json::to_string(&cur) else {
+                return;
+            };
+            let patched = match crate::core::config::patch_config_json(&raw, key_path, value) {
+                Ok(s) => s,
+                Err(err) => {
+                    self.svc.state.set_toast(err, true, 3000);
+                    return;
+                }
+            };
+            let Ok(mut next) = serde_json::from_str::<crate::core::config::Config>(&patched) else {
+                return;
+            };
+            next.normalize();
+            next.hide_taskbar = false;
+            self.apply_loaded_config(next);
+            return;
+        }
         let path = crate::core::config::Config::config_path();
         if let Err(err) = crate::core::config::Config::patch_file(&path, key_path, value) {
             self.svc.state.set_toast(err, true, 3000);

@@ -1,7 +1,7 @@
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use super::left;
-use crate::core::config::BarModulesConfig;
+use crate::core::config::{process_stem_eq, BarModulesConfig, PinnedAppConfig};
 use crate::core::state::{AudioDevice, MediaState, SysInfoState, WmMonitor, WmState, WmWindow};
 use crate::core::theme;
 use crate::surface::{D2DContext, FontKind};
@@ -45,9 +45,65 @@ pub(super) const APP_ICON_W: f32 = 26.0;
 pub(super) const APP_ICON_GAP: f32 = 4.0;
 pub(super) const APP_EXTRA_W: f32 = 26.0;
 
+/// Merged slot in the left bar app-icon strip (pinned apps merged with running windows).
+#[derive(Clone, Debug)]
+pub enum BarAppSlot {
+    PinnedIdle {
+        pin_idx: usize,
+        pin: PinnedAppConfig,
+    },
+    PinnedRunning {
+        pin_idx: usize,
+        pin: PinnedAppConfig,
+        win: WmWindow,
+    },
+    Running {
+        win: WmWindow,
+    },
+}
+
+/// Merges configured `pinned_apps` with `displayed_wins` in place.
+/// Matching is case-insensitive on the executable stem (ignoring trailing `.exe`); when an app
+/// has multiple windows on the workspace, the focused window claims the pinned slot and the
+/// remaining windows appear after the pinned section as normal `Running` slots.
+pub fn merge_bar_app_slots(
+    pinned: &[PinnedAppConfig],
+    displayed_wins: &[WmWindow],
+) -> Vec<BarAppSlot> {
+    let mut claimed = vec![false; displayed_wins.len()];
+    let mut out = Vec::with_capacity(pinned.len() + displayed_wins.len());
+    for (pin_idx, pin) in pinned.iter().enumerate() {
+        let matched = displayed_wins
+            .iter()
+            .enumerate()
+            .filter(|(i, w)| !claimed[*i] && process_stem_eq(&w.process_name, &pin.process))
+            .max_by_key(|(_, w)| (w.has_focus && !w.is_minimized, !w.is_minimized))
+            .map(|(i, _)| i);
+        if let Some(i) = matched {
+            claimed[i] = true;
+            out.push(BarAppSlot::PinnedRunning {
+                pin_idx,
+                pin: pin.clone(),
+                win: displayed_wins[i].clone(),
+            });
+        } else {
+            out.push(BarAppSlot::PinnedIdle {
+                pin_idx,
+                pin: pin.clone(),
+            });
+        }
+    }
+    for (i, win) in displayed_wins.iter().enumerate() {
+        if !claimed[i] {
+            out.push(BarAppSlot::Running { win: win.clone() });
+        }
+    }
+    out
+}
+
 pub(super) struct LeftMeasure {
     pub ws_widths: Vec<f32>,
-    pub displayed_wins: Vec<WmWindow>,
+    pub app_slots: Vec<BarAppSlot>,
     pub visible_count: usize,
     pub extra_count: usize,
     pub rect: D2D_RECT_F,
@@ -351,6 +407,8 @@ pub(super) fn measure_left(
     wm: &WmState,
     gl_mon: Option<&WmMonitor>,
     mods: &BarModulesConfig,
+    pinned_apps: &[PinnedAppConfig],
+    try_mode: bool,
     show_ws_count: bool,
     show_app_icons: bool,
     center_left: f32,
@@ -387,6 +445,12 @@ pub(super) fn measure_left(
                 left_content_w += (ws_widths.len() - 1) as f32 * 4.0;
             }
         }
+        if try_mode {
+            if left_content_w > 0.0 {
+                left_content_w += gap;
+            }
+            left_content_w += 38.0;
+        }
         if wm.paused {
             if left_content_w > 0.0 {
                 left_content_w += gap;
@@ -417,13 +481,18 @@ pub(super) fn measure_left(
         left_content_w = ctx.measure_text(label, FontKind::Small11) + 8.0;
     }
 
+    let app_slots = if mods.window_icons {
+        merge_bar_app_slots(pinned_apps, &displayed_wins)
+    } else {
+        Vec::new()
+    };
     let divider_w = if left_content_w > 0.0 {
         gap + 1.0 + gap
     } else {
         0.0
     };
     let avail_icons_w = (max_left_w - pad_x * 2.0 - left_content_w - divider_w).max(0.0);
-    let (visible_count, extra_count) = fit_app_icon_count(displayed_wins.len(), avail_icons_w);
+    let (visible_count, extra_count) = fit_app_icon_count(app_slots.len(), avail_icons_w);
     if visible_count > 0 || extra_count > 0 {
         left_content_w += divider_w;
         if visible_count > 0 {
@@ -443,7 +512,7 @@ pub(super) fn measure_left(
     };
     LeftMeasure {
         ws_widths,
-        displayed_wins,
+        app_slots,
         visible_count,
         extra_count,
         rect: D2D_RECT_F {
