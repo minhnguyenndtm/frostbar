@@ -162,11 +162,7 @@ fn draw_switch(surf: &LayeredSurface, r: D2D_RECT_F, on: bool, hovered: bool) {
     } else {
         th.pill_bg
     };
-    let border = if on {
-        th.accent_cyan
-    } else {
-        th.border_subtle
-    };
+    let border = if on { th.accent_cyan } else { th.border_subtle };
     surf.fill_rounded_rect(r, rad, track);
     surf.stroke_rounded_rect(r, rad, border, 1.0, None);
     let pad = 2.5;
@@ -181,7 +177,14 @@ fn draw_switch(surf: &LayeredSurface, r: D2D_RECT_F, on: bool, hovered: bool) {
     surf.fill_rounded_rect(knob, d * 0.5, th.text_bright);
 }
 
-fn draw_section_label(ctx: &D2DContext, surf: &LayeredSurface, x0: f32, x1: f32, y: f32, lbl: &str) {
+fn draw_section_label(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    x0: f32,
+    x1: f32,
+    y: f32,
+    lbl: &str,
+) {
     let th = theme::active();
     surf.draw_text(
         ctx,
@@ -601,11 +604,7 @@ pub fn draw_content(
             },
             ToggleItem {
                 key_path: &["theme_schedule", "enabled"],
-                label: tr(
-                    lang,
-                    "Day/night theme schedule",
-                    "Tự đổi theme ngày / đêm",
-                ),
+                label: tr(lang, "Day/night theme schedule", "Tự đổi theme ngày / đêm"),
                 value: cfg.theme_schedule.enabled,
             },
             ToggleItem {
@@ -636,7 +635,11 @@ pub fn draw_content(
             },
             ToggleItem {
                 key_path: &["bar_modules", "tiling_dir"],
-                label: tr(lang, "Tiling direction indicator", "Chỉ báo hướng chia cửa sổ"),
+                label: tr(
+                    lang,
+                    "Tiling direction indicator",
+                    "Chỉ báo hướng chia cửa sổ",
+                ),
                 value: cfg.bar_modules.tiling_dir,
             },
             ToggleItem {
@@ -739,11 +742,7 @@ pub fn draw_content(
             },
             ToggleItem {
                 key_path: &["wm", "focus_follows_mouse"],
-                label: tr(
-                    lang,
-                    "Focus follows mouse",
-                    "Focus theo con trỏ chuột",
-                ),
+                label: tr(lang, "Focus follows mouse", "Focus theo con trỏ chuột"),
                 value: cfg.wm.focus_follows_mouse,
             },
             ToggleItem {
@@ -816,8 +815,8 @@ pub fn draw_content(
 
     if popup.settings_max_scroll_y > 0.0 {
         let thumb_h = (view_h * (view_h / content_h)).max(24.0);
-        let ty = body_top
-            + (popup.settings_scroll_y / popup.settings_max_scroll_y) * (view_h - thumb_h);
+        let ty =
+            body_top + (popup.settings_scroll_y / popup.settings_max_scroll_y) * (view_h - thumb_h);
         surf.fill_rounded_rect(
             D2D_RECT_F {
                 left: w - 9.0,

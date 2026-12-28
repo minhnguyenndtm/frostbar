@@ -33,6 +33,60 @@ use crate::core::state::{
 
 pub(super) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+static CUSTOM_PILL_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Reads the configured custom bar pill source (`file_path` capped at 1 KiB, else `cmd /C`).
+/// Only updates state and notifies `DIRTY_SYSSTATE` when the sanitized text changes.
+pub fn spawn_custom_pill_refresh(state: Arc<AppState>, cfg: crate::core::config::CustomPillConfig) {
+    use std::sync::atomic::Ordering;
+    if !cfg.enabled || (cfg.file_path.is_empty() && cfg.command.is_empty()) {
+        return;
+    }
+    if CUSTOM_PILL_BUSY
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let _ = thread::Builder::new()
+        .name("custom-pill".into())
+        .spawn(move || {
+            let raw = if !cfg.file_path.is_empty() {
+                use std::io::Read;
+                std::fs::File::open(&cfg.file_path)
+                    .ok()
+                    .and_then(|f| {
+                        let mut buf = Vec::with_capacity(1024);
+                        f.take(1024).read_to_end(&mut buf).ok()?;
+                        Some(String::from_utf8_lossy(&buf).into_owned())
+                    })
+                    .unwrap_or_default()
+            } else {
+                Command::new("cmd")
+                    .args(["/C", &cfg.command])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                    .unwrap_or_default()
+            };
+            let next = crate::core::state::sanitize_custom_pill_text(&raw);
+            let changed = state.custom_pill_text.write().ok().is_some_and(|mut cur| {
+                if *cur != next {
+                    *cur = next;
+                    true
+                } else {
+                    false
+                }
+            });
+            if changed {
+                state.notify(DIRTY_SYSSTATE);
+            }
+            CUSTOM_PILL_BUSY.store(false, Ordering::Release);
+        });
+}
+
 pub enum SysAction {
     RefreshState,
     ToggleBluetooth,

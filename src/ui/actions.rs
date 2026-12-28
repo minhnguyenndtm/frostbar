@@ -119,6 +119,28 @@ impl UiShell {
                 self.svc.actions.send(SysAction::CloseWindow(hwnd));
             }
             HitAction::NetworkInfo | HitAction::BatteryInfo => {}
+            HitAction::PomodoroToggle => {
+                let work_mins = self.svc.state.config_snapshot().pomodoro.work_mins;
+                if let Ok(mut p) = self.svc.state.pomodoro.write() {
+                    p.toggle(work_mins);
+                }
+                self.render_all_bars();
+            }
+            HitAction::PomodoroReset => {
+                if let Ok(mut p) = self.svc.state.pomodoro.write() {
+                    p.reset();
+                }
+                self.render_all_bars();
+            }
+            HitAction::CustomPillRefresh => {
+                let cfg = self.svc.state.config_snapshot().custom_pill;
+                if cfg.enabled {
+                    crate::services::actions::spawn_custom_pill_refresh(
+                        self.svc.state.clone(),
+                        cfg,
+                    );
+                }
+            }
             HitAction::OpenPopup(kind) => {
                 if let Some(m) = mon.or_else(|| {
                     self.bars

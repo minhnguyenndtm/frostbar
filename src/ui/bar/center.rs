@@ -25,6 +25,12 @@ pub(super) struct CenterParams<'a> {
     pub media_full_w: f32,
     pub media_marquee_overflows: bool,
     pub media_marquee_px: f32,
+    pub pomodoro_label: Option<&'a str>,
+    pub pomodoro_w: f32,
+    pub pomodoro_running: bool,
+    pub pomodoro_break: bool,
+    pub custom_pill_label: Option<&'a str>,
+    pub custom_pill_w: f32,
     pub pad_x: f32,
     pub gap: f32,
     pub h: f32,
@@ -79,6 +85,12 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         media_full_w,
         media_marquee_overflows,
         media_marquee_px,
+        pomodoro_label,
+        pomodoro_w,
+        pomodoro_running,
+        pomodoro_break,
+        custom_pill_label,
+        custom_pill_w,
         pad_x,
         gap,
         h,
@@ -351,6 +363,127 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
                 action: HitAction::MediaNext,
                 tooltip: Some(s.media_next_tip.into()),
             });
+            cx += 20.0;
         }
+        need_div = true;
+    }
+
+    if let Some(lbl) = pomodoro_label {
+        if need_div {
+            cx += gap;
+            surf.fill_rect(
+                D2D_RECT_F {
+                    left: cx,
+                    top: v14_t,
+                    right: cx + 1.0,
+                    bottom: v14_b,
+                },
+                th.divider,
+            );
+            cx += 1.0 + gap;
+        }
+        let pr = D2D_RECT_F {
+            left: cx,
+            top: v24_t,
+            right: cx + pomodoro_w,
+            bottom: v24_b,
+        };
+        let p_hov = is_hover(pr);
+        let p_col = if pomodoro_break {
+            th.accent_teal
+        } else if pomodoro_running {
+            th.accent_cyan
+        } else {
+            th.text_muted
+        };
+        let p_icon = if pomodoro_break {
+            icons::COFFEE
+        } else {
+            icons::CLOCK
+        };
+        dock.lift(surf, pr, 6.0, !th.liquid_glass && p_hov, || {
+            if !th.liquid_glass && p_hov {
+                surf.fill_rounded_rect(pr, 6.0, th.ws_hover_bg);
+            }
+            surf.draw_text(
+                ctx,
+                p_icon,
+                D2D_RECT_F {
+                    left: pr.left + 3.0,
+                    top: pr.top,
+                    right: pr.left + 17.0,
+                    bottom: pr.bottom,
+                },
+                FontKind::Icon13,
+                p_col,
+                TextAlign::Center,
+            );
+            surf.draw_text(
+                ctx,
+                lbl,
+                D2D_RECT_F {
+                    left: pr.left + 19.0,
+                    top: pr.top,
+                    right: pr.right - 3.0,
+                    bottom: pr.bottom,
+                },
+                FontKind::Regular12,
+                p_col,
+                TextAlign::Left,
+            );
+        });
+        hits.push(HitRect {
+            rect: pr,
+            action: HitAction::PomodoroToggle,
+            tooltip: Some("Pomodoro: Click start/pause · Right-click reset".into()),
+        });
+        cx += pomodoro_w;
+        need_div = true;
+    }
+
+    if let Some(lbl) = custom_pill_label {
+        if need_div {
+            cx += gap;
+            surf.fill_rect(
+                D2D_RECT_F {
+                    left: cx,
+                    top: v14_t,
+                    right: cx + 1.0,
+                    bottom: v14_b,
+                },
+                th.divider,
+            );
+            cx += 1.0 + gap;
+        }
+        let cr = D2D_RECT_F {
+            left: cx,
+            top: v24_t,
+            right: cx + custom_pill_w,
+            bottom: v24_b,
+        };
+        let c_hov = is_hover(cr);
+        dock.lift(surf, cr, 6.0, !th.liquid_glass && c_hov, || {
+            if !th.liquid_glass && c_hov {
+                surf.fill_rounded_rect(cr, 6.0, th.ws_hover_bg);
+            }
+            surf.draw_text(
+                ctx,
+                lbl,
+                D2D_RECT_F {
+                    left: cr.left + 5.0,
+                    top: cr.top,
+                    right: cr.right - 5.0,
+                    bottom: cr.bottom,
+                },
+                FontKind::Small11,
+                th.text,
+                TextAlign::Center,
+            );
+        });
+        hits.push(HitRect {
+            rect: cr,
+            action: HitAction::CustomPillRefresh,
+            tooltip: Some(lbl.to_string()),
+        });
     }
 }

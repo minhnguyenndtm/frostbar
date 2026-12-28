@@ -78,6 +78,8 @@ pub struct AppState {
     pub live_borders_cfg: RwLock<BorderConfig>,
     pub clipboard_history: RwLock<VecDeque<ClipboardEntry>>,
     pub start_apps: RwLock<Vec<AppShortcut>>,
+    pub pomodoro: RwLock<PomodoroState>,
+    pub custom_pill_text: RwLock<String>,
 }
 
 impl AppState {
@@ -108,6 +110,8 @@ impl AppState {
             live_borders_cfg: RwLock::new(borders_cfg),
             clipboard_history: RwLock::new(VecDeque::new()),
             start_apps: RwLock::new(Vec::new()),
+            pomodoro: RwLock::new(PomodoroState::default()),
+            custom_pill_text: RwLock::new(String::new()),
         }
     }
 
@@ -441,5 +445,63 @@ mod tests {
         assert!(!window_has_audio(400, &sessions));
         assert!(window_has_audio(500, &sessions));
         assert!(!window_has_audio(999, &sessions));
+    }
+
+    #[test]
+    fn pomodoro_state_toggle_tick_switch_and_reset() {
+        let mut p = PomodoroState::default();
+        assert_eq!(p.phase, PomodoroPhase::Idle);
+        assert_eq!(p.display_label(25), "25:00");
+
+        p.toggle(1);
+        assert_eq!(p.phase, PomodoroPhase::Work);
+        assert!(p.running);
+        assert_eq!(p.remaining_secs, 60);
+
+        p.toggle(1);
+        assert!(!p.running);
+        assert_eq!(p.tick(1, 1), None);
+
+        p.toggle(1);
+        p.remaining_secs = 2;
+        assert_eq!(p.tick(1, 1), None);
+        assert_eq!(p.remaining_secs, 1);
+        assert_eq!(p.tick(1, 1), Some(PomodoroPhase::Break));
+        assert_eq!(p.completed, 1);
+        assert_eq!(p.remaining_secs, 60);
+
+        p.remaining_secs = 1;
+        assert_eq!(p.tick(1, 1), Some(PomodoroPhase::Work));
+        assert_eq!(p.completed, 1);
+
+        p.reset();
+        assert_eq!(p.phase, PomodoroPhase::Idle);
+        assert!(!p.running);
+        assert_eq!(p.remaining_secs, 0);
+    }
+
+    #[test]
+    fn custom_pill_sanitize_and_config_defaults() {
+        assert_eq!(
+            sanitize_custom_pill_text("\n  hello world \nsecond"),
+            "hello world"
+        );
+        let long = "a".repeat(40);
+        let sanitized = sanitize_custom_pill_text(&long);
+        assert_eq!(sanitized.chars().count(), 32);
+        assert!(sanitized.ends_with('…'));
+
+        let mut cfg = Config::default();
+        assert!(!cfg.pomodoro.enabled);
+        assert!(!cfg.custom_pill.enabled);
+        cfg.pomodoro.work_mins = 0;
+        cfg.pomodoro.break_mins = 999;
+        cfg.custom_pill.interval_secs = 1;
+        cfg.custom_pill.label = "  very long label name here  ".into();
+        cfg.normalize();
+        assert_eq!(cfg.pomodoro.work_mins, 1);
+        assert_eq!(cfg.pomodoro.break_mins, 60);
+        assert_eq!(cfg.custom_pill.interval_secs, 5);
+        assert_eq!(cfg.custom_pill.label.chars().count(), 16);
     }
 }

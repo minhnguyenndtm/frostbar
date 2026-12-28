@@ -255,6 +255,8 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 if is_right || is_middle {
                     if matches!(action, HitAction::TrayClick(_)) {
                         sh.handle_action(action, Some(mon), is_right, is_middle);
+                    } else if matches!(action, HitAction::PomodoroToggle) {
+                        sh.handle_action(HitAction::PomodoroReset, Some(mon), is_right, is_middle);
                     } else if is_middle {
                         if let HitAction::ToggleBarWindow(win_hwnd) = action {
                             sh.handle_action(

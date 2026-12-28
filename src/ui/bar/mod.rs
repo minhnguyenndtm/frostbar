@@ -222,8 +222,50 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let mods = cfg.bar_modules;
     let show_ws_count = cfg.show_workspace_window_count;
     let show_app_icons = cfg.workspace_app_icons;
+    let (pomodoro_label, pomodoro_running, pomodoro_break) = if cfg.pomodoro.enabled {
+        state
+            .pomodoro
+            .read()
+            .ok()
+            .map(|p| {
+                (
+                    Some(p.display_label(cfg.pomodoro.work_mins)),
+                    p.running,
+                    p.phase == crate::core::state::PomodoroPhase::Break,
+                )
+            })
+            .unwrap_or((None, false, false))
+    } else {
+        (None, false, false)
+    };
+    let custom_pill_label = if cfg.custom_pill.enabled {
+        state.custom_pill_text.read().ok().and_then(|t| {
+            let trimmed = t.trim();
+            if trimmed.is_empty() {
+                None
+            } else if cfg.custom_pill.label.is_empty() {
+                Some(trimmed.to_string())
+            } else {
+                Some(format!("{} {trimmed}", cfg.custom_pill.label))
+            }
+        })
+    } else {
+        None
+    };
 
-    let cm = measure::measure_center(ctx, bw, &media, &date_str, &mods, w, h, pad_x, gap);
+    let cm = measure::measure_center(
+        ctx,
+        bw,
+        &media,
+        &date_str,
+        &mods,
+        pomodoro_label,
+        custom_pill_label,
+        w,
+        h,
+        pad_x,
+        gap,
+    );
     let rm = measure::measure_right(
         ctx,
         bw,
@@ -500,6 +542,12 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
             media_full_w: cm.media_full_w,
             media_marquee_overflows: cm.media_marquee_overflows,
             media_marquee_px: bw.media_marquee_px,
+            pomodoro_label: cm.pomodoro_label.as_deref(),
+            pomodoro_w: cm.pomodoro_w,
+            pomodoro_running,
+            pomodoro_break,
+            custom_pill_label: cm.custom_pill_label.as_deref(),
+            custom_pill_w: cm.custom_pill_w,
             pad_x,
             gap,
             h,

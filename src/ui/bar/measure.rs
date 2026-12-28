@@ -17,6 +17,10 @@ pub(super) struct CenterMeasure {
     pub media_full_w: f32,
     pub media_title_w: f32,
     pub media_marquee_overflows: bool,
+    pub pomodoro_label: Option<String>,
+    pub pomodoro_w: f32,
+    pub custom_pill_label: Option<String>,
+    pub custom_pill_w: f32,
     pub rect: D2D_RECT_F,
 }
 
@@ -79,6 +83,8 @@ pub(super) fn measure_center(
     media: &MediaState,
     date_str: &str,
     mods: &BarModulesConfig,
+    pomodoro_label: Option<String>,
+    custom_pill_label: Option<String>,
     w: f32,
     h: f32,
     pad_x: f32,
@@ -120,12 +126,20 @@ pub(super) fn measure_center(
     } else {
         0.0
     };
+    let pomodoro_w = pomodoro_label.as_deref().map_or(0.0, |lbl| {
+        14.0 + 4.0 + ctx.measure_text(lbl, FontKind::Regular12) + 8.0
+    });
+    let custom_pill_w = custom_pill_label
+        .as_deref()
+        .map_or(0.0, |lbl| ctx.measure_text(lbl, FontKind::Small11) + 10.0);
     let mut seg_count = 0usize;
     let mut seg_sum = 0.0f32;
     for (present, sw) in [
         (show_clock, date_w),
         (show_viz, viz_w),
         (has_media, media_w),
+        (pomodoro_label.is_some(), pomodoro_w),
+        (custom_pill_label.is_some(), custom_pill_w),
     ] {
         if present {
             seg_sum += sw;
@@ -148,6 +162,10 @@ pub(super) fn measure_center(
         media_full_w,
         media_title_w,
         media_marquee_overflows,
+        pomodoro_label,
+        pomodoro_w,
+        custom_pill_label,
+        custom_pill_w,
         rect: D2D_RECT_F {
             left: center_x,
             top: 0.0,

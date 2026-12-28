@@ -155,6 +155,24 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         .map(|(k, &(hwnd, visible))| (k.clone(), json!({ "hwnd": hwnd, "visible": visible })))
         .collect();
 
+    let pomodoro = state
+        .pomodoro
+        .read()
+        .map(|p| {
+            json!({
+                "phase": p.phase.as_str(),
+                "running": p.running,
+                "remaining_secs": p.remaining_secs,
+                "completed": p.completed,
+            })
+        })
+        .unwrap_or(Value::Null);
+    let custom_pill = state
+        .custom_pill_text
+        .read()
+        .map(|t| t.clone())
+        .unwrap_or_default();
+
     let cfg = state.config_snapshot();
     let mut out = json!({
         "ok": true,
@@ -173,6 +191,8 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         "scratchpads": scratchpads,
         "audio": audio,
         "media": media,
+        "pomodoro": pomodoro,
+        "custom_pill": custom_pill,
     });
     if let Some(info) = inspect {
         if let Some(obj) = out.as_object_mut() {
@@ -198,6 +218,27 @@ pub fn dispatch_cmd_text(
         let hwnd = state.wm.read().ok().and_then(|g| g.focused_window_handle());
         let info = hwnd.and_then(inspect_window);
         return json!({ "ok": true, "inspect": info });
+    }
+    if tokens[0].eq_ignore_ascii_case("pomodoro-toggle") {
+        let work_mins = state.config_snapshot().pomodoro.work_mins;
+        let snap = state.pomodoro.write().ok().map(|mut p| {
+            p.toggle(work_mins);
+            (p.phase.as_str(), p.running, p.remaining_secs)
+        });
+        state.notify(DIRTY_SYSSTATE);
+        return match snap {
+            Some((phase, running, remaining_secs)) => json!({
+                "ok": true, "phase": phase, "running": running, "remaining_secs": remaining_secs
+            }),
+            None => json!({ "ok": false, "error": "pomodoro lock poisoned" }),
+        };
+    }
+    if tokens[0].eq_ignore_ascii_case("pomodoro-reset") {
+        if let Ok(mut p) = state.pomodoro.write() {
+            p.reset();
+        }
+        state.notify(DIRTY_SYSSTATE);
+        return json!({ "ok": true, "phase": "idle", "running": false });
     }
     if tokens[0].eq_ignore_ascii_case("theme") && tokens.len() == 2 {
         let preset_enum = crate::core::theme::apply_preset(tokens[1]);

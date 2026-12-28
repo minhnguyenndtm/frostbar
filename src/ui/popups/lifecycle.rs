@@ -8,8 +8,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::surface::ScreenRegion;
 use crate::ui::popups::{
-    calendar, cheatsheet, clipboard, control, media, notes, overview, palette, settings,
-    switcher, system, wallpapers,
+    calendar, cheatsheet, clipboard, control, media, notes, overview, palette, settings, switcher,
+    system, wallpapers,
 };
 use crate::ui::*;
 

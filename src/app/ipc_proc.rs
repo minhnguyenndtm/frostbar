@@ -6,9 +6,9 @@ use frostbar::core::i18n::strings;
 use frostbar::core::state::{
     TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_AUDIO_NEXT_OUTPUT, WM_AUDIO_TOGGLE_MUTE,
     WM_BRIGHTNESS_CMD, WM_MEDIA_CMD, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES,
-    WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_SETTINGS, WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG,
-    WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_SYS_TOGGLE_CMD,
-    WM_TOGGLE_DESKTOP, WM_VOLUME_CMD,
+    WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_SETTINGS, WM_OPEN_WALLPAPERS, WM_PICK_COLOR,
+    WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP,
+    WM_SYS_TOGGLE_CMD, WM_TOGGLE_DESKTOP, WM_VOLUME_CMD,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
@@ -24,8 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::dirty::handle_dirty;
 use super::{
-    with_shell, CFG_POLL_TICK, LAST_CFG_MTIME, LAST_MINUTE, PBT_APMRESUMEAUTOMATIC,
-    TASKBAR_CREATED_MSG, TIMER_CLOCK, WM_DPICHANGED, WM_POWERBROADCAST,
+    with_shell, CFG_POLL_TICK, CUSTOM_PILL_TICK, LAST_CFG_MTIME, LAST_MINUTE,
+    PBT_APMRESUMEAUTOMATIC, TASKBAR_CREATED_MSG, TIMER_CLOCK, WM_DPICHANGED, WM_POWERBROADCAST,
 };
 
 pub unsafe extern "system" fn ipc_wnd_proc(
@@ -451,6 +451,53 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                         .evict_idle_scratch(frostbar::ui::borders::BORDER_SCRATCH_IDLE_EVICT);
                     if cfg_changed {
                         sh.apply_config_reload();
+                    }
+                    let cfg_snap = sh.svc.state.config_snapshot();
+                    if cfg_snap.pomodoro.enabled {
+                        let ticked = sh.svc.state.pomodoro.write().ok().and_then(|mut p| {
+                            if !p.running {
+                                return None;
+                            }
+                            let switched =
+                                p.tick(cfg_snap.pomodoro.work_mins, cfg_snap.pomodoro.break_mins);
+                            Some(switched)
+                        });
+                        if let Some(switched) = ticked {
+                            if let Some(new_phase) = switched {
+                                let msg = match (sh.svc.state.lang(), new_phase) {
+                                    (
+                                        frostbar::core::i18n::Lang::Vi,
+                                        frostbar::core::state::PomodoroPhase::Break,
+                                    ) => "Pomodoro: Nghỉ giải lao!",
+                                    (frostbar::core::i18n::Lang::Vi, _) => {
+                                        "Pomodoro: Quay lại tập trung!"
+                                    }
+                                    (_, frostbar::core::state::PomodoroPhase::Break) => {
+                                        "Pomodoro: Break time!"
+                                    }
+                                    _ => "Pomodoro: Focus time!",
+                                };
+                                sh.svc.state.set_toast(msg, false, 4000);
+                            }
+                            sh.render_all_bars();
+                        }
+                    }
+                    if cfg_snap.custom_pill.enabled {
+                        let due = CUSTOM_PILL_TICK.with(|c| {
+                            let mut b = c.borrow_mut();
+                            let prev = *b;
+                            *b = prev.wrapping_add(1);
+                            prev == 0
+                                || prev.is_multiple_of(cfg_snap.custom_pill.interval_secs.max(5))
+                        });
+                        if due {
+                            frostbar::services::actions::spawn_custom_pill_refresh(
+                                sh.svc.state.clone(),
+                                cfg_snap.custom_pill.clone(),
+                            );
+                        }
+                    } else {
+                        CUSTOM_PILL_TICK.with(|c| *c.borrow_mut() = 0);
                     }
                     if minute_changed {
                         let switched = sh

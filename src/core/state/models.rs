@@ -365,3 +365,97 @@ pub struct ToastMessage {
     pub is_error: bool,
     pub expires_at: std::time::Instant,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PomodoroPhase {
+    #[default]
+    Idle,
+    Work,
+    Break,
+}
+
+impl PomodoroPhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Work => "work",
+            Self::Break => "break",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PomodoroState {
+    pub phase: PomodoroPhase,
+    pub running: bool,
+    pub remaining_secs: u32,
+    pub completed: u32,
+}
+
+impl PomodoroState {
+    pub fn toggle(&mut self, work_mins: u32) {
+        if self.phase == PomodoroPhase::Idle || self.remaining_secs == 0 {
+            self.phase = PomodoroPhase::Work;
+            self.remaining_secs = work_mins.clamp(1, 180) * 60;
+            self.running = true;
+        } else {
+            self.running = !self.running;
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.phase = PomodoroPhase::Idle;
+        self.running = false;
+        self.remaining_secs = 0;
+    }
+
+    /// Advances the countdown by 1 second when running. Returns `Some(new_phase)` on phase switch.
+    pub fn tick(&mut self, work_mins: u32, break_mins: u32) -> Option<PomodoroPhase> {
+        if !self.running || self.phase == PomodoroPhase::Idle {
+            return None;
+        }
+        if self.remaining_secs > 1 {
+            self.remaining_secs -= 1;
+            return None;
+        }
+        match self.phase {
+            PomodoroPhase::Work => {
+                self.completed = self.completed.saturating_add(1);
+                self.phase = PomodoroPhase::Break;
+                self.remaining_secs = break_mins.clamp(1, 60) * 60;
+                Some(PomodoroPhase::Break)
+            }
+            PomodoroPhase::Break | PomodoroPhase::Idle => {
+                self.phase = PomodoroPhase::Work;
+                self.remaining_secs = work_mins.clamp(1, 180) * 60;
+                Some(PomodoroPhase::Work)
+            }
+        }
+    }
+
+    pub fn display_label(&self, work_mins: u32) -> String {
+        let secs = if self.phase == PomodoroPhase::Idle {
+            work_mins.clamp(1, 180) * 60
+        } else {
+            self.remaining_secs
+        };
+        format!("{:02}:{:02}", secs / 60, secs % 60)
+    }
+}
+
+/// Sanitizes custom bar pill text to a single short line (max 32 chars).
+pub fn sanitize_custom_pill_text(raw: &str) -> String {
+    let line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let count = line.chars().count();
+    if count > 32 {
+        let mut s: String = line.chars().take(31).collect();
+        s.push('…');
+        s
+    } else {
+        line.to_string()
+    }
+}

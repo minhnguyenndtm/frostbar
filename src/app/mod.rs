@@ -34,6 +34,7 @@ thread_local! {
     pub static LAST_MINUTE: RefCell<u16> = const { RefCell::new(99) };
     pub static CFG_POLL_TICK: RefCell<u8> = const { RefCell::new(0) };
     pub static LAST_CFG_MTIME: RefCell<Option<SystemTime>> = const { RefCell::new(None) };
+    pub static CUSTOM_PILL_TICK: RefCell<u64> = const { RefCell::new(0) };
 }
 
 pub fn init_shell(mut shell: UiShell, init_mtime: Option<SystemTime>) {

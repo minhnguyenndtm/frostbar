@@ -96,6 +96,10 @@ pub enum HitAction {
     // Status tooltips (read-only)
     NetworkInfo,
     BatteryInfo,
+    // Custom Bar Pills (B036)
+    PomodoroToggle,
+    PomodoroReset,
+    CustomPillRefresh,
     // Popups
     OpenPopup(PopupKind),
     ClosePopup,

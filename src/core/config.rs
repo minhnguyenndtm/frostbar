@@ -537,6 +537,64 @@ impl ThemeScheduleConfig {
     }
 }
 
+/// Opt-in Pomodoro focus timer pill (`pomodoro`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PomodoroConfig {
+    pub enabled: bool,
+    pub work_mins: u32,
+    pub break_mins: u32,
+}
+
+impl Default for PomodoroConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            work_mins: 25,
+            break_mins: 5,
+        }
+    }
+}
+
+impl PomodoroConfig {
+    pub fn normalize(&mut self) {
+        self.work_mins = self.work_mins.clamp(1, 180);
+        self.break_mins = self.break_mins.clamp(1, 60);
+    }
+}
+
+/// Opt-in single custom info pill on the center bar (`custom_pill`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomPillConfig {
+    pub enabled: bool,
+    pub label: String,
+    pub file_path: String,
+    pub command: String,
+    pub interval_secs: u64,
+}
+
+impl Default for CustomPillConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            label: String::new(),
+            file_path: String::new(),
+            command: String::new(),
+            interval_secs: 30,
+        }
+    }
+}
+
+impl CustomPillConfig {
+    pub fn normalize(&mut self) {
+        self.label = self.label.trim().chars().take(16).collect();
+        self.file_path = self.file_path.trim().to_string();
+        self.command = self.command.trim().to_string();
+        self.interval_secs = self.interval_secs.clamp(5, 3600);
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -566,6 +624,8 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub software_render: bool,
     pub bar_modules: BarModulesConfig,
+    pub pomodoro: PomodoroConfig,
+    pub custom_pill: CustomPillConfig,
     pub palette: PaletteConfig,
     pub osd: OsdConfig,
     pub wm: WmConfig,
@@ -595,6 +655,8 @@ impl Default for Config {
             workspace_app_icons: false,
             software_render: false,
             bar_modules: BarModulesConfig::default(),
+            pomodoro: PomodoroConfig::default(),
+            custom_pill: CustomPillConfig::default(),
             palette: PaletteConfig::default(),
             osd: OsdConfig::default(),
             wm: WmConfig::default(),
@@ -650,6 +712,8 @@ impl Config {
         if self.font_family.trim().is_empty() {
             self.font_family = theme::FONT_FAMILY.into();
         }
+        self.pomodoro.normalize();
+        self.custom_pill.normalize();
         self.palette.normalize();
         self.osd.normalize();
         self.wm.normalize();
@@ -988,11 +1052,17 @@ mod tests {
         assert_eq!(parsed["wm"]["inner_gap"], 10);
         assert_eq!(parsed["wm"]["smart_gaps"], true);
 
-        let created = patch_config_json("", &["bar_modules", "cpu"], serde_json::json!(false)).unwrap();
+        let created =
+            patch_config_json("", &["bar_modules", "cpu"], serde_json::json!(false)).unwrap();
         let parsed2: serde_json::Value = serde_json::from_str(&created).unwrap();
         assert_eq!(parsed2["bar_modules"]["cpu"], false);
 
         assert!(patch_config_json("{}", &[], serde_json::json!(true)).is_err());
-        assert!(patch_config_json(r#"{"wm":123}"#, &["wm", "smart_gaps"], serde_json::json!(true)).is_err());
+        assert!(patch_config_json(
+            r#"{"wm":123}"#,
+            &["wm", "smart_gaps"],
+            serde_json::json!(true)
+        )
+        .is_err());
     }
 }
