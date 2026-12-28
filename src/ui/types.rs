@@ -367,6 +367,11 @@ pub struct PopupState {
     pub dragging_slider: Option<(SliderKind, D2D_RECT_F)>,
     pub pending_brightness: Option<(u8, Instant)>,
     // System
+    pub sys_query: String,
+    pub sys_ime_comp: String,
+    pub sys_high_surrogate: Option<u16>,
+    pub sys_selected_win: Option<usize>,
+    pub sys_follow_selected: bool,
     pub sys_scroll_y: f32,
     pub sys_max_scroll_y: f32,
     // Wallpapers
@@ -465,6 +470,11 @@ impl Default for PopupState {
             confirm_power: None,
             dragging_slider: None,
             pending_brightness: None,
+            sys_query: String::new(),
+            sys_ime_comp: String::new(),
+            sys_high_surrogate: None,
+            sys_selected_win: None,
+            sys_follow_selected: false,
             sys_scroll_y: 0.0,
             sys_max_scroll_y: 0.0,
             wp_folder: "__ALL__".into(),
@@ -526,6 +536,16 @@ impl Default for PopupState {
 }
 
 impl PopupState {
+    pub fn clear_sys_state(&mut self) {
+        self.sys_query.clear();
+        self.sys_ime_comp.clear();
+        self.sys_high_surrogate = None;
+        self.sys_selected_win = None;
+        self.sys_follow_selected = false;
+        self.sys_scroll_y = 0.0;
+        self.sys_max_scroll_y = 0.0;
+    }
+
     pub fn clear_cheatsheet_filter(&mut self) {
         self.cheatsheet_query.clear();
         self.cheatsheet_ime_comp.clear();

@@ -10,6 +10,7 @@ use frostbar::ui::popups::media::{hit_media_seek_slider, resolve_media_key, MEDI
 use frostbar::ui::popups::notes::{self, MAX_NOTES_BYTES};
 use frostbar::ui::popups::overview::{resolve_overview_key, OverviewKeyAction};
 use frostbar::ui::popups::palette::{clamp_palette_scroll, VISIBLE_ROWS};
+use frostbar::ui::popups::system::{resolve_system_key, SystemKeyAction};
 use frostbar::ui::popups::wallpapers::{resolve_wallpaper_key, WpKeyAction};
 use frostbar::ui::{ControlTab, HitAction, PopupKind, UiShell};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -48,6 +49,7 @@ fn is_text_input_active(sh: &UiShell) -> bool {
         sh.popup.kind,
         Some(
             PopupKind::Calendar
+                | PopupKind::System
                 | PopupKind::Palette
                 | PopupKind::Cheatsheet
                 | PopupKind::Notes
@@ -132,6 +134,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         != b.map(|r| (r.left, r.top, r.right, r.bottom))
                 });
                 let sel_changed = match sh.popup.kind {
+                    Some(PopupKind::System) => sh.sys_sync_hover(x, y),
                     Some(PopupKind::Overview) => sh.overview_sync_hover(x, y),
                     Some(PopupKind::Wallpapers) => sh.wp_sync_hover(x, y),
                     _ => false,
@@ -265,6 +268,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     }
                     Some(PopupKind::System) => {
+                        sh.popup.sys_follow_selected = false;
                         sh.popup.sys_scroll_y = (sh.popup.sys_scroll_y - delta * 0.45)
                             .clamp(0.0, sh.popup.sys_max_scroll_y);
                         sh.render_popup();
@@ -467,6 +471,46 @@ pub unsafe extern "system" fn popup_wnd_proc(
                                     ime::cancel_composition(hwnd);
                                     append_sanitized_query(&mut sh.popup.wp_query, &text);
                                     sh.on_wp_filter_changed();
+                                }
+                            }
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::System) {
+                    let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
+                    let has_filter =
+                        !sh.popup.sys_query.is_empty() || !sh.popup.sys_ime_comp.is_empty();
+                    if let Some(act) = resolve_system_key(vk, ctrl_down, alt_down, has_filter) {
+                        match act {
+                            SystemKeyAction::ClosePopup => sh.close_popup(),
+                            SystemKeyAction::ClearFilter => {
+                                ime::cancel_composition(hwnd);
+                                sh.sys_clear_filter();
+                            }
+                            SystemKeyAction::MoveSelection(delta) => sh.sys_move_selection(delta),
+                            SystemKeyAction::ActivateSelected => sh.sys_activate_selected(),
+                            SystemKeyAction::Backspace => {
+                                sh.popup.sys_high_surrogate = None;
+                                if sh.popup.sys_query.pop().is_some() {
+                                    sh.on_sys_filter_changed();
+                                }
+                            }
+                            SystemKeyAction::ClearQuery => {
+                                sh.popup.sys_high_surrogate = None;
+                                let had_comp = !sh.popup.sys_ime_comp.is_empty();
+                                sh.popup.sys_ime_comp.clear();
+                                ime::cancel_composition(hwnd);
+                                if !sh.popup.sys_query.is_empty() || had_comp {
+                                    sh.popup.sys_query.clear();
+                                    sh.on_sys_filter_changed();
+                                }
+                            }
+                            SystemKeyAction::PasteQuery => {
+                                if let Some(text) = read_clipboard_text(hwnd) {
+                                    sh.popup.sys_high_surrogate = None;
+                                    sh.popup.sys_ime_comp.clear();
+                                    ime::cancel_composition(hwnd);
+                                    append_sanitized_query(&mut sh.popup.sys_query, &text);
+                                    sh.on_sys_filter_changed();
                                 }
                             }
                         }
@@ -817,6 +861,19 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     if vis {
                         sh.render_popup();
                     }
+                } else if sh.popup.kind == Some(PopupKind::System) {
+                    let (vis, eff) = ime::apply_ime_update(
+                        &mut sh.popup.sys_query,
+                        &mut sh.popup.sys_ime_comp,
+                        res_str.as_deref(),
+                        comp_str.as_deref(),
+                        MAX_WP_QUERY_CHARS,
+                    );
+                    if eff {
+                        sh.on_sys_filter_changed();
+                    } else if vis {
+                        sh.render_popup();
+                    }
                 } else if sh.popup.kind == Some(PopupKind::Palette) {
                     let (vis, eff) = ime::apply_ime_update(
                         &mut sh.popup.palette_query,
@@ -927,6 +984,11 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 {
                     sh.popup.cal_note_ime_comp.clear();
                     sh.render_popup();
+                } else if sh.popup.kind == Some(PopupKind::System)
+                    && !sh.popup.sys_ime_comp.is_empty()
+                {
+                    sh.popup.sys_ime_comp.clear();
+                    sh.on_sys_filter_changed();
                 } else if sh.popup.kind == Some(PopupKind::Palette)
                     && !sh.popup.palette_ime_comp.is_empty()
                 {
@@ -987,6 +1049,18 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.popup.cal_note_ime_comp.clear();
                             sh.popup.cal_note_input.push(ch);
                             sh.render_popup();
+                        }
+                    }
+                } else if sh.popup.kind == Some(PopupKind::System) {
+                    if let Some(ch) =
+                        decode_utf16_unit(&mut sh.popup.sys_high_surrogate, wp.0 as u32)
+                    {
+                        if !ch.is_control()
+                            && sh.popup.sys_query.chars().count() < MAX_WP_QUERY_CHARS
+                        {
+                            sh.popup.sys_ime_comp.clear();
+                            sh.popup.sys_query.push(ch);
+                            sh.on_sys_filter_changed();
                         }
                     }
                 } else if sh.popup.kind == Some(PopupKind::Wallpapers) {

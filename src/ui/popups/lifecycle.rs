@@ -192,8 +192,7 @@ impl UiShell {
                 self.svc.actions.send(SysAction::RefreshState);
             }
             PopupKind::System => {
-                self.popup.sys_scroll_y = 0.0;
-                self.popup.sys_max_scroll_y = 0.0;
+                self.popup.clear_sys_state();
                 crate::services::sysinfo::refresh_disks(&self.svc.state);
             }
             PopupKind::Wallpapers => {
@@ -351,6 +350,7 @@ impl UiShell {
         if matches!(
             kind,
             PopupKind::Calendar
+                | PopupKind::System
                 | PopupKind::Palette
                 | PopupKind::Wallpapers
                 | PopupKind::Media
@@ -396,14 +396,13 @@ impl UiShell {
             .set_active_popup(crate::core::state::POPUP_NONE);
         if let Some(kind) = self.popup.kind.take() {
             if kind == PopupKind::System {
-                self.popup.sys_scroll_y = 0.0;
-                self.popup.sys_max_scroll_y = 0.0;
                 if let Ok(mut s) = self.svc.state.sysinfo.write() {
                     s.disks.clear();
                 }
             }
             self.popup.last_closed = Some((kind, Instant::now()));
         }
+        self.popup.clear_sys_state();
         self.popup.monitor = None;
         self.popup.hits.clear();
         self.popup.hover_pt = None;

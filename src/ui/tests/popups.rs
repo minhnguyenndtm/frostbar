@@ -2544,3 +2544,335 @@ fn wallpapers_popup_renders_keyboard_selection_and_auto_scroll_en_vi_frost_and_l
     theme::apply_preset("frost");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn system_popup_live_filter_key_nav_and_cleanup() {
+    use crate::core::state::{WmMonitor, WmState, WmWindow, WmWorkspace};
+    use crate::ui::popups::system::{
+        compute_sys_auto_scroll, filter_system_windows, filtered_window_count, resolve_system_key,
+        step_system_selection, system_selection_for_hit, SystemKeyAction,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        VK_BACK, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
+    };
+
+    let wm = WmState {
+        monitors: vec![WmMonitor {
+            id: "m1".into(),
+            device_name: "DISPLAY1".into(),
+            workspaces: vec![
+                WmWorkspace {
+                    name: "0".into(),
+                    display_name: Some("Desk".into()),
+                    windows: vec![],
+                    ..Default::default()
+                },
+                WmWorkspace {
+                    name: "1".into(),
+                    display_name: Some("Dev".into()),
+                    windows: vec![
+                        WmWindow {
+                            id: "w1".into(),
+                            handle: 101,
+                            title: "frostbar — system.rs".into(),
+                            process_name: "code.exe".into(),
+                            has_focus: true,
+                            ..Default::default()
+                        },
+                        WmWindow {
+                            id: "w2".into(),
+                            handle: 102,
+                            title: "PowerShell Terminal".into(),
+                            process_name: "wt.exe".into(),
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                WmWorkspace {
+                    name: "2".into(),
+                    display_name: Some("Công việc".into()),
+                    windows: vec![WmWindow {
+                        id: "w3".into(),
+                        handle: 201,
+                        title: "Báo cáo tuần — Tài liệu".into(),
+                        process_name: "chrome.exe".into(),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    // Empty / whitespace query keeps all non-empty workspaces and skips empty 0 Desk.
+    let all = filter_system_windows(&wm, "   ");
+    assert_eq!(all.len(), 2);
+    assert_eq!(filtered_window_count(&all), 3);
+
+    // Match by title, process, workspace name, workspace label, Vietnamese, and multi-term.
+    let by_title = filter_system_windows(&wm, "POWERSHELL");
+    assert_eq!(filtered_window_count(&by_title), 1);
+    assert_eq!(by_title[0].windows[0].id, "w2");
+
+    let by_proc = filter_system_windows(&wm, "code.exe");
+    assert_eq!(filtered_window_count(&by_proc), 1);
+    assert_eq!(by_proc[0].windows[0].id, "w1");
+
+    let by_ws_and_proc = filter_system_windows(&wm, "dev wt");
+    assert_eq!(filtered_window_count(&by_ws_and_proc), 1);
+    assert_eq!(by_ws_and_proc[0].windows[0].id, "w2");
+
+    let by_vi = filter_system_windows(&wm, "công việc báo cáo");
+    assert_eq!(filtered_window_count(&by_vi), 1);
+    assert_eq!(by_vi[0].windows[0].id, "w3");
+
+    assert!(filter_system_windows(&wm, "zzz_no_match").is_empty());
+
+    // Hover hit to flat index mapping.
+    assert_eq!(
+        system_selection_for_hit(&all, &HitAction::FocusWindow("w1".into())),
+        Some(0)
+    );
+    assert_eq!(
+        system_selection_for_hit(&all, &HitAction::FocusWindow("w3".into())),
+        Some(2)
+    );
+    assert_eq!(system_selection_for_hit(&all, &HitAction::ClosePopup), None);
+
+    // Selection stepping & wrap-around.
+    assert_eq!(step_system_selection(None, 0, 1), None);
+    assert_eq!(step_system_selection(None, 3, 1), Some(0));
+    assert_eq!(step_system_selection(None, 3, -1), Some(2));
+    assert_eq!(step_system_selection(Some(0), 3, 1), Some(1));
+    assert_eq!(step_system_selection(Some(2), 3, 1), Some(0));
+    assert_eq!(step_system_selection(Some(0), 3, -1), Some(2));
+    assert_eq!(step_system_selection(Some(99), 3, 0), Some(2));
+
+    // Auto-scroll bounds.
+    assert_eq!(compute_sys_auto_scroll(10.0, 49.0, 200.0, 0.0, 0.0), 0.0);
+    assert_eq!(
+        compute_sys_auto_scroll(260.0, 299.0, 200.0, 0.0, 300.0),
+        99.0
+    );
+    assert_eq!(
+        compute_sys_auto_scroll(40.0, 79.0, 200.0, 120.0, 300.0),
+        40.0
+    );
+    assert_eq!(
+        compute_sys_auto_scroll(120.0, 159.0, 200.0, 100.0, 300.0),
+        100.0
+    );
+
+    // Key resolution: 2-step Esc, Up/Down/Ctrl+P/Ctrl+N, Enter, Backspace, Ctrl+Back, Ctrl+V, Alt guard.
+    assert_eq!(
+        resolve_system_key(VK_ESCAPE.0, false, false, false),
+        Some(SystemKeyAction::ClosePopup)
+    );
+    assert_eq!(
+        resolve_system_key(VK_ESCAPE.0, false, false, true),
+        Some(SystemKeyAction::ClearFilter)
+    );
+    assert_eq!(
+        resolve_system_key(VK_UP.0, false, false, false),
+        Some(SystemKeyAction::MoveSelection(-1))
+    );
+    assert_eq!(
+        resolve_system_key(b'P' as u16, true, false, true),
+        Some(SystemKeyAction::MoveSelection(-1))
+    );
+    assert_eq!(
+        resolve_system_key(VK_DOWN.0, false, false, false),
+        Some(SystemKeyAction::MoveSelection(1))
+    );
+    assert_eq!(
+        resolve_system_key(b'N' as u16, true, false, true),
+        Some(SystemKeyAction::MoveSelection(1))
+    );
+    assert_eq!(
+        resolve_system_key(VK_RETURN.0, false, false, true),
+        Some(SystemKeyAction::ActivateSelected)
+    );
+    assert_eq!(
+        resolve_system_key(VK_BACK.0, false, false, true),
+        Some(SystemKeyAction::Backspace)
+    );
+    assert_eq!(
+        resolve_system_key(VK_BACK.0, true, false, true),
+        Some(SystemKeyAction::ClearQuery)
+    );
+    assert_eq!(
+        resolve_system_key(b'V' as u16, true, false, false),
+        Some(SystemKeyAction::PasteQuery)
+    );
+    assert_eq!(resolve_system_key(VK_DOWN.0, false, true, false), None);
+    assert_eq!(resolve_system_key(b'A' as u16, false, false, false), None);
+
+    // State cleanup on close.
+    let mut popup = PopupState {
+        sys_query: "chrome".into(),
+        sys_ime_comp: "ô".into(),
+        sys_high_surrogate: Some(0xD83D),
+        sys_selected_win: Some(2),
+        sys_follow_selected: true,
+        sys_scroll_y: 84.0,
+        sys_max_scroll_y: 200.0,
+        ..Default::default()
+    };
+    popup.clear_sys_state();
+    assert!(popup.sys_query.is_empty());
+    assert!(popup.sys_ime_comp.is_empty());
+    assert_eq!(popup.sys_high_surrogate, None);
+    assert_eq!(popup.sys_selected_win, None);
+    assert!(!popup.sys_follow_selected);
+    assert_eq!(popup.sys_scroll_y, 0.0);
+    assert_eq!(popup.sys_max_scroll_y, 0.0);
+}
+
+#[test]
+fn system_popup_live_filter_renders_en_vi_frost_and_liquid_glass() {
+    use crate::core::state::{DiskInfo, WmMonitor, WmState, WmWindow, WmWorkspace};
+    use crate::core::theme;
+    use crate::ui::popups::system::{self, SYS_FOOTER_H};
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+    const GIB: u64 = 1024 * 1024 * 1024;
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+            if let Ok(mut sys) = state.sysinfo.write() {
+                sys.disks = vec![
+                    DiskInfo {
+                        mount: "C:\\".into(),
+                        used_bytes: 200 * GIB,
+                        total_bytes: 500 * GIB,
+                    },
+                    DiskInfo {
+                        mount: "D:\\".into(),
+                        used_bytes: 850 * GIB,
+                        total_bytes: 1000 * GIB,
+                    },
+                    DiskInfo {
+                        mount: "E:\\".into(),
+                        used_bytes: 950 * GIB,
+                        total_bytes: 1000 * GIB,
+                    },
+                ];
+            }
+            if let Ok(mut wm) = state.wm.write() {
+                *wm = WmState {
+                    monitors: vec![WmMonitor {
+                        id: "m1".into(),
+                        device_name: "DISPLAY1".into(),
+                        workspaces: vec![
+                            WmWorkspace {
+                                name: "1".into(),
+                                display_name: Some("Dev".into()),
+                                windows: vec![
+                                    WmWindow {
+                                        id: "w_code".into(),
+                                        handle: 101,
+                                        title: "frostbar — main.rs".into(),
+                                        process_name: "code.exe".into(),
+                                        has_focus: true,
+                                        ..Default::default()
+                                    },
+                                    WmWindow {
+                                        id: "w_term".into(),
+                                        handle: 102,
+                                        title: "Windows Terminal".into(),
+                                        process_name: "wt.exe".into(),
+                                        ..Default::default()
+                                    },
+                                ],
+                                ..Default::default()
+                            },
+                            WmWorkspace {
+                                name: "2".into(),
+                                display_name: Some("Ghi chú".into()),
+                                windows: vec![WmWindow {
+                                    id: "w_note".into(),
+                                    handle: 201,
+                                    title: "Báo cáo tiếng Việt".into(),
+                                    process_name: "notepad.exe".into(),
+                                    is_minimized: true,
+                                    ..Default::default()
+                                }],
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                };
+            }
+
+            let list_bottom = 460.0 - SYS_FOOTER_H - 4.0;
+
+            // 1. Filtered with active IMM32 Telex composition + auto-scroll into view.
+            let mut popup = PopupState {
+                kind: Some(PopupKind::System),
+                surface: Some(LayeredSurface::new(&ctx, 420, 460, 96.0).expect("sys surf")),
+                sys_query: "tiếng ".into(),
+                sys_ime_comp: "Việt".into(),
+                sys_selected_win: Some(0),
+                sys_follow_selected: true,
+                ..Default::default()
+            };
+            system::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(
+                !popup.sys_follow_selected,
+                "follow flag should clear after auto-scroll"
+            );
+            assert!(
+                popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(&h.action, HitAction::FocusWindow(id) if id == "w_note")),
+                "filtered window w_note should be visible & clickable on {preset}/{lang:?}"
+            );
+            assert!(
+                !popup
+                    .hits
+                    .iter()
+                    .any(|h| matches!(&h.action, HitAction::FocusWindow(id) if id == "w_code")),
+                "non-matching window w_code must be filtered out on {preset}/{lang:?}"
+            );
+            for h in &popup.hits {
+                if matches!(
+                    h.action,
+                    HitAction::FocusWindow(_) | HitAction::CloseWindow(_)
+                ) {
+                    assert!(
+                        h.rect.bottom <= list_bottom + 0.01,
+                        "window hit rect overflowed footer on {preset}/{lang:?}: {}",
+                        h.rect.bottom
+                    );
+                }
+            }
+
+            // 2. No matching windows renders empty-match state cleanly with ClosePopup intact.
+            popup.hits.clear();
+            popup.sys_query = "zzz_no_window_match".into();
+            popup.sys_ime_comp.clear();
+            popup.sys_selected_win = Some(0);
+            popup.sys_follow_selected = true;
+            system::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert_eq!(popup.sys_selected_win, None);
+            assert!(!popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::FocusWindow(_))));
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::ClosePopup)));
+        }
+    }
+    theme::apply_preset("frost");
+}

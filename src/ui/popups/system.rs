@@ -1,13 +1,22 @@
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP};
 
 use crate::core::i18n::{format_open_windows, format_storage_header, strings};
-use crate::core::state::AppState;
+use crate::core::state::{AppState, WmState, WmWindow};
 use crate::core::theme::{self, icons};
 use crate::services::sysinfo::{disk_usage_pct, format_storage_pair};
 use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::app_icon::draw_app_icon;
-use crate::ui::{HitAction, HitRect, PopupState};
+use crate::ui::{HitAction, HitRect, PopupState, UiShell};
+
+pub const SYS_FOOTER_H: f32 = 24.0;
+const DISK_ROW_H: f32 = 30.0;
+const DISK_CARD_PAD: f32 = 8.0;
+const WS_HEADER_H: f32 = 22.0;
+const WIN_ROW_H: f32 = 39.0;
+const WIN_ROW_STRIDE: f32 = 44.0;
+const WS_GROUP_GAP: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiskSeverity {
@@ -26,6 +35,202 @@ pub const fn disk_severity(pct: u8) -> DiskSeverity {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct FilteredSystemGroup<'a> {
+    pub ws_name: &'a str,
+    pub ws_label: &'a str,
+    pub windows: Vec<&'a WmWindow>,
+}
+
+/// Filters open windows grouped by workspace using whitespace-separated case-insensitive tokens
+/// matching window title, process name, workspace name, or workspace display label.
+pub fn filter_system_windows<'a>(wm: &'a WmState, query: &str) -> Vec<FilteredSystemGroup<'a>> {
+    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut out = Vec::new();
+    for mon in &wm.monitors {
+        for ws in &mon.workspaces {
+            if ws.windows.is_empty() {
+                continue;
+            }
+            let ws_name = ws.name.as_str();
+            let ws_label = ws.display_name.as_deref().unwrap_or(ws_name);
+            if terms.is_empty() {
+                out.push(FilteredSystemGroup {
+                    ws_name,
+                    ws_label,
+                    windows: ws.windows.iter().collect(),
+                });
+                continue;
+            }
+            let ws_name_l = ws_name.to_lowercase();
+            let ws_label_l = ws_label.to_lowercase();
+            let matched: Vec<&'a WmWindow> = ws
+                .windows
+                .iter()
+                .filter(|win| {
+                    let title_l = win.title.to_lowercase();
+                    let proc_l = win.process_name.to_lowercase();
+                    terms.iter().all(|t| {
+                        let ts = t.as_str();
+                        title_l.contains(ts)
+                            || proc_l.contains(ts)
+                            || ws_name_l.contains(ts)
+                            || ws_label_l.contains(ts)
+                    })
+                })
+                .collect();
+            if !matched.is_empty() {
+                out.push(FilteredSystemGroup {
+                    ws_name,
+                    ws_label,
+                    windows: matched,
+                });
+            }
+        }
+    }
+    out
+}
+
+pub fn filtered_window_count(groups: &[FilteredSystemGroup<'_>]) -> usize {
+    groups.iter().map(|g| g.windows.len()).sum()
+}
+
+pub fn step_system_selection(cur: Option<usize>, count: usize, delta: isize) -> Option<usize> {
+    if count == 0 {
+        return None;
+    }
+    if delta == 0 {
+        return Some(cur.map_or(0, |i| i.min(count - 1)));
+    }
+    if delta > 0 {
+        Some(match cur {
+            None => 0,
+            Some(i) => (i.min(count - 1) + 1) % count,
+        })
+    } else {
+        Some(match cur {
+            None => count - 1,
+            Some(i) => {
+                let i = i.min(count - 1);
+                if i == 0 {
+                    count - 1
+                } else {
+                    i - 1
+                }
+            }
+        })
+    }
+}
+
+pub fn compute_sys_auto_scroll(
+    row_top: f32,
+    row_bottom: f32,
+    view_h: f32,
+    cur_scroll: f32,
+    max_scroll: f32,
+) -> f32 {
+    if max_scroll <= 0.0 || view_h <= 0.0 {
+        return 0.0;
+    }
+    let cur = cur_scroll.clamp(0.0, max_scroll);
+    if row_top < cur {
+        row_top.clamp(0.0, max_scroll)
+    } else if row_bottom > cur + view_h {
+        (row_bottom - view_h).clamp(0.0, max_scroll)
+    } else {
+        cur
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemKeyAction {
+    ClosePopup,
+    ClearFilter,
+    MoveSelection(isize),
+    ActivateSelected,
+    Backspace,
+    ClearQuery,
+    PasteQuery,
+}
+
+pub fn resolve_system_key(
+    vk: u16,
+    ctrl: bool,
+    alt: bool,
+    has_filter: bool,
+) -> Option<SystemKeyAction> {
+    if alt {
+        return None;
+    }
+    if vk == VK_ESCAPE.0 {
+        return Some(if has_filter {
+            SystemKeyAction::ClearFilter
+        } else {
+            SystemKeyAction::ClosePopup
+        });
+    }
+    if (vk == VK_UP.0 && !ctrl) || (vk == b'P' as u16 && ctrl) {
+        return Some(SystemKeyAction::MoveSelection(-1));
+    }
+    if (vk == VK_DOWN.0 && !ctrl) || (vk == b'N' as u16 && ctrl) {
+        return Some(SystemKeyAction::MoveSelection(1));
+    }
+    if vk == VK_RETURN.0 && !ctrl {
+        return Some(SystemKeyAction::ActivateSelected);
+    }
+    if vk == VK_BACK.0 {
+        return Some(if ctrl {
+            SystemKeyAction::ClearQuery
+        } else {
+            SystemKeyAction::Backspace
+        });
+    }
+    if vk == b'V' as u16 && ctrl {
+        return Some(SystemKeyAction::PasteQuery);
+    }
+    None
+}
+
+pub fn system_selection_for_hit(
+    groups: &[FilteredSystemGroup<'_>],
+    action: &HitAction,
+) -> Option<usize> {
+    let HitAction::FocusWindow(target_id) = action else {
+        return None;
+    };
+    let mut flat_idx = 0usize;
+    for g in groups {
+        for win in &g.windows {
+            if win.id == *target_id {
+                return Some(flat_idx);
+            }
+            flat_idx += 1;
+        }
+    }
+    None
+}
+
+fn selected_row_bounds(
+    groups: &[FilteredSystemGroup<'_>],
+    start_y: f32,
+    target_idx: usize,
+) -> Option<(f32, f32)> {
+    let mut y = start_y;
+    let mut flat_idx = 0usize;
+    for g in groups {
+        y += WS_HEADER_H;
+        for _ in &g.windows {
+            if flat_idx == target_idx {
+                return Some((y, y + WIN_ROW_H));
+            }
+            y += WIN_ROW_STRIDE;
+            flat_idx += 1;
+        }
+        y += WS_GROUP_GAP;
+    }
+    None
+}
+
 fn with_alpha(mut c: D2D1_COLOR_F, a: f32) -> D2D1_COLOR_F {
     c.a = a;
     c
@@ -41,7 +246,7 @@ pub fn render(
 ) {
     let s = strings(state.lang());
     let th = theme::active();
-    let Some(surf) = popup.surface.as_ref() else {
+    let Some(surf) = popup.surface.take() else {
         return;
     };
     let w = surf.width as f32;
@@ -59,8 +264,20 @@ pub fn render(
     let cpu_hist: Vec<u8> = sys.history.iter().map(|&(c, _)| c).collect();
     let mem_hist: Vec<u8> = sys.history.iter().map(|&(_, m)| m).collect();
 
+    let total_wins = wm.total_windows();
+    let full_query = crate::ui::ime::effective_query(&popup.sys_query, &popup.sys_ime_comp);
+    let is_empty_q = full_query.is_empty();
+    let groups = filter_system_windows(&wm, &full_query);
+    let matched_wins = filtered_window_count(&groups);
+
+    if matched_wins == 0 {
+        popup.sys_selected_win = None;
+    } else if let Some(sel) = popup.sys_selected_win {
+        popup.sys_selected_win = Some(sel.min(matched_wins - 1));
+    }
+
     surf.begin();
-    crate::ui::popups::common::draw_panel_kind(surf, w, h, crate::surface::GlassKind::PopupText);
+    crate::ui::popups::common::draw_panel_kind(&surf, w, h, crate::surface::GlassKind::PopupText);
 
     // Header
     surf.draw_text(
@@ -95,7 +312,7 @@ pub fn render(
         right: w - 12.0,
         bottom: 37.0,
     };
-    crate::ui::popups::common::draw_close_btn(ctx, surf, &mut popup.hits, w, is_hover(close_r));
+    crate::ui::popups::common::draw_close_btn(ctx, &surf, &mut popup.hits, w, is_hover(close_r));
     surf.fill_rect(
         D2D_RECT_F {
             left: 12.0,
@@ -229,39 +446,157 @@ pub fn render(
         TextAlign::Right,
     );
 
-    // Scrollable region: Storage overview (when available) + Open windows grouped by workspace
-    let total_wins = wm.total_windows();
+    // Compact live filter bar for open windows
+    let search_r = D2D_RECT_F {
+        left: 12.0,
+        top: card_y + card_h + 8.0,
+        right: w - 12.0,
+        bottom: card_y + card_h + 36.0,
+    };
+    if th.liquid_glass {
+        surf.draw_glass_control(search_r, 9.0, GlassControlStyle::Container);
+    } else {
+        surf.fill_rounded_rect(search_r, 7.0, th.input_bg);
+        surf.stroke_rounded_rect(
+            search_r,
+            7.0,
+            if is_empty_q {
+                th.border_subtle
+            } else {
+                th.pill_focused_border
+            },
+            1.0,
+            None,
+        );
+    }
+
+    let count_lbl = format!("{matched_wins}/{total_wins}");
+    let count_w = (ctx.measure_text(&count_lbl, FontKind::Small10Semi) + 12.0).max(34.0);
+    let count_r = D2D_RECT_F {
+        left: (search_r.right - 5.0 - count_w).max(search_r.left + 40.0),
+        top: search_r.top + 4.5,
+        right: search_r.right - 5.0,
+        bottom: search_r.bottom - 4.5,
+    };
+    let count_rad = if th.liquid_glass { 6.0 } else { 4.5 };
+    surf.fill_rounded_rect(count_r, count_rad, th.pill_bg);
+    surf.stroke_rounded_rect(count_r, count_rad, th.border_subtle, 1.0, None);
+    let count_col = if is_empty_q {
+        th.text_muted
+    } else if matched_wins == 0 {
+        th.accent_warn
+    } else {
+        th.accent_cyan
+    };
+    surf.draw_text(
+        ctx,
+        &count_lbl,
+        count_r,
+        FontKind::Small10Semi,
+        count_col,
+        TextAlign::Center,
+    );
+
+    let text_r = D2D_RECT_F {
+        left: search_r.left + 10.0,
+        top: search_r.top,
+        right: (count_r.left - 8.0).max(search_r.left + 20.0),
+        bottom: search_r.bottom,
+    };
+    let shown_q = if is_empty_q {
+        s.sys_search_placeholder
+    } else {
+        full_query.as_str()
+    };
+    surf.push_clip(text_r);
+    surf.draw_text(
+        ctx,
+        shown_q,
+        text_r,
+        FontKind::Small11,
+        if is_empty_q {
+            th.text_muted
+        } else {
+            th.text_bright
+        },
+        TextAlign::Left,
+    );
+    if !popup.sys_ime_comp.is_empty() {
+        let base_w = ctx.measure_text(&popup.sys_query, FontKind::Small11);
+        let full_w = ctx.measure_text(&full_query, FontKind::Small11);
+        let u0 = (text_r.left + base_w).min(text_r.right - 2.0);
+        let u1 = (text_r.left + full_w).min(text_r.right - 2.0);
+        if u1 > u0 {
+            surf.draw_line(
+                (u0, search_r.bottom - 5.5),
+                (u1, search_r.bottom - 5.5),
+                th.accent_cyan,
+                1.2,
+                None,
+            );
+        }
+    }
+    surf.pop_clip();
+
+    let caret_x = if is_empty_q {
+        text_r.left
+    } else {
+        (text_r.left + ctx.measure_text(&full_query, FontKind::Small11) + 1.5)
+            .min(text_r.right - 2.0)
+    };
+    surf.fill_rect(
+        D2D_RECT_F {
+            left: caret_x,
+            top: search_r.top + 6.5,
+            right: caret_x + 1.5,
+            bottom: search_r.bottom - 6.5,
+        },
+        th.accent_cyan,
+    );
+
+    // Scrollable region: Storage overview (when available) + Filtered open windows grouped by workspace
+    let list_bottom = (h - SYS_FOOTER_H - 4.0).max(search_r.bottom + 8.0);
     let list_rect = D2D_RECT_F {
         left: 12.0,
-        top: card_y + card_h + 10.0,
+        top: search_r.bottom + 8.0,
         right: w - 12.0,
-        bottom: h - 12.0,
+        bottom: list_bottom,
     };
-    let groups: Vec<_> = wm
-        .monitors
-        .iter()
-        .flat_map(|m| &m.workspaces)
-        .filter(|ws| !ws.windows.is_empty())
-        .collect();
 
-    const DISK_ROW_H: f32 = 30.0;
-    const DISK_CARD_PAD: f32 = 8.0;
     let disks_section_h = if sys.disks.is_empty() {
         0.0
     } else {
         18.0 + (DISK_CARD_PAD * 2.0 + (sys.disks.len() as f32) * DISK_ROW_H) + 10.0
     };
-    let mut content_h = disks_section_h + 18.0;
+    let wins_start_y = disks_section_h + 18.0;
+    let mut content_h = wins_start_y;
     if groups.is_empty() {
         content_h += 38.0;
     } else {
-        for ws in &groups {
-            content_h += 22.0 + (ws.windows.len() as f32) * 44.0 + 4.0;
+        for g in &groups {
+            content_h += WS_HEADER_H + (g.windows.len() as f32) * WIN_ROW_STRIDE + WS_GROUP_GAP;
         }
     }
-    let view_h = list_rect.bottom - list_rect.top;
+    let view_h = (list_rect.bottom - list_rect.top).max(1.0);
     popup.sys_max_scroll_y = (content_h - view_h).max(0.0);
     popup.sys_scroll_y = popup.sys_scroll_y.clamp(0.0, popup.sys_max_scroll_y);
+
+    if popup.sys_follow_selected {
+        if let Some(sel) = popup.sys_selected_win {
+            if let Some((row_top, row_bottom)) = selected_row_bounds(&groups, wins_start_y, sel) {
+                popup.sys_scroll_y = compute_sys_auto_scroll(
+                    row_top,
+                    row_bottom,
+                    view_h,
+                    popup.sys_scroll_y,
+                    popup.sys_max_scroll_y,
+                );
+            }
+        } else if !is_empty_q {
+            popup.sys_scroll_y = disks_section_h.clamp(0.0, popup.sys_max_scroll_y);
+        }
+        popup.sys_follow_selected = false;
+    }
 
     surf.push_clip(list_rect);
     let mut cy = list_rect.top - popup.sys_scroll_y;
@@ -398,20 +733,26 @@ pub fn render(
         } else {
             surf.fill_rounded_rect(empty_r, 8.0, th.card_bg);
         }
+        let empty_msg = if total_wins == 0 || is_empty_q {
+            s.no_windows
+        } else {
+            s.sys_no_matches
+        };
         surf.draw_text(
             ctx,
-            s.no_windows,
+            empty_msg,
             empty_r,
             FontKind::Small11,
             th.text_muted,
             TextAlign::Center,
         );
     } else {
-        for ws in groups {
-            let label = ws.display_name.as_deref().unwrap_or(&ws.name);
+        let mut flat_idx = 0usize;
+        let has_kbd_sel = popup.sys_selected_win.is_some();
+        for g in groups {
             surf.draw_text(
                 ctx,
-                &format!("Workspace {label} ({})", ws.windows.len()),
+                &format!("Workspace {} ({})", g.ws_label, g.windows.len()),
                 D2D_RECT_F {
                     left: list_rect.left + 2.0,
                     top: cy,
@@ -422,25 +763,30 @@ pub fn render(
                 th.accent_cyan,
                 TextAlign::Left,
             );
-            cy += 22.0;
+            cy += WS_HEADER_H;
 
-            for win in &ws.windows {
+            for win in &g.windows {
+                let is_selected = popup.sys_selected_win == Some(flat_idx);
+                let is_highlighted = is_selected || (!has_kbd_sel && win.has_focus);
                 let row_r = D2D_RECT_F {
                     left: list_rect.left,
                     top: cy,
                     right: list_rect.right,
-                    bottom: cy + 39.0,
+                    bottom: cy + WIN_ROW_H,
                 };
                 if row_r.bottom >= list_rect.top && row_r.top <= list_rect.bottom {
                     if th.liquid_glass {
-                        let st = if win.has_focus {
+                        let st = if is_highlighted {
                             GlassControlStyle::Prominent
-                        } else if is_hover(row_r) {
+                        } else if win.has_focus || is_hover(row_r) {
                             GlassControlStyle::Hover
                         } else {
                             GlassControlStyle::Regular
                         };
                         surf.draw_glass_control(row_r, 12.0, st);
+                    } else if is_selected {
+                        surf.fill_rounded_rect(row_r, 7.0, th.pill_focused_bg);
+                        surf.stroke_rounded_rect(row_r, 7.0, th.accent_cyan, 1.5, None);
                     } else if win.has_focus {
                         surf.fill_rounded_rect(row_r, 7.0, th.pill_focused_bg);
                         surf.stroke_rounded_rect(row_r, 7.0, th.ws_focused_border, 1.0, None);
@@ -452,23 +798,36 @@ pub fn render(
                         surf.stroke_rounded_rect(row_r, 7.0, th.border_subtle, 1.0, None);
                     }
 
+                    if win.has_focus && has_kbd_sel && !is_selected {
+                        surf.fill_rounded_rect(
+                            D2D_RECT_F {
+                                left: row_r.left + 2.5,
+                                top: row_r.top + 8.0,
+                                right: row_r.left + 5.0,
+                                bottom: row_r.bottom - 8.0,
+                            },
+                            1.25,
+                            th.accent_cyan,
+                        );
+                    }
+
                     let icon_r = D2D_RECT_F {
                         left: row_r.left + 8.0,
                         top: row_r.top + 8.5,
                         right: row_r.left + 30.0,
                         bottom: row_r.top + 30.5,
                     };
-                    let on_apple_sel = win.has_focus && th.liquid_glass;
+                    let on_apple_sel = is_highlighted && th.liquid_glass;
                     draw_app_icon(
                         ctx,
-                        surf,
+                        &surf,
                         &mut popup.app_icon_bmps,
                         win.handle,
                         &win.process_name,
                         icon_r,
                         if on_apple_sel {
                             th.prominent_text
-                        } else if win.has_focus {
+                        } else if is_highlighted || win.has_focus {
                             th.accent_cyan
                         } else {
                             th.text_muted
@@ -607,9 +966,10 @@ pub fn render(
                         });
                     }
                 }
-                cy += 44.0;
+                cy += WIN_ROW_STRIDE;
+                flat_idx += 1;
             }
-            cy += 4.0;
+            cy += WS_GROUP_GAP;
         }
     }
     surf.pop_clip();
@@ -632,5 +992,116 @@ pub fn render(
         );
     }
 
+    // Footer hint
+    let footer_top = (h - SYS_FOOTER_H).max(list_rect.bottom);
+    surf.fill_rect(
+        D2D_RECT_F {
+            left: 12.0,
+            top: footer_top,
+            right: w - 12.0,
+            bottom: footer_top + 1.0,
+        },
+        th.divider,
+    );
+    surf.draw_text(
+        ctx,
+        s.sys_hint,
+        D2D_RECT_F {
+            left: 12.0,
+            top: footer_top + 1.0,
+            right: w - 12.0,
+            bottom: h,
+        },
+        FontKind::Small10,
+        th.text_muted,
+        TextAlign::Center,
+    );
+
     let _ = surf.end_and_present(hwnd, win_x, win_y);
+    popup.surface = Some(surf);
+}
+
+impl UiShell {
+    fn sys_filtered_window_ids(&self) -> Vec<String> {
+        let full_query =
+            crate::ui::ime::effective_query(&self.popup.sys_query, &self.popup.sys_ime_comp);
+        self.svc
+            .state
+            .wm
+            .read()
+            .map(|wm| {
+                filter_system_windows(&wm, &full_query)
+                    .into_iter()
+                    .flat_map(|g| g.windows.into_iter().map(|w| w.id.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn on_sys_filter_changed(&mut self) {
+        let full_query =
+            crate::ui::ime::effective_query(&self.popup.sys_query, &self.popup.sys_ime_comp);
+        if full_query.is_empty() {
+            self.popup.sys_selected_win = None;
+            self.popup.sys_scroll_y = 0.0;
+            self.popup.sys_follow_selected = false;
+        } else {
+            let count = self.sys_filtered_window_ids().len();
+            self.popup.sys_selected_win = (count > 0).then_some(0);
+            self.popup.sys_follow_selected = true;
+        }
+        self.render_popup();
+    }
+
+    pub fn sys_clear_filter(&mut self) {
+        self.popup.sys_query.clear();
+        self.popup.sys_ime_comp.clear();
+        self.popup.sys_high_surrogate = None;
+        self.popup.sys_selected_win = None;
+        self.popup.sys_scroll_y = 0.0;
+        self.popup.sys_follow_selected = false;
+        self.render_popup();
+    }
+
+    pub fn sys_move_selection(&mut self, delta: isize) {
+        let count = self.sys_filtered_window_ids().len();
+        let next = step_system_selection(self.popup.sys_selected_win, count, delta);
+        if next != self.popup.sys_selected_win || next.is_some() {
+            self.popup.sys_selected_win = next;
+            self.popup.sys_follow_selected = next.is_some();
+            self.render_popup();
+        }
+    }
+
+    pub fn sys_activate_selected(&mut self) {
+        let ids = self.sys_filtered_window_ids();
+        if ids.is_empty() {
+            return;
+        }
+        let idx = self.popup.sys_selected_win.unwrap_or(0).min(ids.len() - 1);
+        let cid = ids[idx].clone();
+        self.svc.wm.send(format!("focus --container-id {cid}"));
+        self.close_popup();
+    }
+
+    pub fn sys_sync_hover(&mut self, x: f32, y: f32) -> bool {
+        let Some(action) = UiShell::hit_test(&self.popup.hits, x, y).map(|h| h.action.clone())
+        else {
+            return false;
+        };
+        let full_query =
+            crate::ui::ime::effective_query(&self.popup.sys_query, &self.popup.sys_ime_comp);
+        let next = self.svc.state.wm.read().ok().and_then(|wm| {
+            let groups = filter_system_windows(&wm, &full_query);
+            system_selection_for_hit(&groups, &action)
+        });
+        if let Some(idx) = next {
+            if self.popup.sys_selected_win != Some(idx) {
+                self.popup.sys_selected_win = Some(idx);
+                self.popup.sys_follow_selected = false;
+                return true;
+            }
+        }
+        false
+    }
 }
