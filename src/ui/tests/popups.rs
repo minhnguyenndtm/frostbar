@@ -3161,3 +3161,81 @@ fn notes_popup_live_search_renders_and_auto_scrolls_en_vi_frost_and_liquid_glass
     }
     theme::apply_preset("frost");
 }
+
+#[test]
+fn switcher_popup_footer_hint_renders_en_vi_frost_and_liquid_glass() {
+    use crate::core::i18n::strings;
+    use crate::core::state::SwitcherEntry;
+    use crate::core::theme;
+    use crate::surface::FontKind;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+    let state = populated_state(Lang::En);
+
+    let en_hint = strings(Lang::En).switcher_hint;
+    let vi_hint = strings(Lang::Vi).switcher_hint;
+    assert_ne!(en_hint, vi_hint);
+    for hint in [en_hint, vi_hint] {
+        assert!(
+            hint.contains("Del/W"),
+            "switcher hint missing Del/W: {hint}"
+        );
+        assert!(
+            ctx.measure_text(hint, FontKind::Small10) < 520.0 - 24.0,
+            "switcher hint overflows 520px popup: {hint}"
+        );
+    }
+
+    let entries: Vec<SwitcherEntry> = (0..12)
+        .map(|i| SwitcherEntry {
+            win_id: format!("w{i}"),
+            hwnd: 0x1000 + i as isize,
+            title: format!("Window {i}"),
+            process_name: if i == 0 {
+                String::new()
+            } else {
+                format!("app{i}")
+            },
+            workspace_label: format!("WS {}", (i % 3) + 1),
+            is_minimized: i % 4 == 0,
+        })
+        .collect();
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            state.set_lang(lang);
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Switcher),
+                surface: LayeredSurface::new(&ctx, 520, 420, 96.0).ok(),
+                switcher_entries: entries.clone(),
+                switcher_selected: 10,
+                ..Default::default()
+            };
+            crate::ui::popups::switcher::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert_eq!(
+                popup.hits.len(),
+                9,
+                "420px switcher with 28px footer should fit 9 rows ({preset}, {lang:?})"
+            );
+            for h in &popup.hits {
+                assert!(matches!(h.action, HitAction::FocusWindow(_)));
+                assert!(h.rect.top >= 47.0);
+                assert!(
+                    h.rect.bottom <= 420.0 - 28.0 - 1.0,
+                    "row hit rect overlapped footer: {}",
+                    h.rect.bottom
+                );
+            }
+
+            // Empty state after closing the last entry renders cleanly and clears droplet.
+            popup.hits.clear();
+            popup.switcher_entries.clear();
+            popup.switcher_selected = 0;
+            crate::ui::popups::switcher::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(popup.hits.is_empty());
+        }
+    }
+    theme::apply_preset("frost");
+}
