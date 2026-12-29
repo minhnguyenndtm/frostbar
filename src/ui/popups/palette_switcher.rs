@@ -442,11 +442,14 @@ impl UiShell {
             if !has_windows {
                 return;
             }
-            self.open_popup(PopupKind::Switcher, mon);
+            self.open_popup_inner(PopupKind::Switcher, mon, Some(reverse));
             if self.popup.kind != Some(PopupKind::Switcher) {
                 return;
             }
-            self.popup.switcher_alt_mode = true;
+            if crate::ui::popups::switcher::filtered_indices(&self.popup).is_empty() {
+                self.close_popup();
+            }
+            return;
         }
         let len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
         if len == 0 {
@@ -458,12 +461,12 @@ impl UiShell {
             self.popup.switcher_selected,
             len,
             reverse,
-            just_opened,
+            false,
             !on_desk,
         );
         let changed = self.popup.switcher_selected != next;
         self.popup.switcher_selected = next;
-        if !just_opened || changed {
+        if changed {
             self.render_popup();
         }
     }
