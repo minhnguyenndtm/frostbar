@@ -16,6 +16,10 @@ pub const MAX_CLIPBOARD_HISTORY: usize = 25;
 pub const MAX_CLIPBOARD_TOTAL: usize = 50;
 pub const MAX_CLIPBOARD_CHARS: usize = 4096;
 pub const MAX_CLIPBOARD_BYTES: usize = 8192;
+pub const MAX_CLIPBOARD_IMAGES: usize = 8;
+pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_CLIPBOARD_IMAGE_TOTAL_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_CLIPBOARD_IMAGE_DIM: u32 = 4096;
 
 pub const WM_APP_DIRTY: u32 = WM_APP + 1;
 pub const WM_OPEN_WALLPAPERS: u32 = WM_APP + 2;
@@ -51,6 +55,7 @@ pub const DIRTY_VIZ: usize = 1 << 7;
 pub const DIRTY_TOAST: usize = 1 << 8;
 pub const DIRTY_BORDERS: usize = 1 << 9;
 pub const DIRTY_THEME: usize = 1 << 10;
+pub const DIRTY_CLIPBOARD: usize = 1 << 11;
 
 pub const TIMER_BRIGHT: usize = 3;
 pub const TIMER_ANIM: usize = 4;
@@ -289,6 +294,7 @@ impl AppState {
                 text,
                 pinned: was_pinned,
                 kind,
+                image: None,
             });
             // Keep pinned entries intact; evict only oldest unpinned beyond cap.
             let mut unpinned_seen = 0usize;
@@ -306,6 +312,91 @@ impl AppState {
             return true;
         }
         false
+    }
+
+    pub fn record_clipboard_image(&self, image: std::sync::Arc<ClipboardImage>) -> bool {
+        let (enabled, limit) = self
+            .config
+            .read()
+            .map(|c| (c.clipboard_history, c.clipboard_history_limit.clamp(5, 50)))
+            .unwrap_or((false, 20));
+        if !enabled {
+            return false;
+        }
+        let added = self.push_clipboard_image(image, limit);
+        if added {
+            self.notify(DIRTY_CLIPBOARD);
+        }
+        added
+    }
+
+    pub fn push_clipboard_image(
+        &self,
+        image: std::sync::Arc<ClipboardImage>,
+        limit: usize,
+    ) -> bool {
+        if image.width == 0
+            || image.height == 0
+            || image.width > MAX_CLIPBOARD_IMAGE_DIM
+            || image.height > MAX_CLIPBOARD_IMAGE_DIM
+            || image.png.is_empty()
+            || image.png.len() > MAX_CLIPBOARD_IMAGE_BYTES
+        {
+            return false;
+        }
+        let key = format_clipboard_image_key(image.width, image.height, image.hash);
+        let unpinned_cap = limit.clamp(5, MAX_CLIPBOARD_TOTAL);
+        if let Ok(mut hist) = self.clipboard_history.write() {
+            let was_pinned = hist
+                .iter()
+                .find(|e| e.text == key)
+                .is_some_and(|e| e.pinned);
+            hist.retain(|e| e.text != key);
+            hist.push_front(ClipboardEntry {
+                text: key,
+                pinned: was_pinned,
+                kind: ClipboardKind::Image,
+                image: Some(image),
+            });
+            let mut unpinned_seen = 0usize;
+            let mut unpinned_imgs = 0usize;
+            let mut unpinned_img_bytes = 0usize;
+            hist.retain(|e| {
+                if e.pinned {
+                    return true;
+                }
+                unpinned_seen += 1;
+                if unpinned_seen > unpinned_cap {
+                    return false;
+                }
+                if e.kind == ClipboardKind::Image {
+                    let bytes = e.image.as_ref().map_or(0, |i| i.png.len());
+                    unpinned_imgs += 1;
+                    // Always keep the newest unpinned image even if close to the total cap.
+                    if unpinned_imgs > MAX_CLIPBOARD_IMAGES
+                        || (unpinned_imgs > 1
+                            && unpinned_img_bytes.saturating_add(bytes)
+                                > MAX_CLIPBOARD_IMAGE_TOTAL_BYTES)
+                    {
+                        return false;
+                    }
+                    unpinned_img_bytes = unpinned_img_bytes.saturating_add(bytes);
+                }
+                true
+            });
+            if hist.len() > MAX_CLIPBOARD_TOTAL {
+                hist.truncate(MAX_CLIPBOARD_TOTAL);
+            }
+            return true;
+        }
+        false
+    }
+
+    pub fn clipboard_entry(&self, key: &str) -> Option<ClipboardEntry> {
+        self.clipboard_history
+            .read()
+            .ok()
+            .and_then(|h| h.iter().find(|e| e.text == key).cloned())
     }
 
     pub fn clipboard_entry_kind(&self, text: &str) -> ClipboardKind {

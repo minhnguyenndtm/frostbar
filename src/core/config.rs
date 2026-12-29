@@ -758,6 +758,9 @@ impl Config {
         self.theme_schedule.normalize();
         self.wallpaper_slideshow_mins = self.wallpaper_slideshow_mins.min(1440);
         self.clipboard_history_limit = self.clipboard_history_limit.clamp(5, 50);
+        if !self.clipboard_history {
+            self.clipboard_win_v = false;
+        }
         self.bar_height = self.bar_height.clamp(24, 48);
         self.bar_offset_y = self.bar_offset_y.clamp(0, 32);
         self.bar_position = if self.bar_position.trim().eq_ignore_ascii_case("bottom") {
@@ -892,6 +895,20 @@ pub fn patch_config_json(
             .ok_or_else(|| format!("{seg} must be an object"))?;
     }
     cur.insert((*last).to_string(), value);
+    // Keep Win+V interception coupled with in-memory clipboard history so toggling
+    // Win+V on works immediately and turning history off never leaves a dead Win+V trap.
+    if let Some(root_obj) = root.as_object_mut() {
+        if key_path == ["clipboard_win_v"]
+            && root_obj.get("clipboard_win_v") == Some(&serde_json::Value::Bool(true))
+        {
+            root_obj.insert("clipboard_history".into(), serde_json::Value::Bool(true));
+        } else if key_path == ["clipboard_history"]
+            && root_obj.get("clipboard_history") == Some(&serde_json::Value::Bool(false))
+            && root_obj.get("clipboard_win_v") == Some(&serde_json::Value::Bool(true))
+        {
+            root_obj.insert("clipboard_win_v".into(), serde_json::Value::Bool(false));
+        }
+    }
     let mut out =
         serde_json::to_string_pretty(&root).map_err(|e| format!("serialize failed: {e}"))?;
     out.push('\n');
@@ -1151,6 +1168,53 @@ mod tests {
             serde_json::json!(true)
         )
         .is_err());
+    }
+
+    #[test]
+    fn clipboard_win_v_requires_clipboard_history_and_couples_patches() {
+        let mut orphan: Config =
+            serde_json::from_str(r#"{"clipboard_history":false,"clipboard_win_v":true}"#).unwrap();
+        orphan.normalize();
+        assert!(!orphan.clipboard_history);
+        assert!(!orphan.clipboard_win_v);
+
+        let mut both: Config =
+            serde_json::from_str(r#"{"clipboard_history":true,"clipboard_win_v":true}"#).unwrap();
+        both.normalize();
+        assert!(both.clipboard_history);
+        assert!(both.clipboard_win_v);
+
+        let enabled = patch_config_json(
+            r#"{"clipboard_history":false}"#,
+            &["clipboard_win_v"],
+            serde_json::json!(true),
+        )
+        .unwrap();
+        let v1: serde_json::Value = serde_json::from_str(&enabled).unwrap();
+        assert_eq!(v1["clipboard_win_v"], true);
+        assert_eq!(v1["clipboard_history"], true);
+
+        let disabled_hist =
+            patch_config_json(&enabled, &["clipboard_history"], serde_json::json!(false)).unwrap();
+        let v2: serde_json::Value = serde_json::from_str(&disabled_hist).unwrap();
+        assert_eq!(v2["clipboard_history"], false);
+        assert_eq!(v2["clipboard_win_v"], false);
+
+        let disabled_win_v =
+            patch_config_json(&enabled, &["clipboard_win_v"], serde_json::json!(false)).unwrap();
+        let v3: serde_json::Value = serde_json::from_str(&disabled_win_v).unwrap();
+        assert_eq!(v3["clipboard_history"], true);
+        assert_eq!(v3["clipboard_win_v"], false);
+
+        let clean_off = patch_config_json(
+            r#"{"clipboard_history":true}"#,
+            &["clipboard_history"],
+            serde_json::json!(false),
+        )
+        .unwrap();
+        let v4: serde_json::Value = serde_json::from_str(&clean_off).unwrap();
+        assert_eq!(v4["clipboard_history"], false);
+        assert!(v4.get("clipboard_win_v").is_none());
     }
 
     #[test]

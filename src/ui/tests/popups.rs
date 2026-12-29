@@ -677,16 +677,19 @@ fn clipboard_popup_filter_format_and_hotkey_wiring() {
             text: "Hello World".into(),
             pinned: true,
             kind: ClipboardKind::Text,
+            image: None,
         },
         ClipboardEntry {
             text: "Ghi chú tiếng Việt".into(),
             pinned: false,
             kind: ClipboardKind::Text,
+            image: None,
         },
         ClipboardEntry {
             text: "cargo test -j 1".into(),
             pinned: false,
             kind: ClipboardKind::Text,
+            image: None,
         },
     ];
     assert_eq!(filtered_clipboard_entries(&entries, "").len(), 3);
@@ -695,6 +698,7 @@ fn clipboard_popup_filter_format_and_hotkey_wiring() {
     assert_eq!(filt[0].text, "Ghi chú tiếng Việt");
     assert_eq!(format_bytes_short(42), "42 B");
     assert_eq!(format_bytes_short(2048), "2.0 KB");
+    assert_eq!(format_bytes_short(2 * 1024 * 1024), "2.0 MB");
 
     let wm = WmState::default();
     for lang in [Lang::En, Lang::Vi] {
@@ -768,11 +772,23 @@ fn clipboard_popup_renders_empty_disabled_and_populated_in_en_vi() {
                 "C:\\demo\\a.txt\nC:\\demo\\b.png".into(),
                 crate::core::state::ClipboardKind::Files,
             ));
+            assert!(state.record_clipboard_image(std::sync::Arc::new(
+                crate::core::state::ClipboardImage {
+                    hash: 0x1122_3344_5566_7788,
+                    width: 4,
+                    height: 2,
+                    png: vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4].into(),
+                    thumb_w: 4,
+                    thumb_h: 2,
+                    thumb_bgra: vec![255u8; 4 * 2 * 4].into(),
+                }
+            )));
             assert!(state.record_clipboard_entry("đoạn tiếng Việt\ndòng 2".into()));
             state.toggle_clipboard_pin("first snippet");
 
             popup.hits.clear();
             clipboard::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert!(popup.clip_img_bmps.contains_key(&0x1122_3344_5566_7788));
             assert!(popup
                 .hits
                 .iter()

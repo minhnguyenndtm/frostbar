@@ -23,7 +23,18 @@ pub fn filtered_clipboard_entries(entries: &[ClipboardEntry], query: &str) -> Ve
     }
     entries
         .iter()
-        .filter(|e| e.text.to_lowercase().contains(&q))
+        .filter(|e| {
+            if e.text.to_lowercase().contains(&q) {
+                return true;
+            }
+            if e.kind == ClipboardKind::Image {
+                return "image ảnh anh".contains(&q)
+                    || e.image
+                        .as_ref()
+                        .is_some_and(|i| format!("{}x{}", i.width, i.height).contains(&q));
+            }
+            false
+        })
         .cloned()
         .collect()
 }
@@ -31,8 +42,10 @@ pub fn filtered_clipboard_entries(entries: &[ClipboardEntry], query: &str) -> Ve
 pub fn format_bytes_short(bytes: usize) -> String {
     if bytes < 1024 {
         format!("{bytes} B")
-    } else {
+    } else if bytes < 1024 * 1024 {
         format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }
 
@@ -318,10 +331,14 @@ pub fn render(
 
             // Right metadata & inline action buttons
             let is_files = entry.kind == ClipboardKind::Files;
-            let swatch_rgb = (!is_files)
+            let is_image = entry.kind == ClipboardKind::Image;
+            let swatch_rgb = (!is_files && !is_image)
                 .then(|| parse_clipboard_color(&entry.text))
                 .flatten();
-            let size_lbl = if is_files {
+            let size_lbl = if is_image {
+                let bytes = entry.image.as_ref().map_or(0, |i| i.png.len());
+                format_bytes_short(bytes)
+            } else if is_files {
                 let n = clipboard_file_paths(&entry.text).len().max(1);
                 match state.lang() {
                     Lang::Vi => format!("{n} tệp"),
@@ -447,7 +464,48 @@ pub fn render(
             }
 
             let mut text_left = rr.left + 12.0;
-            if let Some((r, g, b)) = swatch_rgb {
+            if let Some(img) = is_image.then_some(entry.image.as_ref()).flatten() {
+                let box_w = 50.0f32;
+                let box_h = 30.0f32;
+                let box_y = rr.top + ((rr.bottom - rr.top) - box_h) * 0.5;
+                let thumb_box = D2D_RECT_F {
+                    left: text_left,
+                    top: box_y,
+                    right: text_left + box_w,
+                    bottom: box_y + box_h,
+                };
+                surf.fill_rounded_rect(thumb_box, 5.0, th.card_bg);
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    popup.clip_img_bmps.entry(img.hash)
+                {
+                    if let Some(bmp) =
+                        surf.create_bitmap_bgra(img.thumb_w, img.thumb_h, &img.thumb_bgra)
+                    {
+                        slot.insert(bmp);
+                    }
+                }
+                if let Some(bmp) = popup.clip_img_bmps.get(&img.hash) {
+                    let iw = (box_w - 2.0).max(1.0);
+                    let ih = (box_h - 2.0).max(1.0);
+                    let scale =
+                        (iw / img.thumb_w.max(1) as f32).min(ih / img.thumb_h.max(1) as f32);
+                    let dw = (img.thumb_w as f32 * scale).clamp(1.0, iw);
+                    let dh = (img.thumb_h as f32 * scale).clamp(1.0, ih);
+                    let dx = thumb_box.left + (box_w - dw) * 0.5;
+                    let dy = thumb_box.top + (box_h - dh) * 0.5;
+                    surf.draw_bitmap(
+                        bmp,
+                        D2D_RECT_F {
+                            left: dx,
+                            top: dy,
+                            right: dx + dw,
+                            bottom: dy + dh,
+                        },
+                    );
+                }
+                surf.stroke_rounded_rect(thumb_box, 5.0, th.border_subtle, 1.0, None);
+                text_left = thumb_box.right + 8.0;
+            } else if let Some((r, g, b)) = swatch_rgb {
                 let sw_y = rr.top + ((rr.bottom - rr.top) - 16.0) * 0.5;
                 let sw_r = D2D_RECT_F {
                     left: text_left,
@@ -491,7 +549,12 @@ pub fn render(
                 text_left = badge_r.right + 7.0;
             }
 
-            let preview = if is_files {
+            let preview = if let Some(img) = is_image.then_some(entry.image.as_ref()).flatten() {
+                match state.lang() {
+                    Lang::Vi => format!("Ảnh · {}×{}", img.width, img.height),
+                    Lang::En => format!("Image · {}×{}", img.width, img.height),
+                }
+            } else if is_files {
                 format_clipboard_files_label(&entry.text)
             } else {
                 clipboard_preview(&entry.text)
@@ -599,15 +662,24 @@ impl UiShell {
         filtered_clipboard_entries(&all, &full_query)
     }
 
+    pub fn copy_clipboard_key(&mut self, key: String) {
+        let act = match self.svc.state.clipboard_entry(&key) {
+            Some(entry) if entry.kind == ClipboardKind::Image => match entry.image {
+                Some(img) => crate::services::actions::SysAction::CopyImage(img),
+                None => return,
+            },
+            Some(entry) if entry.kind == ClipboardKind::Files => {
+                crate::services::actions::SysAction::CopyFiles(clipboard_file_paths(&entry.text))
+            }
+            _ => crate::services::actions::SysAction::CopyText(key),
+        };
+        self.svc.actions.send(act);
+    }
+
     pub fn clipboard_copy_selected(&mut self) {
         let filtered = self.clipboard_filtered_entries();
         if let Some(entry) = filtered.get(self.popup.clip_selected) {
-            let act = if entry.kind == ClipboardKind::Files {
-                crate::services::actions::SysAction::CopyFiles(clipboard_file_paths(&entry.text))
-            } else {
-                crate::services::actions::SysAction::CopyText(entry.text.clone())
-            };
-            self.svc.actions.send(act);
+            self.copy_clipboard_key(entry.text.clone());
             let msg = strings(self.svc.state.lang()).toast_copied;
             self.svc.state.set_toast(msg, false, 1600);
             self.close_popup();
@@ -640,6 +712,7 @@ impl UiShell {
 
     pub fn clipboard_clear_all(&mut self) {
         if self.svc.state.clear_clipboard_history(true) > 0 {
+            self.popup.clip_img_bmps.clear();
             self.popup.clip_selected = 0;
             self.popup.clip_scroll = 0;
             let msg = strings(self.svc.state.lang()).toast_clip_cleared;

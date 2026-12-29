@@ -147,6 +147,7 @@ pub fn build_entries_with_extras(
             text,
             pinned: false,
             kind: crate::core::state::ClipboardKind::Text,
+            image: None,
         })
         .collect();
     let ctx = PaletteContext {
@@ -186,14 +187,46 @@ pub fn build_entries_full(
         }
         PaletteMode::Clipboard => {
             for (idx, entry) in ctx.clipboard.iter().enumerate() {
-                let preview = clipboard_preview(&entry.text);
+                let (preview, subtitle, default_badge) = match entry.kind {
+                    crate::core::state::ClipboardKind::Image => {
+                        let (w, h, bytes) = entry
+                            .image
+                            .as_ref()
+                            .map_or((0, 0, 0), |i| (i.width, i.height, i.png.len()));
+                        let title = if lang == Lang::Vi {
+                            format!("Ảnh · {w}×{h}")
+                        } else {
+                            format!("Image · {w}×{h}")
+                        };
+                        (
+                            title,
+                            crate::ui::popups::clipboard::format_bytes_short(bytes),
+                            "IMG",
+                        )
+                    }
+                    crate::core::state::ClipboardKind::Files => (
+                        crate::core::state::format_clipboard_files_label(&entry.text),
+                        format!(
+                            "{} files",
+                            crate::core::state::clipboard_file_paths(&entry.text)
+                                .len()
+                                .max(1)
+                        ),
+                        "CLIP",
+                    ),
+                    crate::core::state::ClipboardKind::Text => (
+                        clipboard_preview(&entry.text),
+                        format!("{} chars", entry.text.chars().count()),
+                        "CLIP",
+                    ),
+                };
                 if let Some((score, match_indices)) = fuzzy_score(term, &preview) {
                     let boost = if entry.pinned { 10_000 } else { 0 };
                     out.push(PaletteEntry {
                         mode: PaletteMode::Clipboard,
                         title: preview,
-                        subtitle: format!("{} chars", entry.text.chars().count()),
-                        badge: if entry.pinned { "PIN" } else { "CLIP" }.into(),
+                        subtitle,
+                        badge: if entry.pinned { "PIN" } else { default_badge }.into(),
                         action: PaletteAction::CopyText(entry.text.clone()),
                         score: boost + score - idx as i32,
                         match_indices,

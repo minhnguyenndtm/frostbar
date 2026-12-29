@@ -1,11 +1,14 @@
 use windows::core::GUID;
 
 use super::power::{
-    build_dropfiles_bytes, format_colorref_hex, format_colorref_rgb, guid_to_string,
-    next_power_plan_guid, parse_guid, CLR_INVALID,
+    build_clipboard_image_from_dib, build_clipboard_image_from_png, build_dib_from_rgba,
+    build_dropfiles_bytes, decode_dib_to_rgba, fit_thumb_dims, format_colorref_hex,
+    format_colorref_rgb, guid_to_string, next_power_plan_guid, parse_guid, CLR_INVALID,
 };
 use super::wide_null;
-use crate::core::state::PowerPlan;
+use crate::core::state::{
+    AppState, ClipboardImage, ClipboardKind, PowerPlan, MAX_CLIPBOARD_IMAGES,
+};
 
 #[test]
 fn wide_null_empty_string_yields_only_terminator() {
@@ -198,4 +201,62 @@ fn build_dropfiles_bytes_encodes_wide_header_and_double_nul() {
         .map(String::from_utf16_lossy)
         .collect();
     assert_eq!(joined, paths);
+}
+
+#[test]
+fn clipboard_image_dib_and_png_roundtrip_dedup_and_caps() {
+    // 2x2 RGBA image: red, green, blue, semi-transparent white
+    let rgba = vec![
+        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 200, 100, 50, 128,
+    ];
+    let dib = build_dib_from_rgba(2, 2, &rgba).expect("valid DIB");
+    let (w, h, decoded) = decode_dib_to_rgba(&dib).expect("decoded DIB");
+    assert_eq!((w, h), (2, 2));
+    assert_eq!(decoded, rgba);
+
+    // 32-bit RGBX (all alpha bytes 0) must normalize to opaque alpha=255
+    let mut rgbx_dib = dib.clone();
+    for px in rgbx_dib[40..].as_chunks_mut::<4>().0 {
+        px[3] = 0;
+    }
+    let (_, _, opaque) = decode_dib_to_rgba(&rgbx_dib).expect("RGBX DIB");
+    assert!(opaque.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+
+    // DIB ingest and PNG ingest produce identical content hash and valid premul thumbnail
+    let from_dib = build_clipboard_image_from_dib(&dib).expect("img from DIB");
+    let from_png = build_clipboard_image_from_png(from_dib.png.to_vec()).expect("img from PNG");
+    assert_eq!(from_dib.hash, from_png.hash);
+    assert_eq!((from_dib.width, from_dib.height), (2, 2));
+    assert_eq!(fit_thumb_dims(1920, 1080, 56, 32), (56, 32));
+    assert_eq!(
+        from_dib.thumb_bgra.len(),
+        (from_dib.thumb_w * from_dib.thumb_h * 4) as usize
+    );
+
+    // State dedup, pin preservation, and MAX_CLIPBOARD_IMAGES eviction cap
+    let state = AppState::new(Default::default());
+    let first = std::sync::Arc::new(from_dib);
+    assert!(state.push_clipboard_image(first.clone(), 25));
+    let key = crate::core::state::format_clipboard_image_key(first.width, first.height, first.hash);
+    assert!(state.toggle_clipboard_pin(&key));
+    for i in 0..(MAX_CLIPBOARD_IMAGES + 4) {
+        let img = std::sync::Arc::new(ClipboardImage {
+            hash: 1000 + i as u64,
+            width: 4,
+            height: 4,
+            png: vec![1, 2, 3, 4].into(),
+            thumb_w: 4,
+            thumb_h: 4,
+            thumb_bgra: vec![255u8; 64].into(),
+        });
+        assert!(state.push_clipboard_image(img, 25));
+    }
+    let snap = state.clipboard_entries_snapshot();
+    assert_eq!(snap[0].text, key);
+    assert!(snap[0].pinned);
+    let unpinned_imgs = snap
+        .iter()
+        .filter(|e| !e.pinned && e.kind == ClipboardKind::Image)
+        .count();
+    assert_eq!(unpinned_imgs, MAX_CLIPBOARD_IMAGES);
 }

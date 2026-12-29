@@ -6,7 +6,7 @@ use std::thread;
 use windows::core::{w, GUID, PCWSTR};
 use windows::Win32::Foundation::{GlobalFree, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Power::{
@@ -20,7 +20,9 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use super::{wide_null, CREATE_NO_WINDOW};
-use crate::core::state::PowerPlan;
+use crate::core::state::{
+    ClipboardImage, PowerPlan, MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_IMAGE_DIM,
+};
 
 pub(super) fn guid_to_string(g: &GUID) -> String {
     format!(
@@ -267,6 +269,351 @@ pub(super) fn copy_files_to_clipboard(paths: &[String]) -> bool {
             let hdrop_ok = set_raw_clipboard_locked(15, &drop_bytes);
             let _ = set_unicode_text_locked(&text_fallback);
             hdrop_ok
+        } else {
+            false
+        };
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+const CF_DIB: u32 = 8;
+const CLIP_THUMB_MAX_W: u32 = 56;
+const CLIP_THUMB_MAX_H: u32 = 32;
+
+fn fnv1a_image_hash(w: u32, h: u32, rgba: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in w.to_le_bytes().into_iter().chain(h.to_le_bytes()) {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    for &b in rgba {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+pub(super) fn fit_thumb_dims(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if src_w == 0 || src_h == 0 || max_w == 0 || max_h == 0 {
+        return (1, 1);
+    }
+    let scale = (max_w as f64 / src_w as f64)
+        .min(max_h as f64 / src_h as f64)
+        .min(1.0);
+    let tw = ((src_w as f64 * scale).round() as u32).clamp(1, max_w);
+    let th = ((src_h as f64 * scale).round() as u32).clamp(1, max_h);
+    (tw, th)
+}
+
+/// Area-averaged RGBA downscaler emitting premultiplied BGRA ready for Direct2D.
+pub(super) fn downscale_rgba_to_premul_bgra(
+    src_w: u32,
+    src_h: u32,
+    rgba: &[u8],
+    dst_w: u32,
+    dst_h: u32,
+) -> Vec<u8> {
+    let sw = src_w as usize;
+    let sh = src_h as usize;
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+    let mut out = vec![0u8; dw * dh * 4];
+    for dy in 0..dh {
+        let y0 = dy * sh / dh;
+        let y1 = ((dy + 1) * sh / dh).max(y0 + 1).min(sh);
+        for dx in 0..dw {
+            let x0 = dx * sw / dw;
+            let x1 = ((dx + 1) * sw / dw).max(x0 + 1).min(sw);
+            let mut r_sum = 0u64;
+            let mut g_sum = 0u64;
+            let mut b_sum = 0u64;
+            let mut a_sum = 0u64;
+            let count = ((x1 - x0) * (y1 - y0)) as u64;
+            for sy in y0..y1 {
+                let row = sy * sw * 4;
+                for sx in x0..x1 {
+                    let i = row + sx * 4;
+                    r_sum += rgba[i] as u64;
+                    g_sum += rgba[i + 1] as u64;
+                    b_sum += rgba[i + 2] as u64;
+                    a_sum += rgba[i + 3] as u64;
+                }
+            }
+            let r = (r_sum / count) as u32;
+            let g = (g_sum / count) as u32;
+            let b = (b_sum / count) as u32;
+            let a = (a_sum / count) as u32;
+            let o = (dy * dw + dx) * 4;
+            out[o] = ((b * a + 127) / 255) as u8;
+            out[o + 1] = ((g * a + 127) / 255) as u8;
+            out[o + 2] = ((r * a + 127) / 255) as u8;
+            out[o + 3] = a as u8;
+        }
+    }
+    out
+}
+
+fn extract_masked_u8(px: u32, mask: u32) -> u8 {
+    if mask == 0 {
+        return 0;
+    }
+    let shift = mask.trailing_zeros();
+    let max_val = mask >> shift;
+    let v = (px & mask) >> shift;
+    if max_val == 255 {
+        v as u8
+    } else if max_val == 0 {
+        0
+    } else {
+        ((v as u64 * 255 + (max_val as u64 / 2)) / max_val as u64) as u8
+    }
+}
+
+/// Decodes a Win32 `CF_DIB` (`BI_RGB` or `BI_BITFIELDS`, 24/32-bit, top-down or bottom-up)
+/// into `(width, height, rgba8)`.
+pub(super) fn decode_dib_to_rgba(dib: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if dib.len() < 40 {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(dib[0..4].try_into().ok()?) as usize;
+    if header_size < 40 || header_size > dib.len() {
+        return None;
+    }
+    let raw_w = i32::from_le_bytes(dib[4..8].try_into().ok()?);
+    let raw_h = i32::from_le_bytes(dib[8..12].try_into().ok()?);
+    let planes = u16::from_le_bytes(dib[12..14].try_into().ok()?);
+    let bpp = u16::from_le_bytes(dib[14..16].try_into().ok()?);
+    let compression = u32::from_le_bytes(dib[16..20].try_into().ok()?);
+    let clr_used = u32::from_le_bytes(dib[32..36].try_into().ok()?) as usize;
+
+    if raw_w <= 0 || raw_h == 0 || planes != 1 || !matches!(bpp, 24 | 32) {
+        return None;
+    }
+    let width = raw_w as u32;
+    let height = raw_h.unsigned_abs();
+    if width > MAX_CLIPBOARD_IMAGE_DIM || height > MAX_CLIPBOARD_IMAGE_DIM {
+        return None;
+    }
+    let top_down = raw_h < 0;
+
+    let (pixel_offset, bitfields) = match compression {
+        0 => {
+            // BI_RGB
+            let off = header_size.checked_add(clr_used.checked_mul(4)?)?;
+            (off, None)
+        }
+        3 if bpp == 32 => {
+            // BI_BITFIELDS: masks follow a 40-byte BITMAPINFOHEADER, or sit inside V4/V5 headers.
+            let (mask_off, off) = if header_size == 40 {
+                (40usize, 52usize)
+            } else if header_size >= 52 {
+                (40usize, header_size.checked_add(clr_used.checked_mul(4)?)?)
+            } else {
+                return None;
+            };
+            if mask_off + 12 > dib.len() {
+                return None;
+            }
+            let r_mask = u32::from_le_bytes(dib[mask_off..mask_off + 4].try_into().ok()?);
+            let g_mask = u32::from_le_bytes(dib[mask_off + 4..mask_off + 8].try_into().ok()?);
+            let b_mask = u32::from_le_bytes(dib[mask_off + 8..mask_off + 12].try_into().ok()?);
+            let a_mask = if header_size >= 56 && mask_off + 16 <= dib.len() {
+                u32::from_le_bytes(dib[mask_off + 12..mask_off + 16].try_into().ok()?)
+            } else {
+                0
+            };
+            (off, Some((r_mask, g_mask, b_mask, a_mask)))
+        }
+        _ => return None,
+    };
+
+    let row_stride = ((width as usize)
+        .checked_mul(bpp as usize)?
+        .checked_add(31)?
+        / 32)
+        .checked_mul(4)?;
+    let data_bytes = row_stride.checked_mul(height as usize)?;
+    if pixel_offset.checked_add(data_bytes)? > dib.len() {
+        return None;
+    }
+
+    let pixel_count = (width as usize).checked_mul(height as usize)?;
+    let mut rgba = vec![0u8; pixel_count.checked_mul(4)?];
+    let mut any_alpha = false;
+    for y in 0..height as usize {
+        let src_y = if top_down {
+            y
+        } else {
+            (height as usize) - 1 - y
+        };
+        let src_row = pixel_offset + src_y * row_stride;
+        let dst_row = y * (width as usize) * 4;
+        if bpp == 24 {
+            for x in 0..width as usize {
+                let s = src_row + x * 3;
+                let d = dst_row + x * 4;
+                rgba[d] = dib[s + 2];
+                rgba[d + 1] = dib[s + 1];
+                rgba[d + 2] = dib[s];
+                rgba[d + 3] = 255;
+            }
+            any_alpha = true;
+        } else if let Some((rm, gm, bm, am)) = bitfields {
+            for x in 0..width as usize {
+                let s = src_row + x * 4;
+                let px = u32::from_le_bytes([dib[s], dib[s + 1], dib[s + 2], dib[s + 3]]);
+                let d = dst_row + x * 4;
+                rgba[d] = extract_masked_u8(px, rm);
+                rgba[d + 1] = extract_masked_u8(px, gm);
+                rgba[d + 2] = extract_masked_u8(px, bm);
+                let a = if am != 0 {
+                    extract_masked_u8(px, am)
+                } else {
+                    255
+                };
+                if a != 0 {
+                    any_alpha = true;
+                }
+                rgba[d + 3] = a;
+            }
+        } else {
+            for x in 0..width as usize {
+                let s = src_row + x * 4;
+                let d = dst_row + x * 4;
+                rgba[d] = dib[s + 2];
+                rgba[d + 1] = dib[s + 1];
+                rgba[d + 2] = dib[s];
+                let a = dib[s + 3];
+                if a != 0 {
+                    any_alpha = true;
+                }
+                rgba[d + 3] = a;
+            }
+        }
+    }
+    // Many Win32 apps write 32-bit RGBX with alpha=0; treat all-zero alpha as opaque.
+    if !any_alpha {
+        for px in rgba.as_chunks_mut::<4>().0 {
+            px[3] = 255;
+        }
+    }
+    Some((width, height, rgba))
+}
+
+/// Serializes RGBA8 pixels into a standard bottom-up 32-bit `BI_RGB` Win32 `CF_DIB`.
+pub(super) fn build_dib_from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    if width == 0
+        || height == 0
+        || width > MAX_CLIPBOARD_IMAGE_DIM
+        || height > MAX_CLIPBOARD_IMAGE_DIM
+    {
+        return None;
+    }
+    let pixel_bytes = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+    if rgba.len() < pixel_bytes {
+        return None;
+    }
+    let mut out = Vec::with_capacity(40 + pixel_bytes);
+    out.extend_from_slice(&40u32.to_le_bytes()); // biSize
+    out.extend_from_slice(&(width as i32).to_le_bytes()); // biWidth
+    out.extend_from_slice(&(height as i32).to_le_bytes()); // biHeight (positive = bottom-up)
+    out.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
+    out.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
+    out.extend_from_slice(&0u32.to_le_bytes()); // biCompression = BI_RGB
+    out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes()); // biSizeImage
+    out.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
+    out.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
+    out.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
+    let row_bytes = (width as usize) * 4;
+    for y in (0..height as usize).rev() {
+        let row = &rgba[y * row_bytes..(y + 1) * row_bytes];
+        for px in row.as_chunks::<4>().0 {
+            out.push(px[2]); // B
+            out.push(px[1]); // G
+            out.push(px[0]); // R
+            out.push(px[3]); // A
+        }
+    }
+    Some(out)
+}
+
+fn encode_rgba_fast_png(width: u32, height: u32, rgba: &[u8]) -> Option<Vec<u8>> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::ImageEncoder;
+    let mut buf = Vec::new();
+    let enc = PngEncoder::new_with_quality(&mut buf, CompressionType::Fast, FilterType::Sub);
+    enc.write_image(rgba, width, height, image::ExtendedColorType::Rgba8)
+        .ok()?;
+    (buf.len() <= MAX_CLIPBOARD_IMAGE_BYTES).then_some(buf)
+}
+
+fn build_clipboard_image_parts(
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    png: Vec<u8>,
+) -> Option<ClipboardImage> {
+    if png.is_empty() || png.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+        return None;
+    }
+    let hash = fnv1a_image_hash(width, height, rgba);
+    let (thumb_w, thumb_h) = fit_thumb_dims(width, height, CLIP_THUMB_MAX_W, CLIP_THUMB_MAX_H);
+    let thumb_bgra = downscale_rgba_to_premul_bgra(width, height, rgba, thumb_w, thumb_h);
+    Some(ClipboardImage {
+        hash,
+        width,
+        height,
+        png: png.into(),
+        thumb_w,
+        thumb_h,
+        thumb_bgra: thumb_bgra.into(),
+    })
+}
+
+pub(super) fn build_clipboard_image_from_png(png_bytes: Vec<u8>) -> Option<ClipboardImage> {
+    if png_bytes.is_empty() || png_bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+        return None;
+    }
+    let img = image::load_from_memory_with_format(&png_bytes, image::ImageFormat::Png).ok()?;
+    let (w, h) = (img.width(), img.height());
+    if w == 0 || h == 0 || w > MAX_CLIPBOARD_IMAGE_DIM || h > MAX_CLIPBOARD_IMAGE_DIM {
+        return None;
+    }
+    let rgba = img.to_rgba8();
+    build_clipboard_image_parts(w, h, rgba.as_raw(), png_bytes)
+}
+
+pub(super) fn build_clipboard_image_from_dib(dib_bytes: &[u8]) -> Option<ClipboardImage> {
+    let (w, h, rgba) = decode_dib_to_rgba(dib_bytes)?;
+    let png = encode_rgba_fast_png(w, h, &rgba)?;
+    build_clipboard_image_parts(w, h, &rgba, png)
+}
+
+pub(super) fn copy_image_to_clipboard(img: &ClipboardImage) -> bool {
+    let Ok(decoded) = image::load_from_memory_with_format(&img.png, image::ImageFormat::Png) else {
+        return false;
+    };
+    let rgba = decoded.to_rgba8();
+    let Some(dib) = build_dib_from_rgba(rgba.width(), rgba.height(), rgba.as_raw()) else {
+        return false;
+    };
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return false;
+        }
+        let ok = if EmptyClipboard().is_ok() {
+            let dib_ok = set_raw_clipboard_locked(CF_DIB, &dib);
+            let png_fmt = RegisterClipboardFormatW(w!("PNG"));
+            let png_ok = if png_fmt != 0 {
+                set_raw_clipboard_locked(png_fmt, &img.png)
+            } else {
+                false
+            };
+            dib_ok || png_ok
         } else {
             false
         };

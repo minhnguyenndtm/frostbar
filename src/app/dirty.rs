@@ -1,6 +1,6 @@
 use frostbar::core::state::{
-    DIRTY_AUDIO, DIRTY_BORDERS, DIRTY_MEDIA, DIRTY_SYSINFO, DIRTY_SYSSTATE, DIRTY_SYSTRAY,
-    DIRTY_THEME, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, DIRTY_WM,
+    DIRTY_AUDIO, DIRTY_BORDERS, DIRTY_CLIPBOARD, DIRTY_MEDIA, DIRTY_SYSINFO, DIRTY_SYSSTATE,
+    DIRTY_SYSTRAY, DIRTY_THEME, DIRTY_TOAST, DIRTY_VIZ, DIRTY_WALLPAPERS, DIRTY_WM,
 };
 use frostbar::ui::PopupKind;
 
@@ -44,7 +44,7 @@ pub fn handle_dirty(flags: usize) {
                     PopupKind::System => (flags & (DIRTY_SYSINFO | DIRTY_WM)) != 0,
                     PopupKind::Wallpapers => (flags & (DIRTY_WALLPAPERS | DIRTY_TOAST)) != 0,
                     PopupKind::Palette => {
-                        let dirty = (flags & (DIRTY_WM | DIRTY_TOAST)) != 0;
+                        let dirty = (flags & (DIRTY_WM | DIRTY_TOAST | DIRTY_CLIPBOARD)) != 0;
                         if dirty {
                             sh.refresh_palette_entries();
                         }
@@ -55,7 +55,7 @@ pub fn handle_dirty(flags: usize) {
                     PopupKind::Cheatsheet => false,
                     PopupKind::Notes => false,
                     PopupKind::Overview => (flags & DIRTY_WM) != 0,
-                    PopupKind::Clipboard => false,
+                    PopupKind::Clipboard => (flags & DIRTY_CLIPBOARD) != 0,
                     PopupKind::Settings => false,
                 };
             if need_popup {

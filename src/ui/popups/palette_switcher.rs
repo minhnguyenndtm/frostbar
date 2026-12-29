@@ -247,7 +247,9 @@ impl UiShell {
 
     pub fn palette_toggle_pin(&mut self, idx: usize) {
         let Some(text) = self.popup.palette_entries.get(idx).and_then(|e| {
-            if e.mode == PaletteMode::Clipboard && matches!(e.badge.as_str(), "CLIP" | "PIN") {
+            if e.mode == PaletteMode::Clipboard
+                && matches!(e.badge.as_str(), "CLIP" | "PIN" | "IMG")
+            {
                 if let PaletteAction::CopyText(ref t) = e.action {
                     return Some(t.clone());
                 }
@@ -263,7 +265,9 @@ impl UiShell {
 
     pub fn palette_delete_clip(&mut self, idx: usize) {
         let Some(text) = self.popup.palette_entries.get(idx).and_then(|e| {
-            if e.mode == PaletteMode::Clipboard && matches!(e.badge.as_str(), "CLIP" | "PIN") {
+            if e.mode == PaletteMode::Clipboard
+                && matches!(e.badge.as_str(), "CLIP" | "PIN" | "IMG")
+            {
                 if let PaletteAction::CopyText(ref t) = e.action {
                     return Some(t.clone());
                 }
@@ -312,7 +316,7 @@ impl UiShell {
             }
             PaletteAction::CopyText(text) => {
                 if !text.is_empty() {
-                    self.svc.actions.send(SysAction::CopyText(text));
+                    self.copy_clipboard_key(text);
                 }
             }
             PaletteAction::SaveWindowRule { rule, label } => {
@@ -457,13 +461,8 @@ impl UiShell {
             return;
         }
         let on_desk = self.svc.state.wm.read().map(|g| g.on_desk).unwrap_or(true);
-        let next = next_switcher_index_ext(
-            self.popup.switcher_selected,
-            len,
-            reverse,
-            false,
-            !on_desk,
-        );
+        let next =
+            next_switcher_index_ext(self.popup.switcher_selected, len, reverse, false, !on_desk);
         let changed = self.popup.switcher_selected != next;
         self.popup.switcher_selected = next;
         if changed {

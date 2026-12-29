@@ -501,6 +501,7 @@ impl UiShell {
         self.popup.wp_bmps.clear();
         self.popup.media_art_bmp = None;
         self.popup.app_icon_bmps.clear();
+        self.popup.clip_img_bmps.clear();
         self.popup.palette_query.clear();
         self.popup.palette_ime_comp.clear();
         self.popup.palette_inspect = None;

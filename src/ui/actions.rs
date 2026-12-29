@@ -384,13 +384,7 @@ impl UiShell {
                 self.palette_delete_clip(idx);
             }
             HitAction::ClipboardCopy(text) => {
-                let kind = self.svc.state.clipboard_entry_kind(&text);
-                if kind == crate::core::state::ClipboardKind::Files {
-                    let paths = crate::core::state::clipboard_file_paths(&text);
-                    self.svc.actions.send(SysAction::CopyFiles(paths));
-                } else {
-                    self.svc.actions.send(SysAction::CopyText(text));
-                }
+                self.copy_clipboard_key(text);
                 let msg = crate::core::i18n::strings(self.svc.state.lang()).toast_copied;
                 self.svc.state.set_toast(msg, false, 1600);
                 self.close_popup();

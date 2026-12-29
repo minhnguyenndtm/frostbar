@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 use crate::core::i18n::{format_wp_applied, strings};
 use crate::core::state::{
-    AppState, ControlState, DIRTY_BORDERS, DIRTY_SYSSTATE, DIRTY_THEME, DIRTY_WM,
+    AppState, ClipboardImage, ControlState, DIRTY_BORDERS, DIRTY_SYSSTATE, DIRTY_THEME, DIRTY_WM,
 };
 
 pub(super) const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -110,6 +110,8 @@ pub enum SysAction {
     RefreshGlassBackdrop(Option<PathBuf>),
     CopyText(String),
     CopyFiles(Vec<String>),
+    CopyImage(Arc<ClipboardImage>),
+    IngestClipboardImage { data: Vec<u8>, is_png: bool },
     PickColorAtCursor { rgb_format: bool },
     LaunchPath(PathBuf),
 }
@@ -325,6 +327,22 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         if power::copy_files_to_clipboard(&paths) {
                             let s = strings(state.lang());
                             state.set_toast(s.toast_copied, false, 1800);
+                        }
+                    }
+                    SysAction::CopyImage(img) => {
+                        if power::copy_image_to_clipboard(&img) {
+                            let s = strings(state.lang());
+                            state.set_toast(s.toast_copied, false, 1800);
+                        }
+                    }
+                    SysAction::IngestClipboardImage { data, is_png } => {
+                        let built = if is_png {
+                            power::build_clipboard_image_from_png(data)
+                        } else {
+                            power::build_clipboard_image_from_dib(&data)
+                        };
+                        if let Some(img) = built {
+                            let _ = state.record_clipboard_image(Arc::new(img));
                         }
                     }
                     SysAction::PickColorAtCursor { rgb_format } => {

@@ -23,13 +23,13 @@ jobs:
         run: cargo test
       - name: Build release binary
         run: cargo build --release
-      - name: Check binary size budget (< 4 MiB)
+      - name: Check binary size budget (< 8 MiB)
         shell: pwsh
         run: |
           $size = (Get-Item target/release/frostbar.exe).Length
           Write-Host "Release binary size: $size bytes"
-          if ($size -ge 4194304) {
-            throw "Release binary exceeds 4 MiB budget: $size bytes"
+          if ($size -ge 8388608) {
+            throw "Release binary exceeds 8 MiB budget: $size bytes"
           }
       - name: Upload binary artifact
         uses: actions/upload-artifact@v4

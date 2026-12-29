@@ -361,11 +361,25 @@ pub struct TrayItem {
     pub bgra: Arc<[u8]>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClipboardImage {
+    pub hash: u64,
+    pub width: u32,
+    pub height: u32,
+    /// Lossless compressed PNG bytes for compact RAM storage & exact re-copy.
+    pub png: Arc<[u8]>,
+    /// Premultiplied BGRA thumbnail ready for Direct2D row rendering.
+    pub thumb_w: u32,
+    pub thumb_h: u32,
+    pub thumb_bgra: Arc<[u8]>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ClipboardKind {
     #[default]
     Text,
     Files,
+    Image,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,6 +387,11 @@ pub struct ClipboardEntry {
     pub text: String,
     pub pinned: bool,
     pub kind: ClipboardKind,
+    pub image: Option<Arc<ClipboardImage>>,
+}
+
+pub fn format_clipboard_image_key(width: u32, height: u32, hash: u64) -> String {
+    format!("img:{width}x{height}#{hash:016x}")
 }
 
 /// Parses `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(r,g,b)`, or `rgba(r,g,b,a)` into `(r, g, b)`.

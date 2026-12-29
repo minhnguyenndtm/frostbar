@@ -1,17 +1,26 @@
-use frostbar::core::state::ClipboardKind;
+use frostbar::core::state::MAX_CLIPBOARD_IMAGE_BYTES;
 use windows::core::w;
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW,
 };
-use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
+const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
 const CF_HDROP: u32 = 15;
 const MAX_CLIPBOARD_FILES: u32 = 32;
+const MAX_CLIPBOARD_DIB_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_WP_QUERY_CHARS: usize = 120;
+
+pub enum ClipboardPayload {
+    Text(String),
+    Files(String),
+    ImagePng(Vec<u8>),
+    ImageDib(Vec<u8>),
+}
 
 pub fn decode_utf16_unit(high: &mut Option<u16>, unit: u32) -> Option<char> {
     if (0xD800..=0xDBFF).contains(&unit) {
@@ -70,12 +79,9 @@ pub fn read_clipboard_text_capped(hwnd: HWND, max_units: usize) -> Option<String
     read_clipboard_text_inner(hwnd, max_units, false)
 }
 
-/// Reads clipboard entry (`CF_HDROP` file list or `CF_UNICODETEXT`) while skipping entries
-/// tagged with `ExcludeClipboardContentFromMonitorProcessing` (used by password managers).
-pub fn read_clipboard_entry_if_allowed(
-    hwnd: HWND,
-    max_units: usize,
-) -> Option<(String, ClipboardKind)> {
+/// Reads clipboard payload (`CF_HDROP` files, `CF_UNICODETEXT`, or `PNG`/`CF_DIB` image)
+/// while skipping entries tagged with `ExcludeClipboardContentFromMonitorProcessing`.
+pub fn read_clipboard_payload_if_allowed(hwnd: HWND, max_units: usize) -> Option<ClipboardPayload> {
     unsafe {
         if OpenClipboard(hwnd).is_err() {
             return None;
@@ -108,13 +114,44 @@ pub fn read_clipboard_entry_if_allowed(
                         }
                     }
                     if !paths.is_empty() {
-                        return Some((paths.join("\n"), ClipboardKind::Files));
+                        return Some(ClipboardPayload::Files(paths.join("\n")));
                     }
                 }
             }
         }
-        read_unicode_text_locked(max_units).map(|t| (t, ClipboardKind::Text))
+        if let Some(text) = read_unicode_text_locked(max_units) {
+            if !text.trim().is_empty() {
+                return Some(ClipboardPayload::Text(text));
+            }
+        }
+        let png_fmt = RegisterClipboardFormatW(w!("PNG"));
+        if png_fmt != 0 && IsClipboardFormatAvailable(png_fmt).is_ok() {
+            if let Some(bytes) = read_raw_bytes_locked(png_fmt, MAX_CLIPBOARD_IMAGE_BYTES) {
+                return Some(ClipboardPayload::ImagePng(bytes));
+            }
+        }
+        if IsClipboardFormatAvailable(CF_DIB).is_ok() {
+            if let Some(bytes) = read_raw_bytes_locked(CF_DIB, MAX_CLIPBOARD_DIB_BYTES) {
+                return Some(ClipboardPayload::ImageDib(bytes));
+            }
+        }
+        None
     }
+}
+
+unsafe fn read_raw_bytes_locked(format: u32, max_bytes: usize) -> Option<Vec<u8>> {
+    let handle = GetClipboardData(format).ok()?;
+    let hglobal = HGLOBAL(handle.0);
+    let size = GlobalSize(hglobal);
+    if size == 0 || size > max_bytes {
+        return None;
+    }
+    let ptr = GlobalLock(hglobal) as *const u8;
+    if ptr.is_null() {
+        return None;
+    }
+    let _lock = GlobalLockGuard(hglobal);
+    Some(std::slice::from_raw_parts(ptr, size).to_vec())
 }
 
 unsafe fn read_unicode_text_locked(max_units: usize) -> Option<String> {
