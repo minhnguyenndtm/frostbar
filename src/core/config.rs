@@ -649,11 +649,17 @@ pub struct Config {
     pub clipboard_history: bool,
     /// Maximum unpinned clipboard entries kept in memory (clamped `5..=50`).
     pub clipboard_history_limit: usize,
+    /// Opt-in: intercept `Win+V` to open FrostBar's Clipboard History popup.
+    #[serde(default)]
+    pub clipboard_win_v: bool,
     pub hide_taskbar: bool,
     pub bar_autohide: bool,
     pub bar_position: String,
     pub bar_height: i32,
     pub bar_offset_y: i32,
+    /// Show live DWM window preview card when hovering bar app icons.
+    #[serde(default = "default_true")]
+    pub bar_hover_preview: bool,
     #[serde(default)]
     pub pinned_apps: Vec<PinnedAppConfig>,
     pub visualizer_enabled: bool,
@@ -687,11 +693,13 @@ impl Default for Config {
             wallpaper_slideshow_shuffle: false,
             clipboard_history: false,
             clipboard_history_limit: 20,
+            clipboard_win_v: false,
             hide_taskbar: true,
             bar_autohide: false,
             bar_position: "top".into(),
             bar_height: 32,
             bar_offset_y: 6,
+            bar_hover_preview: true,
             pinned_apps: Vec::new(),
             visualizer_enabled: true,
             show_workspace_window_count: false,

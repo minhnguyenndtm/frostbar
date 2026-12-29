@@ -61,6 +61,7 @@ pub struct HotkeyHandle {
     keymap: Arc<RwLock<CustomKeymap>>,
     on_desk: Arc<AtomicBool>,
     workspace_alt_tab: Arc<AtomicBool>,
+    clipboard_win_v: Arc<AtomicBool>,
     ipc_hwnd: Arc<AtomicIsize>,
     merge_mode: Arc<AtomicBool>,
     mark_mode: Arc<AtomicU8>, // 0 = off, 1 = mark-set, 2 = mark-jump
@@ -74,6 +75,7 @@ impl Default for HotkeyHandle {
             keymap: Arc::new(RwLock::new(CustomKeymap::default())),
             on_desk: Arc::new(AtomicBool::new(false)),
             workspace_alt_tab: Arc::new(AtomicBool::new(false)),
+            clipboard_win_v: Arc::new(AtomicBool::new(false)),
             ipc_hwnd: Arc::new(AtomicIsize::new(0)),
             merge_mode: Arc::new(AtomicBool::new(false)),
             mark_mode: Arc::new(AtomicU8::new(0)),
@@ -99,6 +101,10 @@ impl HotkeyHandle {
 
     pub fn set_workspace_alt_tab(&self, v: bool) {
         self.workspace_alt_tab.store(v, Ordering::Release);
+    }
+
+    pub fn set_clipboard_win_v(&self, v: bool) {
+        self.clipboard_win_v.store(v, Ordering::Release);
     }
 
     pub fn set_ipc_hwnd(&self, h: isize) {
@@ -154,6 +160,7 @@ pub fn spawn(
     let km_clone = keymap.clone();
     let on_desk = Arc::new(AtomicBool::new(false));
     let workspace_alt_tab = Arc::new(AtomicBool::new(false));
+    let clipboard_win_v = Arc::new(AtomicBool::new(false));
     let switcher_active = Arc::new(AtomicBool::new(false));
     let ipc_hwnd = Arc::new(AtomicIsize::new(0));
     let merge_mode = Arc::new(AtomicBool::new(false));
@@ -161,6 +168,7 @@ pub fn spawn(
     let resize_step_bits = Arc::new(AtomicU32::new(5.0_f32.to_bits()));
     let on_desk_clone = on_desk.clone();
     let workspace_alt_tab_clone = workspace_alt_tab.clone();
+    let clipboard_win_v_clone = clipboard_win_v.clone();
     let switcher_active_clone = switcher_active.clone();
     let ipc_hwnd_clone = ipc_hwnd.clone();
     let merge_mode_clone = merge_mode.clone();
@@ -182,6 +190,7 @@ pub fn spawn(
                 keymap: km_clone,
                 on_desk: on_desk_clone,
                 workspace_alt_tab: workspace_alt_tab_clone,
+                clipboard_win_v: clipboard_win_v_clone,
                 switcher_active: switcher_active_clone,
                 ipc_hwnd: ipc_hwnd_clone,
                 merge_mode: merge_mode_clone,
@@ -233,6 +242,7 @@ pub fn spawn(
         keymap,
         on_desk,
         workspace_alt_tab,
+        clipboard_win_v,
         ipc_hwnd,
         merge_mode,
         mark_mode,

@@ -808,6 +808,20 @@ pub fn format_pinned_toast(lang: Lang, label: &str, pinned: bool) -> String {
     }
 }
 
+pub fn format_privacy_tooltip(lang: Lang, is_camera: bool, apps: &[String]) -> String {
+    let prefix = match (lang, is_camera) {
+        (Lang::En, false) => "Mic in use",
+        (Lang::En, true) => "Camera in use",
+        (Lang::Vi, false) => "Mic đang dùng",
+        (Lang::Vi, true) => "Camera đang dùng",
+    };
+    if apps.is_empty() {
+        prefix.to_string()
+    } else {
+        format!("{prefix}: {}", apps.join(", "))
+    }
+}
+
 pub fn format_battery_tooltip(
     lang: Lang,
     pct: u8,

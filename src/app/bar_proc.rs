@@ -44,6 +44,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
             with_shell(|sh| {
                 sh.close_popup();
                 sh.tooltip.hide();
+                sh.hide_hover_preview();
                 sh.rebuild_bars();
                 sh.svc.wm.send_cmd(WmCommand::DisplayChanged);
             });
@@ -63,7 +64,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
                 } else {
                     None
                 };
-                let (changed, dragging_active, tip_info) = {
+                let (changed, dragging_active, tip_info, hover_win) = {
                     let bw = &mut sh.bars[idx];
                     let scale = bw.monitor.scale();
                     let x = raw_x / scale;
@@ -117,11 +118,50 @@ pub unsafe extern "system" fn bar_wnd_proc(
                         a.map(|r| (r.left, r.top, r.right, r.bottom))
                             != b.map(|r| (r.left, r.top, r.right, r.bottom))
                     });
-                    let tip = (!dragging_active)
+                    let hovered_hit = (!dragging_active)
                         .then(|| UiShell::hit_test(&bw.hits, x, y))
-                        .flatten()
-                        .and_then(|h| {
-                            // Refresh live network speed and battery remaining time without idle bar repaints.
+                        .flatten();
+                    let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
+                    let bar_bottom = sh.svc.state.bar_is_bottom();
+                    let anchor_y = if bar_bottom {
+                        bar::bar_edge_y(&bw.monitor, bar_h, bar_off_y, true)
+                            - (4.0 * scale).round() as i32
+                    } else {
+                        bw.monitor.top + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32
+                    };
+                    let bounds = (
+                        bw.monitor.left,
+                        bw.monitor.top,
+                        bw.monitor.right,
+                        bw.monitor.bottom,
+                    );
+                    let preview_enabled = sh.svc.state.config_snapshot().bar_hover_preview;
+                    let hover_win = if preview_enabled {
+                        hovered_hit.and_then(|h| {
+                            let win_hwnd = match h.action {
+                                HitAction::ToggleBarWindow(wh) => Some(wh),
+                                HitAction::PinnedBarApp { hwnd: Some(wh), .. } => Some(wh),
+                                _ => None,
+                            }?;
+                            let icon_cx = bw.monitor.left
+                                + (((h.rect.left + h.rect.right) * 0.5) * scale).round() as i32;
+                            Some((
+                                win_hwnd,
+                                icon_cx,
+                                anchor_y,
+                                bw.monitor.dpi,
+                                bounds,
+                                bar_bottom,
+                            ))
+                        })
+                    } else {
+                        None
+                    };
+                    let tip = if hover_win.is_some() {
+                        None
+                    } else {
+                        hovered_hit.and_then(|h| {
+                            // Refresh live network speed, battery time, and privacy apps without idle bar repaints.
                             let text = match h.action {
                                 HitAction::NetworkInfo => {
                                     sh.svc.state.sysinfo.read().ok().map(|s| {
@@ -145,35 +185,38 @@ pub unsafe extern "system" fn bar_wnd_proc(
                                         )
                                     })
                                 }
+                                HitAction::PrivacyMicInfo => {
+                                    sh.svc.state.sysinfo.read().ok().map(|s| {
+                                        frostbar::core::i18n::format_privacy_tooltip(
+                                            sh.svc.state.lang(),
+                                            false,
+                                            &s.mic_apps,
+                                        )
+                                    })
+                                }
+                                HitAction::PrivacyCamInfo => {
+                                    sh.svc.state.sysinfo.read().ok().map(|s| {
+                                        frostbar::core::i18n::format_privacy_tooltip(
+                                            sh.svc.state.lang(),
+                                            true,
+                                            &s.cam_apps,
+                                        )
+                                    })
+                                }
                                 _ => h.tooltip.clone(),
                             };
                             text.map(|t| {
                                 let sx = bw.monitor.left + (h.rect.left * scale).round() as i32;
-                                let (bar_h, bar_off_y) = sh.svc.state.bar_metrics();
-                                let bar_bottom = sh.svc.state.bar_is_bottom();
-                                let sy = if bar_bottom {
-                                    bar::bar_edge_y(&bw.monitor, bar_h, bar_off_y, true)
-                                        - (4.0 * scale).round() as i32
-                                } else {
-                                    bw.monitor.top
-                                        + (((bar_off_y + bar_h + 4) as f32) * scale).round() as i32
-                                };
-                                (
-                                    t,
-                                    sx,
-                                    sy,
-                                    bw.monitor.dpi,
-                                    (
-                                        bw.monitor.left,
-                                        bw.monitor.top,
-                                        bw.monitor.right,
-                                        bw.monitor.bottom,
-                                    ),
-                                    bar_bottom,
-                                )
+                                (t, sx, anchor_y, bw.monitor.dpi, bounds, bar_bottom)
                             })
-                        });
-                    (hover_changed || drag_changed, dragging_active, tip)
+                        })
+                    };
+                    (
+                        hover_changed || drag_changed,
+                        dragging_active,
+                        tip,
+                        hover_win,
+                    )
                 };
                 if changed {
                     sh.render_bar_for_hwnd(hwnd);
@@ -181,20 +224,55 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     sh.ensure_anim_timer();
                 }
                 if !dragging_active && sh.popup.kind.is_none() {
-                    if let Some((text, sx, sy, dpi, bounds, anchor_above)) = tip_info {
-                        sh.tooltip.show_in_bounds_anchored(
-                            &sh.ctx,
-                            &text,
-                            sx,
-                            sy,
-                            dpi,
-                            Some(bounds),
-                            anchor_above,
-                        );
-                    } else {
+                    if let Some((win_hwnd, icon_cx, sy, dpi, bounds, anchor_above)) = hover_win {
                         sh.tooltip.hide();
+                        let meta = sh.svc.state.wm.read().ok().and_then(|wm| {
+                            wm.monitors
+                                .iter()
+                                .flat_map(|m| &m.workspaces)
+                                .flat_map(|ws| &ws.windows)
+                                .find(|w| w.handle == win_hwnd)
+                                .map(|w| (w.title.clone(), w.process_name.clone(), w.is_minimized))
+                        });
+                        if let Some((title, process_name, is_minimized)) = meta {
+                            let lang = sh.svc.state.lang();
+                            sh.hover_preview.show(
+                                &sh.ctx,
+                                &mut sh.thumb,
+                                frostbar::ui::popups::hover_preview::HoverPreviewParams {
+                                    hwnd: win_hwnd,
+                                    title: &title,
+                                    process_name: &process_name,
+                                    is_minimized,
+                                    lang,
+                                    icon_center_x: icon_cx,
+                                    anchor_y: sy,
+                                    dpi,
+                                    mon_bounds: bounds,
+                                    anchor_above,
+                                },
+                            );
+                        } else {
+                            sh.hide_hover_preview();
+                        }
+                    } else {
+                        sh.hide_hover_preview();
+                        if let Some((text, sx, sy, dpi, bounds, anchor_above)) = tip_info {
+                            sh.tooltip.show_in_bounds_anchored(
+                                &sh.ctx,
+                                &text,
+                                sx,
+                                sy,
+                                dpi,
+                                Some(bounds),
+                                anchor_above,
+                            );
+                        } else {
+                            sh.tooltip.hide();
+                        }
                     }
                 } else {
+                    sh.hide_hover_preview();
                     sh.tooltip.hide();
                 }
             });
@@ -210,6 +288,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     bw.dock_hover.clear_all();
                 }
                 sh.tooltip.hide();
+                sh.hide_hover_preview();
                 sh.render_bar_for_hwnd(hwnd);
                 sh.tick_bar_autohide();
             });
@@ -248,6 +327,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     return;
                 };
                 sh.tooltip.hide();
+                sh.hide_hover_preview();
                 if !is_right
                     && !is_middle
                     && !matches!(

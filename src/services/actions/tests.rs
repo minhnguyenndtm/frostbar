@@ -1,8 +1,8 @@
 use windows::core::GUID;
 
 use super::power::{
-    format_colorref_hex, format_colorref_rgb, guid_to_string, next_power_plan_guid, parse_guid,
-    CLR_INVALID,
+    build_dropfiles_bytes, format_colorref_hex, format_colorref_rgb, guid_to_string,
+    next_power_plan_guid, parse_guid, CLR_INVALID,
 };
 use super::wide_null;
 use crate::core::state::PowerPlan;
@@ -171,4 +171,31 @@ fn next_power_plan_guid_cycles_and_handles_edge_cases() {
 
     let none_active = [plan("p1", false), plan("p2", false)];
     assert_eq!(next_power_plan_guid(&none_active), Some("p1".into()));
+}
+
+#[test]
+fn build_dropfiles_bytes_encodes_wide_header_and_double_nul() {
+    assert_eq!(build_dropfiles_bytes(&[]), None);
+    assert_eq!(build_dropfiles_bytes(&["   ".into()]), None);
+
+    let paths = vec![r"C:\tmp\a.txt".into(), r"D:\b.png".into()];
+    let bytes = build_dropfiles_bytes(&paths).expect("valid dropfiles");
+    // 20-byte DROPFILES header: pFiles = 20, fWide = 1
+    assert_eq!(u32::from_le_bytes(bytes[0..4].try_into().unwrap()), 20);
+    assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 1);
+    let payload_u16: Vec<u16> = bytes[20..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[lo, hi]| u16::from_le_bytes([lo, hi]))
+        .collect();
+    // Ends with double-NUL terminator (end of second string + final list NUL).
+    assert!(payload_u16.len() >= 4);
+    assert_eq!(payload_u16[payload_u16.len() - 2..], [0, 0]);
+    let joined: Vec<String> = payload_u16[..payload_u16.len() - 1]
+        .split(|&u| u == 0)
+        .filter(|s| !s.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect();
+    assert_eq!(joined, paths);
 }

@@ -243,10 +243,14 @@ impl AppState {
     }
 
     pub fn push_clipboard_entry(&self, text: String) {
-        self.push_clipboard_entry_with_limit(text, MAX_CLIPBOARD_HISTORY);
+        self.push_clipboard_entry_kind(text, ClipboardKind::Text, MAX_CLIPBOARD_HISTORY);
     }
 
     pub fn record_clipboard_entry(&self, text: String) -> bool {
+        self.record_clipboard_entry_kind(text, ClipboardKind::Text)
+    }
+
+    pub fn record_clipboard_entry_kind(&self, text: String, kind: ClipboardKind) -> bool {
         let (enabled, limit) = self
             .config
             .read()
@@ -255,10 +259,19 @@ impl AppState {
         if !enabled {
             return false;
         }
-        self.push_clipboard_entry_with_limit(text, limit)
+        self.push_clipboard_entry_kind(text, kind, limit)
     }
 
     pub fn push_clipboard_entry_with_limit(&self, text: String, limit: usize) -> bool {
+        self.push_clipboard_entry_kind(text, ClipboardKind::Text, limit)
+    }
+
+    pub fn push_clipboard_entry_kind(
+        &self,
+        text: String,
+        kind: ClipboardKind,
+        limit: usize,
+    ) -> bool {
         if text.trim().is_empty()
             || text.len() > MAX_CLIPBOARD_BYTES
             || text.chars().count() > MAX_CLIPBOARD_CHARS
@@ -275,6 +288,7 @@ impl AppState {
             hist.push_front(ClipboardEntry {
                 text,
                 pinned: was_pinned,
+                kind,
             });
             // Keep pinned entries intact; evict only oldest unpinned beyond cap.
             let mut unpinned_seen = 0usize;
@@ -292,6 +306,14 @@ impl AppState {
             return true;
         }
         false
+    }
+
+    pub fn clipboard_entry_kind(&self, text: &str) -> ClipboardKind {
+        self.clipboard_history
+            .read()
+            .ok()
+            .and_then(|h| h.iter().find(|e| e.text == text).map(|e| e.kind))
+            .unwrap_or(ClipboardKind::Text)
     }
 
     pub fn toggle_clipboard_pin(&self, text: &str) -> bool {
@@ -372,6 +394,39 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(media.display_label(), "");
+    }
+
+    #[test]
+    fn parse_clipboard_color_supports_hex_and_rgb_formats() {
+        assert_eq!(parse_clipboard_color("#f0a"), Some((255, 0, 170)));
+        assert_eq!(parse_clipboard_color(" #38BDF8 "), Some((0x38, 0xBD, 0xF8)));
+        assert_eq!(parse_clipboard_color("#112233CC"), Some((0x11, 0x22, 0x33)));
+        assert_eq!(parse_clipboard_color("rgb(12, 34, 56)"), Some((12, 34, 56)));
+        assert_eq!(
+            parse_clipboard_color("RGBA(255, 128, 0, 0.5)"),
+            Some((255, 128, 0))
+        );
+        assert_eq!(parse_clipboard_color("#12345"), None);
+        assert_eq!(parse_clipboard_color("rgb(300, 0, 0)"), None);
+        assert_eq!(parse_clipboard_color("hello world"), None);
+    }
+
+    #[test]
+    fn clipboard_files_label_and_kind_roundtrip() {
+        let single = r"C:\Users\demo\Documents\report.pdf";
+        assert_eq!(format_clipboard_files_label(single), "report.pdf");
+        let multi = "C:\\a\\one.png\nC:\\a\\two.png\nC:\\b\\three.png";
+        assert_eq!(format_clipboard_files_label(multi), "one.png (+2)");
+        assert_eq!(clipboard_file_paths(multi).len(), 3);
+
+        let cfg = Config {
+            clipboard_history: true,
+            ..Default::default()
+        };
+        let state = AppState::new(cfg);
+        assert!(state.record_clipboard_entry_kind(multi.into(), ClipboardKind::Files));
+        assert_eq!(state.clipboard_entry_kind(multi), ClipboardKind::Files);
+        assert_eq!(state.clipboard_entry_kind("missing"), ClipboardKind::Text);
     }
 
     #[test]

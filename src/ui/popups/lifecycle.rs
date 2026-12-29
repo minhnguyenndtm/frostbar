@@ -174,6 +174,7 @@ impl UiShell {
         }
 
         self.tooltip.hide();
+        self.hover_preview.hide(&mut self.thumb);
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
         let bar_bottom = self.svc.state.bar_is_bottom();
         let media_sessions = if kind == PopupKind::Media {

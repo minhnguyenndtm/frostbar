@@ -35,6 +35,7 @@ pub struct UiShell {
     pub popup_hwnd: HWND,
     pub popup: PopupState,
     pub thumb: popups::thumb::DwmThumbnailHost,
+    pub hover_preview: popups::hover_preview::HoverPreviewWindow,
     pub tooltip: TooltipWindow,
     pub osd: osd::OsdWindow,
     pub borders: BorderManager,
@@ -61,6 +62,7 @@ impl UiShell {
         crate::surface::set_software_render(cfg.software_render);
         let ctx = D2DContext::new(&cfg.font_family)?;
         let thumb = popups::thumb::DwmThumbnailHost::new(hinstance)?;
+        let hover_preview = popups::hover_preview::HoverPreviewWindow::new(hinstance)?;
         let tooltip = TooltipWindow::new(hinstance)?;
         let osd = osd::OsdWindow::new(hinstance)?;
         let popup_hwnd = unsafe {
@@ -90,6 +92,7 @@ impl UiShell {
             popup_hwnd,
             popup: PopupState::default(),
             thumb,
+            hover_preview,
             tooltip,
             osd,
             borders: BorderManager::new(hinstance),
@@ -203,6 +206,9 @@ impl UiShell {
             surf.clear_lens_cache();
         }
 
+        if !fresh.bar_hover_preview {
+            self.hide_hover_preview();
+        }
         if font_changed {
             let _ = self.ctx.reload_font(&fresh.font_family);
         }
@@ -510,10 +516,15 @@ impl UiShell {
         }
     }
 
+    pub fn hide_hover_preview(&mut self) {
+        self.hover_preview.hide(&mut self.thumb);
+    }
+
     pub fn shutdown(&mut self) {
         self.stop_anim_timer();
         self.stop_bright_timer();
         self.borders.destroy_all();
+        self.hover_preview.destroy(&mut self.thumb);
         self.close_popup();
         self.thumb.destroy();
         self.tooltip.destroy();

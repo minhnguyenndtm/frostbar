@@ -173,6 +173,19 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         .map(|t| t.clone())
         .unwrap_or_default();
 
+    let privacy = state
+        .sysinfo
+        .read()
+        .map(|s| {
+            json!({
+                "mic_in_use": s.mic_in_use,
+                "mic_apps": s.mic_apps,
+                "cam_in_use": s.cam_in_use,
+                "cam_apps": s.cam_apps,
+            })
+        })
+        .unwrap_or(Value::Null);
+
     let cfg = state.config_snapshot();
     let mut out = json!({
         "ok": true,
@@ -181,6 +194,9 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         "bar_position": cfg.bar_position,
         "pinned_apps_count": cfg.pinned_apps.len(),
         "workspace_alt_tab": cfg.wm.workspace_alt_tab,
+        "clipboard_win_v": cfg.clipboard_win_v,
+        "bar_hover_preview": cfg.bar_hover_preview,
+        "privacy": privacy,
         "theme": cfg.theme,
         "glass_variant": cfg.glass_variant,
         "glass_appearance": cfg.glass_appearance,

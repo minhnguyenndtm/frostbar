@@ -80,6 +80,9 @@ fn main() {
     if hide_taskbar {
         taskbar::set_explorer_taskbar_autohide(true);
         taskbar::set_explorer_taskbar_visible(false);
+        taskbar::spawn_guard_once(true);
+    } else if !try_mode {
+        taskbar::spawn_guard_once(false);
     }
 
     // Start background providers

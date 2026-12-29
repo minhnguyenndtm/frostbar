@@ -619,6 +619,15 @@ pub fn draw_content(
                 value: cfg.clipboard_history,
             },
             ToggleItem {
+                key_path: &["clipboard_win_v"],
+                label: tr(
+                    lang,
+                    "Replace Win+V with Clipboard",
+                    "Thay Win+V bằng lịch sử Clipboard",
+                ),
+                value: cfg.clipboard_win_v,
+            },
+            ToggleItem {
                 key_path: &["theme_schedule", "enabled"],
                 label: tr(lang, "Day/night theme schedule", "Tự đổi theme ngày / đêm"),
                 value: cfg.theme_schedule.enabled,
@@ -662,6 +671,15 @@ pub fn draw_content(
                 key_path: &["bar_modules", "window_icons"],
                 label: tr(lang, "Window icons strip", "Dãy icon cửa sổ đang mở"),
                 value: cfg.bar_modules.window_icons,
+            },
+            ToggleItem {
+                key_path: &["bar_hover_preview"],
+                label: tr(
+                    lang,
+                    "Live window preview on bar hover",
+                    "Xem trước cửa sổ khi rê chuột trên bar",
+                ),
+                value: cfg.bar_hover_preview,
             },
             ToggleItem {
                 key_path: &["bar_modules", "clock"],

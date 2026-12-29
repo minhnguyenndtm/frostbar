@@ -387,12 +387,12 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             let enabled =
                 with_shell(|sh| sh.svc.state.config_snapshot().clipboard_history).unwrap_or(false);
             if enabled {
-                if let Some(text) = super::input::read_clipboard_text_if_allowed(
+                if let Some((text, kind)) = super::input::read_clipboard_entry_if_allowed(
                     hwnd,
                     frostbar::core::state::MAX_CLIPBOARD_CHARS,
                 ) {
                     with_shell(|sh| {
-                        if sh.svc.state.record_clipboard_entry(text)
+                        if sh.svc.state.record_clipboard_entry_kind(text, kind)
                             && sh.popup.kind == Some(PopupKind::Clipboard)
                         {
                             sh.render_popup();
@@ -407,6 +407,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             with_shell(|sh| {
                 sh.close_popup();
                 sh.tooltip.hide();
+                sh.hide_hover_preview();
                 sh.osd.hide();
                 sh.borders.invalidate_all();
                 sh.rebuild_bars();

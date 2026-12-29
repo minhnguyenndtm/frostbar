@@ -19,6 +19,10 @@ use windows::Win32::Storage::FileSystem::{
     GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDriveStringsW,
 };
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    REG_QWORD, REG_VALUE_TYPE,
+};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::System::Threading::GetSystemTimes;
 
@@ -37,6 +41,8 @@ struct BarSysSnapshot {
     net_kind: NetworkKind,
     net_ssid: String,
     wifi_bucket: u8,
+    mic_in_use: bool,
+    cam_in_use: bool,
 }
 
 fn wifi_signal_bucket(sig: u8) -> u8 {
@@ -299,6 +305,15 @@ pub fn spawn(state: Arc<AppState>) {
                     None
                 };
 
+                let privacy_opt = if tick.is_multiple_of(2) {
+                    Some((
+                        read_consent_store_active_apps("microphone"),
+                        read_consent_store_active_apps("webcam"),
+                    ))
+                } else {
+                    None
+                };
+
                 let cur_bar = if let Ok(mut s) = state.sysinfo.write() {
                     s.cpu_usage = cpu;
                     s.mem_usage = mem_pct;
@@ -323,6 +338,12 @@ pub fn spawn(state: Arc<AppState>) {
                     if let Some(disks) = disks_opt {
                         s.disks = disks;
                     }
+                    if let Some((mic_apps, cam_apps)) = privacy_opt {
+                        s.mic_in_use = !mic_apps.is_empty();
+                        s.mic_apps = mic_apps;
+                        s.cam_in_use = !cam_apps.is_empty();
+                        s.cam_apps = cam_apps;
+                    }
                     Some(BarSysSnapshot {
                         cpu_pct: cpu.round() as u8,
                         mem_pct: mem_pct.round() as u8,
@@ -332,6 +353,8 @@ pub fn spawn(state: Arc<AppState>) {
                         net_kind: s.net_kind,
                         net_ssid: s.net_ssid.clone(),
                         wifi_bucket: wifi_signal_bucket(s.wifi_signal),
+                        mic_in_use: s.mic_in_use,
+                        cam_in_use: s.cam_in_use,
                     })
                 } else {
                     None
@@ -602,6 +625,174 @@ pub fn refresh_disks(state: &AppState) {
     }
 }
 
+/// Extracts a concise app label from a Windows `CapabilityAccessManager\ConsentStore` subkey name.
+pub fn parse_privacy_app_name(subkey: &str, non_packaged: bool) -> String {
+    let trimmed = subkey.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if non_packaged {
+        let last = trimmed.rsplit('#').next().unwrap_or(trimmed);
+        let stem = if last.len() > 4 && last[last.len() - 4..].eq_ignore_ascii_case(".exe") {
+            &last[..last.len() - 4]
+        } else {
+            last
+        };
+        stem.trim().to_string()
+    } else {
+        let without_pub = trimmed.split('_').next().unwrap_or(trimmed);
+        let tail = without_pub.rsplit('.').next().unwrap_or(without_pub);
+        tail.trim().to_string()
+    }
+}
+
+fn read_reg_qword(hkey: HKEY, name_w: &[u16]) -> Option<u64> {
+    let mut val = 0u64;
+    let mut size = std::mem::size_of::<u64>() as u32;
+    let mut kind = REG_VALUE_TYPE::default();
+    let res = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(name_w.as_ptr()),
+            None,
+            Some(&mut kind),
+            Some(&mut val as *mut u64 as *mut u8),
+            Some(&mut size),
+        )
+    };
+    if res == ERROR_SUCCESS && kind == REG_QWORD && size == 8 {
+        Some(val)
+    } else {
+        None
+    }
+}
+
+fn scan_consent_key(parent: HKEY, non_packaged: bool, out: &mut Vec<String>) {
+    const START_W: &[u16] = &[
+        b'L' as u16,
+        b'a' as u16,
+        b's' as u16,
+        b't' as u16,
+        b'U' as u16,
+        b's' as u16,
+        b'e' as u16,
+        b'd' as u16,
+        b'T' as u16,
+        b'i' as u16,
+        b'm' as u16,
+        b'e' as u16,
+        b'S' as u16,
+        b't' as u16,
+        b'a' as u16,
+        b'r' as u16,
+        b't' as u16,
+        0,
+    ];
+    const STOP_W: &[u16] = &[
+        b'L' as u16,
+        b'a' as u16,
+        b's' as u16,
+        b't' as u16,
+        b'U' as u16,
+        b's' as u16,
+        b'e' as u16,
+        b'd' as u16,
+        b'T' as u16,
+        b'i' as u16,
+        b'm' as u16,
+        b'e' as u16,
+        b'S' as u16,
+        b't' as u16,
+        b'o' as u16,
+        b'p' as u16,
+        0,
+    ];
+    let mut name_buf = [0u16; 261];
+    let mut idx = 0u32;
+    loop {
+        let mut len = 260u32;
+        let res = unsafe {
+            RegEnumKeyExW(
+                parent,
+                idx,
+                windows::core::PWSTR(name_buf.as_mut_ptr()),
+                &mut len,
+                None,
+                windows::core::PWSTR::null(),
+                None,
+                None,
+            )
+        };
+        idx += 1;
+        if res != ERROR_SUCCESS {
+            break;
+        }
+        let n = (len as usize).min(260);
+        name_buf[n] = 0;
+        let sub_name = String::from_utf16_lossy(&name_buf[..n]);
+        if !non_packaged && sub_name.eq_ignore_ascii_case("NonPackaged") {
+            let mut np_key = HKEY::default();
+            if unsafe { RegOpenKeyExW(parent, PCWSTR(name_buf.as_ptr()), 0, KEY_READ, &mut np_key) }
+                == ERROR_SUCCESS
+            {
+                scan_consent_key(np_key, true, out);
+                let _ = unsafe { RegCloseKey(np_key) };
+            }
+            continue;
+        }
+        let mut child_key = HKEY::default();
+        if unsafe {
+            RegOpenKeyExW(
+                parent,
+                PCWSTR(name_buf.as_ptr()),
+                0,
+                KEY_READ,
+                &mut child_key,
+            )
+        } != ERROR_SUCCESS
+        {
+            continue;
+        }
+        let start = read_reg_qword(child_key, START_W).unwrap_or(0);
+        let stop = read_reg_qword(child_key, STOP_W).unwrap_or(1);
+        let _ = unsafe { RegCloseKey(child_key) };
+        if start > 0 && stop == 0 {
+            let label = parse_privacy_app_name(&sub_name, non_packaged);
+            if !label.is_empty() && !out.iter().any(|e| e.eq_ignore_ascii_case(&label)) {
+                out.push(label);
+                if out.len() >= 8 {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Reads apps currently holding `microphone` or `webcam` from Windows CapabilityAccessManager.
+pub fn read_consent_store_active_apps(device: &str) -> Vec<String> {
+    let path = format!(
+        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\{device}\0"
+    );
+    let path_w: Vec<u16> = path.encode_utf16().collect();
+    let mut root = HKEY::default();
+    if unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(path_w.as_ptr()),
+            0,
+            KEY_READ,
+            &mut root,
+        )
+    } != ERROR_SUCCESS
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    scan_consent_key(root, false, &mut out);
+    let _ = unsafe { RegCloseKey(root) };
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -854,5 +1045,29 @@ mod tests {
             assert!(d.total_bytes > 0);
             assert!(d.used_bytes <= d.total_bytes);
         }
+    }
+
+    #[test]
+    fn parse_privacy_app_name_formats_nonpackaged_and_uwp_keys() {
+        assert_eq!(
+            parse_privacy_app_name("C:#Program Files#Discord#app-1.0#Discord.exe", true),
+            "Discord"
+        );
+        assert_eq!(
+            parse_privacy_app_name("C:#Windows#System32#obs64.EXE", true),
+            "obs64"
+        );
+        assert_eq!(
+            parse_privacy_app_name("Microsoft.WindowsCamera_8wekyb3d8bbwe", false),
+            "WindowsCamera"
+        );
+        assert_eq!(parse_privacy_app_name("Zoom_12345", false), "Zoom");
+        assert_eq!(parse_privacy_app_name("", true), "");
+    }
+
+    #[test]
+    fn read_consent_store_smoke_does_not_panic() {
+        let _ = read_consent_store_active_apps("microphone");
+        let _ = read_consent_store_active_apps("webcam");
     }
 }

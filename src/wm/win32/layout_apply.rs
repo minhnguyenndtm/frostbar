@@ -36,6 +36,8 @@ impl super::WmRuntime {
             .set_on_desk(self.tree.is_focused_monitor_on_desk());
         self.hk_handle
             .set_workspace_alt_tab(self.cfg.workspace_alt_tab);
+        self.hk_handle
+            .set_clipboard_win_v(self.state.config_snapshot().clipboard_win_v);
         let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as isize;
         self.hk_handle.set_ipc_hwnd(ipc);
     }

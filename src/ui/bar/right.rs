@@ -142,6 +142,22 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
                 s.caffeine_tip.to_string(),
             ));
         }
+        if sys.mic_in_use {
+            action_specs.push((
+                icons::MIC,
+                HitAction::PrivacyMicInfo,
+                th.accent_warn,
+                crate::core::i18n::format_privacy_tooltip(lang, false, &sys.mic_apps),
+            ));
+        }
+        if sys.cam_in_use {
+            action_specs.push((
+                icons::APP_VIDEO,
+                HitAction::PrivacyCamInfo,
+                th.accent_danger,
+                crate::core::i18n::format_privacy_tooltip(lang, true, &sys.cam_apps),
+            ));
+        }
 
         for (icon, action, col, tip) in action_specs {
             rx -= 22.0;
@@ -152,6 +168,11 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
                 bottom: v22_b,
             };
             let hov = is_hover(ar);
+            let privacy_dot = match action {
+                HitAction::PrivacyMicInfo => Some(th.accent_warn),
+                HitAction::PrivacyCamInfo => Some(th.accent_danger),
+                _ => None,
+            };
             dock.lift(surf, ar, 6.0, !th.liquid_glass && hov, || {
                 if !th.liquid_glass && hov {
                     surf.fill_rounded_rect(ar, 6.0, th.ws_hover_bg);
@@ -165,6 +186,18 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
                     if hov { th.accent_cyan } else { col },
                     TextAlign::Center,
                 );
+                if let Some(dot_col) = privacy_dot {
+                    surf.fill_rounded_rect(
+                        D2D_RECT_F {
+                            left: ar.right - 5.5,
+                            top: ar.top + 2.0,
+                            right: ar.right - 1.5,
+                            bottom: ar.top + 6.0,
+                        },
+                        2.0,
+                        dot_col,
+                    );
+                }
             });
             bw.hits.push(HitRect {
                 rect: ar,

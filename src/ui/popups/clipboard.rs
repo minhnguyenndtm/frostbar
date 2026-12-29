@@ -1,9 +1,12 @@
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 
-use crate::core::i18n::strings;
+use crate::core::i18n::{strings, Lang};
 use crate::core::palette::clipboard_preview;
-use crate::core::state::{AppState, ClipboardEntry};
+use crate::core::state::{
+    clipboard_file_paths, format_clipboard_files_label, parse_clipboard_color, AppState,
+    ClipboardEntry, ClipboardKind,
+};
 use crate::core::theme;
 use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::common;
@@ -314,7 +317,22 @@ pub fn render(
             }
 
             // Right metadata & inline action buttons
-            let size_lbl = format_bytes_short(entry.text.len());
+            let is_files = entry.kind == ClipboardKind::Files;
+            let swatch_rgb = (!is_files)
+                .then(|| parse_clipboard_color(&entry.text))
+                .flatten();
+            let size_lbl = if is_files {
+                let n = clipboard_file_paths(&entry.text).len().max(1);
+                match state.lang() {
+                    Lang::Vi => format!("{n} tệp"),
+                    Lang::En if n == 1 => "1 file".into(),
+                    Lang::En => format!("{n} files"),
+                }
+            } else if swatch_rgb.is_some() {
+                "COLOR".into()
+            } else {
+                format_bytes_short(entry.text.len())
+            };
             let size_w = (ctx.measure_text(&size_lbl, FontKind::Small10) + 10.0).max(38.0);
             let mut right_edge = rr.right - 8.0;
             let del_r = D2D_RECT_F {
@@ -428,9 +446,58 @@ pub fn render(
                 );
             }
 
-            let preview = clipboard_preview(&entry.text);
+            let mut text_left = rr.left + 12.0;
+            if let Some((r, g, b)) = swatch_rgb {
+                let sw_y = rr.top + ((rr.bottom - rr.top) - 16.0) * 0.5;
+                let sw_r = D2D_RECT_F {
+                    left: text_left,
+                    top: sw_y,
+                    right: text_left + 16.0,
+                    bottom: sw_y + 16.0,
+                };
+                surf.fill_rounded_rect(
+                    sw_r,
+                    4.0,
+                    D2D1_COLOR_F {
+                        r: r as f32 / 255.0,
+                        g: g as f32 / 255.0,
+                        b: b as f32 / 255.0,
+                        a: 1.0,
+                    },
+                );
+                surf.stroke_rounded_rect(sw_r, 4.0, th.border_subtle, 1.0, None);
+                text_left = sw_r.right + 8.0;
+            } else if is_files {
+                let badge_y = rr.top + ((rr.bottom - rr.top) - 18.0) * 0.5;
+                let badge_r = D2D_RECT_F {
+                    left: text_left,
+                    top: badge_y,
+                    right: text_left + 22.0,
+                    bottom: badge_y + 18.0,
+                };
+                surf.fill_rounded_rect(badge_r, 4.0, th.pill_bg);
+                surf.draw_text(
+                    ctx,
+                    theme::icons::APP_FOLDER,
+                    badge_r,
+                    FontKind::Icon13,
+                    if on_apple_sel {
+                        th.prominent_text
+                    } else {
+                        th.accent_sky
+                    },
+                    TextAlign::Center,
+                );
+                text_left = badge_r.right + 7.0;
+            }
+
+            let preview = if is_files {
+                format_clipboard_files_label(&entry.text)
+            } else {
+                clipboard_preview(&entry.text)
+            };
             let preview_r = D2D_RECT_F {
-                left: rr.left + 12.0,
+                left: text_left,
                 top: rr.top,
                 right: text_right,
                 bottom: rr.bottom,
@@ -535,11 +602,12 @@ impl UiShell {
     pub fn clipboard_copy_selected(&mut self) {
         let filtered = self.clipboard_filtered_entries();
         if let Some(entry) = filtered.get(self.popup.clip_selected) {
-            self.svc
-                .actions
-                .send(crate::services::actions::SysAction::CopyText(
-                    entry.text.clone(),
-                ));
+            let act = if entry.kind == ClipboardKind::Files {
+                crate::services::actions::SysAction::CopyFiles(clipboard_file_paths(&entry.text))
+            } else {
+                crate::services::actions::SysAction::CopyText(entry.text.clone())
+            };
+            self.svc.actions.send(act);
             let msg = strings(self.svc.state.lang()).toast_copied;
             self.svc.state.set_toast(msg, false, 1600);
             self.close_popup();

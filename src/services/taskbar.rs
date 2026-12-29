@@ -160,7 +160,46 @@ pub fn set_explorer_taskbar_visible(visible: bool) {
     }
 }
 
+pub fn is_any_explorer_taskbar_hidden() -> bool {
+    collect_explorer_taskbars()
+        .into_iter()
+        .any(|(hwnd, _)| !unsafe { IsWindowVisible(hwnd).as_bool() })
+}
+
 pub fn restore_on_exit() {
     set_explorer_taskbar_visible(true);
     set_explorer_taskbar_autohide(false);
+}
+
+#[cfg(not(test))]
+static GUARD_SPAWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Spawns a lightweight `--guard <pid> [--taskbar]` watchdog process once per run so a hard
+/// crash or `End Task` still restores hidden Explorer taskbars and WM-hidden windows.
+pub fn spawn_guard_once(restore_taskbar: bool) {
+    #[cfg(not(test))]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::sync::atomic::Ordering;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if GUARD_SPAWNED
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--guard")
+            .arg(std::process::id().to_string())
+            .creation_flags(CREATE_NO_WINDOW);
+        if restore_taskbar {
+            cmd.arg("--taskbar");
+        }
+        let _ = cmd.spawn();
+    }
+    #[cfg(test)]
+    let _ = restore_taskbar;
 }

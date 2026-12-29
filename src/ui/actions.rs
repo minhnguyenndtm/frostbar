@@ -128,6 +128,16 @@ impl UiShell {
                 self.svc.actions.send(SysAction::CloseWindow(hwnd));
             }
             HitAction::NetworkInfo | HitAction::BatteryInfo | HitAction::TryModeInfo => {}
+            HitAction::PrivacyMicInfo => {
+                self.svc
+                    .actions
+                    .send(SysAction::OpenPrivacySettings { camera: false });
+            }
+            HitAction::PrivacyCamInfo => {
+                self.svc
+                    .actions
+                    .send(SysAction::OpenPrivacySettings { camera: true });
+            }
             HitAction::PomodoroToggle => {
                 let work_mins = self.svc.state.config_snapshot().pomodoro.work_mins;
                 if let Ok(mut p) = self.svc.state.pomodoro.write() {
@@ -374,7 +384,13 @@ impl UiShell {
                 self.palette_delete_clip(idx);
             }
             HitAction::ClipboardCopy(text) => {
-                self.svc.actions.send(SysAction::CopyText(text));
+                let kind = self.svc.state.clipboard_entry_kind(&text);
+                if kind == crate::core::state::ClipboardKind::Files {
+                    let paths = crate::core::state::clipboard_file_paths(&text);
+                    self.svc.actions.send(SysAction::CopyFiles(paths));
+                } else {
+                    self.svc.actions.send(SysAction::CopyText(text));
+                }
                 let msg = crate::core::i18n::strings(self.svc.state.lang()).toast_copied;
                 self.svc.state.set_toast(msg, false, 1600);
                 self.close_popup();

@@ -214,19 +214,69 @@ pub(super) fn copy_text_to_clipboard(text: &str) -> bool {
         if OpenClipboard(HWND::default()).is_err() {
             return false;
         }
-        let ok = copy_text_locked(text);
+        let ok = EmptyClipboard().is_ok() && set_unicode_text_locked(text);
         let _ = CloseClipboard();
         ok
     }
 }
 
-unsafe fn copy_text_locked(text: &str) -> bool {
-    if EmptyClipboard().is_err() {
-        return false;
+/// Serializes `paths` into a Win32 `DROPFILES` (20-byte header + UTF-16 double-NUL payload).
+pub(super) fn build_dropfiles_bytes(paths: &[String]) -> Option<Vec<u8>> {
+    let valid: Vec<&str> = paths
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if valid.is_empty() {
+        return None;
     }
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-    let bytes = wide.len() * std::mem::size_of::<u16>();
-    let Ok(hglobal) = GlobalAlloc(GMEM_MOVEABLE, bytes) else {
+    let mut out =
+        Vec::with_capacity(20 + valid.iter().map(|s| (s.len() + 1) * 2).sum::<usize>() + 2);
+    out.extend_from_slice(&20u32.to_le_bytes()); // pFiles
+    out.extend_from_slice(&0i32.to_le_bytes()); // pt.x
+    out.extend_from_slice(&0i32.to_le_bytes()); // pt.y
+    out.extend_from_slice(&0u32.to_le_bytes()); // fNC
+    out.extend_from_slice(&1u32.to_le_bytes()); // fWide = TRUE
+    for p in valid {
+        for u in p.encode_utf16() {
+            out.extend_from_slice(&u.to_le_bytes());
+        }
+        out.extend_from_slice(&0u16.to_le_bytes());
+    }
+    out.extend_from_slice(&0u16.to_le_bytes());
+    Some(out)
+}
+
+pub(super) fn copy_files_to_clipboard(paths: &[String]) -> bool {
+    let Some(drop_bytes) = build_dropfiles_bytes(paths) else {
+        return false;
+    };
+    let text_fallback = paths
+        .iter()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\r\n");
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return false;
+        }
+        let ok = if EmptyClipboard().is_ok() {
+            let hdrop_ok = set_raw_clipboard_locked(15, &drop_bytes);
+            let _ = set_unicode_text_locked(&text_fallback);
+            hdrop_ok
+        } else {
+            false
+        };
+        let _ = CloseClipboard();
+        ok
+    }
+}
+
+unsafe fn set_raw_clipboard_locked(format: u32, data: &[u8]) -> bool {
+    let Ok(hglobal) = GlobalAlloc(GMEM_MOVEABLE, data.len()) else {
         return false;
     };
     let ptr = GlobalLock(hglobal);
@@ -234,13 +284,22 @@ unsafe fn copy_text_locked(text: &str) -> bool {
         let _ = GlobalFree(hglobal);
         return false;
     }
-    std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr as *mut u16, wide.len());
+    std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len());
     let _ = GlobalUnlock(hglobal);
-    if SetClipboardData(13, HANDLE(hglobal.0)).is_err() {
+    if SetClipboardData(format, HANDLE(hglobal.0)).is_err() {
         let _ = GlobalFree(hglobal);
         return false;
     }
     true
+}
+
+unsafe fn set_unicode_text_locked(text: &str) -> bool {
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = std::slice::from_raw_parts(
+        wide.as_ptr() as *const u8,
+        wide.len() * std::mem::size_of::<u16>(),
+    );
+    set_raw_clipboard_locked(13, bytes)
 }
 
 pub(super) fn send_win_a() {

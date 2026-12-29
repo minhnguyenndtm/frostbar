@@ -186,6 +186,7 @@ fn populated_state(lang: Lang) -> Arc<AppState> {
             net_rx_bps: 1536,
             net_tx_bps: 512,
             disks: Vec::new(),
+            ..Default::default()
         };
     }
 

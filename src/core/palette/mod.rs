@@ -146,6 +146,7 @@ pub fn build_entries_with_extras(
         .map(|text| ClipboardEntry {
             text,
             pinned: false,
+            kind: crate::core::state::ClipboardKind::Text,
         })
         .collect();
     let ctx = PaletteContext {

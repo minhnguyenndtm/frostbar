@@ -114,6 +114,8 @@ pub enum HitAction {
     NetworkInfo,
     BatteryInfo,
     TryModeInfo,
+    PrivacyMicInfo,
+    PrivacyCamInfo,
     // Custom Bar Pills (B036)
     PomodoroToggle,
     PomodoroReset,

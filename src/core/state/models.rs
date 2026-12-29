@@ -212,6 +212,10 @@ pub struct SysInfoState {
     pub net_rx_bps: u64,
     pub net_tx_bps: u64,
     pub disks: Vec<DiskInfo>,
+    pub mic_in_use: bool,
+    pub mic_apps: Vec<String>,
+    pub cam_in_use: bool,
+    pub cam_apps: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -357,10 +361,103 @@ pub struct TrayItem {
     pub bgra: Arc<[u8]>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClipboardKind {
+    #[default]
+    Text,
+    Files,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipboardEntry {
     pub text: String,
     pub pinned: bool,
+    pub kind: ClipboardKind,
+}
+
+/// Parses `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb(r,g,b)`, or `rgba(r,g,b,a)` into `(r, g, b)`.
+pub fn parse_clipboard_color(raw: &str) -> Option<(u8, u8, u8)> {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 40 {
+        return None;
+    }
+    if let Some(hex) = s.strip_prefix('#') {
+        let bytes = hex.as_bytes();
+        let hex_digit = |b: u8| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        };
+        return match bytes.len() {
+            3 => {
+                let r = hex_digit(bytes[0])?;
+                let g = hex_digit(bytes[1])?;
+                let b = hex_digit(bytes[2])?;
+                Some((r * 17, g * 17, b * 17))
+            }
+            6 | 8 => {
+                if bytes.len() == 8 {
+                    let _ = (hex_digit(bytes[6])?, hex_digit(bytes[7])?);
+                }
+                let r = (hex_digit(bytes[0])? << 4) | hex_digit(bytes[1])?;
+                let g = (hex_digit(bytes[2])? << 4) | hex_digit(bytes[3])?;
+                let b = (hex_digit(bytes[4])? << 4) | hex_digit(bytes[5])?;
+                Some((r, g, b))
+            }
+            _ => None,
+        };
+    }
+    let lower = s.to_ascii_lowercase();
+    let (inner, expect_alpha) = if let Some(rest) = lower.strip_prefix("rgb(") {
+        (rest.strip_suffix(')')?, false)
+    } else {
+        let rest = lower.strip_prefix("rgba(")?;
+        (rest.strip_suffix(')')?, true)
+    };
+    let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+    if (!expect_alpha && parts.len() != 3) || (expect_alpha && parts.len() != 4) {
+        return None;
+    }
+    let r: u8 = parts[0].parse().ok()?;
+    let g: u8 = parts[1].parse().ok()?;
+    let b: u8 = parts[2].parse().ok()?;
+    if expect_alpha {
+        let a_str = parts[3].strip_suffix('%').unwrap_or(parts[3]);
+        let a: f32 = a_str.parse().ok()?;
+        if !a.is_finite() || a < 0.0 {
+            return None;
+        }
+    }
+    Some((r, g, b))
+}
+
+/// Splits a `ClipboardKind::Files` newline-separated payload into non-empty file paths.
+pub fn clipboard_file_paths(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
+/// Compact display label for a `ClipboardKind::Files` entry (e.g. `report.pdf (+2)`).
+pub fn format_clipboard_files_label(text: &str) -> String {
+    let paths = clipboard_file_paths(text);
+    let Some(first) = paths.first() else {
+        return String::new();
+    };
+    let name = first
+        .trim_end_matches(['\\', '/'])
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or(first.as_str());
+    if paths.len() > 1 {
+        format!("{name} (+{})", paths.len() - 1)
+    } else {
+        name.to_string()
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -1449,3 +1449,39 @@ fn render_viz_only_works_in_liquid_glass_and_matches_full_render() {
     }
     theme::apply_preset("frost");
 }
+
+#[test]
+fn bar_renders_privacy_mic_and_cam_indicators_when_active() {
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    theme::apply_preset("frost");
+
+    let state = populated_state(Lang::Vi);
+    let mut bw_idle = offscreen_bar(&ctx);
+    bar::render(&ctx, &state, &mut bw_idle);
+    assert!(!bw_idle.hits.iter().any(|h| matches!(
+        h.action,
+        HitAction::PrivacyMicInfo | HitAction::PrivacyCamInfo
+    )));
+
+    if let Ok(mut s) = state.sysinfo.write() {
+        s.mic_in_use = true;
+        s.mic_apps = vec!["Discord".into()];
+        s.cam_in_use = true;
+        s.cam_apps = vec!["OBS".into()];
+    }
+    let mut bw_active = offscreen_bar(&ctx);
+    bar::render(&ctx, &state, &mut bw_active);
+    let mic_hit = bw_active
+        .hits
+        .iter()
+        .find(|h| matches!(h.action, HitAction::PrivacyMicInfo))
+        .expect("mic privacy hit");
+    let cam_hit = bw_active
+        .hits
+        .iter()
+        .find(|h| matches!(h.action, HitAction::PrivacyCamInfo))
+        .expect("cam privacy hit");
+    assert!(mic_hit.tooltip.as_deref().unwrap_or("").contains("Discord"));
+    assert!(cam_hit.tooltip.as_deref().unwrap_or("").contains("OBS"));
+}

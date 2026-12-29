@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::{match_hotkey_ext, match_mark_mode_key, CustomKeymap, Modifiers};
 use crate::core::state::{
-    WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP,
+    WM_OPEN_CLIPBOARD, WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP,
 };
 use crate::wm::win32::BuiltinWmSender;
 
@@ -29,6 +29,7 @@ pub(super) struct HookCtx {
     pub(super) keymap: Arc<RwLock<CustomKeymap>>,
     pub(super) on_desk: Arc<AtomicBool>,
     pub(super) workspace_alt_tab: Arc<AtomicBool>,
+    pub(super) clipboard_win_v: Arc<AtomicBool>,
     pub(super) switcher_active: Arc<AtomicBool>,
     pub(super) ipc_hwnd: Arc<AtomicIsize>,
     pub(super) merge_mode: Arc<AtomicBool>,
@@ -107,6 +108,16 @@ pub fn is_injected_key_event(
 /// Keys that close the selected window while the Alt+Tab switcher is held open.
 fn is_switcher_close_key(vk: u32) -> bool {
     vk == VK_DELETE.0 as u32 || vk == 0x57 // 'W'
+}
+
+/// Pure predicate for opt-in `Win+V` Clipboard History interception.
+pub(super) fn is_clipboard_win_v_trigger(
+    vk: u32,
+    mods: Modifiers,
+    enabled: bool,
+    paused: bool,
+) -> bool {
+    enabled && !paused && vk == 0x56 && mods.any_win() && !mods.alt && !mods.ctrl && !mods.shift
 }
 
 pub(super) unsafe extern "system" fn keyboard_hook_proc(
@@ -247,6 +258,22 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                         let resize_step =
                             f32::from_bits(ctx.resize_step_bits.load(Ordering::Acquire));
                         let paused = ctx.paused.load(Ordering::Acquire);
+                        let win_v = ctx.clipboard_win_v.load(Ordering::Acquire);
+                        if is_clipboard_win_v_trigger(vk, mods, win_v, paused) {
+                            let ipc = ctx.ipc_hwnd.load(Ordering::Acquire);
+                            if ipc != 0 {
+                                send_unassigned_mask_key();
+                                unsafe {
+                                    let _ = PostMessageW(
+                                        HWND(ipc as _),
+                                        WM_OPEN_CLIPBOARD,
+                                        WPARAM(0),
+                                        LPARAM(0),
+                                    );
+                                }
+                                return true;
+                            }
+                        }
                         if !paused && mark_mode != 0 {
                             if let Some(cmd) = match_mark_mode_key(vk, mods, mark_mode == 2) {
                                 ctx.mark_mode.store(0, Ordering::Release);
@@ -288,12 +315,35 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
 
 #[cfg(test)]
 mod switcher_close_tests {
-    use super::is_switcher_close_key;
+    use super::{is_clipboard_win_v_trigger, is_switcher_close_key};
+    use crate::wm::hotkeys::Modifiers;
 
     #[test]
     fn del_and_w_close_only() {
         assert!(is_switcher_close_key(0x2E));
         assert!(is_switcher_close_key(0x57));
         assert!(!is_switcher_close_key(0x09));
+    }
+
+    #[test]
+    fn clipboard_win_v_requires_opt_in_and_clean_win_mod() {
+        let win = Modifiers {
+            lwin: true,
+            ..Default::default()
+        };
+        assert!(is_clipboard_win_v_trigger(0x56, win, true, false));
+        assert!(!is_clipboard_win_v_trigger(0x56, win, false, false));
+        assert!(!is_clipboard_win_v_trigger(0x56, win, true, true));
+        assert!(!is_clipboard_win_v_trigger(
+            0x56,
+            Modifiers {
+                lwin: true,
+                shift: true,
+                ..Default::default()
+            },
+            true,
+            false,
+        ));
+        assert!(!is_clipboard_win_v_trigger(0x43, win, true, false));
     }
 }

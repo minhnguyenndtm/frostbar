@@ -4,6 +4,7 @@ pub mod cheatsheet;
 pub mod clipboard;
 pub(crate) mod common;
 pub mod control;
+pub mod hover_preview;
 mod lifecycle;
 pub mod media;
 pub mod notes;

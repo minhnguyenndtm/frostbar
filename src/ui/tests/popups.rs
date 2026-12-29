@@ -667,7 +667,7 @@ fn overview_recomputes_rows_when_scrollbar_flips_columns() {
 #[test]
 fn clipboard_popup_filter_format_and_hotkey_wiring() {
     use crate::core::palette::{build_entries, PaletteAction};
-    use crate::core::state::{ClipboardEntry, WmState};
+    use crate::core::state::{ClipboardEntry, ClipboardKind, WmState};
     use crate::ui::popups::clipboard::{filtered_clipboard_entries, format_bytes_short};
     use crate::wm::hotkeys::{match_hotkey_with_map, Modifiers};
     use crate::wm::WmCommand;
@@ -676,14 +676,17 @@ fn clipboard_popup_filter_format_and_hotkey_wiring() {
         ClipboardEntry {
             text: "Hello World".into(),
             pinned: true,
+            kind: ClipboardKind::Text,
         },
         ClipboardEntry {
             text: "Ghi chú tiếng Việt".into(),
             pinned: false,
+            kind: ClipboardKind::Text,
         },
         ClipboardEntry {
             text: "cargo test -j 1".into(),
             pinned: false,
+            kind: ClipboardKind::Text,
         },
     ];
     assert_eq!(filtered_clipboard_entries(&entries, "").len(), 3);
@@ -760,6 +763,11 @@ fn clipboard_popup_renders_empty_disabled_and_populated_in_en_vi() {
             cfg.clipboard_history = true;
             state.update_config(cfg);
             assert!(state.record_clipboard_entry("first snippet".into()));
+            assert!(state.record_clipboard_entry("#38BDF8".into()));
+            assert!(state.record_clipboard_entry_kind(
+                "C:\\demo\\a.txt\nC:\\demo\\b.png".into(),
+                crate::core::state::ClipboardKind::Files,
+            ));
             assert!(state.record_clipboard_entry("đoạn tiếng Việt\ndòng 2".into()));
             state.toggle_clipboard_pin("first snippet");
 

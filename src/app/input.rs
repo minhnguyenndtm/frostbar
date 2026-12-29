@@ -1,3 +1,4 @@
+use frostbar::core::state::ClipboardKind;
 use windows::core::w;
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
@@ -5,8 +6,11 @@ use windows::Win32::System::DataExchange::{
     RegisterClipboardFormatW,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
 const CF_UNICODETEXT: u32 = 13;
+const CF_HDROP: u32 = 15;
+const MAX_CLIPBOARD_FILES: u32 = 32;
 pub const MAX_WP_QUERY_CHARS: usize = 120;
 
 pub fn decode_utf16_unit(high: &mut Option<u16>, unit: u32) -> Option<char> {
@@ -66,10 +70,67 @@ pub fn read_clipboard_text_capped(hwnd: HWND, max_units: usize) -> Option<String
     read_clipboard_text_inner(hwnd, max_units, false)
 }
 
-/// Reads clipboard text while skipping entries tagged with
-/// `ExcludeClipboardContentFromMonitorProcessing` (used by password managers).
-pub fn read_clipboard_text_if_allowed(hwnd: HWND, max_units: usize) -> Option<String> {
-    read_clipboard_text_inner(hwnd, max_units, true)
+/// Reads clipboard entry (`CF_HDROP` file list or `CF_UNICODETEXT`) while skipping entries
+/// tagged with `ExcludeClipboardContentFromMonitorProcessing` (used by password managers).
+pub fn read_clipboard_entry_if_allowed(
+    hwnd: HWND,
+    max_units: usize,
+) -> Option<(String, ClipboardKind)> {
+    unsafe {
+        if OpenClipboard(hwnd).is_err() {
+            return None;
+        }
+        let _cb = ClipboardGuard;
+        let excl_fmt = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        if excl_fmt != 0 && IsClipboardFormatAvailable(excl_fmt).is_ok() {
+            return None;
+        }
+        if IsClipboardFormatAvailable(CF_HDROP).is_ok() {
+            if let Ok(handle) = GetClipboardData(CF_HDROP) {
+                let hdrop = HDROP(handle.0);
+                let count = DragQueryFileW(hdrop, u32::MAX, None).min(MAX_CLIPBOARD_FILES);
+                if count > 0 {
+                    let mut paths = Vec::with_capacity(count as usize);
+                    let mut buf = [0u16; 1024];
+                    let mut total_chars = 0usize;
+                    for i in 0..count {
+                        let len = DragQueryFileW(hdrop, i, Some(&mut buf)) as usize;
+                        if len == 0 || len >= buf.len() {
+                            continue;
+                        }
+                        if total_chars + len + 1 > max_units {
+                            break;
+                        }
+                        let path = String::from_utf16_lossy(&buf[..len]);
+                        if !path.trim().is_empty() {
+                            total_chars += len + 1;
+                            paths.push(path);
+                        }
+                    }
+                    if !paths.is_empty() {
+                        return Some((paths.join("\n"), ClipboardKind::Files));
+                    }
+                }
+            }
+        }
+        read_unicode_text_locked(max_units).map(|t| (t, ClipboardKind::Text))
+    }
+}
+
+unsafe fn read_unicode_text_locked(max_units: usize) -> Option<String> {
+    let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+    let hglobal = HGLOBAL(handle.0);
+    let ptr = GlobalLock(hglobal) as *const u16;
+    if ptr.is_null() {
+        return None;
+    }
+    let _lock = GlobalLockGuard(hglobal);
+    let mut len = 0usize;
+    while len < max_units && *ptr.add(len) != 0 {
+        len += 1;
+    }
+    let slice = std::slice::from_raw_parts(ptr, len);
+    Some(String::from_utf16_lossy(slice))
 }
 
 fn read_clipboard_text_inner(
@@ -89,19 +150,7 @@ fn read_clipboard_text_inner(
                 return None;
             }
         }
-        let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
-        let hglobal = HGLOBAL(handle.0);
-        let ptr = GlobalLock(hglobal) as *const u16;
-        if ptr.is_null() {
-            return None;
-        }
-        let _lock = GlobalLockGuard(hglobal);
-        let mut len = 0usize;
-        while len < max_units && *ptr.add(len) != 0 {
-            len += 1;
-        }
-        let slice = std::slice::from_raw_parts(ptr, len);
-        Some(String::from_utf16_lossy(slice))
+        read_unicode_text_locked(max_units)
     }
 }
 

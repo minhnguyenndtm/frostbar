@@ -98,6 +98,7 @@ pub enum SysAction {
     Screenshot,
     Notifications,
     Settings,
+    OpenPrivacySettings { camera: bool },
     SwitchWindows,
     Lock,
     Sleep,
@@ -108,6 +109,7 @@ pub enum SysAction {
     ApplyWallpaperTheme(Option<PathBuf>),
     RefreshGlassBackdrop(Option<PathBuf>),
     CopyText(String),
+    CopyFiles(Vec<String>),
     PickColorAtCursor { rgb_format: bool },
     LaunchPath(PathBuf),
 }
@@ -257,6 +259,11 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                     SysAction::Screenshot => power::shell_open("ms-screenclip:"),
                     SysAction::Notifications => power::send_win_a(),
                     SysAction::Settings => power::shell_open("ms-settings:"),
+                    SysAction::OpenPrivacySettings { camera } => power::shell_open(if camera {
+                        "ms-settings:privacy-webcam"
+                    } else {
+                        "ms-settings:privacy-microphone"
+                    }),
                     SysAction::SwitchWindows => power::switch_to_windows_mode(),
                     SysAction::Lock => power::lock_workstation(),
                     SysAction::Sleep => {
@@ -310,6 +317,12 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                     }
                     SysAction::CopyText(text) => {
                         if power::copy_text_to_clipboard(&text) {
+                            let s = strings(state.lang());
+                            state.set_toast(s.toast_copied, false, 1800);
+                        }
+                    }
+                    SysAction::CopyFiles(paths) => {
+                        if power::copy_files_to_clipboard(&paths) {
                             let s = strings(state.lang());
                             state.set_toast(s.toast_copied, false, 1800);
                         }
