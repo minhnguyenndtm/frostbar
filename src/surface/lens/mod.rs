@@ -164,78 +164,143 @@ fn sigma_to_box_radius(sigma: f32, passes: usize) -> usize {
     ((wl.max(1) - 1) / 2) as usize
 }
 
-/// O(w * h) separable horizontal + vertical running-sum box blur (division-free inner loop).
-fn box_blur_bgra(src: &[u8], w: usize, h: usize, radius: usize, passes: usize) -> Vec<u8> {
+/// O(w * h) separable horizontal + row-major vertical running-sum box blur (division-free,
+/// cache-friendly, reusing caller-owned scratch buffers).
+fn box_blur_bgra_with_scratch(
+    src: &[u8],
+    w: usize,
+    h: usize,
+    radius: usize,
+    passes: usize,
+    b: &mut Vec<u8>,
+    acc: &mut Vec<u32>,
+) -> Vec<u8> {
     if radius == 0 || passes == 0 || w == 0 || h == 0 {
         return src.to_vec();
     }
     let mut a = src.to_vec();
-    let mut b = vec![0u8; src.len()];
+    b.resize(src.len(), 0);
+    acc.resize(w * 3, 0);
     let denom = (radius * 2 + 1) as u64;
     // 20-bit reciprocal multiply avoids division per pixel and cannot overflow u32.
     let inv = (1u64 << 20).div_ceil(denom) as u32;
     let w_max = (w - 1) as isize;
     let h_max = (h - 1) as isize;
     let r = radius as isize;
+    let r1 = radius as u32 + 1;
+    let stride = w * 4;
+    let fast_h = w >= radius * 2 + 2;
 
     for _ in 0..passes {
         // Horizontal pass: a -> b
         for y in 0..h {
-            let row = y * w * 4;
-            let mut sb = a[row] as u32 * (radius as u32 + 1);
-            let mut sg = a[row + 1] as u32 * (radius as u32 + 1);
-            let mut sr = a[row + 2] as u32 * (radius as u32 + 1);
+            let row_start = y * stride;
+            let a_row = &a[row_start..row_start + stride];
+            let b_row = &mut b[row_start..row_start + stride];
+            let mut sb = a_row[0] as u32 * r1;
+            let mut sg = a_row[1] as u32 * r1;
+            let mut sr = a_row[2] as u32 * r1;
             for k in 1..=r {
-                let x = k.min(w_max) as usize;
-                let off = row + x * 4;
-                sb += a[off] as u32;
-                sg += a[off + 1] as u32;
-                sr += a[off + 2] as u32;
+                let off = (k.min(w_max) as usize) * 4;
+                sb += a_row[off] as u32;
+                sg += a_row[off + 1] as u32;
+                sr += a_row[off + 2] as u32;
             }
-            for x in 0..w {
-                let out_off = row + x * 4;
-                b[out_off] = ((sb * inv) >> 20).min(255) as u8;
-                b[out_off + 1] = ((sg * inv) >> 20).min(255) as u8;
-                b[out_off + 2] = ((sr * inv) >> 20).min(255) as u8;
-                b[out_off + 3] = 255;
-
-                let x_sub = (x as isize - r).clamp(0, w_max) as usize;
-                let x_add = (x as isize + r + 1).clamp(0, w_max) as usize;
-                let o_sub = row + x_sub * 4;
-                let o_add = row + x_add * 4;
-                sb = sb + a[o_add] as u32 - a[o_sub] as u32;
-                sg = sg + a[o_add + 1] as u32 - a[o_sub + 1] as u32;
-                sr = sr + a[o_add + 2] as u32 - a[o_sub + 2] as u32;
+            if fast_h {
+                let mid_end = w - radius - 1;
+                let last_off = (w - 1) * 4;
+                for x in 0..radius {
+                    let out_off = x * 4;
+                    b_row[out_off] = ((sb * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 1] = ((sg * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 2] = ((sr * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 3] = 255;
+                    let o_add = (x + radius + 1) * 4;
+                    sb = sb + a_row[o_add] as u32 - a_row[0] as u32;
+                    sg = sg + a_row[o_add + 1] as u32 - a_row[1] as u32;
+                    sr = sr + a_row[o_add + 2] as u32 - a_row[2] as u32;
+                }
+                for x in radius..mid_end {
+                    let out_off = x * 4;
+                    b_row[out_off] = ((sb * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 1] = ((sg * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 2] = ((sr * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 3] = 255;
+                    let o_sub = (x - radius) * 4;
+                    let o_add = (x + radius + 1) * 4;
+                    sb = sb + a_row[o_add] as u32 - a_row[o_sub] as u32;
+                    sg = sg + a_row[o_add + 1] as u32 - a_row[o_sub + 1] as u32;
+                    sr = sr + a_row[o_add + 2] as u32 - a_row[o_sub + 2] as u32;
+                }
+                for x in mid_end..w {
+                    let out_off = x * 4;
+                    b_row[out_off] = ((sb * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 1] = ((sg * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 2] = ((sr * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 3] = 255;
+                    let o_sub = (x - radius) * 4;
+                    sb = sb + a_row[last_off] as u32 - a_row[o_sub] as u32;
+                    sg = sg + a_row[last_off + 1] as u32 - a_row[o_sub + 1] as u32;
+                    sr = sr + a_row[last_off + 2] as u32 - a_row[o_sub + 2] as u32;
+                }
+            } else {
+                for x in 0..w {
+                    let out_off = x * 4;
+                    b_row[out_off] = ((sb * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 1] = ((sg * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 2] = ((sr * inv) >> 20).min(255) as u8;
+                    b_row[out_off + 3] = 255;
+                    let o_sub = ((x as isize - r).clamp(0, w_max) as usize) * 4;
+                    let o_add = ((x as isize + r + 1).clamp(0, w_max) as usize) * 4;
+                    sb = sb + a_row[o_add] as u32 - a_row[o_sub] as u32;
+                    sg = sg + a_row[o_add + 1] as u32 - a_row[o_sub + 1] as u32;
+                    sr = sr + a_row[o_add + 2] as u32 - a_row[o_sub + 2] as u32;
+                }
             }
         }
-        // Vertical pass: b -> a
-        let stride = w * 4;
-        for x in 0..w {
-            let col = x * 4;
-            let mut sb = b[col] as u32 * (radius as u32 + 1);
-            let mut sg = b[col + 1] as u32 * (radius as u32 + 1);
-            let mut sr = b[col + 2] as u32 * (radius as u32 + 1);
-            for k in 1..=r {
-                let y = k.min(h_max) as usize;
-                let off = y * stride + col;
-                sb += b[off] as u32;
-                sg += b[off + 1] as u32;
-                sr += b[off + 2] as u32;
+        // Row-major vertical pass: b -> a (keeps memory reads/writes L1-sequential).
+        let first_row = &b[..stride];
+        for (x, px) in first_row.as_chunks::<4>().0.iter().enumerate() {
+            let a3 = x * 3;
+            acc[a3] = px[0] as u32 * r1;
+            acc[a3 + 1] = px[1] as u32 * r1;
+            acc[a3 + 2] = px[2] as u32 * r1;
+        }
+        for k in 1..=r {
+            let y = k.min(h_max) as usize;
+            let row = &b[y * stride..(y + 1) * stride];
+            for (x, px) in row.as_chunks::<4>().0.iter().enumerate() {
+                let a3 = x * 3;
+                acc[a3] += px[0] as u32;
+                acc[a3 + 1] += px[1] as u32;
+                acc[a3 + 2] += px[2] as u32;
             }
-            for y in 0..h {
-                let out_off = y * stride + col;
-                a[out_off] = ((sb * inv) >> 20).min(255) as u8;
-                a[out_off + 1] = ((sg * inv) >> 20).min(255) as u8;
-                a[out_off + 2] = ((sr * inv) >> 20).min(255) as u8;
-                a[out_off + 3] = 255;
-
-                let y_sub = (y as isize - r).clamp(0, h_max) as usize;
-                let y_add = (y as isize + r + 1).clamp(0, h_max) as usize;
-                let o_sub = y_sub * stride + col;
-                let o_add = y_add * stride + col;
-                sb = sb + b[o_add] as u32 - b[o_sub] as u32;
-                sg = sg + b[o_add + 1] as u32 - b[o_sub + 1] as u32;
-                sr = sr + b[o_add + 2] as u32 - b[o_sub + 2] as u32;
+        }
+        for y in 0..h {
+            let y_sub = (y as isize - r).clamp(0, h_max) as usize;
+            let y_add = (y as isize + r + 1).clamp(0, h_max) as usize;
+            let out_row = &mut a[y * stride..(y + 1) * stride];
+            let sub_row = &b[y_sub * stride..(y_sub + 1) * stride];
+            let add_row = &b[y_add * stride..(y_add + 1) * stride];
+            for (x, ((dst, p_sub), p_add)) in out_row
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(sub_row.as_chunks::<4>().0.iter())
+                .zip(add_row.as_chunks::<4>().0.iter())
+                .enumerate()
+            {
+                let a3 = x * 3;
+                let sb = acc[a3];
+                let sg = acc[a3 + 1];
+                let sr = acc[a3 + 2];
+                dst[0] = ((sb * inv) >> 20).min(255) as u8;
+                dst[1] = ((sg * inv) >> 20).min(255) as u8;
+                dst[2] = ((sr * inv) >> 20).min(255) as u8;
+                dst[3] = 255;
+                acc[a3] = sb + p_add[0] as u32 - p_sub[0] as u32;
+                acc[a3 + 1] = sg + p_add[1] as u32 - p_sub[1] as u32;
+                acc[a3 + 2] = sr + p_add[2] as u32 - p_sub[2] as u32;
             }
         }
     }
@@ -302,8 +367,26 @@ impl PreparedGlassSource {
         let scale = bw as f32 / src_w as f32;
         let int_r = sigma_to_box_radius(sigma * scale, 3);
         let edge_r = sigma_to_box_radius((sigma * 0.35 * scale).max(0.6), 2);
-        let mut interior_bgra = box_blur_bgra(&base, bw as usize, bh as usize, int_r, 3);
-        let mut edge_bgra = box_blur_bgra(&base, bw as usize, bh as usize, edge_r, 2);
+        let mut scratch = Vec::new();
+        let mut acc = Vec::new();
+        let mut interior_bgra = box_blur_bgra_with_scratch(
+            &base,
+            bw as usize,
+            bh as usize,
+            int_r,
+            3,
+            &mut scratch,
+            &mut acc,
+        );
+        let mut edge_bgra = box_blur_bgra_with_scratch(
+            &base,
+            bw as usize,
+            bh as usize,
+            edge_r,
+            2,
+            &mut scratch,
+            &mut acc,
+        );
         let (int_boost, edge_boost) = if is_light { (1.12, 1.14) } else { (1.18, 1.22) };
         apply_vibrancy_in_place(&mut interior_bgra, int_boost);
         apply_vibrancy_in_place(&mut edge_bgra, edge_boost);

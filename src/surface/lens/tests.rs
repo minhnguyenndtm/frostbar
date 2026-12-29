@@ -164,3 +164,84 @@ fn cropped_band_prepare_matches_bar_uv_region() {
         out[mid]
     );
 }
+
+#[test]
+fn row_major_box_blur_matches_reference_across_fast_and_tiny_sizes() {
+    fn ref_blur(src: &[u8], w: usize, h: usize, radius: usize, passes: usize) -> Vec<u8> {
+        let mut a = src.to_vec();
+        let mut b = vec![0u8; src.len()];
+        let denom = (radius * 2 + 1) as u64;
+        let inv = (1u64 << 20).div_ceil(denom) as u32;
+        let w_max = (w - 1) as isize;
+        let h_max = (h - 1) as isize;
+        let r = radius as isize;
+        for _ in 0..passes {
+            for y in 0..h {
+                for x in 0..w {
+                    let (mut sb, mut sg, mut sr) = (0u32, 0u32, 0u32);
+                    for k in -r..=r {
+                        let xx = (x as isize + k).clamp(0, w_max) as usize;
+                        let off = (y * w + xx) * 4;
+                        sb += a[off] as u32;
+                        sg += a[off + 1] as u32;
+                        sr += a[off + 2] as u32;
+                    }
+                    let o = (y * w + x) * 4;
+                    b[o] = ((sb * inv) >> 20).min(255) as u8;
+                    b[o + 1] = ((sg * inv) >> 20).min(255) as u8;
+                    b[o + 2] = ((sr * inv) >> 20).min(255) as u8;
+                    b[o + 3] = 255;
+                }
+            }
+            for y in 0..h {
+                for x in 0..w {
+                    let (mut sb, mut sg, mut sr) = (0u32, 0u32, 0u32);
+                    for k in -r..=r {
+                        let yy = (y as isize + k).clamp(0, h_max) as usize;
+                        let off = (yy * w + x) * 4;
+                        sb += b[off] as u32;
+                        sg += b[off + 1] as u32;
+                        sr += b[off + 2] as u32;
+                    }
+                    let o = (y * w + x) * 4;
+                    a[o] = ((sb * inv) >> 20).min(255) as u8;
+                    a[o + 1] = ((sg * inv) >> 20).min(255) as u8;
+                    a[o + 2] = ((sr * inv) >> 20).min(255) as u8;
+                    a[o + 3] = 255;
+                }
+            }
+        }
+        a
+    }
+
+    let mut scratch = Vec::new();
+    let mut acc = Vec::new();
+    for &(w, h, r, passes) in &[(1, 1, 2, 2), (5, 4, 3, 2), (37, 23, 4, 3)] {
+        let mut src = vec![0u8; w * h * 4];
+        for (i, px) in src.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            px[0] = ((i * 53 + 17) & 255) as u8;
+            px[1] = ((i * 97 + 41) & 255) as u8;
+            px[2] = ((i * 131 + 73) & 255) as u8;
+            px[3] = 255;
+        }
+        let fast = box_blur_bgra_with_scratch(&src, w, h, r, passes, &mut scratch, &mut acc);
+        let expected = ref_blur(&src, w, h, r, passes);
+        assert_eq!(fast, expected, "blur mismatch for {w}x{h} r={r} p={passes}");
+    }
+}
+
+#[test]
+fn sdf_edges_and_corners_match_unit_normals() {
+    // Straight top edge (qx <= 0, qy > 0)
+    let (d, nx, ny) = rounded_rect_sdf_and_normal(0.0, -90.0, 100.0, 100.0, 20.0);
+    assert!((d - (-10.0)).abs() < 1e-4);
+    assert!((nx - 0.0).abs() < 1e-4 && (ny - (-1.0)).abs() < 1e-4);
+    // Straight right edge (qx > 0, qy <= 0)
+    let (d, nx, ny) = rounded_rect_sdf_and_normal(92.0, 10.0, 100.0, 100.0, 20.0);
+    assert!((d - (-8.0)).abs() < 1e-4);
+    assert!((nx - 1.0).abs() < 1e-4 && (ny - 0.0).abs() < 1e-4);
+    // Outer corner arc (qx > 0, qy > 0)
+    let (d, nx, ny) = rounded_rect_sdf_and_normal(83.0, 84.0, 100.0, 100.0, 20.0);
+    assert!((d - (-15.0)).abs() < 1e-4);
+    assert!((nx - 0.6).abs() < 1e-4 && (ny - 0.8).abs() < 1e-4);
+}

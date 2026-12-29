@@ -521,10 +521,11 @@ impl UiShell {
         self.popup.cal_note_high_surrogate = None;
         self.popup.cal_notes_scroll_y = 0.0;
         self.popup.cal_notes_max_scroll_y = 0.0;
-        // Release popup DIB & wallpaper RAM immediately when hidden
+        // Release popup DIB, text layout cache & wallpaper RAM immediately when hidden
         self.popup.last_glass_light = None;
         self.popup.surface = None;
         self.svc.wallpapers.clear_memory_cache();
+        self.ctx.clear_text_caches();
         unsafe {
             let _ = SetWindowPos(
                 self.popup_hwnd,

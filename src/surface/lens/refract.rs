@@ -3,7 +3,7 @@ use crate::core::theme::GlassVariant;
 use crate::surface::GlassKind;
 
 /// Signed distance and outward unit normal for a centered rounded rectangle.
-/// Guards `grad_len < 1e-4` so center/degenerate pixels never produce `NaN`.
+/// Avoids `sqrt()` on straight edges and guards `< 1e-4` so degenerate pixels never produce `NaN`.
 #[inline]
 pub fn rounded_rect_sdf_and_normal(
     px: f32,
@@ -15,26 +15,38 @@ pub fn rounded_rect_sdf_and_normal(
     let r = radius.clamp(0.0, half_w.min(half_h));
     let qx = px.abs() - (half_w - r);
     let qy = py.abs() - (half_h - r);
-    let ox = qx.max(0.0);
-    let oy = qy.max(0.0);
-    let out_dist = (ox * ox + oy * oy).sqrt();
-    let in_dist = qx.max(qy).min(0.0);
-    let sdf = out_dist + in_dist - r;
-
-    let (gx, gy) = if qx > 0.0 || qy > 0.0 {
-        (ox * px.signum(), oy * py.signum())
-    } else if px.abs() < 1e-4 && py.abs() < 1e-4 {
-        (0.0, 0.0)
-    } else if qx > qy {
-        (px.signum(), 0.0)
+    if qx > 0.0 && qy > 0.0 {
+        let out_dist = (qx * qx + qy * qy).sqrt();
+        let sdf = out_dist - r;
+        if out_dist < 1e-4 || !out_dist.is_finite() {
+            (sdf, 0.0, 0.0)
+        } else {
+            let inv = 1.0 / out_dist;
+            (sdf, qx * px.signum() * inv, qy * py.signum() * inv)
+        }
+    } else if qx > 0.0 {
+        let sdf = qx - r;
+        if qx < 1e-4 {
+            (sdf, 0.0, 0.0)
+        } else {
+            (sdf, px.signum(), 0.0)
+        }
+    } else if qy > 0.0 {
+        let sdf = qy - r;
+        if qy < 1e-4 {
+            (sdf, 0.0, 0.0)
+        } else {
+            (sdf, 0.0, py.signum())
+        }
     } else {
-        (0.0, py.signum())
-    };
-    let grad_len = (gx * gx + gy * gy).sqrt();
-    if grad_len < 1e-4 || !grad_len.is_finite() {
-        (sdf, 0.0, 0.0)
-    } else {
-        (sdf, gx / grad_len, gy / grad_len)
+        let sdf = qx.max(qy) - r;
+        if px.abs() < 1e-4 && py.abs() < 1e-4 {
+            (sdf, 0.0, 0.0)
+        } else if qx > qy {
+            (sdf, px.signum(), 0.0)
+        } else {
+            (sdf, 0.0, py.signum())
+        }
     }
 }
 
@@ -44,8 +56,9 @@ fn sample_bilinear_rgb(buf: &[u8], w: u32, h: u32, fx: f32, fy: f32) -> (f32, f3
     let max_y = (h - 1) as f32;
     let x = fx.clamp(0.0, max_x);
     let y = fy.clamp(0.0, max_y);
-    let x0 = x.floor() as usize;
-    let y0 = y.floor() as usize;
+    // Clamped non-negative finite floats truncate identically to floor() without calling libm floorf.
+    let x0 = x as usize;
+    let y0 = y as usize;
     let x1 = (x0 + 1).min(w as usize - 1);
     let y1 = (y0 + 1).min(h as usize - 1);
     let tx = x - x0 as f32;
@@ -77,37 +90,31 @@ fn sample_bilinear_rgb(buf: &[u8], w: u32, h: u32, fx: f32, fy: f32) -> (f32, f3
     (r, g, b)
 }
 
-/// Fast fixed-point bilinear sample for the SDF-free interior span.
 #[inline]
-fn sample_bilinear_u8_fp(
-    buf: &[u8],
-    iw: usize,
-    w_max: usize,
-    h_max: usize,
-    fx: u32,
-    fy: u32,
-) -> (u32, u32, u32) {
-    let x0 = ((fx >> 8) as usize).min(w_max);
-    let y0 = ((fy >> 8) as usize).min(h_max);
-    let x1 = (x0 + 1).min(w_max);
-    let y1 = (y0 + 1).min(h_max);
-    let tx = fx & 255;
-    let ty = fy & 255;
-    let itx = 256 - tx;
-    let ity = 256 - ty;
-    let r0 = y0 * iw * 4;
-    let r1 = y1 * iw * 4;
-    let i00 = r0 + x0 * 4;
-    let i10 = r0 + x1 * 4;
-    let i01 = r1 + x0 * 4;
-    let i11 = r1 + x1 * 4;
+fn sample_bilinear_ch(buf: &[u8], w: u32, h: u32, fx: f32, fy: f32, ch: usize) -> f32 {
+    let max_x = (w - 1) as f32;
+    let max_y = (h - 1) as f32;
+    let x = fx.clamp(0.0, max_x);
+    let y = fy.clamp(0.0, max_y);
+    let x0 = x as usize;
+    let y0 = y as usize;
+    let x1 = (x0 + 1).min(w as usize - 1);
+    let y1 = (y0 + 1).min(h as usize - 1);
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let iw = w as usize;
 
-    let ch = |c: usize| -> u32 {
-        let top = buf[i00 + c] as u32 * itx + buf[i10 + c] as u32 * tx;
-        let bot = buf[i01 + c] as u32 * itx + buf[i11 + c] as u32 * tx;
-        (top * ity + bot * ty) >> 16
-    };
-    (ch(2), ch(1), ch(0))
+    let i00 = (y0 * iw + x0) * 4 + ch;
+    let i10 = (y0 * iw + x1) * 4 + ch;
+    let i01 = (y1 * iw + x0) * 4 + ch;
+    let i11 = (y1 * iw + x1) * 4 + ch;
+
+    let w00 = (1.0 - tx) * (1.0 - ty);
+    let w10 = tx * (1.0 - ty);
+    let w01 = (1.0 - tx) * ty;
+    let w11 = tx * ty;
+
+    buf[i00] as f32 * w00 + buf[i10] as f32 * w10 + buf[i01] as f32 * w01 + buf[i11] as f32 * w11
 }
 
 /// Render a premultiplied BGRA rounded-rect lens bitmap from a shared `PreparedGlassSource`.
@@ -172,6 +179,9 @@ pub fn render_refracted_lens_bgra(
     let h_max = src.height as usize - 1;
     let sx_step_signed = ((span_x / wf) * 256.0) as i32;
     let sx0_fp = (sx0 * 256.0) as i32;
+    // Vertically interpolated scanline cache (`<= 65280` fits `u16`, bit-exact with 2D bilinear).
+    let mut row_v = vec![[0u16; 3]; iw];
+    let mut cached_fy = u32::MAX;
 
     for y in 0..dst_h {
         let fy_norm = (y as f32 + 0.5) / hf;
@@ -222,20 +232,22 @@ pub fn render_refracted_lens_bgra(
 
                 let (ir, ig, ib) =
                     sample_bilinear_rgb(&src.interior_bgra, src.width, src.height, rx, ry);
-                let (er, _, _) = sample_bilinear_rgb(
+                let er = sample_bilinear_ch(
                     &src.edge_bgra,
                     src.width,
                     src.height,
                     rx + nx * disp_sx * bend,
                     ry + ny * disp_sy * bend,
+                    2,
                 );
-                let (_, eg, _) = sample_bilinear_rgb(&src.edge_bgra, src.width, src.height, rx, ry);
-                let (_, _, eb) = sample_bilinear_rgb(
+                let eg = sample_bilinear_ch(&src.edge_bgra, src.width, src.height, rx, ry, 1);
+                let eb = sample_bilinear_ch(
                     &src.edge_bgra,
                     src.width,
                     src.height,
                     rx - nx * disp_sx * bend,
                     ry - ny * disp_sy * bend,
+                    0,
                 );
                 let mut cr = ir + (er - ir) * bend;
                 let mut cg = ig + (eg - ig) * bend;
@@ -258,31 +270,53 @@ pub fn render_refracted_lens_bgra(
             b = (b * inv_veil + veil_b * veil_a).clamp(0.0, 255.0);
 
             let off = row_off + (x as usize) * 4;
-            out_buf[off] = (b * alpha).round().clamp(0.0, 255.0) as u8;
-            out_buf[off + 1] = (g * alpha).round().clamp(0.0, 255.0) as u8;
-            out_buf[off + 2] = (r * alpha).round().clamp(0.0, 255.0) as u8;
-            out_buf[off + 3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            out_buf[off] = (b * alpha + 0.5).min(255.0) as u8;
+            out_buf[off + 1] = (g * alpha + 0.5).min(255.0) as u8;
+            out_buf[off + 2] = (r * alpha + 0.5).min(255.0) as u8;
+            out_buf[off + 3] = (alpha * 255.0 + 0.5).min(255.0) as u8;
         };
 
         if int_start < int_end {
             for x in 0..int_start {
                 render_bevel_px(x, &mut out);
             }
+            if fy_fp != cached_fy {
+                cached_fy = fy_fp;
+                let y0 = ((fy_fp >> 8) as usize).min(h_max);
+                let y1 = (y0 + 1).min(h_max);
+                let ty = fy_fp & 255;
+                let ity = 256 - ty;
+                let r0 = &src.interior_bgra[y0 * iw * 4..(y0 + 1) * iw * 4];
+                let r1 = &src.interior_bgra[y1 * iw * 4..(y1 + 1) * iw * 4];
+                for (dst, (p0, p1)) in row_v.iter_mut().zip(
+                    r0.as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(r1.as_chunks::<4>().0.iter()),
+                ) {
+                    dst[0] = (p0[0] as u32 * ity + p1[0] as u32 * ty) as u16;
+                    dst[1] = (p0[1] as u32 * ity + p1[1] as u32 * ty) as u16;
+                    dst[2] = (p0[2] as u32 * ity + p1[2] as u32 * ty) as u16;
+                }
+            }
             let mut fx_fp = sx0_fp + sx_step_signed * (int_start as i32) + (sx_step_signed >> 1);
-            for x in int_start..int_end {
-                let (r, g, b) = sample_bilinear_u8_fp(
-                    &src.interior_bgra,
-                    iw,
-                    w_max,
-                    h_max,
-                    fx_fp.max(0) as u32,
-                    fy_fp,
-                );
-                let off = row_off + (x as usize) * 4;
-                out[off] = ((b * inv_veil_q + vb_q) >> 8).min(255) as u8;
-                out[off + 1] = ((g * inv_veil_q + vg_q) >> 8).min(255) as u8;
-                out[off + 2] = ((r * inv_veil_q + vr_q) >> 8).min(255) as u8;
-                out[off + 3] = 255;
+            let out_mid =
+                &mut out[row_off + (int_start as usize) * 4..row_off + (int_end as usize) * 4];
+            for dst in out_mid.as_chunks_mut::<4>().0 {
+                let fx = fx_fp.max(0) as u32;
+                let x0 = ((fx >> 8) as usize).min(w_max);
+                let x1 = (x0 + 1).min(w_max);
+                let tx = fx & 255;
+                let itx = 256 - tx;
+                let v0 = row_v[x0];
+                let v1 = row_v[x1];
+                let b = (v0[0] as u32 * itx + v1[0] as u32 * tx) >> 16;
+                let g = (v0[1] as u32 * itx + v1[1] as u32 * tx) >> 16;
+                let r = (v0[2] as u32 * itx + v1[2] as u32 * tx) >> 16;
+                dst[0] = ((b * inv_veil_q + vb_q) >> 8).min(255) as u8;
+                dst[1] = ((g * inv_veil_q + vg_q) >> 8).min(255) as u8;
+                dst[2] = ((r * inv_veil_q + vr_q) >> 8).min(255) as u8;
+                dst[3] = 255;
                 fx_fp += sx_step_signed;
             }
             for x in int_end..dst_w {

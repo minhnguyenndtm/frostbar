@@ -709,42 +709,85 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
 }
 
 /// Fast-path partial repaint for `DIRTY_VIZ`-only ticks: redraws only the 8 equalizer bars
-/// inside their cached flat-background rect, skipping all text shaping, RwLock clones, and
-/// left/right islands. Returns `false` when a full `render` is required.
+/// inside their cached flat or Liquid Glass center-island background, skipping all text shaping,
+/// RwLock clones, and left/right islands. Returns `false` when a full `render` is required.
 pub fn render_viz_only(state: &AppState, bw: &mut BarWindow) -> bool {
     let th = theme::active();
-    if th.liquid_glass || bw.dock_hover.is_active() || bw.hover_pt.is_some() || bw.drag.is_some() {
+    if bw.dock_hover.is_active()
+        || bw.hover_pt.is_some()
+        || bw.drag.is_some()
+        || bw.glass_pointer.active
+        || bw.glass_pointer.glass_pointer().is_some()
+        || bw.hover_droplet.active
+        || bw.press_pulse.is_active()
+    {
+        return false;
+    }
+    if th.liquid_glass && bw.last_glass_light.is_none() {
         return false;
     }
     let Some(vr) = bw.viz_rect else {
         return false;
     };
+    let center_rect = bw.island_rects[1];
+    if th.liquid_glass && center_rect.right - center_rect.left <= 0.5 {
+        return false;
+    }
     let (bar_height, bar_offset_y) = state.bar_metrics();
     let bar_bottom = state.bar_is_bottom();
     let h = bar_height as f32;
     let extra_h = (bw.surface.height - bar_height).max(0) as f32;
     let pad_top = bw.bleed_top.clamp(0.0, extra_h);
     let bar_x = bw.monitor.left;
+    let bar_y = bar_edge_y(&bw.monitor, bar_height, bar_offset_y, bar_bottom);
     let win_y = bar_window_y(&bw.monitor, bar_height, bar_offset_y, pad_top, bar_bottom);
     let viz_bars = state.get_viz_bars();
+    let bar_is_light = bw.last_glass_light.unwrap_or(false);
 
-    let surf = &bw.surface;
-    surf.begin_partial();
-    if pad_top > 0.0 {
-        surf.set_transform(Matrix3x2::translation(0.0, pad_top));
-    }
-    let clip = D2D_RECT_F {
-        left: (vr.left - 1.0).max(0.0),
-        top: vr.top,
-        right: vr.right + 1.0,
-        bottom: vr.bottom,
-    };
-    surf.push_clip(clip);
-    surf.clear_clipped_transparent();
-    surf.fill_rect(clip, th.bar_bg);
-    center::draw_viz_bars(surf, &viz_bars, vr.left, h);
-    surf.pop_clip();
-    surf.set_transform(Matrix3x2::identity());
-    let _ = surf.end_and_present(bw.hwnd, bar_x, win_y);
+    theme::with_surface_tone(bar_is_light, || {
+        let th = theme::active();
+        let surf = &bw.surface;
+        surf.set_glass_pointer(None);
+        surf.set_glass_press(None);
+        surf.begin_partial();
+        if pad_top > 0.0 {
+            surf.set_transform(Matrix3x2::translation(0.0, pad_top));
+        }
+        let clip = D2D_RECT_F {
+            left: (vr.left - 1.0).max(0.0),
+            top: vr.top,
+            right: vr.right + 1.0,
+            bottom: vr.bottom,
+        };
+        surf.push_clip(clip);
+        surf.clear_clipped_transparent();
+        if th.liquid_glass {
+            let scale = bw.monitor.scale();
+            let region = ScreenRegion::from_phys_rect(
+                bar_x + (center_rect.left * scale).round() as i32,
+                bar_y + (center_rect.top * scale).round() as i32,
+                bar_x + (center_rect.right * scale).round() as i32,
+                bar_y + (center_rect.bottom * scale).round() as i32,
+                bw.monitor.left,
+                bw.monitor.top,
+                bw.monitor.right,
+                bw.monitor.bottom,
+            );
+            surf.draw_themed_panel(
+                center_rect,
+                theme::bar_radius(h),
+                th.bar_bg,
+                th.bar_border,
+                GlassKind::Bar,
+                region,
+            );
+        } else {
+            surf.fill_rect(clip, th.bar_bg);
+        }
+        center::draw_viz_bars(surf, &viz_bars, vr.left, h);
+        surf.pop_clip();
+        surf.set_transform(Matrix3x2::identity());
+        let _ = surf.end_and_present(bw.hwnd, bar_x, win_y);
+    });
     true
 }

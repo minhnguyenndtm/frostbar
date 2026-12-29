@@ -1411,3 +1411,41 @@ fn pinned_apps_smart_merge_drop_targets_and_offscreen_render() {
         }
     )));
 }
+
+#[test]
+fn render_viz_only_works_in_liquid_glass_and_matches_full_render() {
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let state = populated_state(Lang::En);
+    state.set_viz_bars([2, 6, 9, 4, 7, 3, 8, 5]);
+    theme::apply_preset("liquid-glass");
+
+    let mut bw_fast = offscreen_bar(&ctx);
+    let mut bw_full = offscreen_bar(&ctx);
+    bar::render(&ctx, &state, &mut bw_fast);
+    let vr = bw_fast.viz_rect.expect("viz_rect should be populated");
+
+    let next_bars = [8, 3, 5, 9, 2, 7, 4, 6];
+    state.set_viz_bars(next_bars);
+    assert!(
+        bar::render_viz_only(&state, &mut bw_fast),
+        "render_viz_only should run fast-path under idle liquid-glass"
+    );
+    bar::render(&ctx, &state, &mut bw_full);
+
+    let pad_y = bw_fast.bleed_top.round() as i32;
+    let x0 = vr.left.floor() as i32;
+    let x1 = vr.right.ceil() as i32;
+    let y0 = (vr.top.floor() as i32) + pad_y;
+    let y1 = (vr.bottom.ceil() as i32) + pad_y;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            assert_eq!(
+                bw_fast.surface.pixel_bgra(x, y),
+                bw_full.surface.pixel_bgra(x, y),
+                "viz fast-path pixel mismatch at ({x}, {y})"
+            );
+        }
+    }
+    theme::apply_preset("frost");
+}

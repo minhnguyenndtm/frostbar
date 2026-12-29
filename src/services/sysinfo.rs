@@ -156,30 +156,32 @@ struct IfSample {
     out_octets: u64,
 }
 
-fn select_if_octets(rows: &[IfSample], best_idx: Option<u32>) -> Option<(Option<u32>, u64, u64)> {
-    if let Some(idx) = best_idx {
-        if let Some(row) = rows
-            .iter()
-            .find(|r| r.index == idx && r.is_up && r.if_type != IF_TYPE_SOFTWARE_LOOPBACK)
-        {
-            return Some((Some(idx), row.in_octets, row.out_octets));
-        }
-    }
+fn select_if_octets_iter<I: IntoIterator<Item = IfSample>>(
+    rows: I,
+    best_idx: Option<u32>,
+) -> Option<(Option<u32>, u64, u64)> {
     let mut found = false;
     let mut sum_in = 0u64;
     let mut sum_out = 0u64;
     for row in rows {
-        if row.is_up
-            && row.if_type != IF_TYPE_SOFTWARE_LOOPBACK
-            && (row.flags & IF_FLAG_FILTER) == 0
-            && (row.flags & IF_FLAG_HARDWARE) != 0
-        {
+        if !row.is_up || row.if_type == IF_TYPE_SOFTWARE_LOOPBACK {
+            continue;
+        }
+        if best_idx == Some(row.index) {
+            return Some((Some(row.index), row.in_octets, row.out_octets));
+        }
+        if (row.flags & IF_FLAG_FILTER) == 0 && (row.flags & IF_FLAG_HARDWARE) != 0 {
             found = true;
             sum_in = sum_in.saturating_add(row.in_octets);
             sum_out = sum_out.saturating_add(row.out_octets);
         }
     }
     found.then_some((None, sum_in, sum_out))
+}
+
+#[cfg(test)]
+fn select_if_octets(rows: &[IfSample], best_idx: Option<u32>) -> Option<(Option<u32>, u64, u64)> {
+    select_if_octets_iter(rows.iter().copied(), best_idx)
 }
 
 fn compute_net_speed_bps(prev_octets: u64, cur_octets: u64, elapsed_ms: u128) -> u64 {
@@ -211,19 +213,19 @@ fn read_if_octets(best_idx: Option<u32>) -> Option<(Option<u32>, u64, u64)> {
     let out = unsafe {
         let count = (*table_ptr).NumEntries as usize;
         let slice = std::slice::from_raw_parts((*table_ptr).Table.as_ptr(), count);
-        let samples: Vec<IfSample> = slice
-            .iter()
-            .map(|r| IfSample {
+        let res = select_if_octets_iter(
+            slice.iter().map(|r| IfSample {
                 index: r.InterfaceIndex,
                 if_type: r.Type,
                 flags: r.InterfaceAndOperStatusFlags._bitfield,
                 is_up: r.OperStatus == IfOperStatusUp,
                 in_octets: r.InOctets,
                 out_octets: r.OutOctets,
-            })
-            .collect();
+            }),
+            best_idx,
+        );
         FreeMibTable(table_ptr as *const c_void);
-        select_if_octets(&samples, best_idx)
+        res
     };
     out
 }

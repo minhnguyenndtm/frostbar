@@ -381,7 +381,11 @@ pub fn render(
             if active { th.text_bright } else { th.text_dim },
             TextAlign::Center,
         );
-        crate::ui::popups::common::push_hit(&mut popup.hits, tr_rect, HitAction::SetSystemTab(*tab));
+        crate::ui::popups::common::push_hit(
+            &mut popup.hits,
+            tr_rect,
+            HitAction::SetSystemTab(*tab),
+        );
     }
 
     // Fixed-height tab content panel (keeps search & open windows at identical Y across tabs)

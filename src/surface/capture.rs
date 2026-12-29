@@ -67,37 +67,71 @@ pub fn analyze_bgra_luma_and_drm(bgra: &[u8], width: u32, height: u32) -> (f32, 
 }
 
 fn downscale_opaque_bgra(src: &[u8], src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> Vec<u8> {
-    let mut out = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
-    for dy in 0..dst_h {
-        let sy0 = ((dy as u64 * src_h as u64) / dst_h as u64) as u32;
-        let sy1 = (((dy + 1) as u64 * src_h as u64).div_ceil(dst_h as u64) as u32)
-            .max(sy0 + 1)
-            .min(src_h);
-        for dx in 0..dst_w {
+    if src_w == 0 || src_h == 0 || dst_w == 0 || dst_h == 0 {
+        return Vec::new();
+    }
+    let sw = src_w as usize;
+    let dw = dst_w as usize;
+    let dh = dst_h as usize;
+    let src_stride = sw * 4;
+    let x_spans: Vec<(usize, usize)> = (0..dst_w)
+        .map(|dx| {
             let sx0 = ((dx as u64 * src_w as u64) / dst_w as u64) as u32;
             let sx1 = (((dx + 1) as u64 * src_w as u64).div_ceil(dst_w as u64) as u32)
                 .max(sx0 + 1)
                 .min(src_w);
+            (sx0 as usize, sx1 as usize)
+        })
+        .collect();
+
+    let mut out = vec![0u8; dw * dh * 4];
+    for dy in 0..dh {
+        let sy0 = ((dy as u64 * src_h as u64) / dst_h as u64) as u32;
+        let sy1 = (((dy + 1) as u64 * src_h as u64).div_ceil(dst_h as u64) as u32)
+            .max(sy0 + 1)
+            .min(src_h);
+        let sy0 = sy0 as usize;
+        let sy1 = sy1 as usize;
+        let sy_cnt = sy1 - sy0;
+        let out_row = &mut out[dy * dw * 4..(dy + 1) * dw * 4];
+        for (dst, &(sx0, sx1)) in out_row.as_chunks_mut::<4>().0.iter_mut().zip(&x_spans) {
             let mut sb = 0u32;
             let mut sg = 0u32;
             let mut sr = 0u32;
-            let mut cnt = 0u32;
             for sy in sy0..sy1 {
-                let row_off = (sy as usize) * (src_w as usize) * 4;
+                let row = &src[sy * src_stride..(sy + 1) * src_stride];
                 for sx in sx0..sx1 {
-                    let off = row_off + (sx as usize) * 4;
-                    sb += src[off] as u32;
-                    sg += src[off + 1] as u32;
-                    sr += src[off + 2] as u32;
-                    cnt += 1;
+                    let off = sx * 4;
+                    sb += row[off] as u32;
+                    sg += row[off + 1] as u32;
+                    sr += row[off + 2] as u32;
                 }
             }
-            let c = cnt.max(1);
-            let dst_off = ((dy as usize) * (dst_w as usize) + (dx as usize)) * 4;
-            out[dst_off] = (sb / c) as u8;
-            out[dst_off + 1] = (sg / c) as u8;
-            out[dst_off + 2] = (sr / c) as u8;
-            out[dst_off + 3] = 255;
+            let cnt = (sy_cnt * (sx1 - sx0)) as u32;
+            match cnt {
+                1 => {
+                    dst[0] = sb as u8;
+                    dst[1] = sg as u8;
+                    dst[2] = sr as u8;
+                }
+                2 => {
+                    dst[0] = (sb >> 1) as u8;
+                    dst[1] = (sg >> 1) as u8;
+                    dst[2] = (sr >> 1) as u8;
+                }
+                4 => {
+                    dst[0] = (sb >> 2) as u8;
+                    dst[1] = (sg >> 2) as u8;
+                    dst[2] = (sr >> 2) as u8;
+                }
+                c => {
+                    let c = c.max(1);
+                    dst[0] = (sb / c) as u8;
+                    dst[1] = (sg / c) as u8;
+                    dst[2] = (sr / c) as u8;
+                }
+            }
+            dst[3] = 255;
         }
     }
     out

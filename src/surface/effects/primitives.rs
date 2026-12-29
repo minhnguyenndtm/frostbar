@@ -40,14 +40,27 @@ impl LayeredSurface {
             radiusY: radius,
         };
         let denom = (colors.len() - 1) as f32;
-        let stops: Vec<D2D1_GRADIENT_STOP> = colors
-            .iter()
-            .enumerate()
-            .map(|(i, &color)| D2D1_GRADIENT_STOP {
-                position: (i as f32) / denom,
-                color,
-            })
-            .collect();
+        let mut stack_stops = [D2D1_GRADIENT_STOP::default(); 8];
+        let heap_stops: Vec<D2D1_GRADIENT_STOP>;
+        let stops: &[D2D1_GRADIENT_STOP] = if colors.len() <= stack_stops.len() {
+            for (i, &color) in colors.iter().enumerate() {
+                stack_stops[i] = D2D1_GRADIENT_STOP {
+                    position: (i as f32) / denom,
+                    color,
+                };
+            }
+            &stack_stops[..colors.len()]
+        } else {
+            heap_stops = colors
+                .iter()
+                .enumerate()
+                .map(|(i, &color)| D2D1_GRADIENT_STOP {
+                    position: (i as f32) / denom,
+                    color,
+                })
+                .collect();
+            &heap_stops
+        };
         let cx = (rect.left + rect.right) * 0.5;
         let cy = (rect.top + rect.bottom) * 0.5;
         let hw = (rect.right - rect.left) * 0.5;
@@ -66,7 +79,7 @@ impl LayeredSurface {
                 y: cy + dy * extent,
             },
         };
-        if let Some(col) = self.cached_gradient_stops(&stops) {
+        if let Some(col) = self.cached_gradient_stops(stops) {
             unsafe {
                 if let Ok(grad) = self.target.CreateLinearGradientBrush(&props, None, &col) {
                     self.target
