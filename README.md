@@ -5,7 +5,7 @@
 <h1 align="center">frostbar</h1>
 
 <p align="center">
-  Ultra-lightweight <strong>all-in-one native Rust</strong> desktop shell (status bar + 8 popups + Direct2D OSD + built-in BSP/MasterStack/Grid/Monocle tiling WM + Direct2D window borders + local IPC CLI) for <strong>Windows 10/11</strong>.
+  Ultra-lightweight <strong>all-in-one native Rust</strong> desktop shell (status bar + 12 popups + Direct2D OSD + built-in BSP/MasterStack/Grid/Monocle tiling WM + Direct2D window borders + local IPC CLI) for <strong>Windows 10/11</strong>.
 </p>
 
 <p align="center">
@@ -14,7 +14,7 @@
 
 Rendered directly with **Win32 + Direct2D / DirectWrite** — no Electron, no WebView2, no Node.js bridge, no PowerShell polling, and **no separate GlazeWM or `tacky-borders` install required**.
 
-## Why frostbar v0.9.0?
+## Why frostbar v0.10.0?
 
 Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM; baseline numbers from v0.3.0):
 
@@ -58,12 +58,12 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM; baseline numbers from 
 
 - **Built-in Tiling Window Manager**: split-tree BSP tiling with DPI-scaled gaps, `WM_GETMINMAXINFO`-aware water-filling balance, **4 per-workspace layouts (`Bsp` / `MasterStack` / `Grid` / `Monocle`)**, **4-mode edge-push resize (`Ctrl+Alt+Arrows`, multi-speed `Alt+R`) & one-shot Merge mode (`Alt+G`)**, `SwapMaster` / `BalanceTree`, **opt-in Smart Gaps & Smart Borders (`wm.smart_gaps`, `wm.smart_borders`)**, **Sticky / Pinned windows across workspaces (`Alt+Shift+Y`, rule `sticky: true`)**, **Window Marks (`Alt+Shift+'` / `Alt+'`, `a–z`)**, **Named Scratchpads (`wm.scratchpads`, `scratchpad-toggle <name>`) + default hidden scratchpad (`Alt+Minus`)**, **drag-to-monitor workspace transfer**, workspaces `1..6` + `0 Desk`, **workspace notification dots** (`HSHELL_FLASH` and unread title badges `(N)`/`[N]`) + stronger dashed previous-workspace border, **urgent workspace jump (`Alt+Shift+U`)**, **configured & inline workspace renaming (`wm.workspace_names`, `> rename`)**, **optional `wm.follow_on_move` / `show_workspace_window_count` / `workspace_app_icons` (Nerd Font glyphs)**, **cross-workspace `Alt+Tab` switcher while on `0 Desk`** (native Windows `Alt+Tab` preserved elsewhere), **per-workspace monitor pinning (`wm.workspace_monitors`)**, **customizable keybindings (`wm.keybindings`)**, **declarative window rules (`wm.rules`)**, floating/fullscreen/minimize, Sleep/Wake recovery, IME/PiP/UWP/owned-dialog hardening, owned shadow/companion window sync, safe `SWP_HIDEWINDOW`/`SWP_SHOWWINDOW` switching with PID + `creation_time`-verified recovery ledger + startup auto-recovery + panic hook + `--restore-windows` CLI, and **atomic session persistence/restore (`%LOCALAPPDATA%\frostbar\session.json`)**.
 - **Built-in Direct2D Window Borders**: non-topmost click-through `FrostBarBorder` overlays with Frost Midnight linear-gradient active stroke, **opt-in `borders.auto_sync_theme`** syncing border colors to active Theme / Wallpaper preset, subtle inactive border, auto corner radius detection (Win10 `0px` / Win11 `8px`), modal-dialog Z-order safety, hidden in fullscreen & Smart Borders solo workspaces, capped at 12 overlays with immediate DIB release.
-- **Multi-monitor floating 3-island bar**: **Per-Monitor DPI v2**, negative monitor coordinates, dynamic vertical centering (`bar_height` `24–48`), normal z-order so fullscreen apps cover it, and **Theme Presets (`frost` / `catppuccin` / `nord` / `gruvbox`) + Wallpaper Auto-Color (`wallpaper`)** with live switching via `config.json` or Command Palette (`> theme ...`).
+- **Multi-monitor floating 3-island bar**: **Per-Monitor DPI v2**, `bar_position: "top" | "bottom"`, opt-in smart auto-hide (`bar_autohide`), configurable `bar_modules`, `pinned_apps`, interactive **Bar App Icons** (Win32 `HICON`, audio-playing indicator, drag-to-workspace & reorder, **Hover Live Preview** via `DwmRegisterThumbnail`), **Mic/Camera privacy indicators** (`ConsentStore`), optional Pomodoro & Custom Info Pill, negative monitor coordinates, dynamic vertical centering (`bar_height` `24–48`), normal z-order so fullscreen apps cover it, and **Theme Presets (`frost` / `catppuccin` / `nord` / `gruvbox` / `liquid-glass` Apple Tahoe 26 / `wallpaper`)** with `glass_variant`, `glass_appearance`, and `theme_schedule`.
 - **Built-in System Tray** (`systray-util`): expandable horizontal strip with mouse-wheel scroll, hover tooltips, left/middle/right clicks, and dead-HWND pruning.
-- **Built-in WASAPI loopback visualizer**: 256-pt pure-Rust radix-2 FFT, 8 bars (Float32 / PCM 16/24/32-bit + `NaN` guard), auto-sleeps on silence, recovers automatically on playback device change.
-- **Native System Info & Full SMTC Media**: CPU, RAM (60s sparkline history), Battery (charging indicator), Wi-Fi SSID/signal or Ethernet/VPN status, scrolling `Artist – Title` bar marquee (active only while playing and overflowing) with a `2px` progress bar, album art, seek/shuffle/repeat, and multi-session source switching (with `VK_MEDIA_*` fallback).
-- **8 native Direct2D popups + Direct2D OSD Pill** (shared popup window, memory freed on close): **Calendar**, **Control Center** (tabbed `[Controls | Mixer]` with **Per-App Volume Mixer via `IAudioSessionManager2`**, **Caffeine idle inhibitor**, DND, theme, screenshot, notifications, Bluetooth WinRT, WMI brightness, **true Windows default audio endpoint switching via `IPolicyConfig`**, Power Plans, 2-click power actions), **System & Open Windows**, **Wallpaper Gallery** (full **IMM32 IME / Vietnamese Telex** live composition & `Ctrl+V` search, disk-cached `256×144` JPEG thumbnails, 36-item in-RAM LRU cleared on close, `.webp → .png` conversion), **Media** (album art, seek bar, playback/shuffle/repeat controls, SMTC source switcher), **Command Palette (`Alt+Space`)** (fuzzy windows/commands/workspaces, **Start Menu `.lnk` app launcher**, **inline calculator `=`**, **`> inspect` Window Inspector** with 1-click `wm.rules` JSON copy, **`> audio` / `> power` / `> config` / `> theme`**, **RAM-only clipboard history `@` with Pin `Ctrl+B` / Delete & `palette.snippets`**, full **IMM32 IME / Vietnamese Telex** live typing), **`0 Desk` Window Switcher (`Alt+Tab`)**, **Keybind Cheatsheet (`Alt+/`)** reflecting live `wm.keybindings`, plus a non-focus-stealing **Direct2D OSD Pill (`FrostBarOsd`)** for Volume, Mute, Brightness, and Media.
-- **Local Named Pipe CLI/IPC, Bilingual UI, Live Hot-Reload & Explorer-only Taskbar Guard**: `frostbar cmd` & `frostbar query --json [--inspect]` over local-only Named Pipe (`\\.\pipe\frostbar-ipc`), English (default) and Vietnamese, automatic 2s `config.json` hot-reload (plus `Alt+Shift+R`) with broken-JSON protection, `TaskbarCreated` recovery, Nerd Font auto-probe, single **`~3.38 MiB`** GNU release executable (`0` extra runtime dependencies).
+- **Built-in WASAPI loopback visualizer**: 256-pt pure-Rust radix-2 FFT, 8 bars (Float32 / PCM 16/24/32-bit + `NaN` guard), partial `render_viz_only` repaint, auto-sleeps on silence, recovers automatically on playback device change.
+- **Native System Info & Full SMTC Media**: CPU, RAM (60s sparkline history), Battery (charging indicator & ETA tooltip), Wi-Fi SSID/signal or Ethernet/VPN status with live speed tooltip, scrolling `Artist – Title` bar marquee (active only while playing and overflowing) with a `2px` progress bar, album art, seek/shuffle/repeat, and multi-session source switching (with `VK_MEDIA_*` fallback).
+- **12 native Direct2D popups + Direct2D OSD Pill** (shared popup window, memory freed on close): **Calendar** (daily notes/pins & keyboard nav), **Control Center** (tabbed `[Controls | Mixer]` with **Per-App Volume Mixer via `IAudioSessionManager2`**, **Caffeine idle inhibitor**, DND, theme, screenshot, notifications, Bluetooth WinRT, WMI brightness, **true Windows default audio endpoint switching via `IPolicyConfig`**, Power Plans, 2-click power actions), **System** (`CPU & RAM` | `Storage` fixed-height tabs above live-filtered open windows), **Wallpaper Gallery** (keyboard grid nav, **IMM32 IME / Vietnamese Telex** live composition & `Ctrl+V` search, disk-cached `256×144` JPEG thumbnails, 36-item in-RAM LRU cleared on close, `.webp → .png` conversion), **Media** (album art, seek bar, keyboard shortcuts, playback/shuffle/repeat controls, SMTC source switcher), **Command Palette (`Alt+Space`)** (fuzzy windows/commands/workspaces, **Start Menu `.lnk` app launcher**, **inline calculator `=`**, **`> inspect` Window Inspector** with 1-click `wm.rules` JSON copy, **`> audio` / `> power` / `> config` / `> theme` / `> color`**, **RAM-only clipboard history `@` with Pin `Ctrl+B` / Delete & `palette.snippets`**, full **IMM32 IME / Vietnamese Telex** live typing), **2-column Window Switcher (`Alt+Tab` on `0 Desk`, opt-in everywhere)** with live DWM preview & `Del`/`W` close, **Keybind Cheatsheet (`Alt+/`)** with live search reflecting `wm.keybindings`, **Quick Settings (`Alt+,`)**, **Quick Notes (`Alt+N`, checklist + search + atomic `notes.md`)**, **Workspace Overview (`Alt+Shift+Tab`)**, and **Clipboard History Picker (`Alt+Shift+V` / opt-in `Win+V`, text + `#HEX`/`rgb()` color swatches + `CF_HDROP` files + `PNG`/`CF_DIB` images in RAM)**, plus a non-focus-stealing **Direct2D OSD Pill (`FrostBarOsd`)** for Volume, Mute, Brightness, and Media.
+- **Local Named Pipe CLI/IPC, Crash Watchdog, Bilingual UI, Live Hot-Reload & Explorer-only Taskbar Guard**: `frostbar cmd` & `frostbar query --json [--inspect]` over local-only Named Pipe (`\\.\pipe\frostbar-ipc`), watchdog `--guard`/`--restore`, `--try` preview mode, English (default) and Vietnamese, automatic 2s `config.json` hot-reload (plus `Alt+Shift+R`) with broken-JSON protection, `TaskbarCreated` recovery, Nerd Font auto-probe, single **`~3.83 MiB`** GNU release executable (`< 8 MiB` CI budget, `0` extra runtime dependencies).
 
 ## Default Keybindings
 
@@ -80,12 +80,17 @@ Measured on Windows 10 Pro 22H2 (dual monitors, 8 GB RAM; baseline numbers from 
 | `Alt + V` | Toggle next split direction (horizontal / vertical) |
 | `Alt + Shift + Space` / `Alt + T` | Toggle centered floating / restore tiling |
 | `Alt + Shift + Y` | Toggle sticky / pinned window across workspaces |
+| `Alt + Shift + O` / `Alt + Shift + I` | Toggle window opacity (85% / 100%) / always-on-top |
 | `Alt + F` / `Alt + M` | Toggle fullscreen / minimize |
 | `Alt + C` / `Alt + Shift + Q` | Cycle focus / close focused window |
 | `Alt + Enter` | Launch terminal (`wm.terminal`, default `wt`) |
 | `Alt + Shift + U` | Jump to workspace with unread notification |
 | `Alt + Space` | Open Command Palette (windows, `.lnk` apps, `> inspect`/`> audio`/`> power`/`> theme`, `#` ws, `!` shell, `=` calc, `@` clipboard pin `Ctrl+B`/snippets) |
 | `Alt + /` | Open Keybind Cheatsheet popup (reflects live `wm.keybindings`) |
+| `Alt + ,` / `Alt + N` | Open Quick Settings / Quick Notes popup |
+| `Alt + Shift + Tab` | Open Workspace Overview popup |
+| `Alt + Shift + V` *(or opt-in `Win + V`)* | Open Clipboard History Picker (text, color swatch, files, images) |
+| `Alt + Shift + C` | Pick color at cursor (`#HEX`) |
 | `Alt + Shift + '` / `Alt + '` | Set window mark (`a–z`) / jump to window mark (`a–z`) |
 | `Alt + W` | Open Wallpaper Gallery on focused monitor |
 | `Alt + Minus` / `Alt + Shift + Minus` | Toggle scratchpad / move focused window to scratchpad |
@@ -132,18 +137,28 @@ See [presets/config.example.json](./presets/config.example.json):
 | Key | Type | Default | Description |
 |---|---|---:|---|
 | `language` | `"en"` \| `"vi"` | `"en"` | UI language |
-| `theme` | string | `"frost"` | UI palette preset: `"frost"`, `"catppuccin"`, `"nord"`, `"gruvbox"`, or `"wallpaper"` (auto-color) |
+| `theme` | string | `"frost"` | UI palette preset: `"frost"`, `"catppuccin"`, `"nord"`, `"gruvbox"`, `"liquid-glass"`, or `"wallpaper"` (auto-color) |
+| `glass_variant` / `glass_appearance` | string | `"regular"` / `"auto"` | Liquid Glass surface style (`regular`/`clear`/`tinted`) and tone (`auto`/`light`/`dark`) |
+| `theme_schedule` | object | disabled | Scheduled day/night theme switching (`enabled`, `day_start`, `night_start`, `day_theme`, `night_theme`) |
 | `font_family` | string | `"JetBrainsMono NF"` | Installed Nerd Font family name |
 | `wallpaper_dir` | string | `""` | Wallpaper folder (empty = `%USERPROFILE%\Pictures\Wallpapers`; supports `~/` and `%USERPROFILE%`) |
 | `hide_taskbar` | bool | `true` | Hide Explorer taskbar while `frostbar` is running |
+| `bar_autohide` | bool | `false` | Smart auto-hide the bar until pointer approaches edge |
+| `bar_position` | `"top"` \| `"bottom"` | `"top"` | Place the bar at the top or bottom edge of each monitor |
 | `bar_height` | number | `32` | Bar height in px (`24–48`) |
-| `bar_offset_y` | number | `6` | Top margin in px (`0–32`) |
+| `bar_offset_y` | number | `6` | Top/bottom margin in px (`0–32`) |
+| `bar_hover_preview` | bool | `true` | Show live DWM window preview card when hovering bar app icons |
+| `pinned_apps` | array | `[]` | Pinned app launchers on the left bar (`process`, `command`, optional `label`) |
+| `bar_modules` | object | all `true` | Toggle visibility of individual bar modules |
+| `clipboard_history` / `clipboard_history_limit` / `clipboard_win_v` | bool / num / bool | `false` / `20` / `false` | RAM-only clipboard history (`text`, colors, `CF_HDROP` files, `PNG`/`CF_DIB` images) and opt-in `Win+V` capture |
+| `pomodoro` / `custom_pill` | object | disabled | Opt-in Pomodoro focus timer pill and single custom info pill (`file_path` or `command`) |
+| `software_render` | bool | `false` | Opt-in Direct2D WARP software rendering (auto-fallback still active if HW D2D fails) |
 | `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer *(restart required on change)* |
 | `show_workspace_window_count` | bool | `false` | Show window count next to non-empty workspace labels on the bar |
 | `workspace_app_icons` | bool | `false` | Show dynamic Nerd Font app icons inside non-empty workspace pills |
 | `palette` | object | `{ "snippets": [] }` | Custom `@` clipboard snippets (`[{ "name", "text" }]`) shown right below pinned entries |
 | `osd` | object | enabled, `bottom_center`, `1500ms` | Native Direct2D OSD pill: `enabled`, `position` (`"bottom_center"` \| `"top_center"`), `duration_ms` (`500–5000`) |
-| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `smart_gaps`, `smart_borders`, `resize_step`, `scale_with_dpi`, `cursor_jump`, `follow_on_move`, `workspaces`, `workspace_monitors`, `workspace_names`, `layout_cycle`, `terminal`, `keybindings`, `rules` (including `sticky`), `scratchpads` (named slots), extra ignore/floating rules |
+| `wm` | object | preset defaults | Gaps (`inner_gap`, `outer_*`), `smart_gaps`, `smart_borders`, `resize_step`, `scale_with_dpi`, `cursor_jump`, `follow_on_move`, `focus_follows_mouse`, `alt_drag_windows`, `workspace_alt_tab`, `workspaces`, `workspace_monitors`, `workspace_names`, `layout_cycle`, `terminal`, `keybindings`, `rules` (including `sticky`), `scratchpads`, `startup_apps`, extra ignore/floating rules |
 | `borders` | object | Frost Midnight | Border overlay `enabled`, `auto_sync_theme` (`false`), `width`, `offset`, `radius` (`"auto"`), `active_colors`, `active_angle_deg`, `inactive_color`, `show_inactive` |
 
 ### Pinning Workspaces & Custom Keybindings
@@ -180,7 +195,10 @@ Window rules can be declared in `wm.rules` (first match wins, evaluated before b
 - `frostbar.exe --open-palette` — open the Command Palette on the focused monitor (used by `Alt+Space`)
 - `frostbar.exe --toggle-desktop` — toggle empty `0 Desk` workspace on all monitors (used by `Win+D`)
 - `frostbar.exe --open-wallpapers` — open the wallpaper gallery on the focused monitor (used by `Alt+W`)
-- `frostbar.exe --restore-windows` — emergency recovery: unhide any tracked windows and restore the native Explorer taskbar
+- `frostbar.exe --try` — preview mode without hiding the native Explorer taskbar
+- `frostbar.exe --restore` — full emergency recovery: unhide tracked windows and restore the Explorer taskbar
+- `frostbar.exe --restore-windows` — emergency recovery: unhide any tracked windows only
+- `frostbar.exe --guard <pid> [--taskbar]` — internal crash-recovery watchdog spawned automatically alongside `frostbar`
 - `frostbar.exe --version` — write version string to `%TEMP%\frostbar-version.txt` and exit
 
 ## Switch Mode & Uninstall

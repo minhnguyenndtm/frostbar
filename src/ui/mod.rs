@@ -292,6 +292,7 @@ impl UiShell {
     }
 
     pub fn rebuild_bars(&mut self) {
+        self.hide_hover_preview();
         for b in self.bars.drain(..) {
             unsafe {
                 let _ = DestroyWindow(b.hwnd);

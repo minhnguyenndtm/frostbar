@@ -16,13 +16,20 @@
   "wallpaper_dir": "",
   "wallpaper_slideshow_mins": 0,
   "wallpaper_slideshow_shuffle": false,
+  "clipboard_history": false,
+  "clipboard_history_limit": 20,
+  "clipboard_win_v": false,
   "hide_taskbar": true,
   "bar_autohide": false,
+  "bar_position": "top",
   "bar_height": 32,
   "bar_offset_y": 6,
+  "bar_hover_preview": true,
+  "pinned_apps": [],
   "visualizer_enabled": true,
   "show_workspace_window_count": false,
   "workspace_app_icons": false,
+  "software_render": false,
   "bar_modules": {
     "workspaces": true,
     "tiling_dir": true,
@@ -37,6 +44,18 @@
     "battery": true,
     "tray": true,
     "quick_actions": true
+  },
+  "pomodoro": {
+    "enabled": false,
+    "work_mins": 25,
+    "break_mins": 5
+  },
+  "custom_pill": {
+    "enabled": false,
+    "label": "",
+    "file_path": "",
+    "command": "",
+    "interval_secs": 30
   },
   "palette": {
     "snippets": []
@@ -60,6 +79,7 @@
     "follow_on_move": true,
     "focus_follows_mouse": false,
     "alt_drag_windows": false,
+    "workspace_alt_tab": false,
     "workspaces": ["1", "2", "3", "4", "5", "6"],
     "workspace_monitors": {},
     "workspace_names": {},

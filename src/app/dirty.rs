@@ -10,6 +10,7 @@ pub fn handle_dirty(flags: usize) {
     with_shell(|sh| {
         if flags & DIRTY_WM != 0 {
             sh.tooltip.hide();
+            sh.hide_hover_preview();
         }
         if flags & (DIRTY_BORDERS | DIRTY_THEME) != 0 {
             sh.sync_borders();

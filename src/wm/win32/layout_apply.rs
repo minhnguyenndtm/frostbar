@@ -53,7 +53,6 @@ impl super::WmRuntime {
     }
 
     pub(super) fn publish_borders(&mut self, force_zorder: bool) {
-        let smart_borders = self.cfg.smart_borders;
         let enabled = self
             .state
             .live_borders_cfg
@@ -61,6 +60,7 @@ impl super::WmRuntime {
             .ok()
             .and_then(|c| c.enabled)
             .unwrap_or(true);
+        let smart_borders = self.cfg.smart_borders;
         let targets = if !enabled || self.tree.paused {
             Vec::new()
         } else {

@@ -1,5 +1,41 @@
 # Changelog
 
+## v0.10.0 — 2026-12-29
+
+Major desktop shell polish & capability release (0 new Cargo crates, GNU release `~3.83 MiB` under the raised `8 MiB` CI budget) introducing Apple Liquid Glass (Tahoe 26), 4 new Direct2D popups (12 total), interactive bar app icons with live DWM hover previews, 2-column window switcher, watchdog `--guard`/`--restore`, Mic/Camera privacy indicators, and runtime performance optimizations.
+
+### Added
+- **Apple Liquid Glass (WWDC 2025 / macOS Tahoe 26) & Scheduled Themes (`src/core/theme/`, `src/surface/capture.rs`, `src/surface/lens/`, `src/surface/effects/`)**: added `liquid-glass` preset with `glass_variant` (`regular` | `clear` | `tinted`), `glass_appearance` (`auto` | `light` | `dark`), hybrid backdrop capture with DRM guard, O(1) 3-pass box blur + SDF bevel refraction, adaptive surface tone guard, Bento Control Center, day/night `theme_schedule` on `TIMER_CLOCK`, and opt-in `software_render` (WARP) with auto-fallback.
+- **4 New Direct2D Popups on Shared `FrostBarPopup` (12 total)**:
+  - **Quick Settings (`Alt+,`)** with live config toggles.
+  - **Quick Notes (`Alt+N`)** with interactive checklist, stats footer, live search/line jump, IMM32 Telex IME, and atomic `notes.md`.
+  - **Workspace Overview (`Alt+Shift+Tab`)** with live search (IME support) and keyboard navigation.
+  - **Clipboard History Picker (`Alt+Shift+V` / opt-in `Win+V`)** storing RAM-only text, color swatches (`#HEX`/`rgb()`), `CF_HDROP` file entries, and `PNG`/`CF_DIB` images (24/32-bit + `BI_BITFIELDS`, background PNG encoding, `50×30` thumbnails, 8-image / `16 MiB` unpinned cap, paste-back as both `CF_DIB` + `PNG`).
+- **Smooth Shell & Taskbar Features (Waves 1–3)**:
+  - `--try` safe preview mode (runs without hiding the Explorer taskbar), `bar_position: "top" | "bottom"`, and `pinned_apps` on the left bar.
+  - Interactive **Bar App Icons** (cached Win32 `HICON`, audio-playing indicator, drag-to-workspace & reorder) and **Hover Live Preview** (`FrostBarHoverPreview` + non-layered `FrostBarThumb`, `bar_hover_preview` default `true`).
+  - **2-column Window Switcher (`760×440`)** with live `DwmRegisterThumbnail`, IMM32 type-to-filter, `All`/`WS` scope, `Del`/`W` window close, bilingual footer hint, and opt-in `wm.workspace_alt_tab`.
+  - Crash-recovery watchdog **`--guard <pid> [--taskbar]`** + **`--restore`** CLI.
+  - **Mic & Camera Privacy Indicators** on the bar via `ConsentStore` (opening `ms-settings:privacy-*` on click) + IPC `privacy` query field.
+- **Bar, Productivity & WM Power-Ups**:
+  - Configurable `bar_modules` visibility toggles, opt-in Smart Bar Auto-hide (`bar_autohide`), **Pomodoro** & **Custom Info Pill** (`B036`), Cursor Color Eyedropper (`Alt+Shift+C` / `> color`).
+  - **System popup 2 tabs** (`CPU & RAM` | `Storage` above live-filtered open windows), Calendar daily notes/event pins & keyboard nav, Wallpaper slideshow, Network speed & Battery ETA tooltips, and full keyboard navigation across popups (`F1–F55`).
+  - Workspace Startup App Profiles (`wm.startup_apps`), Workspace Layout Snapshots (`save-layout`/`load-layout`), Window Opacity (`Alt+Shift+O`) & Always-on-Top (`Alt+Shift+I`), Floating Window Snap Presets, Cross-Monitor Swap/Move (`swap-monitors`/`move-workspace-to-monitor`), and opt-in Focus-Follows-Mouse & Alt+Drag Move/Resize.
+  - **Liquid Glass Frost Tile** branding logo (`docs/assets/logo.{svg,png}`, `assets/frostbar.ico`) and pure-Rust COFF `.rsrc` PE icon embedder (`build.rs`).
+
+### Changed & Performance
+- Runtime optimizations: event-driven CoreAudio COM callbacks (`0 ms` idle), `bar::render_viz_only` partial repaint (`3.8×` lower CPU during playback), `FrostBarBorder` 4s lazy scratch eviction, row-major Liquid Glass blur/refract (`-55%` Wallpapers open time), DirectWrite text layout/measure cache, and fat LTO.
+- Raised CI release binary size guard from `4 MiB` to `8 MiB` (`.github/workflows/ci.yml`).
+- Replaced dashed previous-workspace border with a glowing rounded bottom indicator bar.
+- Split oversized production modules and WM/UI test suites into smaller submodules and expanded the suite to `666` tests (with `1` ignored live benchmark).
+
+### Fixed
+- Eliminated Named Pipe IPC reconnect race at `--release` speed (`B038`) and exported per-window `has_notification`.
+- Prevented Liquid Glass blue wallpaper backdrop bleed over dark windows and removed redundant Control Center hint footer.
+- Coupled `clipboard_win_v` with `clipboard_history` in `Config::normalize()`, `sync_flags()`, and `patch_config_json()`.
+- Fixed `0 Desk` Alt+Tab switcher first-frame filter bar flash and hid unusable type-to-filter box in Alt+Tab mode.
+- Hardened `FrostBarHoverPreview` to hide immediately on `DIRTY_WM` and inside `rebuild_bars()` (display/DPI/resume/reload transitions).
+
 ## v0.9.0 — 2026-12-27
 
 Power-user workflow & native Direct2D polish release (0 new Cargo crates, GNU release `~3.38 MiB`) adding local Named Pipe CLI/IPC, Window Marks, Named Scratchpads, Keybind Cheatsheet popup, non-focus-stealing Direct2D OSD pill, Command Palette quick actions & Window Inspector, Theme-synced borders, and remaining Win32 WM/UI audit hardening.

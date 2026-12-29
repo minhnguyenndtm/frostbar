@@ -4,6 +4,24 @@ use frostbar::core::config::{
 use frostbar::core::i18n::Lang;
 
 #[test]
+fn smart_gaps_and_borders_default_false_when_missing() {
+    let cfg: Config = serde_json::from_str(r#"{"language":"en"}"#).expect("parse minimal config");
+    assert!(!cfg.wm.smart_gaps);
+    assert!(!cfg.wm.smart_borders);
+}
+
+#[test]
+fn config_example_json_parses_cleanly() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("presets/config.example.json");
+    let cfg = Config::try_load_from(&path).expect("parse presets/config.example.json");
+    assert_eq!(cfg.bar_position, "top");
+    assert!(cfg.bar_hover_preview);
+    assert!(!cfg.clipboard_history);
+    assert!(!cfg.clipboard_win_v);
+    assert!(!cfg.wm.workspace_alt_tab);
+}
+
+#[test]
 fn parses_partial_json_and_expands_paths() {
     let mut cfg: Config =
         serde_json::from_str(r#"{"language":"vi","bar_height":99,"glazewm_port":0}"#)

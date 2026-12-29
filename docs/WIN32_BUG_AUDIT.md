@@ -243,3 +243,12 @@ Phạm vi: chỉ đọc các file Win32/tree/rules được yêu cầu. Các dò
 | UI-07 | P2 | Taskbar/Explorer | `src/services/taskbar.rs:88-119` | Explorer restart không reapply hide/autohide |
 | UI-08 | P2 | Multi-monitor taskbar | `src/services/taskbar.rs:88-92` | Autohide chỉ áp lên primary taskbar |
 | UI-09 | P2 | Systray | `src/services/systray.rs:77-103` | Dead HWND icon có thể tồn tại tới prune tick |
+
+## Trạng thái xử lý (2026-12-29)
+
+Toàn bộ các mục `WM-01..WM-20` và `UI-01..UI-09` đã được xử lý và kiểm chứng trong mã nguồn qua các đợt `cycle-009` đến `cycle-014` (`v0.10.0`):
+- **WM-11** (`src/wm/win32/layout_apply.rs`): chỉ cập nhật `last_placed_rects` sau khi `EndDeferWindowPos` hoặc `SetWindowPos` thành công, xóa cache và xử lý `ERROR_ACCESS_DENIED` khi thất bại.
+- **UI-03 / UI-04** (`src/app/dirty.rs`, `src/app/ipc_proc.rs`, `src/ui/mod.rs`): ẩn `tooltip` (và bổ sung `hide_hover_preview()` cho Wave 3 `FrostBarHoverPreview` + `FrostBarThumb`) ngay khi `DIRTY_WM` hoặc `rebuild_bars()` / `WM_DISPLAYCHANGE` / `WM_DPICHANGED` / `WM_POWERBROADCAST`.
+- **UI-06** (`src/ui/popups/lifecycle.rs`): giải phóng `ReleaseCapture()` và reset `dragging_slider`/`hover_pt` trong mọi đường `close_popup()`.
+- **UI-07 / UI-08** (`src/app/ipc_proc.rs`, `src/services/taskbar.rs`): đăng ký và xử lý `TaskbarCreated`, invalidate cache, áp lại `set_explorer_taskbar_autohide` và `set_explorer_taskbar_visible` cho cả taskbar chính và phụ.
+- Các mục phần cứng/OS chưa tái hiện trực tiếp (`WM_DISPLAYCHANGE`, Sleep/Wake, DPI >100% vật lý, UIPI/Admin, reboot) tiếp tục ghi `NOT RUN` cho đến khi kiểm thực địa.
