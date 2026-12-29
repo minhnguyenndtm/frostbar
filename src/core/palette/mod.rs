@@ -1,6 +1,18 @@
 mod commands;
+mod frecency;
+mod settings;
+mod web_path;
 
-use crate::core::config::PaletteSnippet;
+pub use frecency::{frecency_key, frecency_path, now_unix_secs, PaletteFrecency};
+pub use settings::WINDOWS_SETTINGS;
+pub use web_path::{
+    build_search_url, detect_direct_url, expand_alias, expand_env_path, looks_like_path,
+    percent_encode_query,
+};
+
+use std::collections::BTreeMap;
+
+use crate::core::config::{PaletteBookmark, PaletteCustomCommand, PaletteSnippet};
 use crate::core::i18n::Lang;
 use crate::core::state::{AudioDevice, ClipboardEntry, PowerPlan, WmState};
 use crate::ui::{PopupKind, PowerOp};
@@ -18,6 +30,8 @@ pub enum PaletteMode {
     Shell,
     Calc,
     Clipboard,
+    Web,
+    Settings,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +41,11 @@ pub enum PaletteAction {
     WmCmd(WmCommand),
     OpenPopup(PopupKind),
     ShellExec(String),
+    CustomExec {
+        command: String,
+        admin: bool,
+    },
+    OpenTarget(String),
     RenameWorkspace(Option<String>),
     CopyText(String),
     SaveWindowRule {
@@ -40,10 +59,20 @@ pub enum PaletteAction {
     SetAudioOutput(String),
     SetPowerPlan(String),
     SysPower(PowerOp),
+    EmptyRecycleBin,
     OpenConfig,
     ClearClipboard {
         include_pinned: bool,
     },
+}
+
+/// Returns `true` for destructive actions that require a second Enter press in the Palette UI.
+pub fn is_dangerous_palette_action(action: &PaletteAction) -> bool {
+    matches!(
+        action,
+        PaletteAction::SysPower(PowerOp::Restart | PowerOp::Shutdown)
+            | PaletteAction::EmptyRecycleBin
+    )
 }
 
 #[derive(Default)]
@@ -51,6 +80,12 @@ pub struct PaletteContext<'a> {
     pub apps: &'a [crate::core::apps::AppShortcut],
     pub clipboard: &'a [ClipboardEntry],
     pub snippets: &'a [PaletteSnippet],
+    pub bookmarks: &'a [PaletteBookmark],
+    pub aliases: Option<&'a BTreeMap<String, String>>,
+    pub custom_commands: &'a [PaletteCustomCommand],
+    pub search_url: &'a str,
+    pub frecency: Option<&'a PaletteFrecency>,
+    pub now_unix: u64,
     pub audio_outputs: &'a [AudioDevice],
     pub power_plans: &'a [PowerPlan],
     pub inspect: Option<&'a WindowInspectInfo>,
@@ -68,15 +103,21 @@ pub struct PaletteEntry {
     pub match_indices: Vec<usize>,
 }
 
-/// `>` = commands, `#` = workspaces, `!` = shell, `=` = calc, `@` = clipboard, otherwise everything.
+/// `>` = commands, `#` = workspaces, `!` = shell, `=` = calc, `@` = clipboard,
+/// `$` = Windows Settings, `?` / `??` = web search, otherwise everything.
 pub fn parse_query(raw: &str) -> (PaletteMode, &str) {
     let t = raw.trim_start();
+    if let Some(rest) = t.strip_prefix("??") {
+        return (PaletteMode::Web, rest.trim());
+    }
     match t.as_bytes().first() {
         Some(b'>') => (PaletteMode::Commands, t[1..].trim()),
         Some(b'#') => (PaletteMode::Workspaces, t[1..].trim()),
         Some(b'!') => (PaletteMode::Shell, t[1..].trim()),
         Some(b'=') => (PaletteMode::Calc, t[1..].trim()),
         Some(b'@') => (PaletteMode::Clipboard, t[1..].trim()),
+        Some(b'$') => (PaletteMode::Settings, t[1..].trim()),
+        Some(b'?') => (PaletteMode::Web, t[1..].trim()),
         _ => (PaletteMode::All, raw.trim()),
     }
 }
@@ -158,32 +199,75 @@ pub fn build_entries_with_extras(
     build_entries_full(query, wm, lang, &ctx)
 }
 
+fn make_calc_entry(res: crate::core::calc::CalcResult, lang: Lang, score: i32) -> PaletteEntry {
+    let copy_hint = if lang == Lang::Vi {
+        "Enter để sao chép"
+    } else {
+        "Enter to copy"
+    };
+    let subtitle = match res.alt {
+        Some(alt) => format!("{alt} · {copy_hint}"),
+        None => copy_hint.into(),
+    };
+    PaletteEntry {
+        mode: PaletteMode::Calc,
+        title: format!("= {}", res.value),
+        subtitle,
+        badge: "CALC".into(),
+        action: PaletteAction::CopyText(res.value),
+        score,
+        match_indices: Vec::new(),
+    }
+}
+
+fn make_web_search_entry(
+    template: &str,
+    term: &str,
+    lang: Lang,
+    score: i32,
+) -> Option<PaletteEntry> {
+    let url = build_search_url(template, term)?;
+    let title = if lang == Lang::Vi {
+        format!("Tìm trên web: {term}")
+    } else {
+        format!("Search web: {term}")
+    };
+    Some(PaletteEntry {
+        mode: PaletteMode::Web,
+        title,
+        subtitle: url.clone(),
+        badge: "WEB".into(),
+        action: PaletteAction::OpenTarget(url),
+        score,
+        match_indices: Vec::new(),
+    })
+}
+
 pub fn build_entries_full(
     query: &str,
     wm: &WmState,
     lang: Lang,
     ctx: &PaletteContext<'_>,
 ) -> Vec<PaletteEntry> {
-    let (mode, term) = parse_query(query);
+    let expanded = match ctx.aliases {
+        Some(aliases) => expand_alias(query, aliases),
+        None => std::borrow::Cow::Borrowed(query),
+    };
+    let (mode, term) = parse_query(expanded.as_ref());
     let mut out: Vec<PaletteEntry> = Vec::new();
     match mode {
         PaletteMode::Calc => {
-            if let Some(result) = crate::core::calc::eval_expr(term) {
-                out.push(PaletteEntry {
-                    mode: PaletteMode::Calc,
-                    title: format!("= {result}"),
-                    subtitle: if lang == Lang::Vi {
-                        "Enter để sao chép"
-                    } else {
-                        "Enter to copy"
-                    }
-                    .into(),
-                    badge: "CALC".into(),
-                    action: PaletteAction::CopyText(result),
-                    score: 0,
-                    match_indices: Vec::new(),
-                });
+            if let Some(res) = crate::core::calc::eval_expr_rich(term) {
+                out.push(make_calc_entry(res, lang, 0));
             }
+        }
+        PaletteMode::Web => {
+            if let Some(entry) = make_web_search_entry(ctx.search_url, term, lang, 0) {
+                out.push(entry);
+            }
+        }
+        PaletteMode::Settings => {
+            settings::push_settings_entries(&mut out, term, lang, 0);
         }
         PaletteMode::Clipboard => {
             for (idx, entry) in ctx.clipboard.iter().enumerate() {
@@ -265,6 +349,32 @@ pub fn build_entries_full(
             }
         }
         _ => {
+            if mode == PaletteMode::All && !term.is_empty() {
+                if crate::core::calc::looks_like_math_expr(term) {
+                    if let Some(res) = crate::core::calc::eval_expr_rich(term) {
+                        out.push(make_calc_entry(res, lang, 20_000));
+                    }
+                }
+                if let Some(url) = detect_direct_url(term) {
+                    let title = if lang == Lang::Vi {
+                        format!("Mở URL: {term}")
+                    } else {
+                        format!("Open URL: {term}")
+                    };
+                    out.push(PaletteEntry {
+                        mode: PaletteMode::Web,
+                        title,
+                        subtitle: url.clone(),
+                        badge: "WEB".into(),
+                        action: PaletteAction::OpenTarget(url),
+                        score: 22_000,
+                        match_indices: Vec::new(),
+                    });
+                }
+                if looks_like_path(term) {
+                    web_path::push_path_entries(&mut out, term, lang);
+                }
+            }
             if matches!(mode, PaletteMode::All | PaletteMode::Windows) {
                 for mon in &wm.monitors {
                     for ws in &mon.workspaces {
@@ -325,6 +435,9 @@ pub fn build_entries_full(
                 out.truncate(MAX_PALETTE_ITEMS);
                 return out;
             }
+            if matches!(mode, PaletteMode::All | PaletteMode::Commands) {
+                web_path::push_custom_entries(&mut out, mode, term, lang, ctx);
+            }
             if matches!(mode, PaletteMode::All) && !term.is_empty() {
                 for app in ctx.apps {
                     if let Some((score, match_indices)) = fuzzy_score(term, &app.name) {
@@ -337,6 +450,23 @@ pub fn build_entries_full(
                             score: score - 4,
                             match_indices,
                         });
+                    }
+                }
+            }
+            if mode == PaletteMode::All && out.is_empty() && !term.is_empty() {
+                if let Some(entry) = make_web_search_entry(ctx.search_url, term, lang, i32::MIN) {
+                    out.push(entry);
+                }
+            }
+        }
+    }
+    if let Some(frec) = ctx.frecency {
+        for entry in &mut out {
+            if entry.score != i32::MAX && entry.score != i32::MIN {
+                if let Some(key) = frecency_key(&entry.action) {
+                    let bonus = frec.bonus(&key, ctx.now_unix);
+                    if bonus > 0 {
+                        entry.score = entry.score.saturating_add(bonus);
                     }
                 }
             }

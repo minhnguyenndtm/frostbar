@@ -423,7 +423,7 @@ fn palette_quick_actions_and_snippets_work() {
         .iter()
         .any(|e| e.action == PaletteAction::SetAudioOutput("dev-2".into())));
 
-    // `> power` includes plans + Lock/Sleep, never Restart/Shutdown
+    // `> power` includes plans + Lock/Sleep + Restart/Shutdown (2-step confirmed in UI)
     let power_entries = build_entries_full("> power", &wm, Lang::En, &ctx);
     assert!(power_entries
         .iter()
@@ -434,10 +434,21 @@ fn palette_quick_actions_and_snippets_work() {
     assert!(power_entries
         .iter()
         .any(|e| e.action == PaletteAction::SysPower(PowerOp::Sleep)));
-    assert!(!power_entries.iter().any(|e| matches!(
-        e.action,
-        PaletteAction::SysPower(PowerOp::Restart | PowerOp::Shutdown)
-    )));
+    assert!(power_entries
+        .iter()
+        .any(|e| e.action == PaletteAction::SysPower(PowerOp::Restart)));
+    assert!(power_entries
+        .iter()
+        .any(|e| e.action == PaletteAction::SysPower(PowerOp::Shutdown)));
+    assert!(frostbar::core::palette::is_dangerous_palette_action(
+        &PaletteAction::SysPower(PowerOp::Restart)
+    ));
+    assert!(frostbar::core::palette::is_dangerous_palette_action(
+        &PaletteAction::SysPower(PowerOp::Shutdown)
+    ));
+    assert!(frostbar::core::palette::is_dangerous_palette_action(
+        &PaletteAction::EmptyRecycleBin
+    ));
 
     // `> config`
     let cfg_entries = build_entries_full("> config", &wm, Lang::En, &ctx);

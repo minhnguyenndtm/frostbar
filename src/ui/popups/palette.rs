@@ -2,11 +2,59 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 
 use crate::core::i18n::strings;
-use crate::core::palette::{parse_query, PaletteMode};
+use crate::core::palette::{parse_query, PaletteAction, PaletteMode};
 use crate::core::state::AppState;
 use crate::core::theme;
 use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::{HitAction, HitRect, PopupState};
+
+fn is_local_existing_path(target: &str) -> bool {
+    let lower = target.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("ms-settings:")
+        || lower.starts_with("shell:")
+    {
+        return false;
+    }
+    std::path::Path::new(target).exists()
+}
+
+fn palette_fallback_icon(entry: &crate::core::palette::PaletteEntry) -> &'static str {
+    match &entry.action {
+        PaletteAction::FocusWorkspace(_) => theme::icons::WIN,
+        PaletteAction::ShellExec(_) | PaletteAction::CustomExec { .. } => theme::icons::APP_TERM,
+        PaletteAction::OpenTarget(t) => {
+            if t.starts_with("ms-settings:") {
+                theme::icons::COG
+            } else if t.starts_with("http://")
+                || t.starts_with("https://")
+                || t.starts_with("mailto:")
+            {
+                theme::icons::APP_WEB
+            } else {
+                theme::icons::APP_FOLDER
+            }
+        }
+        PaletteAction::CopyText(_) => {
+            if entry.badge == "CALC" {
+                theme::icons::TUNE
+            } else {
+                theme::icons::APP_DOC
+            }
+        }
+        PaletteAction::SysPower(op) => match op {
+            crate::ui::PowerOp::Lock => theme::icons::LOCK,
+            crate::ui::PowerOp::Sleep => theme::icons::SLEEP,
+            crate::ui::PowerOp::Restart => theme::icons::RESTART,
+            crate::ui::PowerOp::Shutdown => theme::icons::POWER,
+        },
+        PaletteAction::EmptyRecycleBin => theme::icons::CLOSE,
+        PaletteAction::OpenConfig => theme::icons::COG,
+        _ => theme::icons::BOLT,
+    }
+}
 
 pub const VISIBLE_ROWS: usize = 8;
 const ROW_H: f32 = 38.0;
@@ -70,6 +118,8 @@ pub fn render(
         PaletteMode::Shell => s.palette_mode_shell,
         PaletteMode::Calc => s.palette_mode_calc,
         PaletteMode::Clipboard => s.palette_mode_clip,
+        PaletteMode::Web => s.palette_mode_web,
+        PaletteMode::Settings => s.palette_mode_settings,
     };
     let mode_w = (ctx.measure_text(mode_label, FontKind::Small10Semi) + 14.0).max(36.0);
     let mode_r = D2D_RECT_F {
@@ -239,12 +289,16 @@ pub fn render(
                 bottom: rr.bottom - 8.0,
             };
             let is_min = entry.badge == "MIN";
+            let is_confirming = selected && popup.palette_confirm.as_ref() == Some(&entry.action);
+            if is_confirming {
+                surf.stroke_rounded_rect(rr, 7.0, th.accent_danger, 1.5, None);
+            }
             let badge_accent = match entry.badge.as_str() {
-                "CALC" | "RULE" | "PROC" | "TITLE" | "GEOM" => Some(th.accent_teal),
-                "CLIP" => Some(th.accent_indigo),
+                "CALC" | "RULE" | "PROC" | "TITLE" | "GEOM" | "SET" => Some(th.accent_teal),
+                "CLIP" | "PATH" => Some(th.accent_indigo),
                 "PIN" => Some(th.accent_warn),
-                "SNIP" | "ADD" => Some(th.accent_cyan),
-                "APP" | "OUT" | "PWR" => Some(th.accent_sky),
+                "SNIP" | "ADD" | "USER" => Some(th.accent_cyan),
+                "APP" | "OUT" | "PWR" | "WEB" | "BMK" => Some(th.accent_sky),
                 _ => None,
             };
             let on_apple_sel = selected && th.liquid_glass;
@@ -399,18 +453,90 @@ pub fn render(
                 del_r = Some(dr);
             }
 
-            let t_left = rr.left + 10.0;
+            let icon_sz = 18.0;
+            let icon_r = D2D_RECT_F {
+                left: rr.left + 9.0,
+                top: rr.top + (rr.bottom - rr.top - icon_sz) * 0.5,
+                right: rr.left + 9.0 + icon_sz,
+                bottom: rr.top + (rr.bottom - rr.top + icon_sz) * 0.5,
+            };
+            let icon_col = if on_apple_sel {
+                th.prominent_text
+            } else {
+                badge_accent.unwrap_or(if selected {
+                    th.accent_cyan
+                } else {
+                    th.text_muted
+                })
+            };
+            match &entry.action {
+                PaletteAction::FocusWindow(hwnd_raw) => {
+                    crate::ui::popups::app_icon::draw_app_icon_bare(
+                        ctx,
+                        surf,
+                        &mut popup.app_icon_bmps,
+                        *hwnd_raw,
+                        &entry.subtitle,
+                        icon_r,
+                        icon_col,
+                        1.0,
+                    );
+                }
+                PaletteAction::LaunchApp(path) => {
+                    let cmd_str = path.to_string_lossy();
+                    crate::ui::popups::app_icon::draw_pinned_app_icon(
+                        ctx,
+                        surf,
+                        &mut popup.palette_file_icon_bmps,
+                        &cmd_str,
+                        &entry.title,
+                        icon_r,
+                        icon_col,
+                        1.0,
+                    );
+                }
+                PaletteAction::OpenTarget(t) if is_local_existing_path(t) => {
+                    crate::ui::popups::app_icon::draw_pinned_app_icon(
+                        ctx,
+                        surf,
+                        &mut popup.palette_file_icon_bmps,
+                        t,
+                        &entry.title,
+                        icon_r,
+                        icon_col,
+                        1.0,
+                    );
+                }
+                _ => {
+                    surf.draw_text(
+                        ctx,
+                        palette_fallback_icon(entry),
+                        icon_r,
+                        FontKind::Icon13,
+                        icon_col,
+                        TextAlign::Center,
+                    );
+                }
+            }
+
+            let t_left = icon_r.right + 8.0;
             let t_right = right_edge.max(t_left);
             let title_col = if selected { th.prominent_text } else { th.text };
+            let hl_col = if on_apple_sel {
+                th.prominent_text
+            } else {
+                th.accent_cyan
+            };
             let sub_col = if on_apple_sel {
                 crate::core::theme::rgba(255, 255, 255, 0.84)
             } else {
                 th.text_muted
             };
             if entry.subtitle.is_empty() {
-                surf.draw_text(
+                surf.draw_text_highlighted(
                     ctx,
                     &entry.title,
+                    &entry.match_indices,
                     D2D_RECT_F {
                         left: t_left,
                         top: rr.top,
@@ -419,12 +545,14 @@ pub fn render(
                     },
                     FontKind::Regular12,
                     title_col,
+                    hl_col,
                     TextAlign::Left,
                 );
             } else {
-                surf.draw_text(
+                surf.draw_text_highlighted(
                     ctx,
                     &entry.title,
+                    &entry.match_indices,
                     D2D_RECT_F {
                         left: t_left,
                         top: rr.top + 2.0,
@@ -433,6 +561,7 @@ pub fn render(
                     },
                     FontKind::Regular12,
                     title_col,
+                    hl_col,
                     TextAlign::Left,
                 );
                 surf.draw_text(
@@ -499,9 +628,14 @@ pub fn render(
         },
         th.divider,
     );
+    let is_confirm_active = popup.palette_confirm.is_some();
     surf.draw_text(
         ctx,
-        s.palette_hint,
+        if is_confirm_active {
+            s.palette_confirm_hint
+        } else {
+            s.palette_hint
+        },
         D2D_RECT_F {
             left: 12.0,
             top: footer_top,
@@ -509,7 +643,11 @@ pub fn render(
             bottom: h,
         },
         FontKind::Small10,
-        th.text_muted,
+        if is_confirm_active {
+            th.accent_danger
+        } else {
+            th.text_muted
+        },
         TextAlign::Center,
     );
 

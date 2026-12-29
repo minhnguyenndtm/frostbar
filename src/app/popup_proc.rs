@@ -904,6 +904,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     if vk == VK_UP.0 || (vk == b'P' as u16 && ctrl_down) {
                         let len = sh.popup.palette_entries.len();
                         if len > 0 {
+                            sh.popup.palette_confirm = None;
                             sh.popup.palette_selected = if sh.popup.palette_selected == 0 {
                                 len - 1
                             } else {
@@ -920,6 +921,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     } else if vk == VK_DOWN.0 || (vk == b'N' as u16 && ctrl_down) {
                         let len = sh.popup.palette_entries.len();
                         if len > 0 {
+                            sh.popup.palette_confirm = None;
                             sh.popup.palette_selected = (sh.popup.palette_selected + 1) % len;
                             sh.popup.palette_scroll = clamp_palette_scroll(
                                 sh.popup.palette_selected,
@@ -930,11 +932,20 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.render_popup();
                         }
                     } else if vk == VK_RETURN.0 {
-                        sh.run_palette_entry(sh.popup.palette_selected);
+                        let shift_down =
+                            unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
+                        sh.run_palette_entry_with_admin(
+                            sh.popup.palette_selected,
+                            ctrl_down && shift_down,
+                        );
                     } else if vk == b'B' as u16 && ctrl_down {
                         sh.palette_toggle_pin(sh.popup.palette_selected);
-                    } else if vk == VK_DELETE.0 {
-                        sh.palette_delete_clip(sh.popup.palette_selected);
+                    } else if vk == b'O' as u16 && ctrl_down {
+                        sh.palette_open_location(sh.popup.palette_selected);
+                    } else if vk == b'C' as u16 && ctrl_down {
+                        sh.palette_copy_selected(sh.popup.palette_selected);
+                    } else if vk == VK_DELETE.0 || (vk == b'W' as u16 && ctrl_down) {
+                        sh.palette_close_or_delete_selected(sh.popup.palette_selected);
                     } else if vk == b'V' as u16 && ctrl_down {
                         if let Some(text) = read_clipboard_text(hwnd) {
                             sh.popup.palette_high_surrogate = None;

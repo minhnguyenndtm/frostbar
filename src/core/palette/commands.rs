@@ -1598,6 +1598,61 @@ pub(super) fn push_commands(
         out,
         term,
         lang,
+        "Power: Restart",
+        "Nguồn: Khởi động lại",
+        "power restart · reboot",
+        PaletteAction::SysPower(PowerOp::Restart),
+    );
+    push_command(
+        out,
+        term,
+        lang,
+        "Power: Shutdown",
+        "Nguồn: Tắt máy",
+        "power shutdown · tat may",
+        PaletteAction::SysPower(PowerOp::Shutdown),
+    );
+    let recycle_before = out.len();
+    push_command(
+        out,
+        term,
+        lang,
+        "System: Empty Recycle Bin",
+        "Hệ thống: Dọn thùng rác",
+        "empty recycle bin · trash · don thung rac",
+        PaletteAction::EmptyRecycleBin,
+    );
+    if out.len() == recycle_before {
+        if let Some((score, _)) = [
+            "empty recycle bin",
+            "recycle bin",
+            "trash",
+            "don thung rac",
+            "thung rac",
+        ]
+        .into_iter()
+        .find_map(|a| fuzzy_score(term, a))
+        {
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: if lang == Lang::Vi {
+                    "Hệ thống: Dọn thùng rác"
+                } else {
+                    "System: Empty Recycle Bin"
+                }
+                .into(),
+                subtitle: "empty recycle bin · trash · don thung rac".into(),
+                badge: "CMD".into(),
+                action: PaletteAction::EmptyRecycleBin,
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
+    push_command(
+        out,
+        term,
+        lang,
         s.palette_clear_workspace_name,
         s.palette_clear_workspace_name,
         "rename-workspace --clear",

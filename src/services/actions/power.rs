@@ -146,28 +146,99 @@ pub(super) fn set_power_plan(guid_str: &str) -> bool {
 }
 
 pub(super) fn shell_open(target: &str) {
+    shell_open_verb(target, None, false);
+}
+
+pub(super) fn shell_open_verb(target: &str, params: Option<&str>, as_admin: bool) {
     let target = target.to_string();
+    let params = params.map(str::to_string);
     // ShellExecuteW recommends STA (COINIT_APARTMENTTHREADED).
     let _ = thread::Builder::new()
         .name("shell-open".into())
         .spawn(move || {
             let t = wide_null(&target);
+            let p_wide = params.as_deref().map(wide_null);
+            let verb = if as_admin { w!("runas") } else { w!("open") };
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(
                     None,
                     windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
                 );
+                let params_ptr = p_wide
+                    .as_ref()
+                    .map(|v| PCWSTR(v.as_ptr()))
+                    .unwrap_or_else(PCWSTR::null);
                 let _ = ShellExecuteW(
                     HWND::default(),
-                    w!("open"),
+                    verb,
                     PCWSTR(t.as_ptr()),
-                    PCWSTR::null(),
+                    params_ptr,
                     PCWSTR::null(),
                     SW_SHOWNORMAL,
                 );
                 windows::Win32::System::Com::CoUninitialize();
             }
         });
+}
+
+fn split_exec_command(cmd: &str) -> Option<(String, Option<String>)> {
+    let t = cmd.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(rest) = t.strip_prefix('"') {
+        let end = rest.find('"')?;
+        let file = rest[..end].trim();
+        if file.is_empty() {
+            return None;
+        }
+        let args = rest[end + 1..].trim();
+        return Some((
+            file.to_string(),
+            (!args.is_empty()).then(|| args.to_string()),
+        ));
+    }
+    match t.split_once(char::is_whitespace) {
+        Some((file, rest)) => {
+            let args = rest.trim();
+            Some((
+                file.to_string(),
+                (!args.is_empty()).then(|| args.to_string()),
+            ))
+        }
+        None => Some((t.to_string(), None)),
+    }
+}
+
+pub(super) fn shell_exec_admin(command: &str) {
+    if let Some((file, args)) = split_exec_command(command) {
+        shell_open_verb(&file, args.as_deref(), true);
+    }
+}
+
+pub(super) fn reveal_in_explorer(path: &std::path::Path) {
+    let arg = format!("/select,\"{}\"", path.to_string_lossy());
+    shell_open_verb("explorer.exe", Some(&arg), false);
+}
+
+pub(super) fn empty_recycle_bin() -> bool {
+    use windows::Win32::UI::Shell::{
+        SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
+    };
+    const E_UNEXPECTED: i32 = 0x8000_FFFFu32 as i32;
+    let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+        );
+        let res = SHEmptyRecycleBinW(HWND::default(), PCWSTR::null(), flags);
+        windows::Win32::System::Com::CoUninitialize();
+        match res {
+            Ok(()) => true,
+            Err(e) => e.code().0 == E_UNEXPECTED,
+        }
+    }
 }
 
 pub const CLR_INVALID: u32 = 0xFFFF_FFFF;

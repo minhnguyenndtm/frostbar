@@ -58,7 +58,11 @@
     "interval_secs": 30
   },
   "palette": {
-    "snippets": []
+    "search_url": "https://www.google.com/search?q={query}",
+    "snippets": [],
+    "bookmarks": [],
+    "aliases": {},
+    "custom_commands": []
   },
   "osd": {
     "enabled": true,

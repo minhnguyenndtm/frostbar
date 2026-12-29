@@ -1,3 +1,4 @@
+use windows::core::Interface;
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
@@ -8,9 +9,47 @@ use windows::Win32::Graphics::Direct2D::{
     D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
 };
+use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_RANGE};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 use super::{checked_bgra_len, D2DContext, FontKind, LayeredSurface, TextAlign};
+
+/// Converts sorted or unsorted Unicode scalar `char` indices into merged `(utf16_start, utf16_len)` ranges.
+pub fn char_indices_to_utf16_ranges(text: &str, match_indices: &[usize]) -> Vec<(u32, u32)> {
+    if text.is_empty() || match_indices.is_empty() {
+        return Vec::new();
+    }
+    let mut offsets: Vec<(u32, u32)> = Vec::new();
+    let mut u16_pos = 0u32;
+    for (ci, ch) in text.chars().enumerate() {
+        let len = ch.len_utf16() as u32;
+        offsets.push((u16_pos, len));
+        u16_pos = u16_pos.saturating_add(len);
+        let _ = ci;
+    }
+    let mut sorted: Vec<usize> = match_indices
+        .iter()
+        .copied()
+        .filter(|&i| i < offsets.len())
+        .collect();
+    if sorted.is_empty() {
+        return Vec::new();
+    }
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for idx in sorted {
+        let (start, len) = offsets[idx];
+        if let Some(last) = ranges.last_mut() {
+            if last.0 + last.1 == start {
+                last.1 += len;
+                continue;
+            }
+        }
+        ranges.push((start, len));
+    }
+    ranges
+}
 
 impl LayeredSurface {
     pub fn set_color(&self, color: D2D1_COLOR_F) {
@@ -138,6 +177,62 @@ impl LayeredSurface {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text_highlighted(
+        &self,
+        ctx: &D2DContext,
+        text: &str,
+        match_indices: &[usize],
+        rect: D2D_RECT_F,
+        kind: FontKind,
+        color: D2D1_COLOR_F,
+        highlight_color: D2D1_COLOR_F,
+        align: TextAlign,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let ranges = char_indices_to_utf16_ranges(text, match_indices);
+        if ranges.is_empty() {
+            self.draw_text(ctx, text, rect, kind, color, align);
+            return;
+        }
+        let max_w = (rect.right - rect.left).max(1.0);
+        let max_h = (rect.bottom - rect.top).max(1.0);
+        let Some(layout) = ctx.create_text_layout_uncached(text, kind, align, max_w, max_h) else {
+            return;
+        };
+        unsafe {
+            let hl_brush = self
+                .target
+                .CreateSolidColorBrush(&highlight_color, None)
+                .ok();
+            let effect = hl_brush
+                .as_ref()
+                .and_then(|b| b.cast::<windows::core::IUnknown>().ok());
+            for (start, len) in ranges {
+                let range = DWRITE_TEXT_RANGE {
+                    startPosition: start,
+                    length: len,
+                };
+                let _ = layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, range);
+                if let Some(ref eff) = effect {
+                    let _ = layout.SetDrawingEffect(eff, range);
+                }
+            }
+            self.set_color(color);
+            self.target.DrawTextLayout(
+                D2D_POINT_2F {
+                    x: rect.left,
+                    y: rect.top,
+                },
+                &layout,
+                &*self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            );
+        }
+    }
+
     pub fn create_bitmap_bgra(&self, w: u32, h: u32, bgra: &[u8]) -> Option<ID2D1Bitmap> {
         let (stride, total) = checked_bgra_len(w, h)?;
         if bgra.len() < total {
@@ -201,5 +296,29 @@ impl LayeredSurface {
         unsafe {
             self.target.SetTransform(&m);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::char_indices_to_utf16_ranges;
+
+    #[test]
+    fn maps_char_indices_to_merged_utf16_ranges() {
+        assert_eq!(
+            char_indices_to_utf16_ranges("notepad", &[0, 1, 4, 99]),
+            vec![(0, 2), (4, 1)]
+        );
+        // Vietnamese accented chars stay 1 UTF-16 unit each.
+        assert_eq!(
+            char_indices_to_utf16_ranges("Cài đặt", &[0, 1, 4]),
+            vec![(0, 2), (4, 1)]
+        );
+        // Emoji occupies 2 UTF-16 code units (surrogate pair).
+        assert_eq!(
+            char_indices_to_utf16_ranges("a🚀b", &[0, 1, 2]),
+            vec![(0, 4)]
+        );
+        assert_eq!(char_indices_to_utf16_ranges("a🚀b", &[2]), vec![(3, 1)]);
     }
 }

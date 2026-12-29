@@ -172,13 +172,16 @@ fn calc_mode_evaluates_expression_into_copy_action() {
     let entries = build_entries("=2+3*4", &st, Lang::En);
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].title, "= 14");
-    assert_eq!(entries[0].subtitle, "Enter to copy");
+    assert_eq!(
+        entries[0].subtitle,
+        "hex: 0xE · bin: 0b1110 · Enter to copy"
+    );
     assert_eq!(entries[0].badge, "CALC");
     assert_eq!(entries[0].action, PaletteAction::CopyText("14".into()));
 
     let vi = build_entries("=2+3*4", &st, Lang::Vi);
     assert_eq!(vi.len(), 1);
-    assert_eq!(vi[0].subtitle, "Enter để sao chép");
+    assert_eq!(vi[0].subtitle, "hex: 0xE · bin: 0b1110 · Enter để sao chép");
 }
 
 #[test]
@@ -1128,4 +1131,144 @@ fn palette_f38_monitor_workspace_commands_match_en_vi_without_spot_collision() {
     let spot = build_entries("spot", &st, Lang::En);
     assert_eq!(spot.len(), 1);
     assert_eq!(spot[0].title, "Spotify");
+}
+
+#[test]
+fn palette_wave1_auto_calc_settings_web_custom_and_frecency() {
+    use frostbar::core::config::{PaletteBookmark, PaletteCustomCommand};
+    use frostbar::core::palette::{
+        build_entries_full, frecency_key, PaletteContext, PaletteFrecency,
+    };
+    use std::collections::BTreeMap;
+
+    let st = sample_state();
+    let bms = [PaletteBookmark {
+        name: "Rust Docs".into(),
+        url: "https://doc.rust-lang.org".into(),
+        keyword: "rs".into(),
+    }];
+    let ccs = [PaletteCustomCommand {
+        name: "Flush DNS".into(),
+        command: "ipconfig /flushdns".into(),
+        subtitle: "network".into(),
+        admin: true,
+    }];
+    let mut aliases = BTreeMap::new();
+    aliases.insert("g".into(), "?".into());
+
+    let mut frec = PaletteFrecency::default();
+    let now = 1_700_000_000u64;
+    let bm_action = PaletteAction::OpenTarget("https://doc.rust-lang.org".into());
+    let key = frecency_key(&bm_action).expect("frecency key");
+    frec.record_use(&key, now);
+    frec.record_use(&key, now);
+
+    let ctx = PaletteContext {
+        bookmarks: &bms,
+        aliases: Some(&aliases),
+        custom_commands: &ccs,
+        search_url: "https://www.google.com/search?q={query}",
+        frecency: Some(&frec),
+        now_unix: now,
+        ..Default::default()
+    };
+
+    // Auto-calc in All mode without `=`
+    let calc = build_entries_full("sqrt(144)+0xff", &st, Lang::En, &ctx);
+    assert_eq!(calc[0].badge, "CALC");
+    assert_eq!(calc[0].title, "= 267");
+
+    // Plain number `1` must NOT trigger auto-calc
+    let num = build_entries_full("1", &st, Lang::En, &ctx);
+    assert!(!num.iter().any(|e| e.badge == "CALC"));
+
+    // `$` Windows Settings mode
+    assert_eq!(parse_query("$ display"), (PaletteMode::Settings, "display"));
+    let set = build_entries_full("$ display", &st, Lang::En, &ctx);
+    assert!(set
+        .iter()
+        .any(|e| e.action == PaletteAction::OpenTarget("ms-settings:display".into())));
+
+    // Alias `g` -> `?` web search
+    let web = build_entries_full("g rust lang", &st, Lang::En, &ctx);
+    assert_eq!(web.len(), 1);
+    assert_eq!(web[0].mode, PaletteMode::Web);
+    assert_eq!(
+        web[0].action,
+        PaletteAction::OpenTarget("https://www.google.com/search?q=rust%20lang".into())
+    );
+
+    // Web search fallback when nothing matches in All mode
+    let fb = build_entries_full("zzzzunmatchedquery", &st, Lang::En, &ctx);
+    assert_eq!(fb.len(), 1);
+    assert_eq!(fb[0].badge, "WEB");
+
+    // Bookmark keyword match & custom command
+    let bm = build_entries_full("rs", &st, Lang::En, &ctx);
+    assert_eq!(bm[0].badge, "BMK");
+    assert_eq!(bm[0].action, bm_action);
+
+    let cc = build_entries_full("flush dns", &st, Lang::En, &ctx);
+    assert!(cc.iter().any(|e| {
+        e.badge == "USER"
+            && e.action
+                == PaletteAction::CustomExec {
+                    command: "ipconfig /flushdns".into(),
+                    admin: true,
+                }
+    }));
+
+    // Empty Recycle Bin command
+    let rb = build_entries_full("> recycle bin", &st, Lang::En, &ctx);
+    assert!(rb
+        .iter()
+        .any(|e| e.action == PaletteAction::EmptyRecycleBin));
+}
+
+#[test]
+fn palette_config_backward_compat_and_normalize() {
+    use frostbar::core::config::{default_palette_search_url, Config};
+
+    // Legacy config JSON with only `snippets` gets default Google search_url.
+    let legacy: Config =
+        serde_json::from_str(r#"{"palette": {"snippets": []}}"#).expect("parse legacy");
+    assert_eq!(legacy.palette.search_url, default_palette_search_url());
+    assert!(legacy.palette.bookmarks.is_empty());
+    assert!(legacy.palette.aliases.is_empty());
+    assert!(legacy.palette.custom_commands.is_empty());
+
+    // Invalid search_url falls back to default, and normalize trims/filters entries.
+    let mut cfg: Config = serde_json::from_str(
+        r#"{
+            "palette": {
+                "search_url": "ftp://bad-url-without-placeholder",
+                "bookmarks": [
+                    {"name": " GitHub ", "url": " https://github.com ", "keyword": " GH "},
+                    {"name": " ", "url": "https://ignored.example"}
+                ],
+                "aliases": {
+                    " G ": " ? ",
+                    " ": "ignored",
+                    "empty": "   "
+                },
+                "custom_commands": [
+                    {"name": " Hi ", "command": " cmd /c echo hi ", "subtitle": " demo ", "admin": true},
+                    {"name": "Bad", "command": "   "}
+                ]
+            }
+        }"#,
+    )
+    .expect("parse custom palette");
+    cfg.palette.normalize();
+    assert_eq!(cfg.palette.search_url, default_palette_search_url());
+    assert_eq!(cfg.palette.bookmarks.len(), 1);
+    assert_eq!(cfg.palette.bookmarks[0].name, "GitHub");
+    assert_eq!(cfg.palette.bookmarks[0].url, "https://github.com");
+    assert_eq!(cfg.palette.bookmarks[0].keyword, "gh");
+    assert_eq!(cfg.palette.aliases.len(), 1);
+    assert_eq!(cfg.palette.aliases.get("g").map(String::as_str), Some("?"));
+    assert_eq!(cfg.palette.custom_commands.len(), 1);
+    assert_eq!(cfg.palette.custom_commands[0].name, "Hi");
+    assert_eq!(cfg.palette.custom_commands[0].command, "cmd /c echo hi");
+    assert!(cfg.palette.custom_commands[0].admin);
 }

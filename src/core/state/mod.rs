@@ -85,6 +85,7 @@ pub struct AppState {
     pub live_borders_cfg: RwLock<BorderConfig>,
     pub clipboard_history: RwLock<VecDeque<ClipboardEntry>>,
     pub start_apps: RwLock<Vec<AppShortcut>>,
+    pub palette_frecency: RwLock<crate::core::palette::PaletteFrecency>,
     pub pomodoro: RwLock<PomodoroState>,
     pub custom_pill_text: RwLock<String>,
 }
@@ -118,6 +119,7 @@ impl AppState {
             live_borders_cfg: RwLock::new(borders_cfg),
             clipboard_history: RwLock::new(VecDeque::new()),
             start_apps: RwLock::new(Vec::new()),
+            palette_frecency: RwLock::new(crate::core::palette::PaletteFrecency::load_default()),
             pomodoro: RwLock::new(PomodoroState::default()),
             custom_pill_text: RwLock::new(String::new()),
         }

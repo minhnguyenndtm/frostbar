@@ -276,6 +276,47 @@ impl D2DContext {
         self.trimming_signs.get(&kind)
     }
 
+    /// Creates a fresh device-independent `IDWriteTextLayout` without inserting into the cache.
+    pub(crate) fn create_text_layout_uncached(
+        &self,
+        text: &str,
+        kind: FontKind,
+        align: TextAlign,
+        max_w: f32,
+        max_h: f32,
+    ) -> Option<IDWriteTextLayout> {
+        let mut stack = [0u16; 128];
+        let heap: Vec<u16>;
+        let wide: &[u16] = if text.len() <= stack.len() {
+            let mut n = 0;
+            for u in text.encode_utf16() {
+                stack[n] = u;
+                n += 1;
+            }
+            &stack[..n]
+        } else {
+            heap = text.encode_utf16().collect();
+            &heap
+        };
+        unsafe {
+            let fmt = self.format(kind);
+            let layout: IDWriteTextLayout =
+                self.dwrite.CreateTextLayout(wide, fmt, max_w, max_h).ok()?;
+            let _ = layout.SetTextAlignment(match align {
+                TextAlign::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
+                TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
+                TextAlign::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            });
+            let trim = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                delimiter: 0,
+                delimiterCount: 0,
+            };
+            let _ = layout.SetTrimming(&trim, self.trimming_sign(kind));
+            Some(layout)
+        }
+    }
+
     /// Returns a cached device-independent `IDWriteTextLayout` for `(text, kind, align, max_w, max_h)`.
     pub(crate) fn get_or_create_text_layout(
         &self,
@@ -298,36 +339,7 @@ impl D2DContext {
                 return Some(hit.layout.clone());
             }
         }
-        let mut stack = [0u16; 128];
-        let heap: Vec<u16>;
-        let wide: &[u16] = if text.len() <= stack.len() {
-            let mut n = 0;
-            for u in text.encode_utf16() {
-                stack[n] = u;
-                n += 1;
-            }
-            &stack[..n]
-        } else {
-            heap = text.encode_utf16().collect();
-            &heap
-        };
-        let layout = unsafe {
-            let fmt = self.format(kind);
-            let layout: IDWriteTextLayout =
-                self.dwrite.CreateTextLayout(wide, fmt, max_w, max_h).ok()?;
-            let _ = layout.SetTextAlignment(match align {
-                TextAlign::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
-                TextAlign::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
-                TextAlign::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
-            });
-            let trim = DWRITE_TRIMMING {
-                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                delimiter: 0,
-                delimiterCount: 0,
-            };
-            let _ = layout.SetTrimming(&trim, self.trimming_sign(kind));
-            layout
-        };
+        let layout = self.create_text_layout_uncached(text, kind, align, max_w, max_h)?;
         let mut cache = self.layout_cache.borrow_mut();
         if cache.len() >= MAX_TEXT_LAYOUT_CACHE {
             cache.clear();

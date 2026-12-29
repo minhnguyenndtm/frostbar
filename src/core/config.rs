@@ -316,6 +316,10 @@ fn trim_non_empty(value: Option<String>) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+pub fn default_palette_search_url() -> String {
+    "https://www.google.com/search?q={query}".into()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PaletteSnippet {
@@ -325,18 +329,85 @@ pub struct PaletteSnippet {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PaletteBookmark {
+    pub name: String,
+    pub url: String,
+    pub keyword: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaletteCustomCommand {
+    pub name: String,
+    pub command: String,
+    pub subtitle: String,
+    pub admin: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PaletteConfig {
+    #[serde(default = "default_palette_search_url")]
+    pub search_url: String,
     pub snippets: Vec<PaletteSnippet>,
+    pub bookmarks: Vec<PaletteBookmark>,
+    pub aliases: std::collections::BTreeMap<String, String>,
+    pub custom_commands: Vec<PaletteCustomCommand>,
+}
+
+impl Default for PaletteConfig {
+    fn default() -> Self {
+        Self {
+            search_url: default_palette_search_url(),
+            snippets: Vec::new(),
+            bookmarks: Vec::new(),
+            aliases: std::collections::BTreeMap::new(),
+            custom_commands: Vec::new(),
+        }
+    }
 }
 
 impl PaletteConfig {
     pub fn normalize(&mut self) {
+        let su = self.search_url.trim();
+        let valid_scheme = su.starts_with("http://") || su.starts_with("https://");
+        if su.is_empty() || !valid_scheme || !su.contains("{query}") {
+            self.search_url = default_palette_search_url();
+        } else {
+            self.search_url = su.to_string();
+        }
         self.snippets = std::mem::take(&mut self.snippets)
             .into_iter()
             .filter_map(|mut s| {
                 s.name = s.name.trim().to_string();
                 s.text = s.text.trim().to_string();
                 (!s.name.is_empty() && !s.text.is_empty()).then_some(s)
+            })
+            .collect();
+        self.bookmarks = std::mem::take(&mut self.bookmarks)
+            .into_iter()
+            .filter_map(|mut b| {
+                b.name = b.name.trim().to_string();
+                b.url = b.url.trim().to_string();
+                b.keyword = b.keyword.trim().to_lowercase();
+                (!b.name.is_empty() && !b.url.is_empty()).then_some(b)
+            })
+            .collect();
+        self.aliases = std::mem::take(&mut self.aliases)
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let key = k.trim().to_lowercase();
+                let val = v.trim().to_string();
+                (!key.is_empty() && !val.is_empty()).then_some((key, val))
+            })
+            .collect();
+        self.custom_commands = std::mem::take(&mut self.custom_commands)
+            .into_iter()
+            .filter_map(|mut c| {
+                c.name = c.name.trim().to_string();
+                c.command = c.command.trim().to_string();
+                c.subtitle = c.subtitle.trim().to_string();
+                (!c.name.is_empty() && !c.command.is_empty()).then_some(c)
             })
             .collect();
     }

@@ -114,6 +114,11 @@ pub enum SysAction {
     IngestClipboardImage { data: Vec<u8>, is_png: bool },
     PickColorAtCursor { rgb_format: bool },
     LaunchPath(PathBuf),
+    OpenTarget { target: String, as_admin: bool },
+    ShellExecAdmin(String),
+    RevealInExplorer(PathBuf),
+    EmptyRecycleBin,
+    SavePaletteFrecency(crate::core::palette::PaletteFrecency),
 }
 
 #[derive(Clone)]
@@ -369,6 +374,24 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                     }
                     SysAction::LaunchPath(path) => {
                         power::shell_open(&path.to_string_lossy());
+                    }
+                    SysAction::OpenTarget { target, as_admin } => {
+                        power::shell_open_verb(&target, None, as_admin);
+                    }
+                    SysAction::ShellExecAdmin(command) => {
+                        power::shell_exec_admin(&command);
+                    }
+                    SysAction::RevealInExplorer(path) => {
+                        power::reveal_in_explorer(&path);
+                    }
+                    SysAction::EmptyRecycleBin => {
+                        let lang = state.lang();
+                        if power::empty_recycle_bin() {
+                            state.set_toast(strings(lang).toast_recycle_emptied, false, 2000);
+                        }
+                    }
+                    SysAction::SavePaletteFrecency(snapshot) => {
+                        snapshot.save_default();
                     }
                 }
             }

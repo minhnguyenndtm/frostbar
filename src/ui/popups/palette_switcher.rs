@@ -185,7 +185,15 @@ impl UiShell {
             .map(|g| g.clone())
             .unwrap_or_default();
         let clips = self.svc.state.clipboard_entries_snapshot();
-        let snippets = self.svc.state.config_snapshot().palette.snippets;
+        let pal_cfg = self.svc.state.config_snapshot().palette;
+        let frecency = self
+            .svc
+            .state
+            .palette_frecency
+            .read()
+            .map(|g| g.clone())
+            .ok();
+        let now_unix = core_palette::now_unix_secs();
         let audio_outputs = self
             .svc
             .state
@@ -214,7 +222,13 @@ impl UiShell {
         let ctx = PaletteContext {
             apps: &apps,
             clipboard: &clips,
-            snippets: &snippets,
+            snippets: &pal_cfg.snippets,
+            bookmarks: &pal_cfg.bookmarks,
+            aliases: Some(&pal_cfg.aliases),
+            custom_commands: &pal_cfg.custom_commands,
+            search_url: &pal_cfg.search_url,
+            frecency: frecency.as_ref(),
+            now_unix,
             audio_outputs: &audio_outputs,
             power_plans: &power_plans,
             inspect: self.popup.palette_inspect.as_ref(),
@@ -228,6 +242,7 @@ impl UiShell {
             .map(|g| core_palette::build_entries_full(&full_query, &g, lang, &ctx))
             .unwrap_or_default();
         self.popup.palette_entries = entries;
+        self.popup.palette_confirm = None;
         if self.popup.palette_entries.is_empty() {
             self.popup.palette_selected = 0;
             self.popup.palette_scroll = 0;
@@ -283,6 +298,10 @@ impl UiShell {
     }
 
     pub fn run_palette_entry(&mut self, idx: usize) {
+        self.run_palette_entry_with_admin(idx, false);
+    }
+
+    pub fn run_palette_entry_with_admin(&mut self, idx: usize, as_admin: bool) {
         let Some(action) = self
             .popup
             .palette_entries
@@ -291,6 +310,23 @@ impl UiShell {
         else {
             return;
         };
+        if core_palette::is_dangerous_palette_action(&action)
+            && self.popup.palette_confirm.as_ref() != Some(&action)
+        {
+            self.popup.palette_confirm = Some(action);
+            self.render_popup();
+            return;
+        }
+        if let Some(key) = core_palette::frecency_key(&action) {
+            let now = core_palette::now_unix_secs();
+            let snapshot = self.svc.state.palette_frecency.write().ok().map(|mut g| {
+                g.record_use(&key, now);
+                g.clone()
+            });
+            if let Some(snap) = snapshot {
+                self.svc.actions.send(SysAction::SavePaletteFrecency(snap));
+            }
+        }
         let mon = self.popup.monitor.clone();
         self.close_popup();
         match action {
@@ -309,7 +345,23 @@ impl UiShell {
                 }
             }
             PaletteAction::ShellExec(cmd) => {
-                self.svc.wm.send_cmd(WmCommand::ShellExec(cmd));
+                if as_admin {
+                    self.svc.actions.send(SysAction::ShellExecAdmin(cmd));
+                } else {
+                    self.svc.wm.send_cmd(WmCommand::ShellExec(cmd));
+                }
+            }
+            PaletteAction::CustomExec { command, admin } => {
+                if admin || as_admin {
+                    self.svc.actions.send(SysAction::ShellExecAdmin(command));
+                } else {
+                    self.svc.wm.send_cmd(WmCommand::ShellExec(command));
+                }
+            }
+            PaletteAction::OpenTarget(target) => {
+                self.svc
+                    .actions
+                    .send(SysAction::OpenTarget { target, as_admin });
             }
             PaletteAction::RenameWorkspace(label) => {
                 self.svc.wm.send_cmd(WmCommand::RenameWorkspace(label));
@@ -336,7 +388,14 @@ impl UiShell {
                 }
             }
             PaletteAction::LaunchApp(path) => {
-                self.svc.actions.send(SysAction::LaunchPath(path));
+                if as_admin {
+                    self.svc.actions.send(SysAction::OpenTarget {
+                        target: path.to_string_lossy().into_owned(),
+                        as_admin: true,
+                    });
+                } else {
+                    self.svc.actions.send(SysAction::LaunchPath(path));
+                }
             }
             PaletteAction::SetTheme(name) => {
                 self.apply_theme(&name);
@@ -358,6 +417,9 @@ impl UiShell {
             PaletteAction::SysPower(op) => {
                 self.svc.actions.send(op.to_sys_action());
             }
+            PaletteAction::EmptyRecycleBin => {
+                self.svc.actions.send(SysAction::EmptyRecycleBin);
+            }
             PaletteAction::OpenConfig => {
                 let path = crate::core::config::Config::config_path();
                 self.svc.actions.send(SysAction::LaunchPath(path));
@@ -367,6 +429,84 @@ impl UiShell {
                 let msg = strings(self.svc.state.lang()).toast_clip_cleared;
                 self.svc.state.set_toast(msg, false, 1800);
             }
+        }
+    }
+
+    pub fn palette_open_location(&mut self, idx: usize) {
+        let Some(entry) = self.popup.palette_entries.get(idx) else {
+            return;
+        };
+        let path = match &entry.action {
+            PaletteAction::LaunchApp(p) => Some(p.clone()),
+            PaletteAction::OpenTarget(t) => {
+                let p = std::path::PathBuf::from(t);
+                p.exists().then_some(p)
+            }
+            PaletteAction::OpenConfig => Some(crate::core::config::Config::config_path()),
+            _ => None,
+        };
+        let Some(target) = path else {
+            return;
+        };
+        self.close_popup();
+        self.svc.actions.send(SysAction::RevealInExplorer(target));
+    }
+
+    pub fn palette_copy_selected(&mut self, idx: usize) {
+        let Some(entry) = self.popup.palette_entries.get(idx) else {
+            return;
+        };
+        let text = match &entry.action {
+            PaletteAction::LaunchApp(p) => p.to_string_lossy().into_owned(),
+            PaletteAction::OpenTarget(t) => t.clone(),
+            PaletteAction::CopyText(t) => t.clone(),
+            PaletteAction::ShellExec(cmd) => cmd.clone(),
+            PaletteAction::CustomExec { command, .. } => command.clone(),
+            PaletteAction::FocusWorkspace(name) => name.clone(),
+            PaletteAction::OpenConfig => crate::core::config::Config::config_path()
+                .to_string_lossy()
+                .into_owned(),
+            _ => entry.title.clone(),
+        };
+        if text.is_empty() {
+            return;
+        }
+        self.close_popup();
+        self.copy_clipboard_key(text);
+        let msg = strings(self.svc.state.lang()).toast_copied;
+        self.svc.state.set_toast(msg, false, 1500);
+    }
+
+    pub fn palette_close_or_delete_selected(&mut self, idx: usize) {
+        let Some(action) = self
+            .popup
+            .palette_entries
+            .get(idx)
+            .map(|e| (e.mode, e.action.clone()))
+        else {
+            return;
+        };
+        match action {
+            (_, PaletteAction::FocusWindow(hwnd)) => {
+                self.svc.actions.send(SysAction::CloseWindow(hwnd));
+                if idx < self.popup.palette_entries.len() {
+                    self.popup.palette_entries.remove(idx);
+                }
+                let len = self.popup.palette_entries.len();
+                self.popup.palette_selected =
+                    self.popup.palette_selected.min(len.saturating_sub(1));
+                self.popup.palette_scroll = palette::clamp_palette_scroll(
+                    self.popup.palette_selected,
+                    self.popup.palette_scroll,
+                    len,
+                    palette::VISIBLE_ROWS,
+                );
+                self.render_popup();
+            }
+            (PaletteMode::Clipboard, _) => {
+                self.palette_delete_clip(idx);
+            }
+            _ => {}
         }
     }
 

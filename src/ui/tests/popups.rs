@@ -3484,3 +3484,72 @@ fn drm_black_live_capture_uses_neutral_dark_glass_and_clear_cache_preserves_back
     theme::set_glass_variant(prev_variant);
     theme::apply_preset("frost");
 }
+
+#[test]
+fn palette_wave1_renders_highlight_icons_and_confirm_footer_offscreen() {
+    use crate::core::config::Config;
+    use crate::core::palette::{PaletteAction, PaletteEntry, PaletteMode};
+    use crate::core::state::AppState;
+    use crate::core::theme;
+    use crate::ui::popups::palette;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    for preset in ["frost", "liquid-glass"] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let state = AppState::new(Config {
+                language: if lang == Lang::Vi { "vi" } else { "en" }.into(),
+                ..Default::default()
+            });
+            let entries = vec![
+                PaletteEntry {
+                    mode: PaletteMode::Windows,
+                    title: "Cài đặt · Notepad".into(),
+                    subtitle: "notepad.exe".into(),
+                    badge: "1".into(),
+                    action: PaletteAction::FocusWindow(0xDEAD),
+                    score: 10,
+                    match_indices: vec![0, 1, 2, 4],
+                },
+                PaletteEntry {
+                    mode: PaletteMode::All,
+                    title: "MissingApp".into(),
+                    subtitle: "Start Menu".into(),
+                    badge: "APP".into(),
+                    action: PaletteAction::LaunchApp(std::path::PathBuf::from(
+                        "C:\\__nonexistent__\\MissingApp.lnk",
+                    )),
+                    score: 5,
+                    match_indices: vec![0, 7],
+                },
+                PaletteEntry {
+                    mode: PaletteMode::Commands,
+                    title: "System: Empty Recycle Bin".into(),
+                    subtitle: "empty recycle bin".into(),
+                    badge: "CMD".into(),
+                    action: PaletteAction::EmptyRecycleBin,
+                    score: 1,
+                    match_indices: vec![8, 9, 10],
+                },
+            ];
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Palette),
+                surface: Some(LayeredSurface::new(&ctx, 560, 400, 96.0).expect("surf")),
+                palette_query: "cài".into(),
+                palette_entries: entries,
+                palette_selected: 2,
+                palette_confirm: Some(PaletteAction::EmptyRecycleBin),
+                ..Default::default()
+            };
+            palette::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            assert_eq!(popup.hits.len(), 3);
+            assert!(popup
+                .hits
+                .iter()
+                .all(|h| h.rect.left >= 0.0 && h.rect.right <= 560.0));
+        }
+    }
+    theme::apply_preset("frost");
+}

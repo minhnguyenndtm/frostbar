@@ -277,6 +277,8 @@ impl UiShell {
                 self.popup.palette_selected = 0;
                 self.popup.palette_scroll = 0;
                 self.popup.palette_high_surrogate = None;
+                self.popup.palette_confirm = None;
+                self.popup.palette_file_icon_bmps.clear();
                 self.popup.palette_inspect = self
                     .svc
                     .state
@@ -501,10 +503,12 @@ impl UiShell {
         self.popup.wp_bmps.clear();
         self.popup.media_art_bmp = None;
         self.popup.app_icon_bmps.clear();
+        self.popup.palette_file_icon_bmps.clear();
         self.popup.clip_img_bmps.clear();
         self.popup.palette_query.clear();
         self.popup.palette_ime_comp.clear();
         self.popup.palette_inspect = None;
+        self.popup.palette_confirm = None;
         self.popup.palette_entries.clear();
         self.popup.palette_selected = 0;
         self.popup.palette_scroll = 0;
