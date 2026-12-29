@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Command Palette Wave 1 (`src/core/calc.rs`, `src/core/palette/`, `src/core/config.rs`, `src/services/actions/`, `src/surface/{font,draw}.rs`, `src/ui/popups/{palette,palette_switcher}.rs`, `src/app/popup_proc.rs`)**:
+  - Upgraded inline calculator with `sqrt`, `abs`, `sin`, `cos`, `tan`, `log`, `ln`, `round`, `floor`, `ceil`, `pow`, `root`, `logn`, constants `pi`/`e`, radices `0x`/`0b`/`0o` with `hex`/`bin` preview, and auto-calc in `All` mode (never shadows plain workspace numbers `1..6`).
+  - Added direct URL / `localhost` launch, `%ENV%`/`~` expansion with 1-level directory autocomplete (up to 20 items), `shell:*`, UTF-8 web search via `?`/`??`, and web search fallback when `All` mode has no matches (default Google `https://www.google.com/search?q={query}`).
+  - Added 33 bilingual Windows Settings pages (`ms-settings:*`) under `$`, plus `Power: Restart`, `Power: Shutdown`, and `System: Empty Recycle Bin` (`SHEmptyRecycleBinW`) with 2-step `Enter` confirmation.
+  - Extended `PaletteConfig` (`#[serde(default)]`) with `search_url`, `bookmarks`, single-pass `aliases`, and `custom_commands` (supporting `admin: true`).
+  - Added secondary hotkeys: `Ctrl+Shift+Enter` (Run as Admin), `Ctrl+O` (Open file location), `Ctrl+C` (Copy value/path/URL/command), and `Delete`/`Ctrl+W` (Close selected window or delete clipboard entry).
+  - Added DirectWrite `match_indices` highlighting (bold + accent, Vietnamese & surrogate-pair safe, grayscale AA preserved), lazy `18×18` app/file icons for visible rows (cleared in `close_popup()`), and atomic `palette_frecency.json` (`<=200` entries).
+
+### Fixed
+- Fixed Command Palette mode pill label contrast on `liquid-glass` Light by using `th.prominent_text` (`src/ui/popups/palette.rs`).
+
 ## v0.10.0 — 2026-12-29
 
 Major desktop shell polish & capability release (0 new Cargo crates, GNU release `~3.83 MiB` under the raised `8 MiB` CI budget) introducing Apple Liquid Glass (Tahoe 26), 4 new Direct2D popups (12 total), interactive bar app icons with live DWM hover previews, 2-column window switcher, watchdog `--guard`/`--restore`, Mic/Camera privacy indicators, and runtime performance optimizations.

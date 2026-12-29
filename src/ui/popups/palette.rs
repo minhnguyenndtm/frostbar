@@ -136,7 +136,11 @@ pub fn render(
         mode_label,
         mode_r,
         FontKind::Small10Semi,
-        th.accent_cyan,
+        if th.liquid_glass {
+            th.prominent_text
+        } else {
+            th.accent_cyan
+        },
         TextAlign::Center,
     );
 
