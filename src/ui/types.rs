@@ -169,7 +169,6 @@ pub enum HitAction {
     WpLoadMore,
     // Palette
     PaletteRun(usize),
-    PaletteHover(usize),
     PaletteTogglePin(usize),
     PaletteDeleteClip(usize),
     // Clipboard
@@ -533,6 +532,7 @@ pub struct PopupState {
     pub settings_tab: SettingsTab,
     pub settings_scroll_y: f32,
     pub settings_max_scroll_y: f32,
+    pub ime_caret_rect: Option<D2D_RECT_F>,
 }
 
 impl Default for PopupState {
@@ -661,6 +661,7 @@ impl Default for PopupState {
             settings_tab: SettingsTab::General,
             settings_scroll_y: 0.0,
             settings_max_scroll_y: 0.0,
+            ime_caret_rect: None,
         }
     }
 }

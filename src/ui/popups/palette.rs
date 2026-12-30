@@ -156,11 +156,18 @@ pub fn render(
     } else {
         full_query.as_str()
     };
+    let (draw_r, full_w) = if is_empty_q {
+        (text_r, 0.0)
+    } else {
+        let fw = ctx.measure_text(&full_query, FontKind::Regular12);
+        let (dr, _) = crate::ui::popups::common::single_line_input_layout(text_r, fw);
+        (dr, fw)
+    };
     surf.push_clip(text_r);
     surf.draw_text(
         ctx,
         shown_text,
-        text_r,
+        draw_r,
         FontKind::Regular12,
         if is_empty_q {
             th.text_muted
@@ -171,9 +178,10 @@ pub fn render(
     );
     if !popup.palette_ime_comp.is_empty() {
         let base_w = ctx.measure_text(&popup.palette_query, FontKind::Regular12);
-        let full_w = ctx.measure_text(&full_query, FontKind::Regular12);
-        let u0 = (text_r.left + base_w).min(text_r.right - 2.0);
-        let u1 = (text_r.left + full_w).min(text_r.right - 2.0);
+        let u0 = (draw_r.left + base_w)
+            .max(text_r.left)
+            .min(text_r.right - 2.0);
+        let u1 = (draw_r.left + full_w).min(text_r.right - 2.0);
         if u1 > u0 {
             surf.draw_line(
                 (u0, search_r.bottom - 9.0),
@@ -189,15 +197,22 @@ pub fn render(
     let caret_x = if is_empty_q {
         text_r.left
     } else {
-        (text_r.left + ctx.measure_text(&full_query, FontKind::Regular12)).min(text_r.right - 2.0)
+        (draw_r.left + full_w).clamp(text_r.left, text_r.right - 2.0)
+    };
+    let caret_r = D2D_RECT_F {
+        left: caret_x,
+        top: search_r.top + 10.0,
+        right: caret_x + 1.5,
+        bottom: search_r.bottom - 10.0,
     };
     surf.draw_line(
-        (caret_x, search_r.top + 10.0),
-        (caret_x, search_r.bottom - 10.0),
+        (caret_x, caret_r.top),
+        (caret_x, caret_r.bottom),
         th.accent_cyan,
         1.5,
         None,
     );
+    popup.ime_caret_rect = Some(caret_r);
 
     surf.fill_rect(
         D2D_RECT_F {

@@ -144,20 +144,29 @@ pub fn render(
         right: search_r.right - 9.0,
         bottom: search_r.bottom,
     };
+    let is_wp_empty = full_wp_query.is_empty() && !popup.wp_search_focused;
+    let (wp_draw_r, wp_full_w) = if is_wp_empty {
+        (wp_text_r, 0.0)
+    } else {
+        let fw = ctx.measure_text(&full_wp_query, FontKind::Small11);
+        let (dr, _) = crate::ui::popups::common::single_line_input_layout(wp_text_r, fw);
+        (dr, fw)
+    };
     surf.push_clip(wp_text_r);
     surf.draw_text(
         ctx,
         search_text,
-        wp_text_r,
+        wp_draw_r,
         FontKind::Small11,
         search_col,
         TextAlign::Left,
     );
     if popup.wp_search_focused && !popup.wp_ime_comp.is_empty() {
         let base_w = ctx.measure_text(&popup.wp_query, FontKind::Small11);
-        let full_w = ctx.measure_text(&full_wp_query, FontKind::Small11);
-        let u0 = (wp_text_r.left + base_w).min(wp_text_r.right - 2.0);
-        let u1 = (wp_text_r.left + full_w).min(wp_text_r.right - 2.0);
+        let u0 = (wp_draw_r.left + base_w)
+            .max(wp_text_r.left)
+            .min(wp_text_r.right - 2.0);
+        let u1 = (wp_draw_r.left + wp_full_w).min(wp_text_r.right - 2.0);
         if u1 > u0 {
             surf.draw_line(
                 (u0, search_r.bottom - 5.0),
@@ -170,8 +179,7 @@ pub fn render(
     }
     surf.pop_clip();
     if popup.wp_search_focused {
-        let tw = ctx.measure_text(&full_wp_query, FontKind::Small11);
-        let cx = (search_r.left + 10.0 + tw).min(search_r.right - 8.0);
+        let cx = (wp_draw_r.left + wp_full_w + 1.0).clamp(wp_text_r.left, wp_text_r.right - 2.0);
         surf.draw_line(
             (cx, search_r.top + 6.0),
             (cx, search_r.bottom - 6.0),
@@ -179,6 +187,14 @@ pub fn render(
             1.4,
             None,
         );
+        popup.ime_caret_rect = Some(D2D_RECT_F {
+            left: cx,
+            top: search_r.top + 6.0,
+            right: cx + 1.5,
+            bottom: search_r.bottom - 6.0,
+        });
+    } else {
+        popup.ime_caret_rect = None;
     }
     push_hit(&mut popup.hits, search_r, HitAction::WpFocusSearch);
 
@@ -279,6 +295,40 @@ pub fn render(
         fx += fw + 5.0;
     }
     surf.pop_clip();
+    if popup.wp_folder_scroll_x > 1.0 {
+        let left_hint = D2D_RECT_F {
+            left: strip_r.left,
+            top: strip_r.top + 1.0,
+            right: strip_r.left + 14.0,
+            bottom: strip_r.bottom - 1.0,
+        };
+        surf.fill_rounded_rect(left_hint, 5.0, th.popup_bg);
+        surf.draw_text(
+            ctx,
+            "<",
+            left_hint,
+            FontKind::Small10Semi,
+            th.text_muted,
+            TextAlign::Center,
+        );
+    }
+    if popup.wp_folder_scroll_x < popup.wp_folder_max_scroll_x - 1.0 {
+        let right_hint = D2D_RECT_F {
+            left: strip_r.right - 14.0,
+            top: strip_r.top + 1.0,
+            right: strip_r.right,
+            bottom: strip_r.bottom - 1.0,
+        };
+        surf.fill_rounded_rect(right_hint, 5.0, th.popup_bg);
+        surf.draw_text(
+            ctx,
+            ">",
+            right_hint,
+            FontKind::Small10Semi,
+            th.text_muted,
+            TextAlign::Center,
+        );
+    }
 
     grid::draw_grid(
         ctx,

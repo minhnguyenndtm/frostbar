@@ -384,10 +384,14 @@ pub fn build_entries_full(
                             } else {
                                 w.title.clone()
                             };
-                            let best = match (
-                                fuzzy_score(term, &title),
-                                fuzzy_score(term, &w.process_name),
-                            ) {
+                            let proc_match = fuzzy_score(term, &w.process_name).map(|(sc, idx)| {
+                                if w.title.is_empty() {
+                                    (sc, idx)
+                                } else {
+                                    (sc, Vec::new())
+                                }
+                            });
+                            let best = match (fuzzy_score(term, &title), proc_match) {
                                 (Some(a), Some(b)) if b.0 > a.0 => Some(b),
                                 (a, b) => a.or(b),
                             };

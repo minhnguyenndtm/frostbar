@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Toggle', 'Desktop', 'Linux', 'Windows')]
+    [ValidateSet('Toggle', 'Desktop', 'Windows')]
     [string]$Mode = 'Toggle',
     [switch]$Detached,
     [switch]$Quiet
@@ -158,8 +158,6 @@ $frostExe = Join-Path $env:USERPROFILE '.config\frostbar\frostbar.exe'
 $isActive = [bool](Get-Process -Name 'frostbar' -ErrorAction SilentlyContinue)
 $target = if ($Mode -eq 'Toggle') {
     if ($isActive) { 'Windows' } else { 'Desktop' }
-} elseif ($Mode -eq 'Linux') {
-    'Desktop'
 } else {
     $Mode
 }

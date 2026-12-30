@@ -612,6 +612,8 @@ impl UiShell {
         self.popup.control_max_scroll_y = 0.0;
         self.popup.mixer_scroll_y = 0.0;
         self.popup.mixer_max_scroll_y = 0.0;
+        self.popup.ime_caret_rect = None;
+        self.tooltip.hide();
         // Release popup DIB, text layout cache & wallpaper RAM immediately when hidden
         self.popup.last_glass_light = None;
         self.popup.surface = None;
@@ -634,6 +636,7 @@ impl UiShell {
     /// Temporarily hides the open popup, flushes DWM, and re-captures the screen area
     /// behind it so theme/wallpaper changes reflect real windows instead of falling back.
     pub fn recapture_popup_backdrop(&mut self) {
+        self.tooltip.hide();
         if self.popup.kind.is_none() || !crate::core::theme::active().liquid_glass {
             return;
         }

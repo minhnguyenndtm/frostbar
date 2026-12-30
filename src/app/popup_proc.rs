@@ -22,7 +22,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE,
-    VK_MENU, VK_RETURN, VK_SHIFT, VK_UP,
+    VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetForegroundWindow, GetWindowThreadProcessId, KillTimer, SetTimer,
@@ -151,12 +151,40 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 {
                     sh.render_popup();
                 }
+                let tip_hit = UiShell::hit_test(&sh.popup.hits, x, y)
+                    .and_then(|h| h.tooltip.as_deref().map(|t| (t.to_string(), h.rect)));
+                if let Some((tip, hr)) = tip_hit {
+                    let sx = sh.last_pos.0 + (hr.left * scale).round() as i32;
+                    let sy_below = sh.last_pos.1 + ((hr.bottom + 4.0) * scale).round() as i32;
+                    let sy_above = sh.last_pos.1 + ((hr.top - 4.0) * scale).round() as i32;
+                    let bounds = sh
+                        .popup
+                        .monitor
+                        .as_ref()
+                        .map(|m| (m.left, m.top, m.right, m.bottom));
+                    let dpi = sh.popup.monitor.as_ref().map_or(96.0, |m| m.dpi);
+                    let anchor_above = bounds.is_some_and(|(_, _, _, mb)| {
+                        sy_below + frostbar::surface::scale_px(28, dpi) > mb
+                    });
+                    sh.tooltip.show_in_bounds_anchored(
+                        &sh.ctx,
+                        &tip,
+                        sx,
+                        if anchor_above { sy_above } else { sy_below },
+                        dpi,
+                        bounds,
+                        anchor_above,
+                    );
+                } else {
+                    sh.tooltip.hide();
+                }
                 sh.ensure_anim_timer();
             });
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
             with_shell(|sh| {
+                sh.tooltip.hide();
                 sh.popup.hover_pt = None;
                 if frostbar::core::theme::active().liquid_glass {
                     sh.popup.glass_pointer.clear_target();
@@ -170,6 +198,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
             let raw_x = lo_i16(lp);
             let raw_y = hi_i16(lp);
             with_shell(|sh| {
+                sh.tooltip.hide();
                 let scale = popup_scale(sh);
                 let x = raw_x / scale;
                 let y = raw_y / scale;
@@ -230,6 +259,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
             let raw_x = lo_i16(lp);
             let raw_y = hi_i16(lp);
             with_shell(|sh| {
+                sh.tooltip.hide();
                 let scale = popup_scale(sh);
                 let x = raw_x / scale;
                 let y = raw_y / scale;
@@ -272,6 +302,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 y: hi_i16(lp) as i32,
             };
             with_shell(|sh| {
+                sh.tooltip.hide();
                 let kind = sh.popup.kind;
                 let scale = popup_scale(sh);
                 match kind {
@@ -416,6 +447,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
             let vk = wp.0 as u16;
             let ctrl_down = GetKeyState(VK_CONTROL.0 as i32) < 0;
             with_shell(|sh| {
+                sh.tooltip.hide();
                 if sh.popup.kind == Some(PopupKind::Overview) {
                     let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
                     let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
@@ -674,6 +706,18 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         }
                     } else if vk == VK_RETURN.0 && ctrl_down {
                         sh.toggle_last_note_checkbox();
+                    } else if vk == VK_PRIOR.0 && !ctrl_down && !alt_down {
+                        sh.popup.notes_follow_caret = false;
+                        sh.popup.notes_follow_match = false;
+                        sh.popup.notes_scroll_y = (sh.popup.notes_scroll_y - 200.0)
+                            .clamp(0.0, sh.popup.notes_max_scroll_y);
+                        sh.render_popup();
+                    } else if vk == VK_NEXT.0 && !ctrl_down && !alt_down {
+                        sh.popup.notes_follow_caret = false;
+                        sh.popup.notes_follow_match = false;
+                        sh.popup.notes_scroll_y = (sh.popup.notes_scroll_y + 200.0)
+                            .clamp(0.0, sh.popup.notes_max_scroll_y);
+                        sh.render_popup();
                     } else if vk == VK_RETURN.0 {
                         sh.popup.notes_high_surrogate = None;
                         sh.popup.notes_ime_comp.clear();
@@ -1040,7 +1084,26 @@ pub unsafe extern "system" fn popup_wnd_proc(
             }
         }
         WM_IME_STARTCOMPOSITION => {
-            if with_shell(|sh| is_text_input_active(sh)).unwrap_or(false) {
+            if with_shell(|sh| {
+                if !is_text_input_active(sh) {
+                    return false;
+                }
+                if let Some(r) = sh.popup.ime_caret_rect {
+                    let scale = popup_scale(sh);
+                    let x_px = (r.left * scale).round() as i32;
+                    let y_px = (r.top * scale).round() as i32;
+                    let rect_px = (
+                        (r.left * scale).round() as i32,
+                        (r.top * scale).round() as i32,
+                        (r.right * scale).round() as i32,
+                        (r.bottom * scale).round() as i32,
+                    );
+                    ime::set_ime_anchor(hwnd, x_px, y_px, rect_px);
+                }
+                true
+            })
+            .unwrap_or(false)
+            {
                 LRESULT(0)
             } else {
                 DefWindowProcW(hwnd, msg, wp, lp)

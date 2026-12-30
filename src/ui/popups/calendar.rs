@@ -961,25 +961,17 @@ pub fn draw_content_with_toast(
             th.text_muted,
             TextAlign::Left,
         );
-        surf.fill_rect(
-            D2D_RECT_F {
-                left: inner_r.left,
-                top: input_r.top + 7.0,
-                right: inner_r.left + 1.5,
-                bottom: input_r.bottom - 7.0,
-            },
-            th.accent_cyan,
-        );
-    } else {
-        let view_w = (inner_r.right - inner_r.left).max(16.0);
-        let full_w = ctx.measure_text(&full_input, FontKind::Small11);
-        let shift_x = (full_w + 4.0 - view_w).max(0.0);
-        let draw_r = D2D_RECT_F {
-            left: inner_r.left - shift_x,
-            top: inner_r.top,
-            right: inner_r.right.max(inner_r.left + full_w + 8.0),
-            bottom: inner_r.bottom,
+        let cr = D2D_RECT_F {
+            left: inner_r.left,
+            top: input_r.top + 7.0,
+            right: inner_r.left + 1.5,
+            bottom: input_r.bottom - 7.0,
         };
+        surf.fill_rect(cr, th.accent_cyan);
+        popup.ime_caret_rect = Some(cr);
+    } else {
+        let full_w = ctx.measure_text(&full_input, FontKind::Small11);
+        let (draw_r, _) = crate::ui::popups::common::single_line_input_layout(inner_r, full_w);
         surf.draw_text(
             ctx,
             &full_input,
@@ -1003,15 +995,14 @@ pub fn draw_content_with_toast(
             }
         }
         let caret_x = (draw_r.left + full_w + 1.5).clamp(inner_r.left, inner_r.right - 1.5);
-        surf.fill_rect(
-            D2D_RECT_F {
-                left: caret_x,
-                top: input_r.top + 7.0,
-                right: caret_x + 1.5,
-                bottom: input_r.bottom - 7.0,
-            },
-            th.accent_cyan,
-        );
+        let cr = D2D_RECT_F {
+            left: caret_x,
+            top: input_r.top + 7.0,
+            right: caret_x + 1.5,
+            bottom: input_r.bottom - 7.0,
+        };
+        surf.fill_rect(cr, th.accent_cyan);
+        popup.ime_caret_rect = Some(cr);
     }
     surf.pop_clip();
 

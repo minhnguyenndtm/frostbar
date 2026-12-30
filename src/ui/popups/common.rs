@@ -178,3 +178,42 @@ pub(crate) fn draw_toast(
         TextAlign::Left,
     );
 }
+
+/// Computes horizontal scroll shift and expanded draw rect for single-line text inputs so
+/// the typing caret remains visible and DirectWrite does not ellipsize before clipping.
+pub fn single_line_input_layout(inner_r: D2D_RECT_F, full_w: f32) -> (D2D_RECT_F, f32) {
+    let view_w = (inner_r.right - inner_r.left).max(16.0);
+    let shift_x = (full_w + 4.0 - view_w).max(0.0);
+    let left = inner_r.left - shift_x;
+    let draw_r = D2D_RECT_F {
+        left,
+        top: inner_r.top,
+        right: inner_r.right.max(left + full_w + 8.0),
+        bottom: inner_r.bottom,
+    };
+    (draw_r, shift_x)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_line_input_layout_shifts_only_on_overflow_and_prevents_ellipsis() {
+        let inner = D2D_RECT_F {
+            left: 20.0,
+            top: 10.0,
+            right: 120.0,
+            bottom: 34.0,
+        };
+        let (draw_short, shift_short) = single_line_input_layout(inner, 40.0);
+        assert_eq!(shift_short, 0.0);
+        assert_eq!(draw_short.left, 20.0);
+        assert!(draw_short.right >= inner.right);
+
+        let (draw_long, shift_long) = single_line_input_layout(inner, 180.0);
+        assert!((shift_long - 84.0).abs() < 1e-4);
+        assert!((draw_long.left - (inner.left - shift_long)).abs() < 1e-4);
+        assert!(draw_long.right >= draw_long.left + 180.0);
+    }
+}

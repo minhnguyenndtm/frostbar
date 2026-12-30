@@ -376,12 +376,6 @@ impl UiShell {
                 self.popup.wp_limit += crate::ui::popups::wallpapers::WP_PAGE_SIZE;
                 self.render_popup();
             }
-            HitAction::PaletteHover(idx) => {
-                if self.popup.palette_selected != idx && idx < self.popup.palette_entries.len() {
-                    self.popup.palette_selected = idx;
-                    self.render_popup();
-                }
-            }
             HitAction::PaletteRun(idx) => {
                 self.run_palette_entry(idx);
             }

@@ -1032,7 +1032,7 @@ pub(super) fn push_commands(
         "glass-appearance dark",
         PaletteAction::SetGlassAppearance("dark".into()),
     );
-    let lower_term = term.to_ascii_lowercase();
+    let lower_term = term.to_lowercase();
     if mode == PaletteMode::Commands
         && (lower_term == "inspect"
             || lower_term.starts_with("inspect ")

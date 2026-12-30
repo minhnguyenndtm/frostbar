@@ -195,6 +195,24 @@ impl DwmThumbnailHost {
         true
     }
 
+    /// Raises the visible thumbnail host window back above a freshly shown preview card.
+    pub fn raise_topmost(&self) {
+        if self.hwnd.0.is_null() || self.hthumb == 0 {
+            return;
+        }
+        unsafe {
+            let _ = SetWindowPos(
+                self.hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+
     /// Shifts the visible thumbnail vertically by `dy` and updates opacity during `flow_anim`.
     pub fn reposition_offset(&mut self, dy: i32, opacity: u8) {
         if self.hwnd.0.is_null() || self.hthumb == 0 {

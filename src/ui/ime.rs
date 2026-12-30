@@ -2,7 +2,7 @@ use std::ffi::c_void;
 use std::sync::OnceLock;
 
 use windows::core::{s, w};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
 pub const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
@@ -14,7 +14,24 @@ pub const GCS_RESULTSTR: u32 = 0x0800;
 
 const NI_COMPOSITIONSTR: u32 = 0x0015;
 const CPS_CANCEL: u32 = 0x0004;
+const CFS_POINT: u32 = 0x0002;
+const CFS_EXCLUDE: u32 = 0x0080;
 const MAX_IME_UTF16_UNITS: usize = 256;
+
+#[repr(C)]
+struct CompositionForm {
+    dw_style: u32,
+    pt_current_pos: POINT,
+    rc_area: RECT,
+}
+
+#[repr(C)]
+struct CandidateForm {
+    dw_index: u32,
+    dw_style: u32,
+    pt_current_pos: POINT,
+    rc_area: RECT,
+}
 
 type Himc = isize;
 type FarProc = unsafe extern "system" fn() -> isize;
@@ -22,12 +39,16 @@ type ImmGetContextFn = unsafe extern "system" fn(*mut c_void) -> Himc;
 type ImmReleaseContextFn = unsafe extern "system" fn(*mut c_void, Himc) -> i32;
 type ImmGetCompositionStringWFn = unsafe extern "system" fn(Himc, u32, *mut c_void, u32) -> i32;
 type ImmNotifyImeFn = unsafe extern "system" fn(Himc, u32, u32, u32) -> i32;
+type ImmSetCompositionWindowFn = unsafe extern "system" fn(Himc, *const CompositionForm) -> i32;
+type ImmSetCandidateWindowFn = unsafe extern "system" fn(Himc, *const CandidateForm) -> i32;
 
 struct ImmApi {
     get_context: ImmGetContextFn,
     release_context: ImmReleaseContextFn,
     get_comp_str_w: ImmGetCompositionStringWFn,
     notify_ime: ImmNotifyImeFn,
+    set_comp_window: Option<ImmSetCompositionWindowFn>,
+    set_cand_window: Option<ImmSetCandidateWindowFn>,
 }
 
 fn imm_api() -> Option<&'static ImmApi> {
@@ -49,11 +70,17 @@ fn imm_api() -> Option<&'static ImmApi> {
             module,
             s!("ImmNotifyIME"),
         )?);
+        let set_comp_window = GetProcAddress(module, s!("ImmSetCompositionWindow"))
+            .map(|p| std::mem::transmute::<FarProc, ImmSetCompositionWindowFn>(p));
+        let set_cand_window = GetProcAddress(module, s!("ImmSetCandidateWindow"))
+            .map(|p| std::mem::transmute::<FarProc, ImmSetCandidateWindowFn>(p));
         Some(ImmApi {
             get_context,
             release_context,
             get_comp_str_w,
             notify_ime,
+            set_comp_window,
+            set_cand_window,
         })
     })
     .as_ref()
@@ -126,6 +153,42 @@ pub fn cancel_composition(hwnd: HWND) {
     if let Some(guard) = ImcGuard::acquire(hwnd) {
         unsafe {
             let _ = (guard.api.notify_ime)(guard.himc, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+        }
+    }
+}
+
+/// Anchors the OS IME composition and candidate windows to the active caret in
+/// physical client-relative pixels (`dip * scale`).
+pub fn set_ime_anchor(hwnd: HWND, x_px: i32, y_px: i32, rect_px: (i32, i32, i32, i32)) {
+    let Some(guard) = ImcGuard::acquire(hwnd) else {
+        return;
+    };
+    let rc_area = RECT {
+        left: rect_px.0,
+        top: rect_px.1,
+        right: rect_px.2,
+        bottom: rect_px.3,
+    };
+    let pt_current_pos = POINT { x: x_px, y: y_px };
+    if let Some(f) = guard.api.set_comp_window {
+        let cf = CompositionForm {
+            dw_style: CFS_POINT,
+            pt_current_pos,
+            rc_area,
+        };
+        unsafe {
+            let _ = f(guard.himc, &cf);
+        }
+    }
+    if let Some(f) = guard.api.set_cand_window {
+        let cand = CandidateForm {
+            dw_index: 0,
+            dw_style: CFS_EXCLUDE,
+            pt_current_pos,
+            rc_area,
+        };
+        unsafe {
+            let _ = f(guard.himc, &cand);
         }
     }
 }

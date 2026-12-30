@@ -302,10 +302,6 @@ impl AppState {
         self.push_clipboard_entry_kind(text, kind, limit)
     }
 
-    pub fn push_clipboard_entry_with_limit(&self, text: String, limit: usize) -> bool {
-        self.push_clipboard_entry_kind(text, ClipboardKind::Text, limit)
-    }
-
     pub fn push_clipboard_entry_kind(
         &self,
         text: String,

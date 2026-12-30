@@ -63,6 +63,7 @@ struct ToggleItem {
     key_path: &'static [&'static str],
     label: &'static str,
     value: bool,
+    dimmed: bool,
 }
 
 struct ChoiceOption {
@@ -241,7 +242,7 @@ fn draw_choice_row(
             bottom: y + 18.0,
         },
         FontKind::Small11,
-        th.text_dim,
+        th.text_muted,
         TextAlign::Left,
     );
 
@@ -386,7 +387,13 @@ fn draw_toggle_row(
             bottom: rr.bottom,
         },
         FontKind::Small11,
-        if item.value { th.text_bright } else { th.text },
+        if item.dimmed {
+            th.text_muted
+        } else if item.value {
+            th.text_bright
+        } else {
+            th.text
+        },
         TextAlign::Left,
     );
     draw_switch(surf, sw_r, item.value, hovered);
@@ -527,7 +534,15 @@ pub fn draw_content(
             lbl,
             tr_rect,
             FontKind::Small11,
-            if active { th.text_bright } else { th.text_dim },
+            if active {
+                if th.liquid_glass {
+                    th.prominent_text
+                } else {
+                    th.text_bright
+                }
+            } else {
+                th.text_muted
+            },
             TextAlign::Center,
         );
         common::push_hit(&mut popup.hits, tr_rect, HitAction::SetSettingsTab(*tab));
@@ -595,16 +610,19 @@ pub fn draw_content(
                 key_path: &["hide_taskbar"],
                 label: tr(lang, "Hide Windows taskbar", "Ẩn taskbar Windows"),
                 value: cfg.hide_taskbar,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_autohide"],
                 label: tr(lang, "Auto-hide bar", "Tự ẩn thanh bar"),
                 value: cfg.bar_autohide,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["visualizer_enabled"],
                 label: tr(lang, "Audio visualizer", "Sóng âm nhạc"),
                 value: cfg.visualizer_enabled,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["show_workspace_window_count"],
@@ -614,6 +632,7 @@ pub fn draw_content(
                     "Hiện số cửa sổ trên workspace",
                 ),
                 value: cfg.show_workspace_window_count,
+                dimmed: !cfg.bar_modules.workspaces || cfg.workspace_app_icons,
             },
             ToggleItem {
                 key_path: &["workspace_app_icons"],
@@ -623,11 +642,13 @@ pub fn draw_content(
                     "Hiện icon app trên workspace",
                 ),
                 value: cfg.workspace_app_icons,
+                dimmed: !cfg.bar_modules.workspaces,
             },
             ToggleItem {
                 key_path: &["osd", "enabled"],
                 label: tr(lang, "On-screen display (OSD)", "Thông báo nổi (OSD)"),
                 value: cfg.osd.enabled,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["clipboard_history"],
@@ -637,6 +658,7 @@ pub fn draw_content(
                     "Lịch sử clipboard (trong RAM)",
                 ),
                 value: cfg.clipboard_history,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["clipboard_win_v"],
@@ -646,21 +668,25 @@ pub fn draw_content(
                     "Thay Win+V bằng lịch sử Clipboard",
                 ),
                 value: cfg.clipboard_win_v,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["theme_schedule", "enabled"],
                 label: tr(lang, "Day/night theme schedule", "Tự đổi theme ngày / đêm"),
                 value: cfg.theme_schedule.enabled,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["borders", "enabled"],
                 label: tr(lang, "Active window borders", "Viền cửa sổ đang chọn"),
                 value: cfg.borders_enabled(),
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["borders", "show_inactive"],
                 label: tr(lang, "Inactive window borders", "Viền cửa sổ nền"),
                 value: cfg.borders.show_inactive,
+                dimmed: !cfg.borders_enabled(),
             },
             ToggleItem {
                 key_path: &["borders", "auto_sync_theme"],
@@ -670,6 +696,7 @@ pub fn draw_content(
                     "Đồng bộ màu viền theo theme",
                 ),
                 value: cfg.borders.auto_sync_theme,
+                dimmed: !cfg.borders_enabled(),
             },
         ],
         SettingsTab::Bar => vec![
@@ -677,6 +704,7 @@ pub fn draw_content(
                 key_path: &["bar_modules", "workspaces"],
                 label: tr(lang, "Workspaces", "Workspaces"),
                 value: cfg.bar_modules.workspaces,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "tiling_dir"],
@@ -686,11 +714,13 @@ pub fn draw_content(
                     "Chỉ báo hướng chia cửa sổ",
                 ),
                 value: cfg.bar_modules.tiling_dir,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "window_icons"],
                 label: tr(lang, "Window icons strip", "Dãy icon cửa sổ đang mở"),
                 value: cfg.bar_modules.window_icons,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_hover_preview"],
@@ -700,56 +730,67 @@ pub fn draw_content(
                     "Xem trước cửa sổ khi rê chuột trên bar",
                 ),
                 value: cfg.bar_hover_preview,
+                dimmed: !cfg.bar_modules.window_icons && cfg.pinned_apps.is_empty(),
             },
             ToggleItem {
                 key_path: &["bar_modules", "clock"],
                 label: tr(lang, "Clock", "Đồng hồ"),
                 value: cfg.bar_modules.clock,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "visualizer"],
                 label: tr(lang, "Audio visualizer widget", "Widget sóng âm nhạc"),
                 value: cfg.bar_modules.visualizer,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "media"],
                 label: tr(lang, "Media now playing", "Trình phát nhạc"),
                 value: cfg.bar_modules.media,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "volume"],
                 label: tr(lang, "Volume indicator", "Âm lượng"),
                 value: cfg.bar_modules.volume,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "network"],
                 label: tr(lang, "Network indicator", "Mạng / Wi-Fi"),
                 value: cfg.bar_modules.network,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "cpu"],
                 label: tr(lang, "CPU usage", "Mức dùng CPU"),
                 value: cfg.bar_modules.cpu,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "ram"],
                 label: tr(lang, "RAM usage", "Mức dùng RAM"),
                 value: cfg.bar_modules.ram,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "battery"],
                 label: tr(lang, "Battery indicator", "Pin"),
                 value: cfg.bar_modules.battery,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "tray"],
                 label: tr(lang, "System tray icons", "Khay hệ thống (Tray)"),
                 value: cfg.bar_modules.tray,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["bar_modules", "quick_actions"],
                 label: tr(lang, "Quick actions buttons", "Nút thao tác nhanh"),
                 value: cfg.bar_modules.quick_actions,
+                dimmed: false,
             },
         ],
         SettingsTab::Wm => vec![
@@ -761,6 +802,7 @@ pub fn draw_content(
                     "Smart gaps (phóng kín khi 1 cửa sổ)",
                 ),
                 value: cfg.wm.smart_gaps,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["wm", "smart_borders"],
@@ -770,11 +812,13 @@ pub fn draw_content(
                     "Smart borders (ẩn viền khi 1 cửa sổ)",
                 ),
                 value: cfg.wm.smart_borders,
+                dimmed: !cfg.borders_enabled(),
             },
             ToggleItem {
                 key_path: &["wm", "scale_with_dpi"],
                 label: tr(lang, "Scale gaps with DPI", "Tỷ lệ khoảng cách theo DPI"),
                 value: cfg.wm.scale_with_dpi,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["wm", "cursor_jump"],
@@ -784,6 +828,7 @@ pub fn draw_content(
                     "Nhảy con trỏ khi đổi cửa sổ",
                 ),
                 value: cfg.wm.cursor_jump,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["wm", "follow_on_move"],
@@ -793,11 +838,13 @@ pub fn draw_content(
                     "Đi theo khi chuyển cửa sổ sang WS khác",
                 ),
                 value: cfg.wm.follow_on_move,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["wm", "focus_follows_mouse"],
                 label: tr(lang, "Focus follows mouse", "Focus theo con trỏ chuột"),
                 value: cfg.wm.focus_follows_mouse,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["wm", "alt_drag_windows"],
@@ -807,6 +854,7 @@ pub fn draw_content(
                     "Giữ Alt + kéo để di chuyển / đổi cỡ",
                 ),
                 value: cfg.wm.alt_drag_windows,
+                dimmed: false,
             },
             ToggleItem {
                 key_path: &["wm", "workspace_alt_tab"],
@@ -816,6 +864,7 @@ pub fn draw_content(
                     "Dùng Alt+Tab của FrostBar trên mọi workspace",
                 ),
                 value: cfg.wm.workspace_alt_tab,
+                dimmed: false,
             },
         ],
     };
@@ -853,7 +902,10 @@ pub fn draw_content(
             x0,
             x1,
             y,
-            tr(lang, "APPEARANCE & LANGUAGE", "GIAO DIỆN & NGÔN NGỮ"),
+            match popup.settings_tab {
+                SettingsTab::Bar => tr(lang, "BAR LAYOUT", "BỐ CỤC THANH BAR"),
+                _ => tr(lang, "APPEARANCE & LANGUAGE", "GIAO DIỆN & NGÔN NGỮ"),
+            },
         );
         y += SECTION_H;
         for row in &choice_rows {

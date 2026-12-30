@@ -686,6 +686,13 @@ pub fn draw_content(
             right: (count_r.left - 8.0).max(search_r.left + 20.0),
             bottom: search_r.bottom,
         };
+        let (q_draw_r, q_full_w) = if eff_search.is_empty() {
+            (q_r, 0.0)
+        } else {
+            let fw = ctx.measure_text(&eff_search, FontKind::Regular12);
+            let (dr, _) = crate::ui::popups::common::single_line_input_layout(q_r, fw);
+            (dr, fw)
+        };
         surf.push_clip(q_r);
         let shown_q = if eff_search.is_empty() {
             s.notes_search_placeholder
@@ -695,7 +702,7 @@ pub fn draw_content(
         surf.draw_text(
             ctx,
             shown_q,
-            q_r,
+            q_draw_r,
             FontKind::Regular12,
             if eff_search.is_empty() {
                 th.text_muted
@@ -706,9 +713,8 @@ pub fn draw_content(
         );
         if !popup.notes_search_ime_comp.is_empty() {
             let base_w = ctx.measure_text(&popup.notes_search_query, FontKind::Regular12);
-            let full_w = ctx.measure_text(&eff_search, FontKind::Regular12);
-            let u0 = (q_r.left + base_w).min(q_r.right - 2.0);
-            let u1 = (q_r.left + full_w).min(q_r.right - 2.0);
+            let u0 = (q_draw_r.left + base_w).max(q_r.left).min(q_r.right - 2.0);
+            let u1 = (q_draw_r.left + q_full_w).min(q_r.right - 2.0);
             if u1 > u0 {
                 surf.draw_line(
                     (u0, search_r.bottom - 6.0),
@@ -722,15 +728,22 @@ pub fn draw_content(
         let caret_x = if eff_search.is_empty() {
             q_r.left
         } else {
-            (q_r.left + ctx.measure_text(&eff_search, FontKind::Regular12)).min(q_r.right - 1.5)
+            (q_draw_r.left + q_full_w).clamp(q_r.left, q_r.right - 1.5)
+        };
+        let caret_r = D2D_RECT_F {
+            left: caret_x,
+            top: search_r.top + 6.0,
+            right: caret_x + 1.5,
+            bottom: search_r.bottom - 6.0,
         };
         surf.draw_line(
-            (caret_x, search_r.top + 6.0),
-            (caret_x, search_r.bottom - 6.0),
+            (caret_x, caret_r.top),
+            (caret_x, caret_r.bottom),
             th.accent_cyan,
             1.5,
             None,
         );
+        popup.ime_caret_rect = Some(caret_r);
         surf.pop_clip();
         body_top += SEARCH_BAR_H + 6.0;
     }
@@ -810,13 +823,22 @@ pub fn draw_content(
             th.text_muted,
             TextAlign::Left,
         );
-        surf.draw_line(
-            (text_left, text_top + 2.0),
-            (text_left, text_top + LINE_H - 2.0),
-            th.accent_cyan,
-            1.5,
-            None,
-        );
+        if !popup.notes_search_active {
+            let caret_r = D2D_RECT_F {
+                left: text_left,
+                top: text_top + 2.0,
+                right: text_left + 1.5,
+                bottom: text_top + LINE_H - 2.0,
+            };
+            surf.draw_line(
+                (caret_r.left, caret_r.top),
+                (caret_r.left, caret_r.bottom),
+                th.accent_cyan,
+                1.5,
+                None,
+            );
+            popup.ime_caret_rect = Some(caret_r);
+        }
     } else {
         for (idx, line) in lines.iter().enumerate() {
             let y0 = text_top + (idx as f32) * LINE_H - popup.notes_scroll_y;
@@ -985,7 +1007,20 @@ pub fn draw_content(
                     let line_left = (text_left + last.text_x_offset).min(text_right);
                     let cx = (line_left + ctx.measure_text(last.text, FontKind::Regular12))
                         .min(text_right - 1.0);
-                    surf.draw_line((cx, cy0 + 2.0), (cx, cy1 - 2.0), th.accent_cyan, 1.5, None);
+                    let caret_r = D2D_RECT_F {
+                        left: cx,
+                        top: cy0 + 2.0,
+                        right: cx + 1.5,
+                        bottom: cy1 - 2.0,
+                    };
+                    surf.draw_line(
+                        (caret_r.left, caret_r.top),
+                        (caret_r.left, caret_r.bottom),
+                        th.accent_cyan,
+                        1.5,
+                        None,
+                    );
+                    popup.ime_caret_rect = Some(caret_r);
                 }
             }
         }

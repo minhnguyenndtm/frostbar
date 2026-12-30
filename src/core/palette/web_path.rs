@@ -243,7 +243,7 @@ pub(super) fn push_custom_entries(
         for bm in ctx.bookmarks {
             let kw_exact = !term_lower.is_empty()
                 && !bm.keyword.is_empty()
-                && bm.keyword.eq_ignore_ascii_case(&term_lower);
+                && bm.keyword.to_lowercase() == term_lower;
             let matched = if kw_exact {
                 Some((30, Vec::new()))
             } else {
@@ -318,13 +318,21 @@ pub fn expand_alias<'a>(raw: &'a str, aliases: &'a BTreeMap<String, String>) -> 
     if trimmed.is_empty() {
         return Cow::Borrowed(raw);
     }
+    let find_alias = |key: &str| -> Option<&String> {
+        aliases.get(key).or_else(|| {
+            aliases
+                .iter()
+                .find(|(k, _)| k.to_lowercase() == key)
+                .map(|(_, v)| v)
+        })
+    };
     let lower_full = trimmed.to_lowercase();
-    if let Some(target) = aliases.get(&lower_full) {
+    if let Some(target) = find_alias(&lower_full) {
         return Cow::Owned(target.clone());
     }
     if let Some((first, rest)) = trimmed.split_once(char::is_whitespace) {
         let lower_first = first.to_lowercase();
-        if let Some(target) = aliases.get(&lower_first) {
+        if let Some(target) = find_alias(&lower_first) {
             let rest = rest.trim_start();
             if rest.is_empty() {
                 return Cow::Owned(target.clone());
@@ -440,5 +448,50 @@ mod tests {
                         admin: true,
                     }
         }));
+
+        // Case-insensitive Unicode alias & inspect command match (UI-20)
+        aliases.insert("KTRA".into(), "> KIỂM TRA".into());
+        assert_eq!(expand_alias("ktra", &aliases).as_ref(), "> KIỂM TRA");
+        let wm = crate::core::state::WmState::default();
+        let entries = super::super::build_entries("> KIỂM TRA", &wm, Lang::Vi);
+        assert!(entries.iter().any(|e| e.subtitle == "inspect"));
+
+        // Process-name match must not paint highlight indices onto a non-empty window title.
+        let mut wm_win = crate::core::state::WmState::default();
+        wm_win.monitors.push(crate::core::state::WmMonitor {
+            id: "m1".into(),
+            device_name: "DISPLAY1".into(),
+            x: 0,
+            y: 0,
+            has_focus: true,
+            workspaces: vec![crate::core::state::WmWorkspace {
+                name: "1".into(),
+                display_name: None,
+                is_displayed: true,
+                has_focus: true,
+                has_notification: false,
+                layout_mode: "bsp".into(),
+                monocle_indicator: None,
+                windows: vec![crate::core::state::WmWindow {
+                    id: "1".into(),
+                    handle: 100,
+                    pid: 1000,
+                    title: "Daily Notes".into(),
+                    process_name: "Code.exe".into(),
+                    has_focus: true,
+                    is_minimized: false,
+                    has_notification: false,
+                }],
+            }],
+        });
+        let win_entries = super::super::build_entries("code", &wm_win, Lang::En);
+        let code_entry = win_entries
+            .iter()
+            .find(|e| e.action == PaletteAction::FocusWindow(100))
+            .expect("code window matched");
+        assert!(
+            code_entry.match_indices.is_empty(),
+            "process_name match must not highlight unrelated title"
+        );
     }
 }

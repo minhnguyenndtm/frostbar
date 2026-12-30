@@ -192,10 +192,18 @@ pub fn render(
         right: search_r.right - 11.0,
         bottom: search_r.bottom,
     };
+    let (draw_r, full_w) = if is_empty_q {
+        (text_r, 0.0)
+    } else {
+        let fw = ctx.measure_text(&full_query, FontKind::Regular12);
+        let (dr, _) = common::single_line_input_layout(text_r, fw);
+        (dr, fw)
+    };
+    surf.push_clip(text_r);
     surf.draw_text(
         ctx,
         shown_q,
-        text_r,
+        draw_r,
         FontKind::Regular12,
         if is_empty_q {
             th.text_muted
@@ -204,19 +212,38 @@ pub fn render(
         },
         TextAlign::Left,
     );
-    if !is_empty_q {
-        let caret_x = (text_r.left + ctx.measure_text(&full_query, FontKind::Regular12) + 2.0)
+    if !popup.clip_ime_comp.is_empty() {
+        let base_w = ctx.measure_text(&popup.clip_query, FontKind::Regular12);
+        let u0 = (draw_r.left + base_w)
+            .max(text_r.left)
             .min(text_r.right - 2.0);
-        surf.fill_rect(
-            D2D_RECT_F {
-                left: caret_x,
-                top: search_r.top + 9.0,
-                right: caret_x + 1.5,
-                bottom: search_r.bottom - 9.0,
-            },
-            th.accent_cyan,
-        );
+        let u1 = (draw_r.left + full_w).min(text_r.right - 2.0);
+        if u1 > u0 {
+            surf.draw_line(
+                (u0, search_r.bottom - 7.0),
+                (u1, search_r.bottom - 7.0),
+                th.accent_cyan,
+                1.2,
+                None,
+            );
+        }
     }
+    surf.pop_clip();
+    let caret_x = if is_empty_q {
+        text_r.left
+    } else {
+        (draw_r.left + full_w + 2.0).clamp(text_r.left, text_r.right - 2.0)
+    };
+    let caret_r = D2D_RECT_F {
+        left: caret_x,
+        top: search_r.top + 9.0,
+        right: caret_x + 1.5,
+        bottom: search_r.bottom - 9.0,
+    };
+    if !is_empty_q {
+        surf.fill_rect(caret_r, th.accent_cyan);
+    }
+    popup.ime_caret_rect = Some(caret_r);
 
     surf.fill_rect(
         D2D_RECT_F {
@@ -633,7 +660,7 @@ pub fn render(
         right: w - 14.0,
         bottom: h - 4.0,
     };
-    let footer_txt = if !enabled {
+    let footer_txt = if !enabled && !all_entries.is_empty() {
         s.clip_disabled_hint
     } else {
         s.clip_hint
@@ -643,7 +670,7 @@ pub fn render(
         footer_txt,
         footer_r,
         FontKind::Small10,
-        if !enabled {
+        if !enabled && !all_entries.is_empty() {
             th.accent_warn
         } else {
             th.text_muted

@@ -3,8 +3,9 @@ use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW, RegisterClassW, SetWindowPos,
-    ShowWindow, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    ShowWindow, HWND_TOPMOST, IDC_ARROW, MA_NOACTIVATE, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNOACTIVATE,
+    WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use crate::core::theme;
@@ -17,7 +18,10 @@ unsafe extern "system" fn tooltip_wnd_proc(
     wp: windows::Win32::Foundation::WPARAM,
     lp: windows::Win32::Foundation::LPARAM,
 ) -> windows::Win32::Foundation::LRESULT {
-    DefWindowProcW(hwnd, msg, wp, lp)
+    match msg {
+        WM_MOUSEACTIVATE => windows::Win32::Foundation::LRESULT(MA_NOACTIVATE as isize),
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -122,7 +126,7 @@ impl TooltipWindow {
             self.hide();
             return;
         }
-        let max_w = 340.0f32;
+        let max_w = 460.0f32;
         let pad_x = 8.0f32;
         let w = (ctx.measure_text(text, FontKind::Small11) + pad_x * 2.0 + 4.0)
             .clamp(36.0, max_w)
@@ -237,6 +241,7 @@ impl TooltipWindow {
             );
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
+        self.last_pos = (screen_x, screen_y);
         self.visible = true;
     }
 

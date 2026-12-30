@@ -446,7 +446,8 @@ pub(super) fn draw_sessions(
     );
     let max_x = w - 14.0;
     let mut sx = 14.0;
-    for sess in &media.sessions {
+    let total_sessions = media.sessions.len();
+    for (sess_idx, sess) in media.sessions.iter().enumerate() {
         let label = if sess.label.is_empty() {
             sess.id.as_str()
         } else {
@@ -457,6 +458,29 @@ pub(super) fn draw_sessions(
         }
         let chip_w = (ctx.measure_text(label, FontKind::Small10) + 18.0).clamp(46.0, 130.0);
         if sx + chip_w > max_x + 0.5 {
+            let rem = total_sessions.saturating_sub(sess_idx);
+            if rem > 0 {
+                let badge = format!("+{rem}");
+                let bw = (ctx.measure_text(&badge, FontKind::Small10Semi) + 12.0).max(28.0);
+                let br = D2D_RECT_F {
+                    left: (max_x - bw).max(sx),
+                    top: 214.0,
+                    right: max_x,
+                    bottom: 242.0,
+                };
+                if br.right > br.left + 12.0 {
+                    surf.fill_rounded_rect(br, 7.0, th.pill_bg);
+                    surf.stroke_rounded_rect(br, 7.0, th.border_subtle, 1.0, None);
+                    surf.draw_text(
+                        ctx,
+                        &badge,
+                        br,
+                        FontKind::Small10Semi,
+                        th.text_muted,
+                        TextAlign::Center,
+                    );
+                }
+            }
             break;
         }
         let chip_r = D2D_RECT_F {

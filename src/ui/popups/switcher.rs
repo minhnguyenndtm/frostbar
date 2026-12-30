@@ -325,11 +325,21 @@ pub fn render(
                 th.text_muted,
                 TextAlign::Left,
             );
+            popup.ime_caret_rect = Some(D2D_RECT_F {
+                left: search_text_r.left,
+                top: search_r.top + 6.0,
+                right: search_text_r.left + 1.5,
+                bottom: search_r.bottom - 6.0,
+            });
         } else {
+            let full_w = ctx.measure_text(&eff_query, FontKind::Small11);
+            let (draw_r, _) =
+                crate::ui::popups::common::single_line_input_layout(search_text_r, full_w);
+            surf.push_clip(search_text_r);
             surf.draw_text(
                 ctx,
                 &eff_query,
-                search_text_r,
+                draw_r,
                 FontKind::Small11,
                 th.text_bright,
                 TextAlign::Left,
@@ -337,7 +347,9 @@ pub fn render(
             if !popup.switcher_ime_comp.is_empty() {
                 let prefix_w = ctx.measure_text(&popup.switcher_query, FontKind::Small11);
                 let comp_w = ctx.measure_text(&popup.switcher_ime_comp, FontKind::Small11);
-                let ux = (search_text_r.left + prefix_w).min(search_text_r.right);
+                let ux = (draw_r.left + prefix_w)
+                    .max(search_text_r.left)
+                    .min(search_text_r.right);
                 let ux_end = (ux + comp_w).min(search_text_r.right);
                 if ux_end > ux {
                     surf.fill_rect(
@@ -351,6 +363,17 @@ pub fn render(
                     );
                 }
             }
+            surf.pop_clip();
+            let caret_x =
+                (draw_r.left + full_w + 1.5).clamp(search_text_r.left, search_text_r.right - 2.0);
+            let caret_r = D2D_RECT_F {
+                left: caret_x,
+                top: search_r.top + 6.0,
+                right: caret_x + 1.5,
+                bottom: search_r.bottom - 6.0,
+            };
+            surf.fill_rect(caret_r, th.accent_cyan);
+            popup.ime_caret_rect = Some(caret_r);
         }
         LIST_TOP
     };

@@ -287,7 +287,9 @@ pub unsafe extern "system" fn bar_wnd_proc(
                     }
                     bw.dock_hover.clear_all();
                 }
-                sh.tooltip.hide();
+                if sh.popup.kind.is_none() {
+                    sh.tooltip.hide();
+                }
                 sh.hide_hover_preview();
                 sh.render_bar_for_hwnd(hwnd);
                 sh.tick_bar_autohide();

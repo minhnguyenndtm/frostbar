@@ -233,6 +233,7 @@ impl UiShell {
         }
         if hide_tip {
             self.tooltip.hide();
+            self.hide_hover_preview();
         }
         if need_anim {
             self.ensure_anim_timer();

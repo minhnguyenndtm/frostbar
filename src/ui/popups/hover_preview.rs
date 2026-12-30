@@ -103,6 +103,8 @@ struct HoverCacheKey {
     is_minimized: bool,
     card_pos: (i32, i32),
     dpi_tenths: i32,
+    lang: Lang,
+    bg_bits: (u32, u32, u32),
     glass: (u8, u8, u8, u64),
 }
 
@@ -189,11 +191,25 @@ impl HoverPreviewWindow {
             is_minimized: p.is_minimized,
             card_pos: (card_x, card_y),
             dpi_tenths: (safe_dpi * 10.0).round() as i32,
+            lang: p.lang,
+            bg_bits: (
+                th.popup_bg.r.to_bits(),
+                th.popup_bg.g.to_bits(),
+                th.popup_bg.b.to_bits(),
+            ),
             glass: glass_key,
         };
         if self.visible && self.last_key.as_ref() == Some(&key) {
             return;
         }
+
+        let box_phys = hover_preview_box_phys(card_x, card_y, safe_dpi);
+        let live_ok = if p.is_minimized {
+            thumb.hide();
+            false
+        } else {
+            thumb.sync(p.hwnd, box_phys, 0, 255)
+        };
 
         if self.surface.is_none() {
             self.surface =
@@ -311,46 +327,48 @@ impl HoverPreviewWindow {
                 TextAlign::Left,
             );
 
-            // Preview well background + fallback info (covered cleanly when live DWM thumbnail binds)
+            // Preview well background + fallback info (only when live DWM thumbnail is unavailable)
             surf.fill_rounded_rect(well_r, 7.0, toned.card_bg);
             surf.stroke_rounded_rect(well_r, 7.0, toned.border_subtle, 1.0, None);
-            let sub_lbl = if p.is_minimized {
-                strings(p.lang).minimized_tag
-            } else if !proc_stem.is_empty() {
-                proc_stem.as_str()
-            } else {
-                strings(p.lang).app_fallback
-            };
-            surf.draw_text(
-                ctx,
-                if p.is_minimized {
-                    icons::WIN
+            if !live_ok {
+                let sub_lbl = if p.is_minimized {
+                    strings(p.lang).minimized_tag
+                } else if !proc_stem.is_empty() {
+                    proc_stem.as_str()
                 } else {
-                    theme::process_app_icon(p.process_name)
-                },
-                D2D_RECT_F {
-                    left: well_r.left,
-                    top: well_r.top + 38.0,
-                    right: well_r.right,
-                    bottom: well_r.top + 66.0,
-                },
-                FontKind::Icon15,
-                toned.text_muted,
-                TextAlign::Center,
-            );
-            surf.draw_text(
-                ctx,
-                sub_lbl,
-                D2D_RECT_F {
-                    left: well_r.left + 8.0,
-                    top: well_r.top + 70.0,
-                    right: well_r.right - 8.0,
-                    bottom: well_r.top + 92.0,
-                },
-                FontKind::Small11,
-                toned.text_muted,
-                TextAlign::Center,
-            );
+                    strings(p.lang).app_fallback
+                };
+                surf.draw_text(
+                    ctx,
+                    if p.is_minimized {
+                        icons::WIN
+                    } else {
+                        theme::process_app_icon(p.process_name)
+                    },
+                    D2D_RECT_F {
+                        left: well_r.left,
+                        top: well_r.top + 38.0,
+                        right: well_r.right,
+                        bottom: well_r.top + 66.0,
+                    },
+                    FontKind::Icon15,
+                    toned.text_muted,
+                    TextAlign::Center,
+                );
+                surf.draw_text(
+                    ctx,
+                    sub_lbl,
+                    D2D_RECT_F {
+                        left: well_r.left + 8.0,
+                        top: well_r.top + 70.0,
+                        right: well_r.right - 8.0,
+                        bottom: well_r.top + 92.0,
+                    },
+                    FontKind::Small11,
+                    toned.text_muted,
+                    TextAlign::Center,
+                );
+            }
             let _ = surf.end_and_present(self.hwnd, card_x, card_y);
         });
 
@@ -366,12 +384,9 @@ impl HoverPreviewWindow {
             );
         }
 
-        // Bind live DWM thumbnail strictly above the card when the window is not minimized.
-        if p.is_minimized {
-            thumb.hide();
-        } else {
-            let box_phys = hover_preview_box_phys(card_x, card_y, safe_dpi);
-            let _ = thumb.sync(p.hwnd, box_phys, 0, 255);
+        // Keep live DWM thumbnail strictly above the card when available.
+        if live_ok {
+            thumb.raise_topmost();
         }
 
         self.last_key = Some(key);
