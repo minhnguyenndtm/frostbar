@@ -52,6 +52,7 @@ fn offscreen_bar_at_dpi(ctx: &D2DContext, dpi: f32) -> BarWindow {
         hover_pt: None,
         tray_bmps: HashMap::new(),
         app_icon_bmps: HashMap::new(),
+        app_icon_light: None,
         pinned_icon_bmps: HashMap::new(),
         media_marquee_px: 0.0,
         media_full_w: 0.0,

@@ -325,6 +325,7 @@ pub struct BarWindow {
     pub monitor: MonitorInfo,
     pub(super) tray_bmps: HashMap<String, (u64, ID2D1Bitmap)>,
     pub(super) app_icon_bmps: HashMap<isize, Option<ID2D1Bitmap>>,
+    pub(super) app_icon_light: Option<bool>,
     pub(super) pinned_icon_bmps: HashMap<String, Option<ID2D1Bitmap>>,
     pub surface: LayeredSurface,
     pub hits: Vec<HitRect>,

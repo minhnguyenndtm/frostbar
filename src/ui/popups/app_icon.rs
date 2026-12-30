@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::mem::size_of;
+use std::path::{Component, Path, PathBuf};
 
 use windows::core::{w, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::{
@@ -16,9 +17,9 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, DrawIconEx, FindWindowExW, GetClassLongPtrW, GetWindowThreadProcessId, IsWindow,
-    SendMessageTimeoutW, DI_NORMAL, GCLP_HICON, GCLP_HICONSM, HICON, ICON_BIG, ICON_SMALL,
-    ICON_SMALL2, SMTO_ABORTIFHUNG, WM_GETICON,
+    DestroyIcon, DrawIconEx, EnumChildWindows, FindWindowExW, GetClassLongPtrW,
+    GetWindowThreadProcessId, IsWindow, SendMessageTimeoutW, DI_NORMAL, GCLP_HICON, GCLP_HICONSM,
+    HICON, ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG, WM_GETICON,
 };
 
 use crate::core::theme;
@@ -120,6 +121,49 @@ unsafe fn process_exe_wide(hwnd: HWND) -> Option<Vec<u16>> {
     Some(buf)
 }
 
+unsafe fn resolve_uwp_child_hwnd(hwnd: HWND) -> HWND {
+    let mut host_pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut host_pid));
+    if let Ok(cw) = FindWindowExW(
+        hwnd,
+        HWND::default(),
+        w!("Windows.UI.Core.CoreWindow"),
+        PCWSTR::null(),
+    ) {
+        if !cw.0.is_null() {
+            let mut cw_pid = 0u32;
+            GetWindowThreadProcessId(cw, Some(&mut cw_pid));
+            if host_pid == 0 || (cw_pid != 0 && cw_pid != host_pid) {
+                return cw;
+            }
+        }
+    }
+    struct EnumCtx {
+        host_pid: u32,
+        found: HWND,
+    }
+    unsafe extern "system" fn cb(child: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &mut *(lp.0 as *mut EnumCtx);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(child, Some(&mut pid));
+        if pid != 0 && pid != ctx.host_pid {
+            ctx.found = child;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut ctx = EnumCtx {
+        host_pid,
+        found: HWND::default(),
+    };
+    let _ = EnumChildWindows(hwnd, Some(cb), LPARAM(&mut ctx as *mut EnumCtx as isize));
+    if !ctx.found.0.is_null() {
+        ctx.found
+    } else {
+        hwnd
+    }
+}
+
 /// Returns the full UTF-8 executable path for a live Win32 window (resolving UWP CoreWindow first).
 pub fn query_window_exe_path(hwnd_raw: isize) -> Option<String> {
     if hwnd_raw == 0 {
@@ -130,15 +174,7 @@ pub fn query_window_exe_path(hwnd_raw: isize) -> Option<String> {
         if !IsWindow(hwnd).as_bool() {
             return None;
         }
-        let target_hwnd = FindWindowExW(
-            hwnd,
-            HWND::default(),
-            w!("Windows.UI.Core.CoreWindow"),
-            PCWSTR::null(),
-        )
-        .ok()
-        .filter(|h| !h.0.is_null())
-        .unwrap_or(hwnd);
+        let target_hwnd = resolve_uwp_child_hwnd(hwnd);
         let mut wide = process_exe_wide(target_hwnd).or_else(|| process_exe_wide(hwnd))?;
         if wide.last() == Some(&0) {
             wide.pop();
@@ -146,6 +182,237 @@ pub fn query_window_exe_path(hwnd_raw: isize) -> Option<String> {
         let path = String::from_utf16_lossy(&wide);
         (!path.trim().is_empty()).then_some(path)
     }
+}
+
+fn is_safe_rel_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(':') {
+        return false;
+    }
+    let normalized = trimmed.replace('\\', "/");
+    if normalized.starts_with('/') {
+        return false;
+    }
+    Path::new(&normalized).components().all(|c| {
+        !matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    })
+}
+
+fn find_xml_attr_value(xml_lower: &str, xml_orig: &str, attr_name_lower: &str) -> Option<String> {
+    let mut search_from = 0usize;
+    while let Some(rel) = xml_lower[search_from..].find(attr_name_lower) {
+        let pos = search_from + rel;
+        let prev_ok = pos == 0
+            || xml_lower.as_bytes()[pos - 1].is_ascii_whitespace()
+            || xml_lower.as_bytes()[pos - 1] == b'<';
+        let after = pos + attr_name_lower.len();
+        if prev_ok {
+            let rest = &xml_orig[after..];
+            let trimmed = rest.trim_start();
+            if let Some(after_eq) = trimmed.strip_prefix('=') {
+                let val_part = after_eq.trim_start();
+                let quote = val_part.as_bytes().first().copied();
+                if quote == Some(b'"') || quote == Some(b'\'') {
+                    let qch = quote.unwrap() as char;
+                    let inner = &val_part[1..];
+                    if let Some(end) = inner.find(qch) {
+                        let candidate = inner[..end].trim();
+                        if is_safe_rel_path(candidate) {
+                            return Some(candidate.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        search_from = after;
+    }
+    None
+}
+
+fn find_xml_tag_body(xml_lower: &str, xml_orig: &str, tag_lower: &str) -> Option<String> {
+    let open = format!("<{tag_lower}>");
+    let close = format!("</{tag_lower}>");
+    let start = xml_lower.find(&open)? + open.len();
+    let end = start + xml_lower[start..].find(&close)?;
+    let candidate = xml_orig[start..end].trim();
+    is_safe_rel_path(candidate).then(|| candidate.to_string())
+}
+
+/// Extracts the relative icon asset path declared in an `AppxManifest.xml`.
+/// Prefers `Square44x44Logo`, then `Square30x30Logo`, then `<Logo>`.
+pub fn parse_appx_logo_rel_path(manifest_xml: &str) -> Option<String> {
+    let lower = manifest_xml.to_ascii_lowercase();
+    find_xml_attr_value(&lower, manifest_xml, "square44x44logo")
+        .or_else(|| find_xml_attr_value(&lower, manifest_xml, "square30x30logo"))
+        .or_else(|| find_xml_tag_body(&lower, manifest_xml, "logo"))
+}
+
+fn find_appx_manifest(exe_path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let exe_dir = exe_path.parent()?;
+    for root in [Some(exe_dir), exe_dir.parent()].into_iter().flatten() {
+        let manifest = root.join("AppxManifest.xml");
+        if manifest.is_file() {
+            return Some((root.to_path_buf(), manifest));
+        }
+    }
+    None
+}
+
+fn score_appx_logo_candidate(qualifiers_lower: &str, prefer_light_surface: bool) -> i32 {
+    if qualifiers_lower.is_empty() {
+        return 50;
+    }
+    let mut score = 0i32;
+    if qualifiers_lower.contains("contrast-black") || qualifiers_lower.contains("contrast-white") {
+        score -= 1000;
+    }
+    let has_light_unplated = qualifiers_lower.contains("altform-lightunplated");
+    let has_unplated = qualifiers_lower.contains("altform-unplated");
+    let has_theme_light = qualifiers_lower.contains("theme-light");
+    let has_theme_dark = qualifiers_lower.contains("theme-dark");
+    if prefer_light_surface {
+        if has_light_unplated {
+            score += 300;
+        } else if has_theme_light {
+            score += 150;
+        } else if has_unplated {
+            score += 120;
+        }
+        if has_theme_dark {
+            score -= 150;
+        }
+    } else {
+        if has_unplated {
+            score += 300;
+        } else if has_theme_dark {
+            score += 150;
+        }
+        if has_light_unplated {
+            score -= 200;
+        }
+        if has_theme_light {
+            score -= 150;
+        }
+    }
+    for tok in qualifiers_lower.split(['_', '.']) {
+        score += match tok {
+            "targetsize-32" => 120,
+            "targetsize-48" => 115,
+            "targetsize-64" => 105,
+            "targetsize-24" => 95,
+            "targetsize-96" | "targetsize-128" | "targetsize-256" => 80,
+            "targetsize-16" | "targetsize-20" => 40,
+            "scale-200" => 100,
+            "scale-150" => 95,
+            "scale-125" => 90,
+            "scale-100" => 80,
+            "scale-400" => 75,
+            _ => 0,
+        };
+    }
+    score
+}
+
+/// Picks the best matching icon asset in a package root for the given relative manifest logo path.
+pub fn pick_best_appx_logo_file(
+    pkg_root: &Path,
+    rel_logo: &str,
+    prefer_light_surface: bool,
+) -> Option<PathBuf> {
+    if !is_safe_rel_path(rel_logo) {
+        return None;
+    }
+    let normalized = rel_logo.trim().replace('\\', "/");
+    let rel_path = Path::new(&normalized);
+    let stem_lower = rel_path.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    let dir = match rel_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => pkg_root.join(p),
+        _ => pkg_root.to_path_buf(),
+    };
+    let mut best: Option<(i32, String, PathBuf)> = None;
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            let ext_lower = ext.to_ascii_lowercase();
+            if !matches!(ext_lower.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+                continue;
+            }
+            let Some(file_stem) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let file_stem_lower = file_stem.to_ascii_lowercase();
+            let qualifiers = if file_stem_lower == stem_lower {
+                ""
+            } else if let Some(rest) = file_stem_lower.strip_prefix(&format!("{stem_lower}.")) {
+                rest
+            } else {
+                continue;
+            };
+            let score = score_appx_logo_candidate(qualifiers, prefer_light_surface);
+            let name_lower = path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            let is_better = match &best {
+                None => true,
+                Some((best_score, best_name, _)) => {
+                    score > *best_score || (score == *best_score && name_lower < *best_name)
+                }
+            };
+            if is_better {
+                best = Some((score, name_lower, path));
+            }
+        }
+    }
+    if let Some((_, _, path)) = best {
+        return Some(path);
+    }
+    let fallback = pkg_root.join(rel_path);
+    fallback.is_file().then_some(fallback)
+}
+
+/// Loads and premultiplies a packaged UWP/MSIX app icon from its `AppxManifest.xml`.
+pub fn load_appx_icon_bgra(
+    exe_path: &Path,
+    size: u32,
+    prefer_light_surface: bool,
+) -> Option<Vec<u8>> {
+    if size == 0 {
+        return None;
+    }
+    let (pkg_root, manifest_path) = find_appx_manifest(exe_path)?;
+    let meta = std::fs::metadata(&manifest_path).ok()?;
+    if meta.len() > 256 * 1024 {
+        return None;
+    }
+    let xml = std::fs::read_to_string(&manifest_path).ok()?;
+    let rel_logo = parse_appx_logo_rel_path(&xml)?;
+    let logo_path = pick_best_appx_logo_file(&pkg_root, &rel_logo, prefer_light_surface)?;
+    let bytes = std::fs::read(&logo_path).ok()?;
+    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let (src_w, src_h) = img.dimensions();
+    if src_w == 0 || src_h == 0 {
+        return None;
+    }
+    let scale = (size as f32 / src_w as f32).min(size as f32 / src_h as f32);
+    let dst_w = ((src_w as f32 * scale).round() as u32).clamp(1, size);
+    let dst_h = ((src_h as f32 * scale).round() as u32).clamp(1, size);
+    let resized =
+        image::imageops::resize(&img, dst_w, dst_h, image::imageops::FilterType::Triangle);
+    let mut canvas = image::RgbaImage::new(size, size);
+    let ox = i64::from((size - dst_w) / 2);
+    let oy = i64::from((size - dst_h) / 2);
+    image::imageops::overlay(&mut canvas, &resized, ox, oy);
+    Some(crate::surface::rgba_to_premul_bgra(canvas.as_raw()))
 }
 
 fn wide_null(s: &str) -> Vec<u16> {
@@ -173,6 +440,9 @@ pub fn extract_file_icon_bgra(command: &str, size: u32) -> Option<Vec<u8>> {
     if cmd.is_empty() || size == 0 {
         return None;
     }
+    if let Some(bgra) = load_appx_icon_bgra(Path::new(cmd), size, theme::active().is_light) {
+        return Some(bgra);
+    }
     let cmd_w = wide_null(cmd);
     unsafe {
         if let Some(guard) = sh_file_icon(&cmd_w) {
@@ -199,46 +469,16 @@ pub fn extract_file_icon_bgra(command: &str, size: u32) -> Option<Vec<u8>> {
     }
 }
 
-unsafe fn resolve_window_hicon(hwnd: HWND) -> Option<IconGuard> {
-    if let Some(h) = query_wm_icon(hwnd, ICON_BIG)
+unsafe fn query_window_direct_hicon(hwnd: HWND) -> Option<IconGuard> {
+    query_wm_icon(hwnd, ICON_BIG)
         .or_else(|| query_wm_icon(hwnd, ICON_SMALL2))
         .or_else(|| query_wm_icon(hwnd, ICON_SMALL))
         .or_else(|| query_class_icon(hwnd, GCLP_HICON))
         .or_else(|| query_class_icon(hwnd, GCLP_HICONSM))
-    {
-        return Some(IconGuard {
+        .map(|h| IconGuard {
             hicon: h,
             owned: false,
-        });
-    }
-
-    // For UWP apps hosted inside ApplicationFrameHost, resolve the inner CoreWindow exe first.
-    let target_hwnd = FindWindowExW(
-        hwnd,
-        HWND::default(),
-        w!("Windows.UI.Core.CoreWindow"),
-        PCWSTR::null(),
-    )
-    .ok()
-    .filter(|h| !h.0.is_null())
-    .unwrap_or(hwnd);
-    let exe_w = process_exe_wide(target_hwnd).or_else(|| process_exe_wide(hwnd))?;
-    let mut shfi = SHFILEINFOW::default();
-    let ok = SHGetFileInfoW(
-        PCWSTR(exe_w.as_ptr()),
-        FILE_FLAGS_AND_ATTRIBUTES(0),
-        Some(&mut shfi),
-        size_of::<SHFILEINFOW>() as u32,
-        SHGFI_ICON | SHGFI_LARGEICON,
-    );
-    if ok != 0 && !shfi.hIcon.0.is_null() {
-        Some(IconGuard {
-            hicon: shfi.hIcon,
-            owned: true,
         })
-    } else {
-        None
-    }
 }
 
 unsafe fn rasterize_hicon(hicon: HICON, size: u32) -> Option<Vec<u8>> {
@@ -334,7 +574,21 @@ pub fn extract_window_icon_bgra(hwnd_raw: isize, size: u32) -> Option<Vec<u8>> {
         if !IsWindow(hwnd).as_bool() {
             return None;
         }
-        let guard = resolve_window_hicon(hwnd)?;
+        if let Some(guard) = query_window_direct_hicon(hwnd) {
+            return rasterize_hicon(guard.hicon, size);
+        }
+        let target_hwnd = resolve_uwp_child_hwnd(hwnd);
+        let exe_w = process_exe_wide(target_hwnd).or_else(|| process_exe_wide(hwnd))?;
+        let slice = exe_w.strip_suffix(&[0]).unwrap_or(&exe_w);
+        let exe_str = String::from_utf16_lossy(slice);
+        if !exe_str.trim().is_empty() {
+            if let Some(bgra) =
+                load_appx_icon_bgra(Path::new(&exe_str), size, theme::active().is_light)
+            {
+                return Some(bgra);
+            }
+        }
+        let guard = sh_file_icon(&exe_w)?;
         rasterize_hicon(guard.hicon, size)
     }
 }
@@ -443,4 +697,116 @@ pub(crate) fn draw_app_icon(
         glyph_color,
         TextAlign::Center,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_tmp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "frostbar_uwp_icon_{tag}_{}_{}",
+            std::process::id(),
+            nanos
+        ))
+    }
+
+    #[test]
+    fn parse_appx_logo_rel_path_extracts_square44_fallback_logo_and_rejects_traversal() {
+        let xml_sq44 = r#"<Package><Properties><Logo>images\store.png</Logo></Properties><Applications><Application><uap:VisualElements Square44x44Logo="Images\logo.png" /></Application></Applications></Package>"#;
+        assert_eq!(
+            parse_appx_logo_rel_path(xml_sq44).as_deref(),
+            Some(r"Images\logo.png")
+        );
+
+        let xml_logo_only =
+            r#"<Package><Properties><Logo>images\fallback.png</Logo></Properties></Package>"#;
+        assert_eq!(
+            parse_appx_logo_rel_path(xml_logo_only).as_deref(),
+            Some(r"images\fallback.png")
+        );
+
+        let xml_traversal = r#"<Package><Applications><Application><uap:VisualElements Square44x44Logo="..\secret.png" /></Application></Applications></Package>"#;
+        assert_eq!(parse_appx_logo_rel_path(xml_traversal), None);
+    }
+
+    #[test]
+    fn pick_best_appx_logo_file_prefers_dark_or_light_unplated_and_skips_contrast() {
+        let dir = unique_tmp_dir("pick");
+        let imgs = dir.join("images");
+        std::fs::create_dir_all(&imgs).unwrap();
+        for name in [
+            "logo.png",
+            "logo.scale-200_altform-unplated.png",
+            "logo.scale-200_altform-lightunplated.png",
+            "logo.contrast-black_scale-200.png",
+            "logo.contrast-white_scale-200.png",
+        ] {
+            std::fs::write(imgs.join(name), b"stub").unwrap();
+        }
+
+        let dark_pick = pick_best_appx_logo_file(&dir, r"Images\logo.png", false)
+            .expect("dark pick should exist");
+        assert_eq!(
+            dark_pick.file_name().and_then(|n| n.to_str()),
+            Some("logo.scale-200_altform-unplated.png")
+        );
+
+        let light_pick = pick_best_appx_logo_file(&dir, r"Images\logo.png", true)
+            .expect("light pick should exist");
+        assert_eq!(
+            light_pick.file_name().and_then(|n| n.to_str()),
+            Some("logo.scale-200_altform-lightunplated.png")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_appx_icon_bgra_decodes_resizes_and_premultiplies_png() {
+        let dir = unique_tmp_dir("decode");
+        let imgs = dir.join("images");
+        std::fs::create_dir_all(&imgs).unwrap();
+        std::fs::write(
+            dir.join("AppxManifest.xml"),
+            r#"<Package><Applications><Application><uap:VisualElements Square44x44Logo="images\logo.png" /></Application></Applications></Package>"#,
+        )
+        .unwrap();
+        // 44x44 semi-transparent pure red image (RGBA = 255, 0, 0, 128)
+        let src = image::RgbaImage::from_pixel(44, 44, image::Rgba([255, 0, 0, 128]));
+        src.save(imgs.join("logo.scale-200_altform-unplated.png"))
+            .unwrap();
+
+        let fake_exe = dir.join("FakeUwp.exe");
+        let bgra = load_appx_icon_bgra(&fake_exe, 32, false).expect("should decode UWP icon");
+        assert_eq!(bgra.len(), 32 * 32 * 4);
+        let mid = (16 * 32 + 16) * 4;
+        assert_eq!(bgra[mid + 3], 128);
+        assert!((bgra[mid + 2] as i32 - 128).abs() <= 2); // premultiplied R
+        assert_eq!(bgra[mid + 1], 0);
+        assert_eq!(bgra[mid], 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let settings_exe = Path::new(r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe");
+        if settings_exe.is_file() {
+            let s_bgra = load_appx_icon_bgra(settings_exe, 32, false)
+                .expect("SystemSettings.exe Appx icon should load");
+            assert_eq!(s_bgra.len(), 32 * 32 * 4);
+            let visible = s_bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 20)
+                .count();
+            assert!(
+                visible > 20,
+                "expected visible pixels in SystemSettings icon"
+            );
+        }
+    }
 }

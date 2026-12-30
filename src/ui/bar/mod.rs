@@ -461,6 +461,10 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     };
     theme::with_surface_tone(bar_is_light, || {
         let th = theme::active();
+        if bw.app_icon_light != Some(th.is_light) {
+            bw.app_icon_bmps.clear();
+            bw.app_icon_light = Some(th.is_light);
+        }
         let surf = &bw.surface;
         surf.set_glass_pointer(if th.liquid_glass {
             bw.glass_pointer.glass_pointer()
@@ -776,6 +780,10 @@ pub fn render_viz_only(state: &AppState, bw: &mut BarWindow) -> bool {
 
     theme::with_surface_tone(bar_is_light, || {
         let th = theme::active();
+        if bw.app_icon_light != Some(th.is_light) {
+            bw.app_icon_bmps.clear();
+            bw.app_icon_light = Some(th.is_light);
+        }
         let surf = &bw.surface;
         surf.set_glass_pointer(None);
         surf.set_glass_press(None);

@@ -147,6 +147,7 @@ pub fn process_app_icon(process_name: &str) -> &'static str {
         "outlook" | "olk" | "thunderbird" => APP_MAIL,
         "obsidian" | "notion" | "winword" | "excel" | "powerpnt" | "notepad" | "acrobat"
         | "sumatrapdf" => APP_DOC,
+        "systemsettings" => COG,
         _ => APP_DEFAULT,
     }
 }

@@ -76,6 +76,7 @@ fn process_app_icon_maps_known_and_unknown() {
     assert_eq!(process_app_icon("vlc.exe"), icons::APP_VIDEO);
     assert_eq!(process_app_icon("outlook.exe"), icons::APP_MAIL);
     assert_eq!(process_app_icon("Obsidian.exe"), icons::APP_DOC);
+    assert_eq!(process_app_icon("SystemSettings.exe"), icons::COG);
     assert_eq!(process_app_icon("unknown.exe"), icons::APP_DEFAULT);
     assert_eq!(process_app_icon(""), icons::APP_DEFAULT);
 }
