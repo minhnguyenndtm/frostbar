@@ -105,7 +105,6 @@ impl WmTree {
             binding_modes,
             monitors: monitors_out,
             prev_workspace: self.prev_workspace.clone(),
-            last_focused_ws: self.focused_workspace_name(),
             mru_hwnds: self.mru_hwnds.clone(),
             on_desk: self.is_focused_monitor_on_desk(),
             marks: self.marks.clone(),

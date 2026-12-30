@@ -58,7 +58,7 @@ pub(super) fn draw_viz_bars(surf: &LayeredSurface, viz_bars: &[u8; 8], x0: f32, 
             th.accent_sky
         } else {
             D2D1_COLOR_F {
-                a: 0.72,
+                a: if th.is_light { 1.0 } else { 0.88 },
                 ..th.accent_sky
             }
         };
@@ -442,7 +442,7 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
         hits.push(HitRect {
             rect: pr,
             action: HitAction::PomodoroToggle,
-            tooltip: Some("Pomodoro: Click start/pause · Right-click reset".into()),
+            tooltip: Some(s.pomodoro_tip.into()),
         });
         cx += pomodoro_w;
         need_div = true;

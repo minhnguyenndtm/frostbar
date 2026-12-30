@@ -39,7 +39,6 @@ pub const fn disk_severity(pct: u8) -> DiskSeverity {
 
 #[derive(Clone, Debug)]
 pub struct FilteredSystemGroup<'a> {
-    pub ws_name: &'a str,
     pub ws_label: &'a str,
     pub windows: Vec<&'a WmWindow>,
 }
@@ -58,7 +57,6 @@ pub fn filter_system_windows<'a>(wm: &'a WmState, query: &str) -> Vec<FilteredSy
             let ws_label = ws.display_name.as_deref().unwrap_or(ws_name);
             if terms.is_empty() {
                 out.push(FilteredSystemGroup {
-                    ws_name,
                     ws_label,
                     windows: ws.windows.iter().collect(),
                 });
@@ -83,7 +81,6 @@ pub fn filter_system_windows<'a>(wm: &'a WmState, query: &str) -> Vec<FilteredSy
                 .collect();
             if !matched.is_empty() {
                 out.push(FilteredSystemGroup {
-                    ws_name,
                     ws_label,
                     windows: matched,
                 });
@@ -378,7 +375,15 @@ pub fn render(
             lbl,
             tr_rect,
             FontKind::Small11,
-            if active { th.text_bright } else { th.text_dim },
+            if active {
+                if th.liquid_glass {
+                    th.prominent_text
+                } else {
+                    th.text_bright
+                }
+            } else {
+                th.text_muted
+            },
             TextAlign::Center,
         );
         crate::ui::popups::common::push_hit(
@@ -644,7 +649,7 @@ pub fn render(
                         bottom: thumb_y + thumb_h,
                     },
                     2.0,
-                    with_alpha(th.accent_cyan, 0.35),
+                    crate::ui::popups::common::scrollbar_color(&th),
                 );
             }
         }
@@ -958,14 +963,36 @@ pub fn render(
                             right: xr.left - 4.0,
                             bottom: row_r.top + 29.0,
                         };
-                        surf.fill_rounded_rect(min_r, 4.0, th.paused_bg);
-                        surf.stroke_rounded_rect(min_r, 4.0, th.paused_border, 1.0, None);
+                        surf.fill_rounded_rect(
+                            min_r,
+                            4.0,
+                            if on_apple_sel {
+                                theme::rgba(0, 0, 0, 0.22)
+                            } else {
+                                th.paused_bg
+                            },
+                        );
+                        surf.stroke_rounded_rect(
+                            min_r,
+                            4.0,
+                            if on_apple_sel {
+                                theme::rgba(255, 255, 255, 0.36)
+                            } else {
+                                th.paused_border
+                            },
+                            1.0,
+                            None,
+                        );
                         surf.draw_text(
                             ctx,
                             "MIN",
                             min_r,
                             FontKind::Small10Semi,
-                            th.accent_warn,
+                            if on_apple_sel {
+                                th.prominent_text
+                            } else {
+                                th.accent_warn
+                            },
                             TextAlign::Center,
                         );
                         text_right = min_r.left - 6.0;
@@ -1006,7 +1033,7 @@ pub fn render(
                         },
                         FontKind::Small10,
                         if on_apple_sel {
-                            theme::rgba(255, 255, 255, 0.84)
+                            th.prominent_text
                         } else {
                             th.text_muted
                         },
@@ -1103,7 +1130,7 @@ pub fn render(
                 bottom: thumb_y + thumb_h,
             },
             2.0,
-            with_alpha(th.accent_cyan, 0.35),
+            crate::ui::popups::common::scrollbar_color(&th),
         );
     }
 

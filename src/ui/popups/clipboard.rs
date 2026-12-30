@@ -157,8 +157,12 @@ pub fn render(
             s.clip_clear,
             clear_r,
             FontKind::Small11,
-            if hov && !th.liquid_glass {
-                th.accent_danger
+            if hov {
+                if th.liquid_glass {
+                    th.prominent_text
+                } else {
+                    th.accent_danger
+                }
             } else {
                 th.text
             },
@@ -379,7 +383,7 @@ pub fn render(
                     Lang::En => format!("{n} files"),
                 }
             } else if swatch_rgb.is_some() {
-                "COLOR".into()
+                s.clip_color_badge.into()
             } else {
                 format_bytes_short(entry.text.len())
             };
@@ -475,7 +479,9 @@ pub fn render(
                     },
                     pin_r,
                     FontKind::Icon13,
-                    if entry.pinned {
+                    if on_apple_sel {
+                        th.prominent_text
+                    } else if entry.pinned {
                         th.accent_warn
                     } else {
                         th.text_muted
@@ -488,7 +494,13 @@ pub fn render(
                     del_r,
                     FontKind::Icon13,
                     if del_hov {
-                        th.accent_danger
+                        if th.liquid_glass {
+                            th.prominent_text
+                        } else {
+                            th.accent_danger
+                        }
+                    } else if on_apple_sel {
+                        th.prominent_text
                     } else {
                         th.text_muted
                     },
@@ -648,7 +660,7 @@ pub fn render(
                     bottom: thumb_y + thumb_h,
                 },
                 2.0,
-                th.border_subtle,
+                common::scrollbar_color(&th),
             );
         }
     }

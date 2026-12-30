@@ -36,7 +36,7 @@ impl LayeredSurface {
                         .is_some_and(|(k, _)| *k == key);
                     if !ready {
                         let prep = lens::PreparedGlassSource::prepare_from_bgra(
-                            key, cap.width, cap.height, &cap.bgra, variant, is_light,
+                            cap.width, cap.height, &cap.bgra, variant, is_light,
                         )?;
                         *self.prepared_glass.borrow_mut() = Some((key, prep));
                         self.lens_cache.borrow_mut().clear();
@@ -73,11 +73,11 @@ impl LayeredSurface {
         if !ready {
             let prep = if is_bar {
                 lens::PreparedGlassSource::prepare_crop_from_bgra(
-                    key, src_w, src_h, src_bgra, band_v0, band_v1, variant, is_light,
+                    src_w, src_h, src_bgra, band_v0, band_v1, variant, is_light,
                 )?
             } else {
                 lens::PreparedGlassSource::prepare_from_bgra(
-                    key, src_w, src_h, src_bgra, variant, is_light,
+                    src_w, src_h, src_bgra, variant, is_light,
                 )?
             };
             *self.prepared_glass.borrow_mut() = Some((key, prep));
@@ -368,12 +368,11 @@ impl LayeredSurface {
         let frac = fraction.clamp(0.0, 1.0);
         let fill_w = if frac <= 0.001 {
             0.0
+        } else if !icon.is_empty() {
+            let min_fill = h.min(tw_total);
+            min_fill + (tw_total - min_fill) * frac
         } else {
-            let min_fill = if !icon.is_empty() {
-                h.min(tw_total)
-            } else {
-                (r * 2.0).min(tw_total)
-            };
+            let min_fill = (r * 2.0).min(tw_total);
             (tw_total * frac).max(min_fill)
         };
         let fill_rect = D2D_RECT_F {
@@ -397,9 +396,9 @@ impl LayeredSurface {
         let track_border = if system_high_contrast() {
             th.text_muted
         } else if th.is_light {
-            theme::rgba(15, 20, 28, 0.16)
+            theme::rgba(15, 20, 28, 0.34)
         } else {
-            theme::rgba(255, 255, 255, 0.18)
+            theme::rgba(255, 255, 255, 0.34)
         };
         self.fill_rounded_rect(track_rect, r, track_bg);
         self.stroke_rounded_rect(track_rect, r, track_border, 1.0, None);

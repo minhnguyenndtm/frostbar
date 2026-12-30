@@ -567,7 +567,7 @@ pub fn draw_content(
     if th.liquid_glass {
         surf.draw_glass_control(
             search_r,
-            10.0,
+            11.0,
             if popup.overview_search_active {
                 GlassControlStyle::Hover
             } else {
@@ -575,9 +575,9 @@ pub fn draw_content(
             },
         );
         if popup.overview_search_active {
-            surf.stroke_rounded_rect(search_r, 10.0, th.accent_cyan, 1.25, None);
+            surf.stroke_rounded_rect(search_r, 11.0, th.accent_cyan, 1.25, None);
         } else if !is_empty_q || search_hover {
-            surf.stroke_rounded_rect(search_r, 10.0, th.pill_focused_border, 1.0, None);
+            surf.stroke_rounded_rect(search_r, 11.0, th.pill_focused_border, 1.0, None);
         }
     } else {
         let border = if popup.overview_search_active {
@@ -837,7 +837,7 @@ pub fn draw_content(
                     if th.liquid_glass {
                         surf.draw_glass_control(
                             card_r,
-                            11.0,
+                            12.0,
                             if ws.has_focus {
                                 GlassControlStyle::Hover
                             } else {
@@ -847,7 +847,7 @@ pub fn draw_content(
                         if ws.has_focus {
                             surf.stroke_rounded_rect(
                                 card_r,
-                                11.0,
+                                12.0,
                                 th.ws_focused_border,
                                 1.25,
                                 None,
@@ -855,7 +855,7 @@ pub fn draw_content(
                         } else if ws.is_displayed {
                             surf.stroke_rounded_rect(
                                 card_r,
-                                11.0,
+                                12.0,
                                 th.pill_focused_border,
                                 1.0,
                                 None,
@@ -892,13 +892,22 @@ pub fn draw_content(
                         );
                     }
 
+                    // Meta on right: monitor tag + layout mode + window count
+                    let meta = match ws.monitor_tag.as_deref() {
+                        Some(mtag) => format!("{mtag} · {} · {}", ws.layout_tag, ws.windows.len()),
+                        None => format!("{} · {}", ws.layout_tag, ws.windows.len()),
+                    };
+                    let meta_w = ctx.measure_text(&meta, FontKind::Small10Semi) + 6.0;
+                    let meta_reserve = (meta_w + 18.0).min(card_w * 0.52);
+
                     // Workspace label pill
                     let badge_w =
                         (ctx.measure_text(&ws.label, FontKind::Small10Semi) + 14.0).max(28.0);
                     let badge_r = D2D_RECT_F {
                         left: card_r.left + 8.0,
                         top: card_r.top + 6.0,
-                        right: (card_r.left + 8.0 + badge_w).min(card_r.right - 72.0),
+                        right: (card_r.left + 8.0 + badge_w)
+                            .min((card_r.right - meta_reserve).max(card_r.left + 36.0)),
                         bottom: card_r.top + CARD_HEADER_H - 6.0,
                     };
                     surf.fill_rounded_rect(
@@ -942,16 +951,11 @@ pub fn draw_content(
                     if ws.has_notification {
                         let dot_x = badge_r.right + 7.0;
                         let dot_y = (badge_r.top + badge_r.bottom) * 0.5;
-                        if dot_x + 4.0 < card_r.right - 64.0 {
+                        if dot_x + 4.0 < card_r.right - meta_reserve + 6.0 {
                             surf.fill_circle(dot_x, dot_y, 3.2, th.accent_warn);
                         }
                     }
 
-                    // Meta on right: monitor tag + layout mode + window count
-                    let meta = match ws.monitor_tag.as_deref() {
-                        Some(mtag) => format!("{mtag} · {} · {}", ws.layout_tag, ws.windows.len()),
-                        None => format!("{} · {}", ws.layout_tag, ws.windows.len()),
-                    };
                     let meta_left = (badge_r.right + 14.0).min(card_r.right - 8.0);
                     surf.draw_text(
                         ctx,
@@ -1016,18 +1020,8 @@ pub fn draw_content(
                                 surf.draw_glass_control(empty_r, 7.0, GlassControlStyle::Prominent);
                             } else {
                                 surf.fill_rounded_rect(empty_r, 6.0, th.pill_focused_bg);
+                                surf.stroke_rounded_rect(empty_r, 6.0, th.accent_cyan, 1.5, None);
                             }
-                            surf.stroke_rounded_rect(
-                                empty_r,
-                                6.0,
-                                if th.liquid_glass {
-                                    th.ws_focused_border
-                                } else {
-                                    th.accent_cyan
-                                },
-                                1.5,
-                                None,
-                            );
                         } else if eh {
                             surf.fill_rounded_rect(empty_r, 6.0, th.card_hover);
                         }
@@ -1074,23 +1068,14 @@ pub fn draw_content(
                                 let bottom = wr.bottom.min(body_bottom);
                                 bottom > top && is_hover(D2D_RECT_F { top, bottom, ..wr })
                             };
+                            let on_apple_sel = is_selected && th.liquid_glass;
                             if is_selected {
                                 if th.liquid_glass {
                                     surf.draw_glass_control(wr, 7.0, GlassControlStyle::Prominent);
                                 } else {
                                     surf.fill_rounded_rect(wr, 6.0, th.pill_focused_bg);
+                                    surf.stroke_rounded_rect(wr, 6.0, th.accent_cyan, 1.5, None);
                                 }
-                                surf.stroke_rounded_rect(
-                                    wr,
-                                    6.0,
-                                    if th.liquid_glass {
-                                        th.ws_focused_border
-                                    } else {
-                                        th.accent_cyan
-                                    },
-                                    1.5,
-                                    None,
-                                );
                                 surf.fill_rounded_rect(
                                     D2D_RECT_F {
                                         left: wr.left + 2.0,
@@ -1099,7 +1084,11 @@ pub fn draw_content(
                                         bottom: wr.bottom - 6.0,
                                     },
                                     1.2,
-                                    th.accent_cyan,
+                                    if on_apple_sel {
+                                        th.prominent_text
+                                    } else {
+                                        th.accent_cyan
+                                    },
                                 );
                             } else if win.has_focus || wh {
                                 let row_bg = if win.has_focus {
@@ -1135,7 +1124,9 @@ pub fn draw_content(
                                 win.hwnd,
                                 &win.process_name,
                                 icon_r,
-                                if win.has_focus {
+                                if on_apple_sel {
+                                    th.prominent_text
+                                } else if win.has_focus {
                                     th.accent_cyan
                                 } else {
                                     th.text_muted
@@ -1150,14 +1141,36 @@ pub fn draw_content(
                                     right: text_right,
                                     bottom: wr.bottom - 6.0,
                                 };
-                                surf.fill_rounded_rect(min_r, 4.0, th.paused_bg);
-                                surf.stroke_rounded_rect(min_r, 4.0, th.paused_border, 1.0, None);
+                                surf.fill_rounded_rect(
+                                    min_r,
+                                    4.0,
+                                    if on_apple_sel {
+                                        theme::rgba(0, 0, 0, 0.22)
+                                    } else {
+                                        th.paused_bg
+                                    },
+                                );
+                                surf.stroke_rounded_rect(
+                                    min_r,
+                                    4.0,
+                                    if on_apple_sel {
+                                        theme::rgba(255, 255, 255, 0.36)
+                                    } else {
+                                        th.paused_border
+                                    },
+                                    1.0,
+                                    None,
+                                );
                                 surf.draw_text(
                                     ctx,
                                     "MIN",
                                     min_r,
                                     FontKind::Small10Semi,
-                                    th.accent_warn,
+                                    if on_apple_sel {
+                                        th.prominent_text
+                                    } else {
+                                        th.accent_warn
+                                    },
                                     TextAlign::Center,
                                 );
                                 text_right = min_r.left - 6.0;
@@ -1167,7 +1180,11 @@ pub fn draw_content(
                                     text_right - 4.0,
                                     (wr.top + wr.bottom) * 0.5,
                                     3.2,
-                                    th.accent_warn,
+                                    if on_apple_sel {
+                                        th.prominent_text
+                                    } else {
+                                        th.accent_warn
+                                    },
                                 );
                                 text_right -= 12.0;
                             }
@@ -1180,7 +1197,9 @@ pub fn draw_content(
                                 s.app_fallback
                             };
                             let text_left = wr.left + 34.0;
-                            let text_col = if win.is_minimized {
+                            let text_col = if on_apple_sel {
+                                th.prominent_text
+                            } else if win.is_minimized {
                                 th.text_muted
                             } else if win.has_focus {
                                 th.text_bright
@@ -1237,7 +1256,7 @@ pub fn draw_content(
                     bottom: ty + thumb_h,
                 },
                 2.0,
-                th.border_subtle,
+                common::scrollbar_color(&th),
             );
         }
     }

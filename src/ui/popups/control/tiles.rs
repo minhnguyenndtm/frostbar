@@ -228,7 +228,7 @@ pub(super) fn draw_quick_tiles(
         surf,
         hits,
         bt_r,
-        &format!("{bt_icon}  {bt_label}"),
+        &format!("{bt_icon} {bt_label}"),
         bt_active,
         is_hover(bt_r),
         is_apple,

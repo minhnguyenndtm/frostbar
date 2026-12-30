@@ -152,10 +152,6 @@ impl HoverPreviewWindow {
         }
     }
 
-    pub fn is_visible(&self) -> bool {
-        self.visible
-    }
-
     pub fn show(
         &mut self,
         ctx: &D2DContext,

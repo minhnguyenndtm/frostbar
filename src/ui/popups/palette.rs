@@ -314,7 +314,13 @@ pub fn render(
             let is_min = entry.badge == "MIN";
             let is_confirming = selected && popup.palette_confirm.as_ref() == Some(&entry.action);
             if is_confirming {
-                surf.stroke_rounded_rect(rr, 7.0, th.accent_danger, 1.5, None);
+                surf.stroke_rounded_rect(
+                    rr,
+                    if th.liquid_glass { 12.0 } else { 7.0 },
+                    th.accent_danger,
+                    1.5,
+                    None,
+                );
             }
             let badge_accent = match entry.badge.as_str() {
                 "CALC" | "RULE" | "PROC" | "TITLE" | "GEOM" | "SET" => Some(th.accent_teal),
@@ -328,10 +334,10 @@ pub fn render(
             surf.fill_rounded_rect(
                 badge_r,
                 4.0,
-                if is_min {
+                if on_apple_sel {
+                    theme::rgba(0, 0, 0, 0.22)
+                } else if is_min {
                     th.paused_bg
-                } else if on_apple_sel {
-                    theme::rgba(255, 255, 255, 0.22)
                 } else {
                     th.pill_bg
                 },
@@ -340,7 +346,7 @@ pub fn render(
                 badge_r,
                 4.0,
                 if on_apple_sel {
-                    theme::rgba(255, 255, 255, 0.42)
+                    theme::rgba(255, 255, 255, 0.36)
                 } else {
                     badge_accent.unwrap_or(if is_min {
                         th.paused_border
@@ -371,7 +377,7 @@ pub fn render(
             );
 
             let is_clip_item = entry.mode == PaletteMode::Clipboard
-                && matches!(entry.badge.as_str(), "CLIP" | "PIN");
+                && matches!(entry.badge.as_str(), "CLIP" | "PIN" | "IMG");
             let show_clip_btns = is_clip_item && (selected || hovered);
             let mut right_edge = badge_r.left - 8.0;
             let mut pin_r = None;
@@ -426,7 +432,9 @@ pub fn render(
                     },
                     pr,
                     FontKind::Icon13,
-                    if is_pinned {
+                    if on_apple_sel {
+                        th.prominent_text
+                    } else if is_pinned {
                         th.accent_warn
                     } else {
                         th.text_muted
@@ -637,7 +645,7 @@ pub fn render(
                 bottom: ty + thumb_h,
             },
             2.0,
-            th.border_subtle,
+            crate::ui::popups::common::scrollbar_color(&th),
         );
     }
 

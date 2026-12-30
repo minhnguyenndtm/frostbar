@@ -229,7 +229,7 @@ pub(super) fn draw_sliders(
                     right: track_r.right,
                     bottom: track_r.bottom,
                 };
-                push_hit(hits, drag_hit, HitAction::Slider(kind, track_r));
+                push_hit(hits, drag_hit, HitAction::Slider(kind, drag_hit));
                 push_hit(hits, icon_hit, mact);
             } else {
                 push_hit(hits, track_r, HitAction::Slider(kind, track_r));
@@ -244,28 +244,16 @@ pub(super) fn draw_sliders(
             bottom: row_y + 24.0,
         };
         if let Some(mact) = mute_action {
-            if th.liquid_glass {
-                surf.draw_glass_control(
-                    icon_r,
-                    12.0,
-                    if is_hover(icon_r) {
-                        GlassControlStyle::Hover
-                    } else {
-                        GlassControlStyle::Regular
-                    },
-                );
-            } else {
-                surf.fill_rounded_rect(
-                    icon_r,
-                    6.0,
-                    if is_hover(icon_r) {
-                        th.card_hover
-                    } else {
-                        th.card_bg
-                    },
-                );
-                surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
-            }
+            surf.fill_rounded_rect(
+                icon_r,
+                6.0,
+                if is_hover(icon_r) {
+                    th.card_hover
+                } else {
+                    th.card_bg
+                },
+            );
+            surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
             push_hit(hits, icon_r, mact);
         }
         surf.draw_text(
@@ -351,7 +339,7 @@ pub(super) fn draw_sliders(
             icons::VOL_HIGH
         };
         let vt = if d.is_muted {
-            "Mute".to_string()
+            s.muted_short.to_string()
         } else {
             format!("{}%", d.volume)
         };
@@ -393,7 +381,7 @@ pub(super) fn draw_sliders(
             icons::MIC
         };
         let vt = if d.is_muted {
-            "Mute".to_string()
+            s.muted_short.to_string()
         } else {
             format!("{}%", d.volume)
         };

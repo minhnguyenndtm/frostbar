@@ -127,7 +127,6 @@ fn populated_state(lang: Lang) -> Arc<AppState> {
                 ],
             }],
             prev_workspace: None,
-            last_focused_ws: None,
             ..Default::default()
         };
     }

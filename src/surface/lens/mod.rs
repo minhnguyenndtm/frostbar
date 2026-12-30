@@ -14,7 +14,6 @@ const FULL_RES_BLUR_MAX_PX: usize = 16_384;
 /// Uses 3-pass separable integer box blur on a 0.5x buffer for large surfaces so popup opening
 /// stays snappy even under `opt-level = "s"`.
 pub struct PreparedGlassSource {
-    pub source_key: u64,
     pub width: u32,
     pub height: u32,
     /// Vertical slice `[v_origin, v_origin + v_span]` of the full source represented by this buffer.
@@ -324,21 +323,19 @@ fn apply_vibrancy_in_place(bgra: &mut [u8], boost: f32) {
 impl PreparedGlassSource {
     /// Blur a full BGRA buffer once into interior + sharper edge buffers.
     pub fn prepare_from_bgra(
-        source_key: u64,
         src_w: u32,
         src_h: u32,
         bgra: &[u8],
         variant: GlassVariant,
         is_light: bool,
     ) -> Option<Self> {
-        Self::prepare_crop_from_bgra(source_key, src_w, src_h, bgra, 0.0, 1.0, variant, is_light)
+        Self::prepare_crop_from_bgra(src_w, src_h, bgra, 0.0, 1.0, variant, is_light)
     }
 
     /// Blur only a horizontal band `[v0, v1]` (with blur padding) so the 3 Bar islands share one
     /// fast blur pass without processing the unused lower wallpaper.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare_crop_from_bgra(
-        source_key: u64,
         src_w: u32,
         src_h: u32,
         bgra: &[u8],
@@ -391,7 +388,6 @@ impl PreparedGlassSource {
         apply_vibrancy_in_place(&mut interior_bgra, int_boost);
         apply_vibrancy_in_place(&mut edge_bgra, edge_boost);
         Some(Self {
-            source_key,
             width: bw,
             height: bh,
             v_origin: y0 as f32 / src_h as f32,

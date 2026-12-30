@@ -42,10 +42,10 @@ fn lens_corners_are_transparent_and_clear_is_less_veiled_than_tinted() {
         }
     }
     let clear_src =
-        PreparedGlassSource::prepare_from_bgra(1, 64, 64, &bgra, GlassVariant::Clear, false)
+        PreparedGlassSource::prepare_from_bgra(64, 64, &bgra, GlassVariant::Clear, false)
             .expect("clear prepare");
     let tinted_src =
-        PreparedGlassSource::prepare_from_bgra(2, 64, 64, &bgra, GlassVariant::Tinted, false)
+        PreparedGlassSource::prepare_from_bgra(64, 64, &bgra, GlassVariant::Tinted, false)
             .expect("tinted prepare");
 
     let clear = render_refracted_lens_bgra(
@@ -131,7 +131,6 @@ fn cropped_band_prepare_matches_bar_uv_region() {
         }
     }
     let band = PreparedGlassSource::prepare_crop_from_bgra(
-        7,
         80,
         60,
         &bgra,

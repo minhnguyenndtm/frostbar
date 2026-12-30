@@ -239,6 +239,7 @@ pub(super) fn measure_center(
 pub(super) fn measure_right(
     ctx: &D2DContext,
     bw: &mut BarWindow,
+    s: &crate::core::i18n::Strings,
     sys: &SysInfoState,
     audio_def: Option<&AudioDevice>,
     tray_count: usize,
@@ -256,7 +257,7 @@ pub(super) fn measure_right(
     let vol_text = audio_def
         .map(|d| {
             if d.is_muted {
-                "Mute".to_string()
+                s.muted_short.to_string()
             } else {
                 format!("{}%", d.volume)
             }

@@ -642,8 +642,8 @@ pub fn draw_content(
             bottom: body_top + SEARCH_BAR_H,
         };
         if th.liquid_glass {
-            surf.draw_glass_control(search_r, 10.0, GlassControlStyle::Container);
-            surf.stroke_rounded_rect(search_r, 10.0, with_alpha(th.accent_cyan, 0.55), 1.0, None);
+            surf.draw_glass_control(search_r, 11.0, GlassControlStyle::Container);
+            surf.stroke_rounded_rect(search_r, 11.0, with_alpha(th.accent_cyan, 0.55), 1.0, None);
         } else {
             surf.fill_rounded_rect(search_r, 7.0, th.input_bg);
             surf.stroke_rounded_rect(search_r, 7.0, th.accent_cyan, 1.1, None);
@@ -1041,7 +1041,7 @@ pub fn draw_content(
                 bottom: ty + thumb_h,
             },
             2.0,
-            th.border_subtle,
+            crate::ui::popups::common::scrollbar_color(&th),
         );
     }
 
@@ -1103,8 +1103,12 @@ pub fn draw_content(
         FontKind::Small10Semi,
         if !can_copy {
             th.text_dim
-        } else if copy_hov && !th.liquid_glass {
-            th.accent_cyan
+        } else if copy_hov {
+            if th.liquid_glass {
+                th.prominent_text
+            } else {
+                th.accent_cyan
+            }
         } else {
             th.text_bright
         },

@@ -1,4 +1,3 @@
-use windows::core::Interface;
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
@@ -281,7 +280,6 @@ impl LayeredSurface {
             self.set_color(stroke_color);
             self.target
                 .DrawGeometry(&line_geo, &*self.brush, 2.0, &ctx.round_stroke);
-            let _ = line_geo.cast::<windows::core::IUnknown>();
         }
     }
 

@@ -7,6 +7,16 @@ use crate::surface::{
 };
 use crate::ui::{HitAction, HitRect};
 
+pub(crate) fn scrollbar_color(
+    th: &theme::ThemePalette,
+) -> windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F {
+    if th.is_light {
+        theme::rgba(15, 20, 28, 0.48)
+    } else {
+        theme::rgba(220, 230, 245, 0.52)
+    }
+}
+
 pub(crate) fn push_hit(hits: &mut Vec<HitRect>, rect: D2D_RECT_F, action: HitAction) {
     hits.push(HitRect {
         rect,
@@ -160,21 +170,31 @@ pub(crate) fn draw_toast(
             None,
         );
     }
-    surf.draw_text(
-        ctx,
-        &toast.text,
+    surf.fill_rounded_rect(
         D2D_RECT_F {
-            left: tr.left + 10.0,
-            top: tr.top,
-            right: tr.right - 10.0,
-            bottom: tr.bottom,
+            left: tr.left + 4.0,
+            top: tr.top + 5.0,
+            right: tr.left + 7.0,
+            bottom: tr.bottom - 5.0,
         },
-        FontKind::Small11,
+        1.5,
         if toast.is_error {
             th.accent_danger
         } else {
             th.accent_teal
         },
+    );
+    surf.draw_text(
+        ctx,
+        &toast.text,
+        D2D_RECT_F {
+            left: tr.left + 13.0,
+            top: tr.top,
+            right: tr.right - 10.0,
+            bottom: tr.bottom,
+        },
+        FontKind::Small11,
+        th.text_bright,
         TextAlign::Left,
     );
 }

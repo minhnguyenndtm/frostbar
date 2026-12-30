@@ -730,9 +730,9 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                                 }
                             } else if is_minimized {
                                 if icon_hov {
-                                    0.80
+                                    0.85
                                 } else {
-                                    0.42
+                                    0.65
                                 }
                             } else {
                                 1.0
@@ -781,8 +781,8 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                                 surf.fill_rounded_rect(bar, 1.0, th.accent_cyan);
                             } else if !is_minimized {
                                 let mut dot = th.text;
-                                dot.a = if icon_hov { 0.85 } else { 0.50 };
-                                surf.fill_circle(cx, pr.bottom - 2.0, 1.35, dot);
+                                dot.a = if icon_hov { 0.95 } else { 0.78 };
+                                surf.fill_circle(cx, pr.bottom - 2.0, 1.5, dot);
                             }
 
                             if win.has_notification && !is_focused {

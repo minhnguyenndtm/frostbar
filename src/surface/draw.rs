@@ -5,9 +5,10 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1Bitmap, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
+    ID2D1Bitmap, ID2D1StrokeStyle, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_BRUSH_PROPERTIES,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_BRUSH_PROPERTIES,
+    D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE,
+    D2D1_EXTEND_MODE_CLAMP, D2D1_ROUNDED_RECT,
 };
 use windows::Win32::Graphics::DirectWrite::{DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_RANGE};
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -21,11 +22,10 @@ pub fn char_indices_to_utf16_ranges(text: &str, match_indices: &[usize]) -> Vec<
     }
     let mut offsets: Vec<(u32, u32)> = Vec::new();
     let mut u16_pos = 0u32;
-    for (ci, ch) in text.chars().enumerate() {
+    for ch in text.chars() {
         let len = ch.len_utf16() as u32;
         offsets.push((u16_pos, len));
         u16_pos = u16_pos.saturating_add(len);
-        let _ = ci;
     }
     let mut sorted: Vec<usize> = match_indices
         .iter()
@@ -261,6 +261,51 @@ impl LayeredSurface {
 
     pub fn draw_bitmap(&self, bmp: &ID2D1Bitmap, rect: D2D_RECT_F) {
         self.draw_bitmap_opacity(bmp, rect, 1.0);
+    }
+
+    pub fn draw_bitmap_rounded(&self, bmp: &ID2D1Bitmap, rect: D2D_RECT_F, radius: f32) {
+        let dst_w = rect.right - rect.left;
+        let dst_h = rect.bottom - rect.top;
+        if dst_w <= 0.0 || dst_h <= 0.0 {
+            return;
+        }
+        let sz = unsafe { bmp.GetSize() };
+        if sz.width <= 0.0 || sz.height <= 0.0 {
+            self.draw_bitmap(bmp, rect);
+            return;
+        }
+        let bmp_props = D2D1_BITMAP_BRUSH_PROPERTIES {
+            extendModeX: D2D1_EXTEND_MODE_CLAMP,
+            extendModeY: D2D1_EXTEND_MODE_CLAMP,
+            interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+        };
+        let brush_props = D2D1_BRUSH_PROPERTIES {
+            opacity: 1.0,
+            transform: Matrix3x2 {
+                M11: dst_w / sz.width,
+                M12: 0.0,
+                M21: 0.0,
+                M22: dst_h / sz.height,
+                M31: rect.left,
+                M32: rect.top,
+            },
+        };
+        let rr = D2D1_ROUNDED_RECT {
+            rect,
+            radiusX: radius,
+            radiusY: radius,
+        };
+        let brush = unsafe {
+            self.target
+                .CreateBitmapBrush(bmp, Some(&bmp_props), Some(&brush_props))
+        };
+        if let Ok(brush) = brush {
+            unsafe {
+                self.target.FillRoundedRectangle(&rr, &brush);
+            }
+        } else {
+            self.draw_bitmap(bmp, rect);
+        }
     }
 
     pub fn draw_bitmap_opacity(&self, bmp: &ID2D1Bitmap, rect: D2D_RECT_F, opacity: f32) {

@@ -3,9 +3,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::Strings;
 use crate::core::state::AudioState;
 use crate::core::theme::{self, icons};
-use crate::surface::{
-    D2DContext, FontKind, GlassControlStyle, GlassKind, LayeredSurface, TextAlign,
-};
+use crate::surface::{D2DContext, FontKind, GlassKind, LayeredSurface, TextAlign};
 use crate::ui::{HitAction, HitRect, SliderKind};
 
 pub const SESSION_VOL_WHEEL_STEP: i32 = 5;
@@ -207,7 +205,7 @@ pub(super) fn draw_mixer(
                 icons::VOL_HIGH
             };
             let val_txt = if sess.is_muted {
-                "Mute".to_string()
+                s.muted_short.to_string()
             } else {
                 format!("{}%", sess.volume)
             };
@@ -234,17 +232,21 @@ pub(super) fn draw_mixer(
                 right: track_r.left + 26.0,
                 bottom: track_r.bottom.min(list_rect.bottom),
             };
-            let clipped_drag = D2D_RECT_F {
+            let drag_track_r = D2D_RECT_F {
                 left: track_r.left + 26.0,
-                top: track_r.top.max(list_rect.top),
-                right: track_r.right,
-                bottom: track_r.bottom.min(list_rect.bottom),
+                ..track_r
+            };
+            let clipped_drag = D2D_RECT_F {
+                left: drag_track_r.left,
+                top: drag_track_r.top.max(list_rect.top),
+                right: drag_track_r.right,
+                bottom: drag_track_r.bottom.min(list_rect.bottom),
             };
             if clipped_drag.bottom > clipped_drag.top {
                 push_mixer_hit(
                     hits,
                     clipped_drag,
-                    HitAction::Slider(SliderKind::AppSession(sess.id.clone()), track_r),
+                    HitAction::Slider(SliderKind::AppSession(sess.id.clone()), drag_track_r),
                     s.mixer_hint,
                 );
             }
@@ -272,20 +274,8 @@ pub(super) fn draw_mixer(
             bottom: icon_r.bottom.min(list_rect.bottom),
         };
         let hov = clipped_icon.bottom > clipped_icon.top && is_hover(clipped_icon);
-        if th.liquid_glass {
-            surf.draw_glass_control(
-                icon_r,
-                12.0,
-                if hov {
-                    GlassControlStyle::Hover
-                } else {
-                    GlassControlStyle::Regular
-                },
-            );
-        } else {
-            surf.fill_rounded_rect(icon_r, 6.0, if hov { th.card_hover } else { th.card_bg });
-            surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
-        }
+        surf.fill_rounded_rect(icon_r, 6.0, if hov { th.card_hover } else { th.card_bg });
+        surf.stroke_rounded_rect(icon_r, 6.0, th.border_subtle, 1.0, None);
         if clipped_icon.bottom > clipped_icon.top {
             push_mixer_hit(
                 hits,
@@ -355,7 +345,7 @@ pub(super) fn draw_mixer(
         );
 
         let vol_lbl = if sess.is_muted {
-            "Mute".to_string()
+            s.muted_short.to_string()
         } else {
             format!("{}%", sess.volume)
         };
@@ -405,7 +395,7 @@ pub(super) fn draw_mixer(
                 bottom: ty + thumb_h,
             },
             1.5,
-            th.border_subtle,
+            crate::ui::popups::common::scrollbar_color(&th),
         );
     }
 

@@ -36,7 +36,7 @@ pub const DIVIDER: D2D1_COLOR_F = rgba(148, 163, 184, 0.22);
 pub const TEXT: D2D1_COLOR_F = rgba(226, 232, 240, 1.0); // #E2E8F0
 pub const TEXT_BRIGHT: D2D1_COLOR_F = rgba(240, 249, 255, 1.0); // #F0F9FF
 pub const TEXT_MUTED: D2D1_COLOR_F = rgba(148, 163, 184, 1.0); // #94A3B8
-pub const TEXT_DIM: D2D1_COLOR_F = rgba(148, 163, 184, 0.35);
+pub const TEXT_DIM: D2D1_COLOR_F = rgba(148, 163, 184, 0.62);
 
 pub const ACCENT_CYAN: D2D1_COLOR_F = rgba(125, 207, 255, 1.0); // #7DCFFF
 pub const ACCENT_SKY: D2D1_COLOR_F = rgba(56, 189, 248, 1.0); // #38BDF8
@@ -72,7 +72,7 @@ pub const TOAST_OK_BG: D2D1_COLOR_F = rgba(45, 212, 191, 0.18);
 pub const TOAST_OK_BORDER: D2D1_COLOR_F = rgba(45, 212, 191, 0.45);
 pub const TOAST_ERR_BG: D2D1_COLOR_F = rgba(251, 113, 133, 0.18);
 pub const INPUT_BG: D2D1_COLOR_F = rgba(9, 13, 22, 0.85);
-pub const SLIDER_TRACK: D2D1_COLOR_F = rgba(148, 163, 184, 0.25);
+pub const SLIDER_TRACK: D2D1_COLOR_F = rgba(148, 163, 184, 0.58);
 pub const SLIDER_THUMB_BORDER: D2D1_COLOR_F = rgba(11, 18, 32, 1.0);
 pub const WP_OVERLAY_BG: D2D1_COLOR_F = rgba(5, 9, 18, 0.85);
 pub const WP_WEBP_BG: D2D1_COLOR_F = rgba(251, 191, 36, 0.90);

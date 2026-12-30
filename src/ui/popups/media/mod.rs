@@ -131,7 +131,7 @@ pub fn render(
     };
     if let Some((_, bmp)) = popup.media_art_bmp.as_ref() {
         surf.fill_rounded_rect(art_r, 10.0, th.card_bg);
-        surf.draw_bitmap(bmp, art_r);
+        surf.draw_bitmap_rounded(bmp, art_r, 10.0);
         surf.stroke_rounded_rect(art_r, 10.0, th.pill_focused_border, 1.0, None);
     } else {
         if th.liquid_glass {

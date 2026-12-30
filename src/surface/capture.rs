@@ -330,7 +330,6 @@ mod tests {
 
                 let t1 = Instant::now();
                 let prep = PreparedGlassSource::prepare_from_bgra(
-                    cap.rev,
                     cap.width,
                     cap.height,
                     &cap.bgra,

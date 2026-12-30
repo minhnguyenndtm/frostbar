@@ -75,7 +75,7 @@ struct ChoiceRow {
     key_path: &'static [&'static str],
     label: &'static str,
     current: &'static str,
-    options: &'static [ChoiceOption],
+    options: Vec<ChoiceOption>,
 }
 
 const LANG_OPTS: &[ChoiceOption] = &[
@@ -174,7 +174,13 @@ fn draw_switch(surf: &LayeredSurface, r: D2D_RECT_F, on: bool, hovered: bool) {
     } else {
         th.pill_bg
     };
-    let border = if on { th.accent_cyan } else { th.border_subtle };
+    let border = if on {
+        th.accent_cyan
+    } else if th.is_light {
+        theme::rgba(15, 20, 28, 0.34)
+    } else {
+        theme::rgba(255, 255, 255, 0.34)
+    };
     surf.fill_rounded_rect(r, rad, track);
     surf.stroke_rounded_rect(r, rad, border, 1.0, None);
     let pad = 2.5;
@@ -186,7 +192,15 @@ fn draw_switch(surf: &LayeredSurface, r: D2D_RECT_F, on: bool, hovered: bool) {
         right: kx + d,
         bottom: r.top + pad + d,
     };
-    surf.fill_rounded_rect(knob, d * 0.5, th.text_bright);
+    surf.fill_rounded_rect(
+        knob,
+        d * 0.5,
+        if on {
+            th.prominent_text
+        } else {
+            th.text_bright
+        },
+    );
 }
 
 fn draw_section_label(
@@ -570,13 +584,25 @@ pub fn draw_content(
                     key_path: &["language"],
                     label: tr(lang, "Language", "Ngôn ngữ"),
                     current: if lang == Lang::Vi { "vi" } else { "en" },
-                    options: LANG_OPTS,
+                    options: LANG_OPTS
+                        .iter()
+                        .map(|o| ChoiceOption {
+                            label: o.label,
+                            value: o.value,
+                        })
+                        .collect(),
                 },
                 ChoiceRow {
                     key_path: &["theme"],
                     label: tr(lang, "Theme preset", "Giao diện (Theme)"),
                     current: theme::ThemePreset::parse(&cfg.theme).as_str(),
-                    options: THEME_OPTS,
+                    options: THEME_OPTS
+                        .iter()
+                        .map(|o| ChoiceOption {
+                            label: o.label,
+                            value: o.value,
+                        })
+                        .collect(),
                 },
             ];
             if theme::ThemePreset::parse(&cfg.theme) == theme::ThemePreset::LiquidGlass {
@@ -584,13 +610,30 @@ pub fn draw_content(
                     key_path: &["glass_variant"],
                     label: tr(lang, "Glass variant", "Độ trong kính (Glass)"),
                     current: theme::GlassVariant::parse(&cfg.glass_variant).as_str(),
-                    options: GLASS_VARIANT_OPTS,
+                    options: GLASS_VARIANT_OPTS
+                        .iter()
+                        .map(|o| ChoiceOption {
+                            label: o.label,
+                            value: o.value,
+                        })
+                        .collect(),
                 });
                 rows.push(ChoiceRow {
                     key_path: &["glass_appearance"],
                     label: tr(lang, "Appearance", "Chế độ sáng / tối"),
                     current: theme::GlassAppearance::parse(&cfg.glass_appearance).as_str(),
-                    options: APPEARANCE_OPTS,
+                    options: APPEARANCE_OPTS
+                        .iter()
+                        .map(|o| ChoiceOption {
+                            label: match o.value {
+                                "auto" => s.opt_auto,
+                                "dark" => s.dark,
+                                "light" => s.light,
+                                _ => o.label,
+                            },
+                            value: o.value,
+                        })
+                        .collect(),
                 });
             }
             rows
@@ -599,7 +642,17 @@ pub fn draw_content(
             key_path: &["bar_position"],
             label: tr(lang, "Bar position", "Vị trí thanh bar"),
             current: if cfg.bar_is_bottom() { "bottom" } else { "top" },
-            options: BAR_POSITION_OPTS,
+            options: BAR_POSITION_OPTS
+                .iter()
+                .map(|o| ChoiceOption {
+                    label: match o.value {
+                        "top" => s.opt_top,
+                        "bottom" => s.opt_bottom,
+                        _ => o.label,
+                    },
+                    value: o.value,
+                })
+                .collect(),
         }],
         SettingsTab::Wm => Vec::new(),
     };
@@ -940,7 +993,7 @@ pub fn draw_content(
                 bottom: ty + thumb_h,
             },
             2.0,
-            th.border_subtle,
+            common::scrollbar_color(&th),
         );
     }
 

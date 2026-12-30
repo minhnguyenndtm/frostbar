@@ -84,6 +84,12 @@ const STRINGS_TEXT_FIELDS: &[&str] = &[
     "tab_controls",
     "tab_mixer",
     "mixer_empty",
+    "pomodoro_tip",
+    "muted_short",
+    "clip_color_badge",
+    "opt_top",
+    "opt_bottom",
+    "opt_auto",
 ];
 
 #[test]
@@ -172,6 +178,12 @@ fn every_strings_text_field_is_non_empty_for_en_and_vi() {
             s.tab_controls,
             s.tab_mixer,
             s.mixer_empty,
+            s.pomodoro_tip,
+            s.muted_short,
+            s.clip_color_badge,
+            s.opt_top,
+            s.opt_bottom,
+            s.opt_auto,
         ];
         assert_eq!(
             non_empty.len(),

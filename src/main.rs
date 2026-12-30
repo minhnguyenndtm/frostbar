@@ -19,8 +19,7 @@ use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, SetTimer, TranslateMessage,
-    CREATESTRUCTW, MSG,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, SetTimer, TranslateMessage, MSG,
 };
 
 fn main() {
@@ -128,5 +127,4 @@ fn main() {
     if state.hide_taskbar() {
         taskbar::restore_on_exit();
     }
-    let _ = CREATESTRUCTW::default();
 }

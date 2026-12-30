@@ -54,7 +54,6 @@ pub struct WmState {
     pub binding_modes: Vec<(String, Option<String>)>,
     pub monitors: Vec<WmMonitor>,
     pub prev_workspace: Option<String>,
-    pub last_focused_ws: Option<String>,
     /// Window handles, most recently used first.
     pub mru_hwnds: Vec<isize>,
     /// True when the focused monitor shows an empty desk workspace.

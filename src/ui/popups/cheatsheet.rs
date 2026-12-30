@@ -373,7 +373,7 @@ pub fn draw_content(
                     bottom: ty + thumb_h,
                 },
                 2.0,
-                th.border_subtle,
+                crate::ui::popups::common::scrollbar_color(&th),
             );
         }
     }

@@ -401,7 +401,7 @@ pub fn render(
                     bottom: ty + thumb_h,
                 },
                 1.5,
-                th.border_subtle,
+                crate::ui::popups::common::scrollbar_color(&th),
             );
         }
 

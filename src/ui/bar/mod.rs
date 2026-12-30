@@ -389,6 +389,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let rm = measure::measure_right(
         ctx,
         bw,
+        s,
         &sys,
         audio_def.as_ref(),
         tray_count,

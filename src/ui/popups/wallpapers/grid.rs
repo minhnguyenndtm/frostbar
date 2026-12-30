@@ -363,7 +363,7 @@ pub(super) fn draw_grid(
 
         surf.fill_rounded_rect(cr, 8.0, th.card_bg);
         if let Some(b) = bmp {
-            surf.draw_bitmap(&b, cr);
+            surf.draw_bitmap_rounded(&b, cr, 8.0);
         } else {
             surf.draw_text(
                 ctx,
@@ -375,16 +375,16 @@ pub(super) fn draw_grid(
             );
         }
 
-        // Bottom filename overlay
-        surf.fill_rect(
-            D2D_RECT_F {
-                left: cr.left,
-                top: cr.bottom - 20.0,
-                right: cr.right,
-                bottom: cr.bottom,
-            },
-            th.wp_overlay_bg,
-        );
+        // Bottom filename overlay (clipped to card's bottom rounded corners)
+        let overlay_r = D2D_RECT_F {
+            left: cr.left,
+            top: cr.bottom - 20.0,
+            right: cr.right,
+            bottom: cr.bottom,
+        };
+        surf.push_clip(overlay_r);
+        surf.fill_rounded_rect(cr, 8.0, th.wp_overlay_bg);
+        surf.pop_clip();
         surf.draw_text(
             ctx,
             &item.name,

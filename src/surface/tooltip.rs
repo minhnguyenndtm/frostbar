@@ -94,22 +94,6 @@ impl TooltipWindow {
         }
     }
 
-    pub fn show(&mut self, ctx: &D2DContext, text: &str, screen_x: i32, screen_y: i32, dpi: f32) {
-        self.show_in_bounds(ctx, text, screen_x, screen_y, dpi, None);
-    }
-
-    pub fn show_in_bounds(
-        &mut self,
-        ctx: &D2DContext,
-        text: &str,
-        screen_x: i32,
-        screen_y: i32,
-        dpi: f32,
-        mon_bounds: Option<(i32, i32, i32, i32)>,
-    ) {
-        self.show_in_bounds_anchored(ctx, text, screen_x, screen_y, dpi, mon_bounds, false);
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub fn show_in_bounds_anchored(
         &mut self,

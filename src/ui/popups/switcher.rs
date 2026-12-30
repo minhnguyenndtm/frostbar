@@ -525,7 +525,7 @@ pub fn render(
                 badge_r,
                 4.0,
                 if on_apple_sel {
-                    theme::rgba(255, 255, 255, 0.22)
+                    theme::rgba(0, 0, 0, 0.22)
                 } else if is_selected {
                     th.pill_focused_bg
                 } else {
@@ -536,7 +536,7 @@ pub fn render(
                 badge_r,
                 4.0,
                 if on_apple_sel {
-                    theme::rgba(255, 255, 255, 0.42)
+                    theme::rgba(255, 255, 255, 0.36)
                 } else if is_selected {
                     th.pill_focused_border
                 } else {
@@ -624,7 +624,7 @@ pub fn render(
                     bottom: ty + thumb_h,
                 },
                 2.0,
-                th.border_subtle,
+                crate::ui::popups::common::scrollbar_color(&th),
             );
         }
     }

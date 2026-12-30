@@ -894,8 +894,12 @@ pub fn draw_content_with_toast(
                 icons::CLOSE,
                 del_r,
                 FontKind::Small10,
-                if del_hov && !th.liquid_glass {
-                    th.accent_danger
+                if del_hov {
+                    if th.liquid_glass {
+                        th.prominent_text
+                    } else {
+                        th.accent_danger
+                    }
                 } else {
                     th.text_muted
                 },
@@ -931,7 +935,7 @@ pub fn draw_content_with_toast(
                     bottom: ty + thumb_h,
                 },
                 1.5,
-                th.border_subtle,
+                crate::ui::popups::common::scrollbar_color(&th),
             );
         }
     }

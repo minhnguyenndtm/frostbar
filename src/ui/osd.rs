@@ -268,7 +268,17 @@ fn draw_meter_osd(
     };
     surf.fill_rounded_rect(track, bar_r, th.slider_track);
     if th.liquid_glass {
-        surf.stroke_rounded_rect(track, bar_r, th.border_subtle, 0.75, None);
+        surf.stroke_rounded_rect(
+            track,
+            bar_r,
+            if th.is_light {
+                theme::rgba(15, 20, 28, 0.34)
+            } else {
+                theme::rgba(255, 255, 255, 0.36)
+            },
+            0.75,
+            None,
+        );
     }
     let fill_w = (bar_right - bar_left) * (pct.min(100) as f32 / 100.0);
     if fill_w > 1.0 {

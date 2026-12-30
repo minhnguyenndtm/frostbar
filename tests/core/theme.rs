@@ -440,6 +440,19 @@ fn all_themes_meet_wcag_aa_contrast_and_bottom_luma_works() {
             "{name}: accent_cyan vs card_bg contrast {:.2} < 3.0",
             contrast_ratio(accent, card_bg)
         );
+        assert!(
+            p.text_dim.a >= 0.60,
+            "{name}: text_dim alpha {:.2} < 0.60",
+            p.text_dim.a
+        );
+        let track_over_popup = blend_over(p.slider_track, popup_bg);
+        assert!(
+            contrast_ratio(track_over_popup, popup_bg) >= 3.0
+                || contrast_ratio(blend_over(p.slider_track, card_bg), card_bg) >= 3.0,
+            "{name}: slider_track contrast vs popup_bg ({:.2}) and card_bg ({:.2}) < 3.0",
+            contrast_ratio(track_over_popup, popup_bg),
+            contrast_ratio(blend_over(p.slider_track, card_bg), card_bg)
+        );
         if p.is_light {
             assert!(
                 contrast_ratio(blend_over(p.accent_teal, popup_bg), popup_bg) >= 4.5,
@@ -451,8 +464,7 @@ fn all_themes_meet_wcag_aa_contrast_and_bottom_luma_works() {
 
     // Verify bottom_luma is measured independently from top_luma.
     let mut img = image::RgbaImage::new(64, 64);
-    for (x, y, px) in img.enumerate_pixels_mut() {
-        let _ = x;
+    for (_, y, px) in img.enumerate_pixels_mut() {
         *px = if y < 32 {
             image::Rgba([20, 20, 24, 255])
         } else {
