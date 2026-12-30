@@ -93,7 +93,7 @@ pub fn save_notes_to(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
-    crate::wm::session::write_file_atomic(path, capped.as_bytes())
+    crate::core::write_file_atomic(path, capped.as_bytes())
 }
 
 pub fn append_notes_str(dst: &mut String, raw: &str, max_bytes: usize) -> bool {

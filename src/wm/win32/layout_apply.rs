@@ -75,7 +75,13 @@ impl super::WmRuntime {
                 let solo = smart_borders && self.tree.is_solo_workspace(ws);
                 let mut candidates: Vec<isize> = Vec::new();
                 for hwnd_raw in ws.all_hwnds() {
-                    if solo && !ws.floating_order.contains(&hwnd_raw) {
+                    let force_border = self
+                        .tree
+                        .windows
+                        .get(&hwnd_raw)
+                        .and_then(|w| w.border_override)
+                        == Some(true);
+                    if solo && !force_border && !ws.floating_order.contains(&hwnd_raw) {
                         continue;
                     }
                     candidates.push(hwnd_raw);
@@ -97,6 +103,9 @@ impl super::WmRuntime {
                     let Some(w) = self.tree.windows.get(&hwnd_raw) else {
                         continue;
                     };
+                    if w.border_override == Some(false) {
+                        continue;
+                    }
                     if matches!(w.mode, WindowMode::Fullscreen | WindowMode::Minimized) {
                         continue;
                     }
@@ -119,10 +128,23 @@ impl super::WmRuntime {
                     if frame.right - frame.left < 40 || frame.bottom - frame.top < 40 {
                         continue;
                     }
+                    let cx = (frame.left + frame.right) / 2;
+                    let cy = (frame.top + frame.bottom) / 2;
+                    let target_dpi = self
+                        .tree
+                        .monitors
+                        .iter()
+                        .find(|m| {
+                            cx >= m.rect.left
+                                && cx < m.rect.right
+                                && cy >= m.rect.top
+                                && cy < m.rect.bottom
+                        })
+                        .map_or(mon.dpi, |m| m.dpi);
                     list.push(BorderTarget {
                         hwnd: hwnd_raw,
                         rect: [frame.left, frame.top, frame.right, frame.bottom],
-                        dpi: mon.dpi,
+                        dpi: target_dpi,
                         is_focused: self.tree.focused_hwnd == Some(hwnd_raw),
                         corner_radius: query_corner_radius(hwnd),
                     });

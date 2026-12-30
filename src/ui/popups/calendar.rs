@@ -276,7 +276,7 @@ pub fn save_calendar_notes_to(path: &Path, notes: &CalendarNotes) -> std::io::Re
         std::fs::create_dir_all(parent)?;
     }
     let json = serde_json::to_vec_pretty(&normalized).map_err(std::io::Error::other)?;
-    crate::wm::session::write_file_atomic(path, &json)
+    crate::core::write_file_atomic(path, &json)
 }
 
 pub fn add_calendar_note(notes: &mut CalendarNotes, date_key: &str, raw_text: &str) -> bool {
@@ -318,6 +318,16 @@ pub fn delete_calendar_note(notes: &mut CalendarNotes, date_key: &str, index: us
 }
 
 pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: &mut PopupState) {
+    draw_content_with_toast(ctx, surf, lang, popup, None);
+}
+
+pub fn draw_content_with_toast(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    lang: Lang,
+    popup: &mut PopupState,
+    toast: Option<&crate::core::state::ToastMessage>,
+) {
     let s = strings(lang);
     let th = theme::active();
     let w = surf.width as f32;
@@ -686,9 +696,17 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
     }
 
     // Daily notes drawer below grid (skipped gracefully on ultra-compact surfaces)
-    if h < 370.0 {
+    if h < 407.0 {
         popup.cal_notes_max_scroll_y = 0.0;
         popup.cal_notes_scroll_y = 0.0;
+        if let Some(t) = toast {
+            crate::ui::popups::common::draw_toast(ctx, surf, w, h, t);
+            crate::ui::popups::common::push_hit(
+                &mut popup.hits,
+                crate::ui::popups::common::toast_rect(w, h),
+                HitAction::ConsumeClick,
+            );
+        }
         return;
     }
 
@@ -745,7 +763,11 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
     let hint_top = h - 19.0;
     let hint_bottom = h - 5.0;
     let input_h = 28.0;
-    let input_bottom = hint_top - 4.0;
+    let input_bottom = if toast.is_some() {
+        (h - 42.0).min(hint_top - 4.0)
+    } else {
+        hint_top - 4.0
+    };
     let input_top = (input_bottom - input_h).max(hdr_bottom + 26.0);
     let add_r = D2D_RECT_F {
         left: w - 42.0,
@@ -853,7 +875,13 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
             );
             surf.pop_clip();
 
-            let del_hov = is_hover(del_r);
+            let clipped_del = D2D_RECT_F {
+                left: del_r.left,
+                top: del_r.top.max(list_top),
+                right: del_r.right,
+                bottom: del_r.bottom.min(list_bottom),
+            };
+            let del_hov = clipped_del.bottom > clipped_del.top && is_hover(clipped_del);
             if del_hov {
                 if th.liquid_glass {
                     surf.draw_glass_control(del_r, 10.0, GlassControlStyle::DangerProminent);
@@ -1033,21 +1061,35 @@ pub fn draw_content(ctx: &D2DContext, surf: &LayeredSurface, lang: Lang, popup: 
         th.text_muted,
         TextAlign::Center,
     );
+    if let Some(t) = toast {
+        crate::ui::popups::common::draw_toast(ctx, surf, w, h, t);
+        crate::ui::popups::common::push_hit(
+            &mut popup.hits,
+            crate::ui::popups::common::toast_rect(w, h),
+            HitAction::ConsumeClick,
+        );
+    }
 }
 
 pub fn render(
     ctx: &D2DContext,
     hwnd: HWND,
     lang: Lang,
+    state: &crate::core::state::AppState,
     popup: &mut PopupState,
     win_x: i32,
     win_y: i32,
 ) {
+    let toast = state.toast.read().ok().and_then(|t| {
+        t.as_ref()
+            .filter(|m| std::time::Instant::now() < m.expires_at)
+            .cloned()
+    });
     let Some(surf) = popup.surface.take() else {
         return;
     };
     surf.begin();
-    draw_content(ctx, &surf, lang, popup);
+    draw_content_with_toast(ctx, &surf, lang, popup, toast.as_ref());
     let _ = surf.end_and_present(hwnd, win_x, win_y);
     popup.surface = Some(surf);
 }

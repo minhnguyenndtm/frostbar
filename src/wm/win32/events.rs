@@ -4,6 +4,11 @@ use super::*;
 impl super::WmRuntime {
     /// Applies rule-driven fullscreen / size / centering to a window that was just added.
     pub(super) fn apply_rule_match(&mut self, raw: isize, rule: &RuleMatch) {
+        if rule.border.is_some() {
+            if let Some(w) = self.tree.windows.get_mut(&raw) {
+                w.border_override = rule.border;
+            }
+        }
         if rule.fullscreen {
             if self.tree.set_focus(raw) {
                 self.tree.toggle_fullscreen();

@@ -79,15 +79,16 @@ impl LayeredSurface {
         style: Option<&ID2D1StrokeStyle>,
     ) {
         self.set_color(color);
+        let half = (width * 0.5).max(0.5);
         let rr = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
-                left: rect.left + 0.5,
-                top: rect.top + 0.5,
-                right: rect.right - 0.5,
-                bottom: rect.bottom - 0.5,
+                left: rect.left + half,
+                top: rect.top + half,
+                right: (rect.right - half).max(rect.left + half),
+                bottom: (rect.bottom - half).max(rect.top + half),
             },
-            radiusX: radius,
-            radiusY: radius,
+            radiusX: (radius - half).max(0.0),
+            radiusY: (radius - half).max(0.0),
         };
         unsafe {
             self.target

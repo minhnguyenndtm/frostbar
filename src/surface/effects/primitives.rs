@@ -36,8 +36,8 @@ impl LayeredSurface {
                 right: (rect.right - half).max(rect.left + half),
                 bottom: (rect.bottom - half).max(rect.top + half),
             },
-            radiusX: radius,
-            radiusY: radius,
+            radiusX: (radius - half).max(0.0),
+            radiusY: (radius - half).max(0.0),
         };
         let denom = (colors.len() - 1) as f32;
         let mut stack_stops = [D2D1_GRADIENT_STOP::default(); 8];

@@ -9,6 +9,14 @@ use crate::surface::{
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect};
 
+pub(super) fn quick_tiles_height(is_apple: bool) -> f32 {
+    if is_apple {
+        122.0 + 8.0 + 34.0
+    } else {
+        158.0
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_quick_tiles(
     ctx: &D2DContext,

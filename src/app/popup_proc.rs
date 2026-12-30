@@ -313,6 +313,14 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.render_popup();
                         }
                     }
+                    Some(PopupKind::Control)
+                        if sh.popup.control_tab == ControlTab::Controls
+                            && sh.popup.control_max_scroll_y > 0.0 =>
+                    {
+                        sh.popup.control_scroll_y = (sh.popup.control_scroll_y - delta * 0.45)
+                            .clamp(0.0, sh.popup.control_max_scroll_y);
+                        sh.render_popup();
+                    }
                     Some(PopupKind::Wallpapers) => {
                         let lx = (pt.x - sh.last_pos.0) as f32 / scale;
                         let ly = (pt.y - sh.last_pos.1) as f32 / scale;
@@ -332,9 +340,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         sh.render_popup();
                     }
                     Some(PopupKind::Palette) => {
-                        let max_scroll =
-                            sh.popup.palette_entries.len().saturating_sub(VISIBLE_ROWS);
+                        let max_scroll = sh.popup.palette_entries.len().saturating_sub(1);
                         let step: isize = if delta > 0.0 { -1 } else { 1 };
+                        sh.popup.palette_follow_selected = false;
                         sh.popup.palette_scroll = (sh.popup.palette_scroll as isize + step)
                             .clamp(0, max_scroll as isize)
                             as usize;
@@ -366,8 +374,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     }
                     Some(PopupKind::Clipboard) => {
                         let len = sh.clipboard_filtered_entries().len();
-                        let max_scroll = len.saturating_sub(CLIPBOARD_VISIBLE_ROWS);
+                        let max_scroll = len.saturating_sub(1);
                         let step: isize = if delta > 0.0 { -1 } else { 1 };
+                        sh.popup.clip_follow_selected = false;
                         sh.popup.clip_scroll = (sh.popup.clip_scroll as isize + step)
                             .clamp(0, max_scroll as isize)
                             as usize;
@@ -376,12 +385,12 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     Some(PopupKind::Switcher) => {
                         let len = switcher::filtered_indices(&sh.popup).len();
                         if len > 1 {
-                            let cur = sh.popup.switcher_selected.min(len - 1);
-                            sh.popup.switcher_selected = if delta > 0.0 {
-                                cur.saturating_sub(1)
-                            } else {
-                                (cur + 1).min(len - 1)
-                            };
+                            let max_scroll = len.saturating_sub(1);
+                            let step: isize = if delta > 0.0 { -1 } else { 1 };
+                            sh.popup.switcher_follow_selected = false;
+                            sh.popup.switcher_scroll = (sh.popup.switcher_scroll as isize + step)
+                                .clamp(0, max_scroll as isize)
+                                as usize;
                             sh.render_popup();
                         }
                     }

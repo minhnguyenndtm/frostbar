@@ -1451,6 +1451,117 @@ fn render_viz_only_works_in_liquid_glass_and_matches_full_render() {
 }
 
 #[test]
+fn bar_hits_stay_within_islands_and_visualizer_gate_tracks_config() {
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    theme::apply_preset("frost");
+
+    let mut cfg = crate::core::config::Config {
+        visualizer_enabled: false,
+        ..Default::default()
+    };
+    cfg.bar_modules.visualizer = true;
+    cfg.custom_pill.enabled = true;
+    cfg.custom_pill.label = "NET".into();
+    let state = populated_state(Lang::En);
+    state.update_config(cfg);
+    assert!(!state.viz_wanted());
+    if let Ok(mut cp) = state.custom_pill_text.write() {
+        *cp = "VeryLongCustomStatusTextThatMustBeClampedOnLaptopScreens".into();
+    }
+    if let Ok(mut sys) = state.sysinfo.write() {
+        sys.net_ssid = "VeryLongCorporateWifiNetworkName2026".into();
+        sys.mic_in_use = true;
+        sys.cam_in_use = true;
+    }
+
+    for width in [1536, 1366, 1280, 960] {
+        let mut bw = offscreen_bar(&ctx);
+        bw.monitor.right = width;
+        bw.surface
+            .resize(width, 44, 96.0)
+            .expect("resize offscreen bar");
+        bw.tray_expanded = true;
+        bar::render(&ctx, &state, &mut bw);
+        assert!(
+            bw.viz_rect.is_none(),
+            "visualizer should not render when visualizer_enabled=false"
+        );
+        let [left_r, center_r, right_r] = bw.island_rects;
+        if left_r.right > left_r.left && center_r.right > center_r.left {
+            assert!(
+                left_r.right <= center_r.left + 0.5,
+                "w={width}: left overlaps center"
+            );
+        }
+        if right_r.right > right_r.left && center_r.right > center_r.left {
+            assert!(
+                right_r.left >= center_r.right - 0.5,
+                "w={width}: right overlaps center"
+            );
+        }
+        for hit in &bw.hits {
+            assert!(hit.rect.left >= 0.0 && hit.rect.right <= width as f32);
+            if hit.rect.right <= left_r.right + 0.5 {
+                assert!(hit.rect.right <= left_r.right - 3.5 || left_r.right <= left_r.left);
+            } else if hit.rect.left >= right_r.left - 0.5 {
+                assert!(hit.rect.left >= right_r.left + 3.5 || right_r.right <= right_r.left);
+            }
+        }
+    }
+
+    let mut cfg_on = state.config_snapshot();
+    cfg_on.visualizer_enabled = true;
+    state.update_config(cfg_on);
+    assert!(state.viz_wanted());
+}
+
+#[test]
+fn bar_render_viz_only_matches_full_render_at_120_dpi() {
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let state = populated_state(Lang::En);
+    state.set_viz_bars([3, 7, 5, 9, 2, 6, 4, 8]);
+    theme::apply_preset("liquid-glass");
+
+    let mut bw_fast = offscreen_bar(&ctx);
+    let mut bw_full = offscreen_bar(&ctx);
+    bw_fast.monitor.dpi = 120.0;
+    bw_full.monitor.dpi = 120.0;
+    bw_fast
+        .surface
+        .resize(1536, 44, 120.0)
+        .expect("resize 120dpi fast");
+    bw_full
+        .surface
+        .resize(1536, 44, 120.0)
+        .expect("resize 120dpi full");
+
+    bar::render(&ctx, &state, &mut bw_fast);
+    let vr = bw_fast.viz_rect.expect("viz_rect populated");
+    state.set_viz_bars([9, 2, 6, 4, 8, 1, 7, 5]);
+    assert!(bar::render_viz_only(&state, &mut bw_fast));
+    bar::render(&ctx, &state, &mut bw_full);
+
+    let scale = bw_fast.monitor.scale();
+    let pad_y = (bw_fast.bleed_top * scale).round() as i32;
+    let x0 = (vr.left * scale).floor() as i32;
+    let x1 = (vr.right * scale).ceil() as i32;
+    let y0 = (vr.top * scale).floor() as i32 + pad_y;
+    let y1 = (vr.bottom * scale).ceil() as i32 + pad_y;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            assert_eq!(
+                bw_fast.surface.pixel_bgra(x, y),
+                bw_full.surface.pixel_bgra(x, y),
+                "120dpi viz mismatch at ({x}, {y})"
+            );
+        }
+    }
+    theme::apply_preset("frost");
+}
+
+#[test]
 fn bar_renders_privacy_mic_and_cam_indicators_when_active() {
     let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ctx = D2DContext::new("Segoe UI").expect("D2D context");

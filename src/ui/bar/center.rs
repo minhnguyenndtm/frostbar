@@ -109,8 +109,15 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
     let (v14_t, v14_b) = super::vband(h, 14.0);
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
+    let hits_start = hits.len();
     let mut cx = center_rect.left + pad_x;
     let mut need_div = false;
+    surf.push_clip(D2D_RECT_F {
+        left: center_rect.left + 4.0,
+        top: dock.clip_top,
+        right: center_rect.right - 4.0,
+        bottom: dock.clip_bottom,
+    });
 
     if show_clock {
         let date_r = D2D_RECT_F {
@@ -486,4 +493,11 @@ pub(super) fn draw_center(p: CenterParams<'_>) {
             tooltip: Some(lbl.to_string()),
         });
     }
+    surf.pop_clip();
+    super::clip_hits_x(
+        hits,
+        hits_start,
+        center_rect.left + 4.0,
+        center_rect.right - 4.0,
+    );
 }

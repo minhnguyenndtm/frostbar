@@ -814,7 +814,16 @@ pub fn draw_content(
                         right: card_r.right,
                         bottom: card_r.top + CARD_HEADER_H,
                     };
-                    let hdr_hover = is_hover(header_r);
+                    let hdr_hover = {
+                        let top = header_r.top.max(body_top);
+                        let bottom = header_r.bottom.min(body_bottom);
+                        bottom > top
+                            && is_hover(D2D_RECT_F {
+                                top,
+                                bottom,
+                                ..header_r
+                            })
+                    };
 
                     // Card surface
                     if th.liquid_glass {
@@ -980,7 +989,16 @@ pub fn draw_content(
                             bottom: wy + WIN_ROW_H - 2.0,
                         };
                         let is_selected = selected_item == Some((ws_idx, None));
-                        let eh = is_hover(empty_r);
+                        let eh = {
+                            let top = empty_r.top.max(body_top);
+                            let bottom = empty_r.bottom.min(body_bottom);
+                            bottom > top
+                                && is_hover(D2D_RECT_F {
+                                    top,
+                                    bottom,
+                                    ..empty_r
+                                })
+                        };
                         if is_selected {
                             if th.liquid_glass {
                                 surf.draw_glass_control(empty_r, 7.0, GlassControlStyle::Prominent);
@@ -1025,7 +1043,11 @@ pub fn draw_content(
                                 bottom: wy + WIN_ROW_H - 2.0,
                             };
                             let is_selected = selected_item == Some((ws_idx, Some(win_idx)));
-                            let wh = is_hover(wr);
+                            let wh = {
+                                let top = wr.top.max(body_top);
+                                let bottom = wr.bottom.min(body_bottom);
+                                bottom > top && is_hover(D2D_RECT_F { top, bottom, ..wr })
+                            };
                             if is_selected {
                                 if th.liquid_glass {
                                     surf.draw_glass_control(wr, 7.0, GlassControlStyle::Prominent);

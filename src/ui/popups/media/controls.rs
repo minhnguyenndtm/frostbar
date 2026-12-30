@@ -177,6 +177,7 @@ pub(super) fn draw_transport(
     hits: &mut Vec<HitRect>,
     s: &Strings,
     media: &MediaState,
+    w: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
     let th = theme::active();
@@ -184,12 +185,34 @@ pub(super) fn draw_transport(
     let repeat_mode = media.repeat.unwrap_or(MediaRepeatMode::Off);
     let repeat_active = repeat_mode != MediaRepeatMode::Off;
 
+    let cx = w * 0.5;
+    let play_l = cx - 22.0;
+    let play_r = cx + 22.0;
+    let inner_gap = if w < 244.0 {
+        ((w - 176.0) / 4.0).clamp(3.0, 14.0)
+    } else {
+        14.0
+    };
+    let outer_gap = if w < 244.0 {
+        ((w - 176.0) / 4.0).clamp(3.0, 18.0)
+    } else {
+        18.0
+    };
+    let prev_r = play_l - inner_gap;
+    let prev_l = prev_r - 32.0;
+    let shuf_r = prev_l - outer_gap;
+    let shuf_l = shuf_r - 30.0;
+    let next_l = play_r + inner_gap;
+    let next_r = next_l + 32.0;
+    let rep_l = next_r + outer_gap;
+    let rep_r = rep_l + 30.0;
+
     let icon_buttons: [(D2D_RECT_F, &str, bool, bool, HitAction, &str); 4] = [
         (
             D2D_RECT_F {
-                left: 60.0,
+                left: shuf_l,
                 top: 158.0,
-                right: 90.0,
+                right: shuf_r,
                 bottom: 190.0,
             },
             icons::SWAP_H,
@@ -200,9 +223,9 @@ pub(super) fn draw_transport(
         ),
         (
             D2D_RECT_F {
-                left: 108.0,
+                left: prev_l,
                 top: 158.0,
-                right: 140.0,
+                right: prev_r,
                 bottom: 190.0,
             },
             icons::PREV,
@@ -213,9 +236,9 @@ pub(super) fn draw_transport(
         ),
         (
             D2D_RECT_F {
-                left: 208.0,
+                left: next_l,
                 top: 158.0,
-                right: 240.0,
+                right: next_r,
                 bottom: 190.0,
             },
             icons::NEXT,
@@ -226,9 +249,9 @@ pub(super) fn draw_transport(
         ),
         (
             D2D_RECT_F {
-                left: 258.0,
+                left: rep_l,
                 top: 158.0,
-                right: 288.0,
+                right: rep_r,
                 bottom: 190.0,
             },
             icons::REFRESH,
@@ -327,9 +350,9 @@ pub(super) fn draw_transport(
     }
 
     let play_r = D2D_RECT_F {
-        left: 152.0,
+        left: play_l,
         top: 152.0,
-        right: 196.0,
+        right: play_r,
         bottom: 196.0,
     };
     let play_hover = is_hover(play_r);

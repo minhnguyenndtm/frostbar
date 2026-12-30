@@ -230,16 +230,24 @@ pub struct PinnedAppConfig {
     pub label: String,
 }
 
+/// Strips a trailing ASCII `.exe` suffix (case-insensitive) without unsafe UTF-8 byte indexing.
+pub fn strip_exe_suffix(s: &str) -> &str {
+    let b = s.as_bytes();
+    if b.len() >= 4 && b[b.len() - 4..].eq_ignore_ascii_case(b".exe") {
+        &s[..b.len() - 4]
+    } else {
+        s
+    }
+}
+
 /// Normalizes a process name or path to a lowercase stem without trailing `.exe`.
 pub fn normalize_process_stem(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
     let name = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed).trim();
-    let stem = name
-        .len()
-        .checked_sub(4)
-        .filter(|&i| name[i..].eq_ignore_ascii_case(".exe"))
-        .map_or(name, |i| &name[..i]);
-    stem.to_lowercase()
+    strip_exe_suffix(name).trim().to_lowercase()
 }
 
 /// Case-insensitive comparison of two process names/paths ignoring trailing `.exe`.
@@ -912,7 +920,7 @@ impl Config {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
         }
-        crate::wm::session::write_file_atomic(path, updated_json.as_bytes())
+        crate::core::write_file_atomic(path, updated_json.as_bytes())
             .map_err(|e| format!("write failed: {e}"))?;
         Ok(replaced)
     }
@@ -931,7 +939,7 @@ impl Config {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
         }
-        crate::wm::session::write_file_atomic(path, updated.as_bytes())
+        crate::core::write_file_atomic(path, updated.as_bytes())
             .map_err(|e| format!("write failed: {e}"))
     }
 }
@@ -998,12 +1006,7 @@ fn json_str_trimmed<'a>(obj: &'a serde_json::Map<String, serde_json::Value>, key
 }
 
 fn strip_exe_lower(s: &str) -> String {
-    let trimmed = s.trim();
-    let base = trimmed
-        .strip_suffix(".exe")
-        .or_else(|| trimmed.strip_suffix(".EXE"))
-        .unwrap_or(trimmed);
-    base.to_lowercase()
+    strip_exe_suffix(s.trim()).to_lowercase()
 }
 
 fn rule_match_key(process: &str, class: &str, title: &str) -> (String, String, String) {
@@ -1315,5 +1318,60 @@ mod tests {
         bad.normalize();
         assert_eq!(bad.bar_position, "top");
         assert!(!bad.wm.bar_at_bottom);
+    }
+
+    #[test]
+    fn strip_exe_and_normalize_process_stem_are_utf8_safe() {
+        assert_eq!(normalize_process_stem("đề.exe"), "đề");
+        assert_eq!(normalize_process_stem("ệab"), "ệab");
+        assert_eq!(normalize_process_stem("tiếng_việt"), "tiếng_việt");
+        assert_eq!(normalize_process_stem("Code.ExE"), "code");
+        assert_eq!(
+            normalize_process_stem(r#""C:\Program Files\VS Code\Code.exe""#),
+            "code"
+        );
+        assert_eq!(
+            crate::services::sysinfo::parse_privacy_app_name("C#Users#ệab", true),
+            "ệab"
+        );
+        assert_eq!(
+            crate::services::sysinfo::parse_privacy_app_name("C#Users#đề.ExE", true),
+            "đề"
+        );
+    }
+
+    #[test]
+    fn write_file_atomic_cleans_up_tmp_on_rename_failure() {
+        let dir =
+            std::env::temp_dir().join(format!("frostbar_atomic_cleanup_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Renaming a file onto an existing directory fails on Windows.
+        let err = crate::core::write_file_atomic(&dir, b"hello");
+        assert!(err.is_err());
+        let parent = dir.parent().unwrap();
+        let tmp_name = format!(
+            "{}.{}.tmp",
+            dir.file_name().unwrap().to_str().unwrap(),
+            std::process::id()
+        );
+        assert!(!parent.join(tmp_name).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn patch_file_preserves_theme_across_unrelated_toggle() {
+        let path = std::env::temp_dir().join(format!(
+            "frostbar_patch_persist_{}.json",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        Config::patch_file(&path, &["theme"], serde_json::json!("nord")).unwrap();
+        Config::patch_file(&path, &["bar_autohide"], serde_json::json!(true)).unwrap();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["theme"], "nord");
+        assert_eq!(v["bar_autohide"], true);
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -263,7 +263,11 @@ pub fn render(
     } else {
         let selected = popup.clip_selected.min(len - 1);
         popup.clip_selected = selected;
-        popup.clip_scroll = clamp_palette_scroll(selected, popup.clip_scroll, len, visible);
+        if popup.clip_follow_selected {
+            popup.clip_scroll = clamp_palette_scroll(selected, popup.clip_scroll, len, visible);
+        } else {
+            popup.clip_scroll = popup.clip_scroll.min(len.saturating_sub(visible));
+        }
         let start = popup.clip_scroll;
         let end = (start + visible).min(len);
         let row_right = if len > visible { w - 14.0 } else { w - 10.0 };
@@ -287,6 +291,8 @@ pub fn render(
                 if let Some(dr) = popup.list_droplet.render_rect_vertical(10.0, row_right) {
                     surf.draw_glass_control(dr, 10.0, GlassControlStyle::Prominent);
                 }
+            } else {
+                popup.list_droplet.clear();
             }
         } else {
             popup.list_droplet.clear();

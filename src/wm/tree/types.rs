@@ -222,4 +222,5 @@ pub struct ManagedWindow {
     pub opacity_pct: u8,
     pub topmost: bool,
     pub has_notification: bool,
+    pub border_override: Option<bool>,
 }

@@ -9,6 +9,24 @@ use crate::surface::{
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect, PowerOp};
 
+pub(super) fn power_buttons_height(is_apple: bool) -> f32 {
+    if is_apple {
+        54.0
+    } else {
+        60.0
+    }
+}
+
+pub(super) fn power_plans_height(plan_count: usize, is_apple: bool) -> f32 {
+    let shown = plan_count.min(4);
+    if shown == 0 {
+        0.0
+    } else {
+        let row_step = if is_apple { 26.0 } else { 30.0 };
+        24.0 + (shown as f32) * row_step + 8.0
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_power_plans(
     ctx: &D2DContext,
@@ -19,6 +37,7 @@ pub(super) fn draw_power_plans(
     y: f32,
     h: f32,
     cw: f32,
+    allow_overflow: bool,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) -> f32 {
     let th = theme::active();
@@ -31,12 +50,14 @@ pub(super) fn draw_power_plans(
     let inner_w = cw - 20.0;
     let row_step = if is_apple { 26.0 } else { 30.0 };
     let row_h = if is_apple { 23.0 } else { 26.0 };
-    let max_plans = if is_apple {
-        ((h - 6.0 - 62.0 - y - 24.0) / row_step)
+    let max_plans = if allow_overflow {
+        4
+    } else {
+        let bot_pad = if is_apple { 6.0 } else { 12.0 };
+        let btns_h = power_buttons_height(is_apple) + 8.0;
+        ((h - bot_pad - btns_h - y - 24.0) / row_step)
             .floor()
             .clamp(0.0, 4.0) as usize
-    } else {
-        4
     };
     if max_plans == 0 {
         return 0.0;
@@ -246,18 +267,43 @@ fn draw_device_dropdown(
     hits: &mut Vec<HitRect>,
     devices: &[AudioDevice],
     anchor: D2D_RECT_F,
+    w: f32,
     h: f32,
     is_hover: &impl Fn(D2D_RECT_F) -> bool,
     make_action: impl Fn(String) -> HitAction,
 ) {
     let th = theme::active();
     let list_h = (devices.len() as f32) * 24.0 + 4.0;
-    let mr = D2D_RECT_F {
-        left: anchor.left,
-        top: anchor.bottom + 2.0,
-        right: anchor.right,
-        bottom: (anchor.bottom + 2.0 + list_h).min(h - 12.0),
+    let space_below = (h - 12.0) - (anchor.bottom + 2.0);
+    let space_above = (anchor.top - 2.0) - 52.0;
+    let flip_up = space_below < list_h.min(52.0) && space_above > space_below;
+    let mr = if flip_up {
+        let bottom = anchor.top - 2.0;
+        let top = (bottom - list_h).max(52.0);
+        D2D_RECT_F {
+            left: anchor.left,
+            top,
+            right: anchor.right,
+            bottom,
+        }
+    } else {
+        D2D_RECT_F {
+            left: anchor.left,
+            top: anchor.bottom + 2.0,
+            right: anchor.right,
+            bottom: (anchor.bottom + 2.0 + list_h).min(h - 12.0),
+        }
     };
+    push_hit(
+        hits,
+        D2D_RECT_F {
+            left: 0.0,
+            top: 0.0,
+            right: w,
+            bottom: h,
+        },
+        HitAction::DismissControlMenus,
+    );
     if th.liquid_glass {
         surf.draw_apple_glass_panel(
             mr,
@@ -276,6 +322,7 @@ fn draw_device_dropdown(
             surf.sub_backdrop_region(mr),
         );
     }
+    push_hit(hits, mr, HitAction::ConsumeClick);
     for (i, d) in devices.iter().enumerate() {
         let ir = D2D_RECT_F {
             left: mr.left + 2.0,
@@ -318,6 +365,7 @@ pub(super) fn draw_device_menus(
     audio: &AudioState,
     out_menu_rect: Option<D2D_RECT_F>,
     in_menu_rect: Option<D2D_RECT_F>,
+    w: f32,
     h: f32,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
@@ -328,6 +376,7 @@ pub(super) fn draw_device_menus(
             hits,
             &audio.playback,
             anchor,
+            w,
             h,
             &is_hover,
             HitAction::SelectPlaybackDevice,
@@ -340,6 +389,7 @@ pub(super) fn draw_device_menus(
             hits,
             &audio.recording,
             anchor,
+            w,
             h,
             &is_hover,
             HitAction::SelectRecordingDevice,

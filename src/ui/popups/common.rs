@@ -97,6 +97,15 @@ pub(crate) fn draw_close_btn(
     close_r
 }
 
+pub(crate) fn toast_rect(w: f32, h: f32) -> D2D_RECT_F {
+    D2D_RECT_F {
+        left: 12.0,
+        top: h - 38.0,
+        right: w - 12.0,
+        bottom: h - 12.0,
+    }
+}
+
 pub(crate) fn draw_toast(
     ctx: &D2DContext,
     surf: &LayeredSurface,
@@ -105,12 +114,7 @@ pub(crate) fn draw_toast(
     toast: &ToastMessage,
 ) {
     let th = theme::active();
-    let tr = D2D_RECT_F {
-        left: 12.0,
-        top: h - 38.0,
-        right: w - 12.0,
-        bottom: h - 12.0,
-    };
+    let tr = toast_rect(w, h);
     if th.liquid_glass {
         let base = if th.is_light {
             theme::rgba(248, 250, 252, 0.90)

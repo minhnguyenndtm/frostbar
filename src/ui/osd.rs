@@ -48,13 +48,31 @@ pub fn compute_osd_rect(
     bar_height: i32,
     is_media: bool,
 ) -> (i32, i32, i32, i32) {
+    compute_osd_rect_for_edge(mon, position, bar_offset_y, bar_height, false, is_media)
+}
+
+/// Computes `(screen_x, screen_y, logical_w, logical_h)` accounting for top vs bottom bar.
+pub fn compute_osd_rect_for_edge(
+    mon: &MonitorInfo,
+    position: &str,
+    bar_offset_y: i32,
+    bar_height: i32,
+    bar_bottom: bool,
+    is_media: bool,
+) -> (i32, i32, i32, i32) {
     let (lw, lh) = if is_media { (288, 52) } else { (228, 46) };
     let pw = scale_px(lw, mon.dpi);
     let ph = scale_px(lh, mon.dpi);
     let pad = scale_px(8, mon.dpi);
     let raw_x = mon.left + (mon.width() - pw) / 2;
     let raw_y = if position.eq_ignore_ascii_case("top_center") {
-        mon.top + scale_px(bar_offset_y + bar_height + 12, mon.dpi)
+        if bar_bottom {
+            mon.top + scale_px(16, mon.dpi)
+        } else {
+            mon.top + scale_px(bar_offset_y + bar_height + 12, mon.dpi)
+        }
+    } else if bar_bottom {
+        mon.bottom - ph - scale_px((bar_offset_y + bar_height + 16).max(72), mon.dpi)
     } else {
         mon.bottom - ph - scale_px(72, mon.dpi)
     };
@@ -221,7 +239,7 @@ fn draw_meter_osd(
         accent,
         TextAlign::Center,
     );
-    let val_w = 50.0;
+    let val_w = (ctx.measure_text(label, FontKind::Small11) + 6.0).clamp(44.0, 96.0);
     let val_r = D2D_RECT_F {
         left: w - val_w - 10.0,
         top: 0.0,
@@ -331,13 +349,43 @@ impl OsdWindow {
         bar_height: i32,
         lang: Lang,
     ) {
+        self.show_for_edge(
+            ctx,
+            payload,
+            mon,
+            cfg,
+            bar_offset_y,
+            bar_height,
+            false,
+            lang,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_for_edge(
+        &mut self,
+        ctx: &D2DContext,
+        payload: &OsdPayload,
+        mon: &MonitorInfo,
+        cfg: &OsdConfig,
+        bar_offset_y: i32,
+        bar_height: i32,
+        bar_bottom: bool,
+        lang: Lang,
+    ) {
         if !cfg.enabled {
             self.hide();
             return;
         }
         let is_media = matches!(payload, OsdPayload::Media { .. });
-        let (x, y, lw, lh) =
-            compute_osd_rect(mon, &cfg.position, bar_offset_y, bar_height, is_media);
+        let (x, y, lw, lh) = compute_osd_rect_for_edge(
+            mon,
+            &cfg.position,
+            bar_offset_y,
+            bar_height,
+            bar_bottom,
+            is_media,
+        );
         let safe_dpi = mon.dpi.max(48.0);
         if self.surface.is_none() {
             self.surface = LayeredSurface::new(ctx, lw, lh, safe_dpi).ok();
@@ -345,13 +393,21 @@ impl OsdWindow {
         let Some(surf) = self.surface.as_mut() else {
             return;
         };
-        if surf.width != lw || surf.height != lh || (surf.dpi - safe_dpi).abs() >= 0.01 {
+        let resized = surf.width != lw || surf.height != lh || (surf.dpi - safe_dpi).abs() >= 0.01;
+        let moved = self.last_pos != (x, y);
+        if resized {
             let _ = surf.resize(lw, lh, safe_dpi);
         }
         let pw = surf.phys_width;
         let ph = surf.phys_height;
         let is_glass = theme::active().liquid_glass;
-        if is_glass && !self.visible {
+        if is_glass && (!self.visible || resized || moved) {
+            if self.visible {
+                unsafe {
+                    let _ = ShowWindow(self.hwnd, windows::Win32::UI::WindowsAndMessaging::SW_HIDE);
+                    let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+                }
+            }
             if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
                 if !cap.suspected_drm_black {
                     surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
@@ -391,16 +447,28 @@ impl OsdWindow {
         surf.set_backdrop_region(region);
         self.last_pos = (x, y);
         let reduce_motion = crate::surface::system_reduce_motion();
-        let init_dy = if is_glass && !self.visible && !reduce_motion {
-            self.flow_anim.start(10.0 * mon.scale(), 260);
-            let (dy, alpha, _) = self.flow_anim.sample(Instant::now());
-            surf.set_present_transform(dy, alpha);
-            dy
-        } else {
-            if !is_glass || reduce_motion {
-                self.flow_anim.clear();
+        let init_dy = if is_glass && !reduce_motion {
+            if !self.visible {
+                let start_off = if cfg.position.eq_ignore_ascii_case("top_center") {
+                    -10.0
+                } else {
+                    10.0
+                } * mon.scale();
+                self.flow_anim.start(start_off, 260);
+                let (dy, alpha, _) = self.flow_anim.sample(Instant::now());
+                surf.set_present_transform(dy, alpha);
+                dy
+            } else if self.flow_anim.is_active() {
+                let (dy, alpha, _) = self.flow_anim.sample(Instant::now());
+                surf.set_present_transform(dy, alpha);
+                dy
+            } else {
                 surf.set_present_transform(0, 255);
+                0
             }
+        } else {
+            self.flow_anim.clear();
+            surf.set_present_transform(0, 255);
             0
         };
 

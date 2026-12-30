@@ -428,8 +428,23 @@ impl super::WmRuntime {
                 self.hk_handle.set_resize_step(self.cfg.resize_step);
                 self.hk_handle
                     .set_workspace_alt_tab(self.cfg.workspace_alt_tab);
+                // Re-evaluate window rules so border_override updates live without restart.
+                let hwnds: Vec<isize> = self.tree.windows.keys().copied().collect();
+                for raw in hwnds {
+                    let cls = get_window_class(HWND(raw as _));
+                    if let Some(w) = self.tree.windows.get_mut(&raw) {
+                        let info = crate::wm::rules::WindowMatchInfo {
+                            process: &w.process_name,
+                            class: &cls,
+                            title: &w.title,
+                        };
+                        let m = crate::wm::rules::evaluate_rules_detail(&info, &self.cfg);
+                        w.border_override = m.border;
+                    }
+                }
                 self.last_placed_rects.clear();
                 self.apply_layout(false, false);
+                self.publish_borders(true);
             }
             WmCommand::DisplayChanged | WmCommand::SystemResumed => {
                 if matches!(cmd, WmCommand::SystemResumed) {
@@ -878,10 +893,7 @@ impl super::WmRuntime {
         title: &str,
     ) -> bool {
         fn strip_exe(s: &str) -> &str {
-            let t = s.trim();
-            t.strip_suffix(".exe")
-                .or_else(|| t.strip_suffix(".EXE"))
-                .unwrap_or(t)
+            crate::core::config::strip_exe_suffix(s.trim())
         }
         if !sp.process.trim().is_empty()
             && !crate::wm::rules::matches_pattern(strip_exe(&sp.process), strip_exe(process))

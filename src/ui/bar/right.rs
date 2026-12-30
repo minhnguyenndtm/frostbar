@@ -20,6 +20,7 @@ pub(super) struct RightParams<'a> {
     pub tray_bmps: &'a [Option<ID2D1Bitmap>],
     pub tray_count: usize,
     pub tray_strip_w: f32,
+    pub tray_gap_extra: f32,
     pub show_tray: bool,
     pub show_actions: bool,
     pub status_w: f32,
@@ -53,6 +54,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         tray_bmps,
         tray_count,
         tray_strip_w,
+        tray_gap_extra,
         show_tray,
         show_actions,
         status_w,
@@ -84,10 +86,13 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
     let (v14_t, v14_b) = super::vband(h, 14.0);
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
+    let hits_start = bw.hits.len();
+    let clip_l = right_rect.left + 4.0;
+    let clip_r = right_rect.right - 4.0;
     surf.push_clip(D2D_RECT_F {
-        left: right_rect.left + 4.0,
+        left: clip_l,
         top: dock.clip_top,
-        right: right_rect.right - 4.0,
+        right: clip_r,
         bottom: dock.clip_bottom,
     });
     // Lay out right-to-left from right edge so action buttons are always visible
@@ -262,7 +267,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         });
 
         if tray_strip_w > 1.0 {
-            let strip_right = rx - 4.0;
+            let strip_right = rx - tray_gap_extra;
             let strip_left = strip_right - tray_strip_w;
             let strip_rect = D2D_RECT_F {
                 left: strip_left,
@@ -390,4 +395,11 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
     }
 
     bw.surface.pop_clip();
+    super::clip_hits_x(&mut bw.hits, hits_start, clip_l, clip_r);
+    bw.tray_scroll_rect = bw
+        .tray_scroll_rect
+        .and_then(|r| super::clip_rect_x(r, clip_l, clip_r));
+    bw.vol_scroll_rect = bw
+        .vol_scroll_rect
+        .and_then(|r| super::clip_rect_x(r, clip_l, clip_r));
 }

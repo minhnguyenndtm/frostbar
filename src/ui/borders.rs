@@ -119,7 +119,10 @@ pub fn compute_border_overlay_rect(
     width_px: i32,
     offset_px: i32,
 ) -> (i32, i32, i32, i32) {
-    let pad = (width_px.max(1) + offset_px).max(0);
+    let fw = (frame[2] - frame[0]).max(1);
+    let fh = (frame[3] - frame[1]).max(1);
+    let min_pad = -((fw.min(fh) - 1) / 2);
+    let pad = (width_px.max(1) + offset_px).max(min_pad);
     let x = frame[0] - pad;
     let y = frame[1] - pad;
     let r = frame[2] + pad;
@@ -348,7 +351,13 @@ impl BorderManager {
                 compute_border_overlay_rect(target.rect, width_px, offset_px);
             let logical_w = ((phys_w as f32) / scale).ceil().max(1.0) as i32;
             let logical_h = ((phys_h as f32) / scale).ceil().max(1.0) as i32;
-            let radius = resolve_border_radius(&cfg.radius, target.corner_radius, win11);
+            let base_radius = resolve_border_radius(&cfg.radius, target.corner_radius, win11);
+            let stroke_w = cfg.width.max(1) as f32;
+            let radius = if base_radius > 0.0 {
+                (base_radius + stroke_w + cfg.offset as f32).max(0.0)
+            } else {
+                0.0
+            };
 
             let entry = self.overlays.entry(target.hwnd).or_insert_with(|| {
                 let hwnd = unsafe {

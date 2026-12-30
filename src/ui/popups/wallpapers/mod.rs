@@ -235,12 +235,19 @@ pub fn render(
             right: fx + fw,
             bottom: strip_r.bottom - 1.0,
         };
-        if fr.right >= strip_r.left && fr.left <= strip_r.right {
+        let clipped = D2D_RECT_F {
+            left: fr.left.max(strip_r.left),
+            top: fr.top,
+            right: fr.right.min(strip_r.right),
+            bottom: fr.bottom,
+        };
+        if clipped.right > clipped.left {
             let active = &popup.wp_folder == key;
+            let hov = is_hover(clipped);
             if th.liquid_glass {
                 let st = if active {
                     GlassControlStyle::Prominent
-                } else if is_hover(fr) {
+                } else if hov {
                     GlassControlStyle::Hover
                 } else {
                     GlassControlStyle::Regular
@@ -256,15 +263,7 @@ pub fn render(
                 );
                 surf.stroke_rounded_rect(fr, 7.0, theme::rgba(125, 207, 255, 0.55), 1.0, None);
             } else {
-                surf.fill_rounded_rect(
-                    fr,
-                    7.0,
-                    if is_hover(fr) {
-                        th.card_hover
-                    } else {
-                        th.card_bg
-                    },
-                );
+                surf.fill_rounded_rect(fr, 7.0, if hov { th.card_hover } else { th.card_bg });
                 surf.stroke_rounded_rect(fr, 7.0, th.border_subtle, 1.0, None);
             }
             surf.draw_text(
@@ -275,12 +274,6 @@ pub fn render(
                 if active { th.prominent_text } else { th.text },
                 TextAlign::Center,
             );
-            let clipped = D2D_RECT_F {
-                left: fr.left.max(strip_r.left),
-                top: fr.top,
-                right: fr.right.min(strip_r.right),
-                bottom: fr.bottom,
-            };
             if clipped.right > clipped.left {
                 push_hit(
                     &mut popup.hits,
@@ -309,6 +302,11 @@ pub fn render(
     if let Some(t) = toast.as_ref() {
         if let Some(surf) = popup.surface.as_ref() {
             draw_toast(ctx, surf, w, h, t);
+            push_hit(
+                &mut popup.hits,
+                crate::ui::popups::common::toast_rect(w, h),
+                HitAction::ConsumeClick,
+            );
         }
     }
 

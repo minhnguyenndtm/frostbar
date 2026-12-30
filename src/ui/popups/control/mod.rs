@@ -298,6 +298,8 @@ pub fn render(
 
     let dragging_kind = popup.dragging_slider.as_ref().map(|(k, _)| k);
     if popup.control_tab == ControlTab::Mixer {
+        popup.control_scroll_y = 0.0;
+        popup.control_max_scroll_y = 0.0;
         mixer::draw_mixer(
             ctx,
             surf,
@@ -314,6 +316,28 @@ pub fn render(
             is_hover,
         );
     } else {
+        let body_top = y;
+        let bot_pad = if is_apple { 6.0 } else { 12.0 };
+        let body_bottom = (h - bot_pad).max(body_top + 40.0);
+        let needed_h = required_height(&ctrl, &audio, is_apple, false) as f32;
+        let max_scroll = (needed_h - h).max(0.0);
+        popup.control_max_scroll_y = max_scroll;
+        if max_scroll <= 0.0 {
+            popup.control_scroll_y = 0.0;
+        } else {
+            popup.control_scroll_y = popup.control_scroll_y.clamp(0.0, max_scroll);
+        }
+        let body_hits_start = popup.hits.len();
+        if max_scroll > 0.0 {
+            surf.push_clip(D2D_RECT_F {
+                left: 0.0,
+                top: body_top,
+                right: w,
+                bottom: body_bottom,
+            });
+            y -= popup.control_scroll_y;
+        }
+
         y += tiles::draw_quick_tiles(ctx, surf, &mut popup.hits, s, &ctrl, y, cw, is_hover) + 8.0;
 
         let (card2_h, out_menu_rect, in_menu_rect) = sliders::draw_sliders(
@@ -335,15 +359,75 @@ pub fn render(
         );
         y += card2_h + 8.0;
 
-        y += power::draw_power_plans(ctx, surf, &mut popup.hits, s, &ctrl, y, h, cw, is_hover);
+        y += power::draw_power_plans(
+            ctx,
+            surf,
+            &mut popup.hits,
+            s,
+            &ctrl,
+            y,
+            h,
+            cw,
+            max_scroll > 0.0,
+            is_hover,
+        );
         power::draw_power_buttons(ctx, surf, &mut popup.hits, s, confirm_op, y, cw, is_hover);
+
+        if max_scroll > 0.0 {
+            surf.pop_clip();
+            let mut i = body_hits_start;
+            while i < popup.hits.len() {
+                let r = popup.hits[i].rect;
+                let top = r.top.max(body_top);
+                let bottom = r.bottom.min(body_bottom);
+                if bottom - top > 1.0 {
+                    popup.hits[i].rect.top = top;
+                    popup.hits[i].rect.bottom = bottom;
+                    i += 1;
+                } else {
+                    popup.hits.swap_remove(i);
+                }
+            }
+            let view_h = body_bottom - body_top;
+            let content_h = view_h + max_scroll;
+            let track_h = (view_h - 4.0).max(16.0);
+            let thumb_h = (track_h * (view_h / content_h)).max(20.0);
+            let ty = body_top + 2.0 + (popup.control_scroll_y / max_scroll) * (track_h - thumb_h);
+            surf.fill_rounded_rect(
+                D2D_RECT_F {
+                    left: w - 4.0,
+                    top: ty,
+                    right: w - 1.0,
+                    bottom: ty + thumb_h,
+                },
+                1.5,
+                th.border_subtle,
+            );
+        }
+
+        let shift_anchor = |r: D2D_RECT_F| {
+            let top = r.top.max(body_top);
+            let bottom = r.bottom.min(body_bottom);
+            (bottom > top).then_some(D2D_RECT_F { top, bottom, ..r })
+        };
+        let out_anchor = if max_scroll > 0.0 {
+            out_menu_rect.and_then(shift_anchor)
+        } else {
+            out_menu_rect
+        };
+        let in_anchor = if max_scroll > 0.0 {
+            in_menu_rect.and_then(shift_anchor)
+        } else {
+            in_menu_rect
+        };
         power::draw_device_menus(
             ctx,
             surf,
             &mut popup.hits,
             &audio,
-            out_menu_rect,
-            in_menu_rect,
+            out_anchor,
+            in_anchor,
+            w,
             h,
             is_hover,
         );
@@ -351,7 +435,35 @@ pub fn render(
 
     if let Some(t) = toast.as_ref() {
         draw_toast(ctx, surf, w, h, t);
+        crate::ui::popups::common::push_hit(
+            &mut popup.hits,
+            crate::ui::popups::common::toast_rect(w, h),
+            HitAction::ConsumeClick,
+        );
     }
 
     let _ = surf.end_and_present(hwnd, win_x, win_y);
+}
+
+pub fn required_height(
+    ctrl: &crate::core::state::ControlState,
+    audio: &crate::core::state::AudioState,
+    is_apple: bool,
+    is_mixer: bool,
+) -> i32 {
+    let base = if is_apple { 564 } else { 540 };
+    if is_mixer {
+        return base;
+    }
+    let header_h = if is_apple { 58.0 } else { 52.0 };
+    let bot_pad = if is_apple { 6.0 } else { 12.0 };
+    let total = header_h
+        + tiles::quick_tiles_height(is_apple)
+        + 8.0
+        + sliders::sliders_height(ctrl, audio, is_apple)
+        + 8.0
+        + power::power_plans_height(ctrl.power_plans.len(), is_apple)
+        + power::power_buttons_height(is_apple)
+        + bot_pad;
+    (total.ceil() as i32).max(base)
 }

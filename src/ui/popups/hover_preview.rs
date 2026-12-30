@@ -371,7 +371,7 @@ impl HoverPreviewWindow {
             thumb.hide();
         } else {
             let box_phys = hover_preview_box_phys(card_x, card_y, safe_dpi);
-            let _ = thumb.sync(p.hwnd, box_phys, 255);
+            let _ = thumb.sync(p.hwnd, box_phys, 0, 255);
         }
 
         self.last_key = Some(key);

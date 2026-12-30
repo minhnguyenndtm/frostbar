@@ -37,11 +37,14 @@ impl UiShell {
             || self.popup.show_out_menu
             || self.popup.show_in_menu
             || self.popup.confirm_power.is_some()
+            || self.popup.control_scroll_y != 0.0
             || self.popup.mixer_scroll_y != 0.0;
         self.popup.control_tab = tab;
         self.popup.show_out_menu = false;
         self.popup.show_in_menu = false;
         self.popup.confirm_power = None;
+        self.popup.control_scroll_y = 0.0;
+        self.popup.control_max_scroll_y = 0.0;
         self.popup.mixer_scroll_y = 0.0;
         if changed {
             self.render_popup();
@@ -250,6 +253,12 @@ impl UiShell {
             HitAction::SwitcherToggleScope => {
                 self.switcher_toggle_scope();
             }
+            HitAction::DismissControlMenus => {
+                self.popup.show_out_menu = false;
+                self.popup.show_in_menu = false;
+                self.render_popup();
+            }
+            HitAction::ConsumeClick => {}
             HitAction::ToggleTray => {} // handled in main with specific bar index
             HitAction::TrayClick(id) => {
                 let act = if is_right {
@@ -307,11 +316,10 @@ impl UiShell {
                 self.popup.dragging_slider = Some((kind, rect));
             }
             HitAction::CalShiftMonth(delta) => {
-                let mut total =
-                    self.popup.cal_year * 12 + (self.popup.cal_month as i32 - 1) + delta;
-                if total < 0 {
-                    total = 0;
-                }
+                let min_total = crate::ui::popups::calendar::MIN_CAL_YEAR * 12;
+                let max_total = crate::ui::popups::calendar::MAX_CAL_YEAR * 12 + 11;
+                let total = (self.popup.cal_year * 12 + (self.popup.cal_month as i32 - 1) + delta)
+                    .clamp(min_total, max_total);
                 self.popup.cal_year = total / 12;
                 self.popup.cal_month = (total % 12 + 1) as u32;
                 self.render_popup();

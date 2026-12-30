@@ -50,7 +50,7 @@ pub struct UiShell {
     slideshow_last_change: Instant,
     slideshow_last_path: Option<PathBuf>,
     slideshow_seed: u64,
-    pending_reload_toast: Option<String>,
+    pub pending_reload_toast: Option<String>,
     anim_timer_active: bool,
     bright_timer_active: bool,
     last_anim_tick: Instant,
@@ -154,7 +154,6 @@ impl UiShell {
             fresh.hide_taskbar = false;
         }
         let old = self.svc.state.config_snapshot();
-        let viz_changed = old.visualizer_enabled != fresh.visualizer_enabled;
         let bar_geom_changed = old.bar_height != fresh.bar_height
             || old.bar_offset_y != fresh.bar_offset_y
             || old.bar_position != fresh.bar_position;
@@ -280,9 +279,7 @@ impl UiShell {
 
         let s = strings(self.svc.state.lang());
         let custom_toast = self.pending_reload_toast.take();
-        if viz_changed {
-            self.svc.state.set_toast(s.toast_cfg_restart, false, 3500);
-        } else if !bad_keys.is_empty() {
+        if !bad_keys.is_empty() {
             self.svc.state.set_toast(s.toast_cfg_bad_keys, true, 3500);
         } else if let Some(msg) = custom_toast {
             self.svc.state.set_toast(msg, false, 2400);
@@ -502,13 +499,14 @@ impl UiShell {
         if let Some(p) = payload {
             if let Some(mon) = self.focused_or_primary_monitor() {
                 let (bar_h, bar_y) = self.svc.state.bar_metrics();
-                self.osd.show(
+                self.osd.show_for_edge(
                     &self.ctx,
                     &p,
                     &mon,
                     &cfg.osd,
                     bar_y,
                     bar_h,
+                    cfg.bar_is_bottom(),
                     self.svc.state.lang(),
                 );
                 self.ensure_anim_timer();

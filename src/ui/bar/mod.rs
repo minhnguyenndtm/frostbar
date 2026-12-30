@@ -22,6 +22,24 @@ pub use dock::{
 pub(crate) use left::{app_audio_badge_rect, ws_prev_indicator_rect};
 pub use measure::{merge_bar_app_slots, BarAppSlot};
 
+pub(super) fn clip_rect_x(r: D2D_RECT_F, min_x: f32, max_x: f32) -> Option<D2D_RECT_F> {
+    let left = r.left.max(min_x);
+    let right = r.right.min(max_x);
+    (right - left > 1.0).then_some(D2D_RECT_F { left, right, ..r })
+}
+
+pub(super) fn clip_hits_x(hits: &mut Vec<HitRect>, start: usize, min_x: f32, max_x: f32) {
+    let mut i = start;
+    while i < hits.len() {
+        if let Some(clipped) = clip_rect_x(hits[i].rect, min_x, max_x) {
+            hits[i].rect = clipped;
+            i += 1;
+        } else {
+            hits.swap_remove(i);
+        }
+    }
+}
+
 /// Screen-space top Y of the rendered bar islands (excluding vertical bleed padding).
 pub fn bar_edge_y(
     mon: &crate::ui::MonitorInfo,
@@ -360,6 +378,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         &media,
         &date_str,
         &mods,
+        cfg.visualizer_enabled,
         pomodoro_label,
         custom_pill_label,
         w,
@@ -413,7 +432,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let pad_bottom = (extra_h - pad_top).max(0.0);
     let clip_top = -pad_top;
     let clip_bottom = h + pad_bottom;
-    let max_lift = 2.2_f32.min(pad_top + 1.5);
+    let v24_top = vband(h, 24.0).0;
+    let max_lift = 2.2_f32.min((pad_top + v24_top - 1.32).max(0.0));
     let make_dock = |island_idx: usize| DockCtx {
         dock,
         island_idx,
@@ -546,6 +566,8 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                         }),
                         crate::ui::HitAction::TogglePause
                         | crate::ui::HitAction::TryModeInfo
+                        | crate::ui::HitAction::NetworkInfo
+                        | crate::ui::HitAction::BatteryInfo
                         | crate::ui::HitAction::DisableBindingMode(_) => false,
                         _ => true,
                     }
@@ -681,6 +703,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                 tray_bmps: &tray_bmps,
                 tray_count,
                 tray_strip_w: rm.tray_strip_w,
+                tray_gap_extra: rm.tray_gap_extra,
                 show_tray: rm.show_tray,
                 show_actions: rm.show_actions,
                 status_w: rm.status_w,
@@ -753,16 +776,16 @@ pub fn render_viz_only(state: &AppState, bw: &mut BarWindow) -> bool {
         if pad_top > 0.0 {
             surf.set_transform(Matrix3x2::translation(0.0, pad_top));
         }
+        let scale = bw.monitor.scale();
         let clip = D2D_RECT_F {
-            left: (vr.left - 1.0).max(0.0),
-            top: vr.top,
-            right: vr.right + 1.0,
-            bottom: vr.bottom,
+            left: (((vr.left - 1.0).max(0.0) * scale).floor() / scale).max(0.0),
+            top: (vr.top * scale).floor() / scale,
+            right: ((vr.right + 1.0) * scale).ceil() / scale,
+            bottom: (vr.bottom * scale).ceil() / scale,
         };
         surf.push_clip(clip);
         surf.clear_clipped_transparent();
         if th.liquid_glass {
-            let scale = bw.monitor.scale();
             let region = ScreenRegion::from_phys_rect(
                 bar_x + (center_rect.left * scale).round() as i32,
                 bar_y + (center_rect.top * scale).round() as i32,

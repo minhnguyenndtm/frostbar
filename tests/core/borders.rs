@@ -32,9 +32,9 @@ fn computes_overlay_rect_with_width_and_offset() {
     let (x2, y2, w2, h2) = compute_border_overlay_rect([100, 200, 900, 800], 3, 2);
     assert_eq!((x2, y2, w2, h2), (95, 195, 810, 610));
 
-    // Negative inset clamped to avoid shrinking inside frame edge.
+    // Negative offset beyond width pulls inward over the frame edge.
     let (x3, y3, w3, h3) = compute_border_overlay_rect([100, 200, 900, 800], 2, -5);
-    assert_eq!((x3, y3, w3, h3), (100, 200, 800, 600));
+    assert_eq!((x3, y3, w3, h3), (103, 203, 794, 594));
 }
 
 #[test]

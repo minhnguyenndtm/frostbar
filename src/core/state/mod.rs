@@ -74,6 +74,7 @@ pub struct AppState {
     pub ipc_hwnd: AtomicU64,
     pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
+    viz_gate: (std::sync::Mutex<bool>, std::sync::Condvar),
     pub wm: RwLock<WmState>,
     pub sysinfo: RwLock<SysInfoState>,
     pub audio: RwLock<AudioState>,
@@ -94,6 +95,7 @@ impl AppState {
     pub fn new(config: Config) -> Self {
         let lang_code = if config.lang() == Lang::Vi { 1 } else { 0 };
         let borders_cfg = config.borders.clone();
+        let viz_wanted = config.visualizer_enabled && config.bar_modules.visualizer;
         Self {
             config: RwLock::new(config),
             lang: AtomicU8::new(lang_code),
@@ -102,6 +104,7 @@ impl AppState {
             ipc_hwnd: AtomicU64::new(0),
             pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
+            viz_gate: (std::sync::Mutex::new(viz_wanted), std::sync::Condvar::new()),
             wm: RwLock::new(WmState {
                 tiling_direction: "horizontal".into(),
                 ..Default::default()
@@ -194,6 +197,7 @@ impl AppState {
     pub fn update_config(&self, cfg: Config) {
         let lang = cfg.lang();
         let borders = cfg.borders.clone();
+        let viz_wanted = cfg.visualizer_enabled && cfg.bar_modules.visualizer;
         if let Ok(mut g) = self.config.write() {
             *g = cfg;
         }
@@ -201,6 +205,35 @@ impl AppState {
             *b = borders;
         }
         self.set_lang(lang);
+        self.set_viz_wanted(viz_wanted);
+    }
+
+    pub fn viz_wanted(&self) -> bool {
+        self.viz_gate.0.lock().map(|g| *g).unwrap_or(false)
+    }
+
+    pub fn set_viz_wanted(&self, wanted: bool) {
+        if let Ok(mut g) = self.viz_gate.0.lock() {
+            if *g != wanted {
+                *g = wanted;
+                self.viz_gate.1.notify_all();
+            }
+        }
+        if !wanted {
+            self.set_viz_bars([0; 8]);
+            self.notify(DIRTY_VIZ);
+        }
+    }
+
+    pub fn wait_until_viz_wanted(&self) {
+        if let Ok(mut g) = self.viz_gate.0.lock() {
+            while !*g {
+                g = match self.viz_gate.1.wait(g) {
+                    Ok(guard) => guard,
+                    Err(poisoned) => poisoned.into_inner(),
+                };
+            }
+        }
     }
 
     pub fn set_ipc_hwnd(&self, hwnd: HWND) {

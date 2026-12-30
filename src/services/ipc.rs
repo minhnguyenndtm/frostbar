@@ -222,6 +222,24 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
     out
 }
 
+fn persist_ipc_config_key(state: &AppState, key_path: &[&str], value: serde_json::Value) {
+    let ipc = state.ipc_hwnd.load(Ordering::Acquire) as usize;
+    if ipc == 0 || state.is_try_mode() {
+        return;
+    }
+    let path = crate::core::config::Config::config_path();
+    if crate::core::config::Config::patch_file(&path, key_path, value).is_ok() {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                windows::Win32::Foundation::HWND(ipc as _),
+                crate::core::state::WM_RELOAD_CONFIG,
+                windows::Win32::Foundation::WPARAM(0),
+                windows::Win32::Foundation::LPARAM(0),
+            );
+        }
+    }
+}
+
 pub fn dispatch_cmd_text(
     raw: &str,
     state: &AppState,
@@ -266,6 +284,7 @@ pub fn dispatch_cmd_text(
         if let Ok(mut cfg) = state.config.write() {
             cfg.theme = preset.clone();
         }
+        persist_ipc_config_key(state, &["theme"], serde_json::Value::String(preset.clone()));
         match preset_enum {
             crate::core::theme::ThemePreset::Wallpaper => {
                 actions.send(SysAction::ApplyWallpaperTheme(None));
@@ -292,6 +311,11 @@ pub fn dispatch_cmd_text(
         if let Ok(mut cfg) = state.config.write() {
             cfg.glass_variant = variant.as_str().to_string();
         }
+        persist_ipc_config_key(
+            state,
+            &["glass_variant"],
+            serde_json::Value::String(variant.as_str().to_string()),
+        );
         state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | crate::core::state::DIRTY_THEME);
         return json!({ "ok": true, "glass_variant": variant.as_str() });
     }
@@ -303,6 +327,11 @@ pub fn dispatch_cmd_text(
         if let Ok(mut cfg) = state.config.write() {
             cfg.glass_appearance = appearance.as_str().to_string();
         }
+        persist_ipc_config_key(
+            state,
+            &["glass_appearance"],
+            serde_json::Value::String(appearance.as_str().to_string()),
+        );
         state.notify(DIRTY_WM | DIRTY_SYSSTATE | DIRTY_BORDERS | crate::core::state::DIRTY_THEME);
         return json!({ "ok": true, "glass_appearance": appearance.as_str() });
     }

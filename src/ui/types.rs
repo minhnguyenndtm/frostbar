@@ -189,6 +189,9 @@ pub enum HitAction {
     OpenConfigFile,
     // Switcher
     SwitcherToggleScope,
+    // Control overlays
+    DismissControlMenus,
+    ConsumeClick,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -427,6 +430,8 @@ pub struct PopupState {
     pub cal_notes_max_scroll_y: f32,
     // Control
     pub control_tab: ControlTab,
+    pub control_scroll_y: f32,
+    pub control_max_scroll_y: f32,
     pub mixer_scroll_y: f32,
     pub mixer_max_scroll_y: f32,
     pub selected_out_id: String,
@@ -469,12 +474,15 @@ pub struct PopupState {
     pub palette_entries: Vec<crate::core::palette::PaletteEntry>,
     pub palette_selected: usize,
     pub palette_scroll: usize,
+    pub palette_follow_selected: bool,
     pub palette_high_surrogate: Option<u16>,
     pub palette_inspect: Option<crate::wm::win32::WindowInspectInfo>,
     pub palette_confirm: Option<crate::core::palette::PaletteAction>,
     // Switcher
     pub switcher_entries: Vec<crate::core::state::SwitcherEntry>,
     pub switcher_selected: usize,
+    pub switcher_scroll: usize,
+    pub switcher_follow_selected: bool,
     pub switcher_alt_mode: bool,
     pub switcher_query: String,
     pub switcher_ime_comp: String,
@@ -520,6 +528,7 @@ pub struct PopupState {
     pub clip_high_surrogate: Option<u16>,
     pub clip_selected: usize,
     pub clip_scroll: usize,
+    pub clip_follow_selected: bool,
     // Quick Settings
     pub settings_tab: SettingsTab,
     pub settings_scroll_y: f32,
@@ -553,6 +562,8 @@ impl Default for PopupState {
             cal_notes_scroll_y: 0.0,
             cal_notes_max_scroll_y: 0.0,
             control_tab: ControlTab::Controls,
+            control_scroll_y: 0.0,
+            control_max_scroll_y: 0.0,
             mixer_scroll_y: 0.0,
             mixer_max_scroll_y: 0.0,
             selected_out_id: String::new(),
@@ -597,11 +608,14 @@ impl Default for PopupState {
             palette_entries: Vec::new(),
             palette_selected: 0,
             palette_scroll: 0,
+            palette_follow_selected: true,
             palette_high_surrogate: None,
             palette_inspect: None,
             palette_confirm: None,
             switcher_entries: Vec::new(),
             switcher_selected: 0,
+            switcher_scroll: 0,
+            switcher_follow_selected: true,
             switcher_alt_mode: false,
             switcher_query: String::new(),
             switcher_ime_comp: String::new(),
@@ -643,6 +657,7 @@ impl Default for PopupState {
             clip_high_surrogate: None,
             clip_selected: 0,
             clip_scroll: 0,
+            clip_follow_selected: true,
             settings_tab: SettingsTab::General,
             settings_scroll_y: 0.0,
             settings_max_scroll_y: 0.0,
@@ -705,6 +720,8 @@ impl PopupState {
 
     pub fn clear_switcher_state(&mut self) {
         self.switcher_alt_mode = false;
+        self.switcher_scroll = 0;
+        self.switcher_follow_selected = true;
         self.switcher_query.clear();
         self.switcher_ime_comp.clear();
         self.switcher_high_surrogate = None;

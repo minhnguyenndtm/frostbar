@@ -507,20 +507,7 @@ pub struct PendingStartupLaunch {
     pub launched_at: Instant,
 }
 
-/// Normalizes an executable path or process name into a lowercase stem without `.exe`.
-pub fn normalize_process_stem(raw: &str) -> String {
-    let trimmed = raw.trim().trim_matches('"').trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    let file = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed).trim();
-    let stem = if file.len() >= 4 && file[file.len() - 4..].eq_ignore_ascii_case(".exe") {
-        &file[..file.len() - 4]
-    } else {
-        file
-    };
-    stem.trim().to_ascii_lowercase()
-}
+pub use crate::core::config::normalize_process_stem;
 
 /// Resolves the normalized process stem for a startup app entry, preferring `process`
 /// and falling back to the executable name parsed from `command`.

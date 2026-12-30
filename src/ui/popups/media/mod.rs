@@ -254,7 +254,7 @@ pub fn render(
         dragging_seek,
         is_hover,
     );
-    controls::draw_transport(ctx, surf, &mut popup.hits, s, &media, is_hover);
+    controls::draw_transport(ctx, surf, &mut popup.hits, s, &media, w, is_hover);
     controls::draw_sessions(ctx, surf, &mut popup.hits, &media, w, is_hover);
     let content_bottom = if media.sessions.len() > 1 {
         244.0

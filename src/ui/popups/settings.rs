@@ -260,7 +260,13 @@ fn draw_choice_row(
             bottom: chip_bottom,
         };
         let active = row.current.eq_ignore_ascii_case(opt.value);
-        let hovered = is_hover(cr);
+        let hovered = cr.bottom > body_top
+            && cr.top < body_bottom
+            && is_hover(D2D_RECT_F {
+                top: cr.top.max(body_top),
+                bottom: cr.bottom.min(body_bottom),
+                ..cr
+            });
         if th.liquid_glass {
             surf.draw_glass_control(
                 cr,
@@ -329,9 +335,14 @@ fn draw_toggle_row(
         return;
     }
     let th = theme::active();
-    let hovered = popup
-        .hover_pt
-        .is_some_and(|(hx, hy)| rect_contains(rr, hx, hy));
+    let hovered = {
+        let top = rr.top.max(body_top);
+        let bottom = rr.bottom.min(body_bottom);
+        bottom > top
+            && popup
+                .hover_pt
+                .is_some_and(|(hx, hy)| rect_contains(D2D_RECT_F { top, bottom, ..rr }, hx, hy))
+    };
     let rad = if th.liquid_glass { 9.0 } else { 7.0 };
     if th.liquid_glass {
         surf.draw_glass_control(
@@ -530,32 +541,37 @@ pub fn draw_content(
 
     // Build rows for active tab
     let choice_rows: Vec<ChoiceRow> = match popup.settings_tab {
-        SettingsTab::General => vec![
-            ChoiceRow {
-                key_path: &["language"],
-                label: tr(lang, "Language", "Ngôn ngữ"),
-                current: if lang == Lang::Vi { "vi" } else { "en" },
-                options: LANG_OPTS,
-            },
-            ChoiceRow {
-                key_path: &["theme"],
-                label: tr(lang, "Theme preset", "Giao diện (Theme)"),
-                current: theme::ThemePreset::parse(&cfg.theme).as_str(),
-                options: THEME_OPTS,
-            },
-            ChoiceRow {
-                key_path: &["glass_variant"],
-                label: tr(lang, "Glass variant", "Độ trong kính (Glass)"),
-                current: theme::GlassVariant::parse(&cfg.glass_variant).as_str(),
-                options: GLASS_VARIANT_OPTS,
-            },
-            ChoiceRow {
-                key_path: &["glass_appearance"],
-                label: tr(lang, "Appearance", "Chế độ sáng / tối"),
-                current: theme::GlassAppearance::parse(&cfg.glass_appearance).as_str(),
-                options: APPEARANCE_OPTS,
-            },
-        ],
+        SettingsTab::General => {
+            let mut rows = vec![
+                ChoiceRow {
+                    key_path: &["language"],
+                    label: tr(lang, "Language", "Ngôn ngữ"),
+                    current: if lang == Lang::Vi { "vi" } else { "en" },
+                    options: LANG_OPTS,
+                },
+                ChoiceRow {
+                    key_path: &["theme"],
+                    label: tr(lang, "Theme preset", "Giao diện (Theme)"),
+                    current: theme::ThemePreset::parse(&cfg.theme).as_str(),
+                    options: THEME_OPTS,
+                },
+            ];
+            if theme::ThemePreset::parse(&cfg.theme) == theme::ThemePreset::LiquidGlass {
+                rows.push(ChoiceRow {
+                    key_path: &["glass_variant"],
+                    label: tr(lang, "Glass variant", "Độ trong kính (Glass)"),
+                    current: theme::GlassVariant::parse(&cfg.glass_variant).as_str(),
+                    options: GLASS_VARIANT_OPTS,
+                });
+                rows.push(ChoiceRow {
+                    key_path: &["glass_appearance"],
+                    label: tr(lang, "Appearance", "Chế độ sáng / tối"),
+                    current: theme::GlassAppearance::parse(&cfg.glass_appearance).as_str(),
+                    options: APPEARANCE_OPTS,
+                });
+            }
+            rows
+        }
         SettingsTab::Bar => vec![ChoiceRow {
             key_path: &["bar_position"],
             label: tr(lang, "Bar position", "Vị trí thanh bar"),
@@ -579,11 +595,7 @@ pub fn draw_content(
             },
             ToggleItem {
                 key_path: &["visualizer_enabled"],
-                label: tr(
-                    lang,
-                    "Audio visualizer (restart required)",
-                    "Sóng âm nhạc (cần khởi động lại)",
-                ),
+                label: tr(lang, "Audio visualizer", "Sóng âm nhạc"),
                 value: cfg.visualizer_enabled,
             },
             ToggleItem {

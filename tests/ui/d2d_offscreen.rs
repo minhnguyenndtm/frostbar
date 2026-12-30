@@ -242,8 +242,9 @@ fn popup_surface(ctx: &D2DContext, kind: PopupKind) -> PopupState {
 fn popup_calendar_renders_hits_in_en_and_vi() {
     let ctx = new_ctx();
     for lang in [Lang::En, Lang::Vi] {
+        let state = make_state(lang, "");
         let mut popup = popup_surface(&ctx, PopupKind::Calendar);
-        popup_calendar::render(&ctx, HWND::default(), lang, &mut popup, 0, 0);
+        popup_calendar::render(&ctx, HWND::default(), lang, &state, &mut popup, 0, 0);
         assert!(!popup.hits.is_empty(), "calendar should register hit rects");
     }
 }

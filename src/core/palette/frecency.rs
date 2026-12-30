@@ -150,13 +150,11 @@ impl PaletteFrecency {
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
         }
-        let tmp = path.with_extension("json.tmp");
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        fs::write(&tmp, json)?;
-        fs::rename(&tmp, path)
+        crate::core::write_file_atomic(path, json.as_bytes())
     }
 
     pub fn load_default() -> Self {

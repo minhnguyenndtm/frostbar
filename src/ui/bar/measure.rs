@@ -35,6 +35,7 @@ pub(super) struct RightMeasure {
     pub ram_w: f32,
     pub bat_w: f32,
     pub tray_strip_w: f32,
+    pub tray_gap_extra: f32,
     pub show_tray: bool,
     pub show_actions: bool,
     pub status_w: f32,
@@ -139,6 +140,7 @@ pub(super) fn measure_center(
     media: &MediaState,
     date_str: &str,
     mods: &BarModulesConfig,
+    visualizer_enabled: bool,
     pomodoro_label: Option<String>,
     custom_pill_label: Option<String>,
     w: f32,
@@ -147,7 +149,7 @@ pub(super) fn measure_center(
     gap: f32,
 ) -> CenterMeasure {
     let show_clock = mods.clock;
-    let show_viz = mods.visualizer;
+    let show_viz = visualizer_enabled && mods.visualizer;
     let date_w = if show_clock {
         14.0 + 5.0 + ctx.measure_text(date_str, FontKind::Regular12) + 8.0
     } else {
@@ -185,9 +187,10 @@ pub(super) fn measure_center(
     let pomodoro_w = pomodoro_label.as_deref().map_or(0.0, |lbl| {
         14.0 + 4.0 + ctx.measure_text(lbl, FontKind::Regular12) + 8.0
     });
-    let custom_pill_w = custom_pill_label
-        .as_deref()
-        .map_or(0.0, |lbl| ctx.measure_text(lbl, FontKind::Small11) + 10.0);
+    let custom_pill_max = if w <= 1440.0 { 130.0 } else { 180.0 };
+    let custom_pill_w = custom_pill_label.as_deref().map_or(0.0, |lbl| {
+        (ctx.measure_text(lbl, FontKind::Small11) + 10.0).min(custom_pill_max)
+    });
     let mut seg_count = 0usize;
     let mut seg_sum = 0.0f32;
     for (present, sw) in [
@@ -205,9 +208,10 @@ pub(super) fn measure_center(
     let center_w = if seg_count == 0 {
         0.0
     } else {
-        pad_x * 2.0 + seg_sum + (seg_count - 1) as f32 * (gap + 1.0 + gap)
+        (pad_x * 2.0 + seg_sum + (seg_count - 1) as f32 * (gap + 1.0 + gap))
+            .min((w - theme::BAR_PAD_X * 2.0).max(0.0))
     };
-    let center_x = ((w - center_w) * 0.5).round();
+    let center_x = ((w - center_w) * 0.5).round().max(theme::BAR_PAD_X);
     CenterMeasure {
         show_clock,
         show_viz,
@@ -325,7 +329,7 @@ pub(super) fn measure_right(
     if bw.tray_scroll_x < 0.0 {
         bw.tray_scroll_x = 0.0;
     }
-    let tray_gap_extra = if full_tray_strip_w > 0.0 {
+    let tray_gap_extra = if full_tray_strip_w > 0.0 && tray_strip_w > 1.0 {
         4.0 * (tray_strip_w / full_tray_strip_w)
     } else {
         0.0
@@ -374,7 +378,7 @@ pub(super) fn measure_right(
         pad_x * 2.0 + group_sum + (group_count - 1) as f32 * (gap + 1.0 + gap)
     };
     if right_w > 0.0 {
-        let max_right_w = (w - center_right - theme::BAR_PAD_X * 2.0 - 4.0).max(200.0);
+        let max_right_w = (w - center_right - theme::BAR_PAD_X - 8.0).max(0.0);
         if right_w > max_right_w {
             right_w = max_right_w;
         }
@@ -391,6 +395,7 @@ pub(super) fn measure_right(
         ram_w,
         bat_w,
         tray_strip_w,
+        tray_gap_extra,
         show_tray,
         show_actions,
         status_w,
@@ -418,7 +423,7 @@ pub(super) fn measure_left(
     pad_x: f32,
     gap: f32,
 ) -> LeftMeasure {
-    let max_left_w = (center_left - theme::BAR_PAD_X - 8.0).max(120.0);
+    let max_left_w = (center_left - theme::BAR_PAD_X - 8.0).max(0.0);
     let mut left_content_w = 0.0f32;
     let mut ws_widths: Vec<f32> = Vec::new();
     let mut displayed_wins = Vec::new();
@@ -426,13 +431,9 @@ pub(super) fn measure_left(
         if mods.workspaces {
             for ws in &m.workspaces {
                 let label = ws.display_name.as_deref().unwrap_or(&ws.name);
-                let ww = if ws.monocle_indicator.is_some() {
-                    (ctx.measure_text(label, FontKind::Semi12)
-                        + ws.monocle_indicator
-                            .as_deref()
-                            .map_or(0.0, |ind| ctx.measure_text(ind, FontKind::Small10) + 4.0)
-                        + 14.0)
-                        .max(24.0)
+                let ww = if let Some(ind) = ws.monocle_indicator.as_deref() {
+                    let full = format!("{label} {ind}");
+                    (ctx.measure_text(&full, FontKind::Semi12) + 14.0).max(24.0)
                 } else {
                     (ctx.measure_text(
                         &left::workspace_label(ws, show_ws_count, show_app_icons),
@@ -459,12 +460,13 @@ pub(super) fn measure_left(
             }
             left_content_w += 56.0;
         }
-        for (_, disp) in &wm.binding_modes {
+        for (name, disp) in &wm.binding_modes {
             if left_content_w > 0.0 {
                 left_content_w += gap;
             }
-            left_content_w +=
-                ctx.measure_text(disp.as_deref().unwrap_or("mode"), FontKind::Small11) + 16.0;
+            left_content_w += ctx
+                .measure_text(disp.as_deref().unwrap_or(name.as_str()), FontKind::Small11)
+                + 14.0;
         }
         if mods.tiling_dir {
             if left_content_w > 0.0 {

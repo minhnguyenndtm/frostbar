@@ -443,9 +443,18 @@ pub(super) fn draw_grid(
             );
         }
 
+        let clipped = D2D_RECT_F {
+            left: cr.left,
+            top: cr.top.max(grid_rect.top),
+            right: cr.right,
+            bottom: cr.bottom.min(grid_rect.bottom),
+        };
         // Single shared highlight: keyboard selection takes priority so hover never doubles up.
         let is_selected = popup.wp_selected_idx == Some(idx);
-        let highlighted = is_selected || (popup.wp_selected_idx.is_none() && is_hover(cr));
+        let highlighted = is_selected
+            || (popup.wp_selected_idx.is_none()
+                && clipped.bottom > clipped.top
+                && is_hover(clipped));
         if highlighted {
             if th.liquid_glass {
                 let inner = D2D_RECT_F {
@@ -461,12 +470,6 @@ pub(super) fn draw_grid(
             surf.stroke_rounded_rect(cr, 8.0, th.border_subtle, 1.0, None);
         }
 
-        let clipped = D2D_RECT_F {
-            left: cr.left,
-            top: cr.top.max(grid_rect.top),
-            right: cr.right,
-            bottom: cr.bottom.min(grid_rect.bottom),
-        };
         if clipped.bottom > clipped.top {
             push_hit(
                 &mut popup.hits,
@@ -484,12 +487,19 @@ pub(super) fn draw_grid(
             right: grid_rect.left + (grid_w + 220.0) * 0.5,
             bottom: more_y + 32.0,
         };
-        if more_r.bottom >= grid_rect.top && more_r.top <= grid_rect.bottom {
+        let clipped_more = D2D_RECT_F {
+            left: more_r.left,
+            top: more_r.top.max(grid_rect.top),
+            right: more_r.right,
+            bottom: more_r.bottom.min(grid_rect.bottom),
+        };
+        if clipped_more.bottom > clipped_more.top {
+            let more_hov = is_hover(clipped_more);
             if th.liquid_glass {
                 surf.draw_glass_control(
                     more_r,
                     14.0,
-                    if is_hover(more_r) {
+                    if more_hov {
                         GlassControlStyle::Hover
                     } else {
                         GlassControlStyle::Regular
@@ -499,11 +509,7 @@ pub(super) fn draw_grid(
                 surf.fill_rounded_rect(
                     more_r,
                     7.0,
-                    if is_hover(more_r) {
-                        th.card_hover
-                    } else {
-                        th.card_bg
-                    },
+                    if more_hov { th.card_hover } else { th.card_bg },
                 );
                 surf.stroke_rounded_rect(more_r, 7.0, th.border_subtle, 1.0, None);
             }
@@ -515,7 +521,7 @@ pub(super) fn draw_grid(
                 th.text_bright,
                 TextAlign::Center,
             );
-            push_hit(&mut popup.hits, more_r, HitAction::WpLoadMore);
+            push_hit(&mut popup.hits, clipped_more, HitAction::WpLoadMore);
         }
     }
     surf.pop_clip();

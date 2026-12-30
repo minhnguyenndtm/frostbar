@@ -401,11 +401,17 @@ pub fn render(
             TextAlign::Center,
         );
     } else {
-        let start = if selected_pos >= visible {
-            selected_pos + 1 - visible
+        if popup.switcher_follow_selected {
+            popup.switcher_scroll = crate::ui::popups::palette::clamp_palette_scroll(
+                selected_pos,
+                popup.switcher_scroll,
+                len,
+                visible,
+            );
         } else {
-            0
-        };
+            popup.switcher_scroll = popup.switcher_scroll.min(len.saturating_sub(visible));
+        }
+        let start = popup.switcher_scroll;
         let end = (start + visible).min(len);
         let row_right = if len > visible {
             split_x - 14.0
@@ -420,16 +426,20 @@ pub fn render(
             bottom: list_bottom,
         });
         if th.liquid_glass {
-            let rel_sel = selected_pos - start;
-            let y0 = list_top + rel_sel as f32 * ROW_H;
-            let rh = ((y0 + ROW_H - 2.0).min(list_bottom) - y0).max(1.0);
-            if crate::surface::system_reduce_motion() {
-                popup.list_droplet.snap_to(y0, rh);
+            if selected_pos >= start && selected_pos < end {
+                let rel_sel = selected_pos - start;
+                let y0 = list_top + rel_sel as f32 * ROW_H;
+                let rh = ((y0 + ROW_H - 2.0).min(list_bottom) - y0).max(1.0);
+                if crate::surface::system_reduce_motion() {
+                    popup.list_droplet.snap_to(y0, rh);
+                } else {
+                    popup.list_droplet.set_target(y0, rh);
+                }
+                if let Some(dr) = popup.list_droplet.render_rect_vertical(10.0, row_right) {
+                    surf.draw_glass_control(dr, 12.0, GlassControlStyle::Prominent);
+                }
             } else {
-                popup.list_droplet.set_target(y0, rh);
-            }
-            if let Some(dr) = popup.list_droplet.render_rect_vertical(10.0, row_right) {
-                surf.draw_glass_control(dr, 12.0, GlassControlStyle::Prominent);
+                popup.list_droplet.clear();
             }
         } else {
             popup.list_droplet.clear();

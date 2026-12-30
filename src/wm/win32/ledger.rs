@@ -36,25 +36,7 @@ pub(super) fn is_hidden_by_us(raw: isize) -> bool {
     hidden_set().lock().is_ok_and(|s| s.contains(&raw))
 }
 
-pub(super) fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("frostbar");
-    let tmp = parent.join(format!("{name}.{}.tmp", std::process::id()));
-    {
-        use std::io::Write;
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(bytes)?;
-        let _ = f.sync_all();
-    }
-    if let Err(err) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(err);
-    }
-    Ok(())
-}
+pub(super) use crate::core::write_file_atomic;
 
 #[derive(serde::Deserialize)]
 #[serde(untagged)]

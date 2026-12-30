@@ -232,6 +232,7 @@ impl WmTree {
                 opacity_pct: 100,
                 topmost: false,
                 has_notification: false,
+                border_override: None,
             },
         );
         true
@@ -336,6 +337,7 @@ impl WmTree {
                 opacity_pct: 100,
                 topmost: false,
                 has_notification: false,
+                border_override: None,
             },
         );
         if ws_displayed {

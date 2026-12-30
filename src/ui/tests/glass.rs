@@ -427,6 +427,7 @@ fn apple_liquid_glass_renders_all_variants_tones_and_bento_offscreen() {
                     &ctx,
                     HWND::default(),
                     Lang::En,
+                    &state,
                     &mut cal,
                     0,
                     0,

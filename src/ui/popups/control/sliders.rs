@@ -64,6 +64,32 @@ fn draw_device_selector(
     sr
 }
 
+pub(super) fn sliders_height(ctrl: &ControlState, audio: &AudioState, is_apple: bool) -> f32 {
+    let row_step = if is_apple { 40.0 } else { 44.0 };
+    let sel_step = if is_apple { 24.0 } else { 26.0 };
+    let mut card2_h = 16.0;
+    if ctrl.brightness.is_some() {
+        card2_h += row_step;
+    }
+    if !audio.playback.is_empty() {
+        card2_h += row_step
+            + if audio.playback.len() > 1 {
+                sel_step
+            } else {
+                0.0
+            };
+    }
+    if !audio.recording.is_empty() {
+        card2_h += row_step
+            + if audio.recording.len() > 1 {
+                sel_step
+            } else {
+                0.0
+            };
+    }
+    card2_h
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_sliders(
     ctx: &D2DContext,

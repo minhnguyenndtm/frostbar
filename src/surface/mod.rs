@@ -242,6 +242,7 @@ impl LayeredSurface {
             };
             self.target.BindDC(self.hdc, &rc)?;
         }
+        self.invalidate_captured_backdrop();
         Ok(())
     }
 

@@ -869,10 +869,20 @@ pub fn render(
                     bottom: cy + WIN_ROW_H,
                 };
                 if row_r.bottom >= list_rect.top && row_r.top <= list_rect.bottom {
+                    let row_hov = {
+                        let top = row_r.top.max(list_rect.top);
+                        let bottom = row_r.bottom.min(list_rect.bottom);
+                        bottom > top
+                            && is_hover(D2D_RECT_F {
+                                top,
+                                bottom,
+                                ..row_r
+                            })
+                    };
                     if th.liquid_glass {
                         let st = if is_highlighted {
                             GlassControlStyle::Prominent
-                        } else if win.has_focus || is_hover(row_r) {
+                        } else if win.has_focus || row_hov {
                             GlassControlStyle::Hover
                         } else {
                             GlassControlStyle::Regular
@@ -884,7 +894,7 @@ pub fn render(
                     } else if win.has_focus {
                         surf.fill_rounded_rect(row_r, 7.0, th.pill_focused_bg);
                         surf.stroke_rounded_rect(row_r, 7.0, th.ws_focused_border, 1.0, None);
-                    } else if is_hover(row_r) {
+                    } else if row_hov {
                         surf.fill_rounded_rect(row_r, 7.0, th.card_hover);
                         surf.stroke_rounded_rect(row_r, 7.0, th.ws_hover_border, 1.0, None);
                     } else {
@@ -1012,11 +1022,16 @@ pub fn render(
                         });
                     }
 
+                    let xr_hov = {
+                        let top = xr.top.max(list_rect.top);
+                        let bottom = xr.bottom.min(list_rect.bottom);
+                        bottom > top && is_hover(D2D_RECT_F { top, bottom, ..xr })
+                    };
                     if th.liquid_glass {
                         surf.draw_glass_control(
                             xr,
                             11.5,
-                            if is_hover(xr) {
+                            if xr_hov {
                                 GlassControlStyle::DangerProminent
                             } else {
                                 GlassControlStyle::Danger
@@ -1026,7 +1041,7 @@ pub fn render(
                         surf.fill_rounded_rect(
                             xr,
                             6.0,
-                            if is_hover(xr) {
+                            if xr_hov {
                                 th.danger_confirm_bg
                             } else {
                                 th.danger_bg
@@ -1039,7 +1054,7 @@ pub fn render(
                         icons::CLOSE,
                         xr,
                         FontKind::Small10,
-                        if (th.liquid_glass && is_hover(xr)) || on_apple_sel {
+                        if (th.liquid_glass && xr_hov) || on_apple_sel {
                             th.prominent_text
                         } else {
                             th.accent_danger

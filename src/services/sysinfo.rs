@@ -633,8 +633,8 @@ pub fn parse_privacy_app_name(subkey: &str, non_packaged: bool) -> String {
     }
     if non_packaged {
         let last = trimmed.rsplit('#').next().unwrap_or(trimmed);
-        let stem = if last.len() > 4 && last[last.len() - 4..].eq_ignore_ascii_case(".exe") {
-            &last[..last.len() - 4]
+        let stem = if last.len() > 4 {
+            crate::core::config::strip_exe_suffix(last)
         } else {
             last
         };

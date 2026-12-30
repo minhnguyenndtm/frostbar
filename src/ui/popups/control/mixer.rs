@@ -143,10 +143,16 @@ pub(super) fn draw_mixer(
 
     surf.push_clip(list_rect);
     let content_top = list_rect.top + 6.0;
-    let row_right = if is_apple {
+    let sb_pad = if max_scroll > 0.0 { 6.0 } else { 0.0 };
+    let row_right = (if is_apple {
         inner_x + inner_w
     } else {
         w - 20.0
+    }) - sb_pad;
+    let is_hover_in_list = |r: D2D_RECT_F| {
+        let top = r.top.max(list_rect.top);
+        let bottom = r.bottom.min(list_rect.bottom);
+        bottom > top && is_hover(D2D_RECT_F { top, bottom, ..r })
     };
     for (i, sess) in audio.sessions.iter().enumerate() {
         let row_top = content_top + i as f32 * row_h - scroll;
@@ -213,7 +219,7 @@ pub(super) fn draw_mixer(
                 icon,
                 &val_txt,
                 th.accent_sky,
-                is_dragging || is_hover(pill_r),
+                is_dragging || is_hover_in_list(pill_r),
                 sess.is_muted,
             );
             let track_r = D2D_RECT_F {
@@ -297,14 +303,18 @@ pub(super) fn draw_mixer(
             },
             icon_r,
             FontKind::Icon13,
-            th.accent_cyan,
+            if sess.is_muted {
+                th.text_muted
+            } else {
+                th.accent_cyan
+            },
             TextAlign::Center,
         );
 
         let track_r = D2D_RECT_F {
             left: 54.0,
             top: row_top + 29.5,
-            right: w - 62.0,
+            right: w - 62.0 - sb_pad,
             bottom: row_top + 34.5,
         };
         let hit_track = D2D_RECT_F {
@@ -325,28 +335,45 @@ pub(super) fn draw_mixer(
                     bottom: track_r.bottom,
                 },
                 2.5,
-                th.accent_sky,
+                if sess.is_muted {
+                    th.text_dim
+                } else {
+                    th.accent_sky
+                },
             );
         }
         let cy = (track_r.top + track_r.bottom) * 0.5;
         surf.draw_glass_slider_thumb(
             thumb_x,
             cy,
-            th.accent_cyan,
-            is_dragging || is_hover(hit_track),
+            if sess.is_muted {
+                th.text_muted
+            } else {
+                th.accent_cyan
+            },
+            is_dragging || is_hover_in_list(hit_track),
         );
 
+        let vol_lbl = if sess.is_muted {
+            "Mute".to_string()
+        } else {
+            format!("{}%", sess.volume)
+        };
         surf.draw_text(
             ctx,
-            &format!("{}%", sess.volume),
+            &vol_lbl,
             D2D_RECT_F {
-                left: w - 58.0,
+                left: w - 58.0 - sb_pad,
                 top: row_top + 20.0,
-                right: w - 20.0,
+                right: w - 20.0 - sb_pad,
                 bottom: row_top + 44.0,
             },
             FontKind::Small11,
-            th.text_bright,
+            if sess.is_muted {
+                th.text_muted
+            } else {
+                th.text_bright
+            },
             TextAlign::Right,
         );
         let clipped_track = D2D_RECT_F {
@@ -365,6 +392,22 @@ pub(super) fn draw_mixer(
         }
     }
     surf.pop_clip();
+
+    if max_scroll > 0.0 {
+        let track_h = (visible_h - 4.0).max(16.0);
+        let thumb_h = (track_h * (visible_h / content_h)).max(20.0);
+        let ty = list_rect.top + 2.0 + (scroll / max_scroll) * (track_h - thumb_h);
+        surf.fill_rounded_rect(
+            D2D_RECT_F {
+                left: card.right - 5.0,
+                top: ty,
+                right: card.right - 2.0,
+                bottom: ty + thumb_h,
+            },
+            1.5,
+            th.border_subtle,
+        );
+    }
 
     surf.fill_rect(
         D2D_RECT_F {

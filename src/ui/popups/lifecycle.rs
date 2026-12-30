@@ -32,7 +32,37 @@ impl UiShell {
         bar_height: i32,
         bar_bottom: bool,
     ) -> (i32, i32, i32, i32, i32, i32) {
-        Self::popup_dims_and_pos_with_sessions(kind, mon, bar_offset_y, bar_height, 0, bar_bottom)
+        Self::popup_dims_and_pos_with_sessions(
+            kind,
+            mon,
+            bar_offset_y,
+            bar_height,
+            0,
+            None,
+            bar_bottom,
+        )
+    }
+
+    fn control_desired_height(&self) -> i32 {
+        let is_apple = crate::core::theme::active().liquid_glass;
+        let is_mixer = self.popup.control_tab == crate::ui::ControlTab::Mixer;
+        let ctrl = self
+            .svc
+            .state
+            .control
+            .read()
+            .ok()
+            .map(|c| c.clone())
+            .unwrap_or_default();
+        let audio = self
+            .svc
+            .state
+            .audio
+            .read()
+            .ok()
+            .map(|a| a.clone())
+            .unwrap_or_default();
+        control::required_height(&ctrl, &audio, is_apple, is_mixer)
     }
 
     fn popup_dims_and_pos_with_sessions(
@@ -41,6 +71,7 @@ impl UiShell {
         bar_offset_y: i32,
         bar_height: i32,
         media_sessions: usize,
+        control_h: Option<i32>,
         bar_bottom: bool,
     ) -> (i32, i32, i32, i32, i32, i32) {
         let scale = mon.scale();
@@ -52,9 +83,17 @@ impl UiShell {
             PopupKind::Calendar => (312.min(max_lw), 468.min(max_lh)),
             PopupKind::Control => {
                 if crate::core::theme::active().liquid_glass {
-                    (356.min(max_lw), 564.min(max_lh))
+                    let base = 564;
+                    (
+                        356.min(max_lw),
+                        control_h.unwrap_or(base).max(base).min(max_lh),
+                    )
                 } else {
-                    (344.min(max_lw), 540.min(max_lh))
+                    let base = 540;
+                    (
+                        344.min(max_lw),
+                        control_h.unwrap_or(base).max(base).min(max_lh),
+                    )
                 }
             }
             PopupKind::System => (420.min(max_lw), 460.min(max_lh)),
@@ -121,10 +160,25 @@ impl UiShell {
             | PopupKind::Notes
             | PopupKind::Overview
             | PopupKind::Clipboard
-            | PopupKind::Settings => (
-                mon.left + (mon.width() - pw) / 2,
-                mon.top + (mon.height() - ph) / 2,
-            ),
+            | PopupKind::Settings => {
+                let bar_min_y = if bar_bottom {
+                    mon.top + edge_pad
+                } else {
+                    mon.top + top_gap
+                };
+                let bar_max_y = if bar_bottom {
+                    mon.bottom - top_gap - ph
+                } else {
+                    mon.bottom - ph - edge_pad
+                };
+                let cy = mon.top + (mon.height() - ph) / 2;
+                let y = if bar_max_y >= bar_min_y {
+                    cy.clamp(bar_min_y, bar_max_y)
+                } else {
+                    cy
+                };
+                (mon.left + (mon.width() - pw) / 2, y)
+            }
             PopupKind::Palette => {
                 let max_y = if bar_bottom {
                     (mon.bottom - top_gap - ph).max(mon.top + edge_pad)
@@ -196,12 +250,14 @@ impl UiShell {
         } else {
             0
         };
+        let control_h = (kind == PopupKind::Control).then(|| self.control_desired_height());
         let (x, y, lw, lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
             kind,
             &mon,
             bar_offset_y,
             bar_height,
             media_sessions,
+            control_h,
             bar_bottom,
         );
         self.last_pos = (x, y);
@@ -540,12 +596,22 @@ impl UiShell {
         self.popup.clip_high_surrogate = None;
         self.popup.clip_selected = 0;
         self.popup.clip_scroll = 0;
+        self.popup.clip_follow_selected = true;
+        self.popup.palette_follow_selected = true;
+        self.popup.switcher_scroll = 0;
+        self.popup.switcher_follow_selected = true;
+        self.popup.settings_scroll_y = 0.0;
+        self.popup.settings_max_scroll_y = 0.0;
         self.popup.cal_notes.clear();
         self.popup.cal_note_input.clear();
         self.popup.cal_note_ime_comp.clear();
         self.popup.cal_note_high_surrogate = None;
         self.popup.cal_notes_scroll_y = 0.0;
         self.popup.cal_notes_max_scroll_y = 0.0;
+        self.popup.control_scroll_y = 0.0;
+        self.popup.control_max_scroll_y = 0.0;
+        self.popup.mixer_scroll_y = 0.0;
+        self.popup.mixer_max_scroll_y = 0.0;
         // Release popup DIB, text layout cache & wallpaper RAM immediately when hidden
         self.popup.last_glass_light = None;
         self.popup.surface = None;
@@ -589,12 +655,14 @@ impl UiShell {
             0
         };
         let bar_bottom = self.svc.state.bar_is_bottom();
+        let control_h = (kind == PopupKind::Control).then(|| self.control_desired_height());
         let (x, y, _lw, _lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
             kind,
             &mon,
             bar_offset_y,
             bar_height,
             media_sessions,
+            control_h,
             bar_bottom,
         );
         unsafe {
@@ -636,15 +704,30 @@ impl UiShell {
             0
         };
         let bar_bottom = self.svc.state.bar_is_bottom();
+        let control_h = (kind == PopupKind::Control).then(|| self.control_desired_height());
         let (x, y, lw, lh, pw, ph) = Self::popup_dims_and_pos_with_sessions(
             kind,
             &mon,
             bar_offset_y,
             bar_height,
             media_sessions,
+            control_h,
             bar_bottom,
         );
+        let prev_pos = self.last_pos;
         self.last_pos = (x, y);
+        let mut geom_changed = prev_pos != (x, y);
+        if let Some(surf) = self.popup.surface.as_mut() {
+            let need_resize =
+                surf.width != lw || surf.height != lh || (surf.dpi - mon.dpi).abs() >= 0.01;
+            if need_resize {
+                let _ = surf.resize(lw, lh, mon.dpi);
+                geom_changed = true;
+            }
+        }
+        if geom_changed {
+            self.tooltip.hide();
+        }
         let is_glass = crate::core::theme::active().liquid_glass;
         let reduce_motion = crate::surface::system_reduce_motion();
         let region = if is_glass {
@@ -696,13 +779,13 @@ impl UiShell {
             let pbox = switcher::switcher_preview_box(lw as f32, lh as f32);
             let phys_box = (
                 x + (pbox.left * scale).round() as i32,
-                y + dy + (pbox.top * scale).round() as i32,
+                y + (pbox.top * scale).round() as i32,
                 ((pbox.right - pbox.left) * scale).round() as i32,
                 ((pbox.bottom - pbox.top) * scale).round() as i32,
             );
             let sel_hwnd = switcher::selected_filtered_entry(&self.popup).map(|e| e.hwnd);
             self.popup.switcher_live_preview_ok =
-                sel_hwnd.is_some_and(|src| self.thumb.sync(src, phys_box, alpha));
+                sel_hwnd.is_some_and(|src| self.thumb.sync(src, phys_box, dy, alpha));
         } else {
             self.thumb.hide();
         }
@@ -724,6 +807,7 @@ impl UiShell {
                     &self.ctx,
                     self.popup_hwnd,
                     self.svc.state.lang(),
+                    &self.svc.state,
                     &mut self.popup,
                     x,
                     y,

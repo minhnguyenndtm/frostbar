@@ -179,17 +179,22 @@ pub fn spawn(state: Arc<AppState>) {
         .spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             loop {
+                state.wait_until_viz_wanted();
                 match run_capture_session(&state) {
                     Ok(()) => {
-                        // Device changed cleanly; give Bluetooth A2DP time to settle.
                         state.set_viz_bars([0; 8]);
                         state.notify(DIRTY_VIZ);
-                        thread::sleep(Duration::from_millis(300));
+                        if state.viz_wanted() {
+                            // Device changed cleanly; give Bluetooth A2DP time to settle.
+                            thread::sleep(Duration::from_millis(300));
+                        }
                     }
                     Err(_) => {
                         state.set_viz_bars([0; 8]);
                         state.notify(DIRTY_VIZ);
-                        thread::sleep(Duration::from_millis(1200));
+                        if state.viz_wanted() {
+                            thread::sleep(Duration::from_millis(1200));
+                        }
                     }
                 }
             }
@@ -237,6 +242,12 @@ unsafe fn run_capture_session(state: &Arc<AppState>) -> windows::core::Result<()
     let mut sleep_idle = false;
 
     loop {
+        if !state.viz_wanted() {
+            let _ = client.Stop();
+            state.set_viz_bars([0; 8]);
+            state.notify(DIRTY_VIZ);
+            return Ok(());
+        }
         if last_dev_check.elapsed() >= Duration::from_millis(1000) {
             last_dev_check = Instant::now();
             // Audio thread tracks endpoint changes via COM callbacks; read state directly first.

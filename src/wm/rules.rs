@@ -65,9 +65,7 @@ fn equals_any_ci(value: &str, list: &[&str]) -> bool {
 }
 
 fn strip_exe(name: &str) -> &str {
-    name.strip_suffix(".exe")
-        .or_else(|| name.strip_suffix(".EXE"))
-        .unwrap_or(name)
+    crate::core::config::strip_exe_suffix(name)
 }
 
 /// Returns the trimmed field value, or `None` when it is missing or blank.

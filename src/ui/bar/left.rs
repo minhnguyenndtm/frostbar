@@ -235,10 +235,13 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
     // ---- LEFT ISLAND ----
+    let hits_start = hits.len();
+    let clip_l = left_rect.left + 4.0;
+    let clip_r = left_rect.right - 4.0;
     surf.push_clip(D2D_RECT_F {
-        left: left_rect.left + 4.0,
+        left: clip_l,
         top: dock.clip_top,
-        right: left_rect.right - 4.0,
+        right: clip_r,
         bottom: dock.clip_bottom,
     });
     let mut lx = left_rect.left + pad_x;
@@ -888,6 +891,9 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
         );
     }
     surf.pop_clip();
+    super::clip_hits_x(hits, hits_start, clip_l, clip_r);
+    *ws_scroll_rect = ws_scroll_rect.and_then(|r| super::clip_rect_x(r, clip_l, clip_r));
+    *win_scroll_rect = win_scroll_rect.and_then(|r| super::clip_rect_x(r, clip_l, clip_r));
 }
 
 #[cfg(test)]

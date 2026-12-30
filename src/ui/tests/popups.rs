@@ -3413,12 +3413,368 @@ fn settings_hotkey_keys_and_tabs_render_cleanly() {
                         .iter()
                         .filter(|h| matches!(h.action, HitAction::SetConfigString(_, _)))
                         .count();
-                    assert_eq!(choice_hits, 14, "2 lang + 6 theme + 3 glass + 3 appearance");
+                    let expected_choices = if preset == "liquid-glass" { 14 } else { 8 };
+                    assert_eq!(
+                        choice_hits, expected_choices,
+                        "preset {preset}: expected {expected_choices} choice hits"
+                    );
                 }
             }
         }
     }
     crate::core::theme::apply_preset("frost");
+}
+
+#[test]
+fn calendar_error_toast_shifts_add_button_above_toast() {
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::core::theme::apply_preset("frost");
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let surf = LayeredSurface::new(&ctx, 320, 468, 96.0).expect("calendar surface");
+    let mut popup = PopupState::default();
+    let toast = crate::core::state::ToastMessage {
+        text: "Failed to save note".into(),
+        is_error: true,
+        expires_at: std::time::Instant::now() + std::time::Duration::from_secs(2),
+    };
+    surf.begin();
+    crate::ui::popups::calendar::draw_content_with_toast(
+        &ctx,
+        &surf,
+        Lang::En,
+        &mut popup,
+        Some(&toast),
+    );
+    let _ = surf.end_and_present(HWND::default(), 0, 0);
+    let add_hit = popup
+        .hits
+        .iter()
+        .find(|h| matches!(h.action, HitAction::CalAddNote))
+        .expect("CalAddNote hit");
+    assert!(
+        add_hit.rect.bottom <= 468.0 - 38.0,
+        "add button bottom {} overlaps toast top {}",
+        add_hit.rect.bottom,
+        468.0 - 38.0
+    );
+}
+
+#[test]
+fn control_required_height_expands_and_keeps_power_buttons_inside_bounds() {
+    use crate::core::config::Config;
+    use crate::core::state::{AppState, AudioDevice, AudioState, ControlState};
+    use crate::ui::popups::control;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+
+    let empty_ctrl = ControlState::default();
+    let empty_audio = AudioState::default();
+    assert_eq!(
+        control::required_height(&empty_ctrl, &empty_audio, false, false),
+        540
+    );
+    assert_eq!(
+        control::required_height(&empty_ctrl, &empty_audio, true, false),
+        564
+    );
+
+    let state = AppState::new(Config::default());
+    if let Ok(mut c) = state.control.write() {
+        c.brightness = Some(75);
+        c.power_plans = (0..3)
+            .map(|i| crate::core::state::PowerPlan {
+                guid: format!("g{i}"),
+                name: format!("Plan {i}"),
+                active: i == 0,
+            })
+            .collect();
+    }
+    if let Ok(mut a) = state.audio.write() {
+        a.default_playback_id = "o1".into();
+        a.default_recording_id = "i1".into();
+        for i in 1..=2 {
+            a.playback.push(AudioDevice {
+                id: format!("o{i}"),
+                name: format!("Out {i}"),
+                volume: 50,
+                is_muted: false,
+                is_default: i == 1,
+            });
+            a.recording.push(AudioDevice {
+                id: format!("i{i}"),
+                name: format!("In {i}"),
+                volume: 80,
+                is_muted: false,
+                is_default: i == 1,
+            });
+        }
+    }
+    if let Ok(mut t) = state.toast.write() {
+        *t = Some(crate::core::state::ToastMessage {
+            text: "Test toast".into(),
+            is_error: false,
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(2),
+        });
+    }
+
+    for (preset, w, base_h) in [("frost", 344, 540), ("liquid-glass", 356, 564)] {
+        crate::core::theme::apply_preset(preset);
+        let is_apple = preset == "liquid-glass";
+        let ctrl = state.control.read().unwrap().clone();
+        let audio = state.audio.read().unwrap().clone();
+        let req_h = control::required_height(&ctrl, &audio, is_apple, false);
+        assert!(
+            req_h > base_h,
+            "{preset}: expected dynamic height > {base_h}, got {req_h}"
+        );
+        let mut popup = PopupState {
+            surface: Some(LayeredSurface::new(&ctx, w, req_h, 96.0).expect("control surf")),
+            ..Default::default()
+        };
+        control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        let power_hits: Vec<_> = popup
+            .hits
+            .iter()
+            .filter(|h| matches!(h.action, HitAction::PowerConfirm(_)))
+            .collect();
+        assert_eq!(power_hits.len(), 4, "{preset}: all 4 power buttons present");
+        for ph in power_hits {
+            assert!(
+                ph.rect.bottom <= req_h as f32,
+                "{preset}: power button clipped ({} > {req_h})",
+                ph.rect.bottom
+            );
+        }
+        // Toast click-blocker must be pushed after power buttons so reverse hit-test hits ConsumeClick.
+        let top_hit = crate::ui::hit_test(&popup.hits, (w as f32) * 0.5, (req_h as f32) - 20.0);
+        assert!(matches!(
+            top_hit.map(|h| &h.action),
+            Some(HitAction::ConsumeClick)
+        ));
+    }
+    crate::core::theme::apply_preset("frost");
+}
+
+#[test]
+fn control_mic_dropdown_flips_upward_and_has_dismiss_backdrop() {
+    use crate::core::config::Config;
+    use crate::core::state::{AppState, AudioDevice};
+    use crate::ui::popups::control;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::core::theme::apply_preset("frost");
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let state = AppState::new(Config::default());
+    if let Ok(mut c) = state.control.write() {
+        c.brightness = Some(80);
+    }
+    if let Ok(mut a) = state.audio.write() {
+        a.default_playback_id = "o1".into();
+        a.default_recording_id = "i1".into();
+        for i in 1..=3 {
+            a.playback.push(AudioDevice {
+                id: format!("o{i}"),
+                name: format!("Out {i}"),
+                volume: 50,
+                is_muted: false,
+                is_default: i == 1,
+            });
+            a.recording.push(AudioDevice {
+                id: format!("i{i}"),
+                name: format!("Mic {i}"),
+                volume: 80,
+                is_muted: false,
+                is_default: i == 1,
+            });
+        }
+    }
+    let mut popup = PopupState {
+        surface: Some(LayeredSurface::new(&ctx, 344, 430, 96.0).expect("short control surf")),
+        show_in_menu: true,
+        ..Default::default()
+    };
+    control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+    assert!(popup
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::DismissControlMenus)));
+    assert!(popup
+        .hits
+        .iter()
+        .any(|h| matches!(h.action, HitAction::ConsumeClick)));
+    let mic_item_hits = popup
+        .hits
+        .iter()
+        .filter(|h| matches!(h.action, HitAction::SelectRecordingDevice(_)))
+        .count();
+    assert_eq!(mic_item_hits, 3, "flipped dropdown should show all 3 mics");
+}
+
+#[test]
+fn calendar_note_drawer_threshold_is_407_and_media_transport_centers() {
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::core::theme::apply_preset("frost");
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+
+    let surf_short = LayeredSurface::new(&ctx, 312, 385, 96.0).expect("cal short");
+    let mut p_short = PopupState::default();
+    surf_short.begin();
+    crate::ui::popups::calendar::draw_content(&ctx, &surf_short, Lang::En, &mut p_short);
+    let _ = surf_short.end_and_present(HWND::default(), 0, 0);
+    assert!(
+        !p_short
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, HitAction::CalAddNote)),
+        "notes drawer should be skipped at h=385"
+    );
+
+    let surf_ok = LayeredSurface::new(&ctx, 312, 410, 96.0).expect("cal 410");
+    let mut p_ok = PopupState::default();
+    surf_ok.begin();
+    crate::ui::popups::calendar::draw_content(&ctx, &surf_ok, Lang::En, &mut p_ok);
+    let _ = surf_ok.end_and_present(HWND::default(), 0, 0);
+    let add_hit = p_ok
+        .hits
+        .iter()
+        .find(|h| matches!(h.action, HitAction::CalAddNote))
+        .expect("CalAddNote at h=410");
+    assert!((add_hit.rect.bottom - add_hit.rect.top) >= 27.5);
+
+    let state = crate::core::state::AppState::new(crate::core::config::Config::default());
+    if let Ok(mut m) = state.media.write() {
+        m.title = "Song".into();
+        m.can_prev = true;
+        m.can_next = true;
+        m.shuffle = Some(false);
+        m.repeat = Some(crate::core::state::MediaRepeatMode::Off);
+    }
+    for mw in [280, 210] {
+        let mut mp = PopupState {
+            surface: Some(LayeredSurface::new(&ctx, mw, 224, 96.0).expect("media surf")),
+            ..Default::default()
+        };
+        crate::ui::popups::media::render(&ctx, HWND::default(), &state, &mut mp, 0, 0);
+        for h in &mp.hits {
+            assert!(
+                h.rect.left >= 0.0 && h.rect.right <= mw as f32,
+                "w={mw}: media hit {:?} out of bounds",
+                h.rect
+            );
+        }
+    }
+}
+
+#[test]
+fn layered_surface_resize_invalidates_captured_backdrop() {
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let mut surf = LayeredSurface::new(&ctx, 200, 120, 96.0).expect("surf");
+    let cap = std::sync::Arc::new(crate::surface::CapturedBackdrop {
+        rev: 1,
+        width: 4,
+        height: 4,
+        bgra: vec![0; 4 * 4 * 4],
+        luma: 0.5,
+        suspected_drm_black: false,
+    });
+    surf.set_captured_backdrop(Some(cap));
+    assert!(surf.captured_backdrop().is_some());
+    // Same size & DPI is a no-op and preserves backdrop.
+    surf.resize(200, 120, 96.0).unwrap();
+    assert!(surf.captured_backdrop().is_some());
+    // Actual resize invalidates cached backdrop.
+    surf.resize(240, 150, 96.0).unwrap();
+    assert!(surf.captured_backdrop().is_none());
+}
+
+#[test]
+fn palette_clipboard_switcher_preserve_manual_scroll_when_unfollowed() {
+    use crate::core::config::Config;
+    use crate::core::palette::{PaletteAction, PaletteEntry};
+    use crate::core::state::{AppState, SwitcherEntry};
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    crate::core::theme::apply_preset("frost");
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let state = AppState::new(Config::default());
+
+    let mut pal = PopupState {
+        surface: Some(LayeredSurface::new(&ctx, 560, 400, 96.0).expect("pal surf")),
+        palette_entries: (0..16)
+            .map(|i| PaletteEntry {
+                mode: crate::core::palette::PaletteMode::All,
+                badge: "APP".into(),
+                title: format!("Item {i}"),
+                subtitle: String::new(),
+                score: 0,
+                match_indices: Vec::new(),
+                action: PaletteAction::CopyText(String::new()),
+            })
+            .collect(),
+        palette_selected: 0,
+        palette_scroll: 4,
+        palette_follow_selected: false,
+        ..Default::default()
+    };
+    crate::ui::popups::palette::render(&ctx, HWND::default(), &state, &mut pal, 0, 0);
+    assert_eq!(
+        pal.palette_scroll, 4,
+        "manual palette scroll must not snap back"
+    );
+
+    let mut sw = PopupState {
+        surface: Some(LayeredSurface::new(&ctx, 760, 440, 96.0).expect("sw surf")),
+        switcher_entries: (0..16)
+            .map(|i| SwitcherEntry {
+                hwnd: i + 1,
+                win_id: format!("w{i}"),
+                title: format!("Win {i}"),
+                process_name: "app.exe".into(),
+                workspace_label: "1".into(),
+                workspace_name: "1".into(),
+                is_displayed: true,
+                is_minimized: false,
+            })
+            .collect(),
+        switcher_selected: 0,
+        switcher_scroll: 3,
+        switcher_follow_selected: false,
+        ..Default::default()
+    };
+    crate::ui::popups::switcher::render(&ctx, HWND::default(), &state, &mut sw, 0, 0);
+    assert_eq!(
+        sw.switcher_scroll, 3,
+        "manual switcher scroll must not snap back"
+    );
+}
+
+#[test]
+fn osd_rect_for_bottom_bar_avoids_overlap() {
+    let mon = crate::ui::MonitorInfo {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+        dpi: 96.0,
+        is_primary: true,
+        device_name: "DISPLAY1".into(),
+    };
+    let (_, y_bot, _, lh) =
+        crate::ui::osd::compute_osd_rect_for_edge(&mon, "bottom_center", 8, 72, true, false);
+    assert!(
+        y_bot + lh <= mon.bottom - 80,
+        "bottom OSD overlaps tall bottom bar: {} + {} > {}",
+        y_bot,
+        lh,
+        mon.bottom - 80
+    );
+    let (_, y_top, _, _) =
+        crate::ui::osd::compute_osd_rect_for_edge(&mon, "top_center", 8, 72, true, false);
+    assert_eq!(
+        y_top, 16,
+        "top_center with bottom bar avoids unused bar gap"
+    );
 }
 
 #[test]

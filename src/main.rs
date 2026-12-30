@@ -51,7 +51,6 @@ fn main() {
         config.hide_taskbar = false;
     }
     let hide_taskbar = config.hide_taskbar;
-    let viz_enabled = config.visualizer_enabled;
     let state = Arc::new(AppState::new(config));
     if try_mode {
         state.set_try_mode(true);
@@ -89,9 +88,7 @@ fn main() {
     let wm = WmSender::spawn(state.clone());
     sysinfo::spawn(state.clone());
     let audio = audio::spawn(state.clone());
-    if viz_enabled {
-        visualizer::spawn(state.clone());
-    }
+    visualizer::spawn(state.clone());
     let media = media::spawn(state.clone());
     let actions = actions::spawn(state.clone());
     let ipc_server = ipc::spawn(state.clone(), wm.clone(), audio.clone(), actions.clone());

@@ -216,20 +216,18 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 with_shell(|sh| {
                     let next = sh.svc.state.lang().toggle();
                     sh.svc.state.set_lang(next);
-                    if let Ok(mut cfg) = sh.svc.state.config.write() {
-                        cfg.language = next.as_str().to_string();
-                    }
                     let label = if next == frostbar::core::i18n::Lang::Vi {
                         "Tiếng Việt"
                     } else {
                         "English"
                     };
-                    sh.svc.state.set_toast(label, false, 1500);
-                    sh.render_all_bars();
+                    sh.pending_reload_toast = Some(label.to_string());
+                    sh.patch_and_reload_config(
+                        &["language"],
+                        serde_json::Value::String(next.as_str().to_string()),
+                    );
                     if sh.popup.kind == Some(PopupKind::Palette) {
                         sh.refresh_palette_entries();
-                    }
-                    if sh.popup.kind.is_some() {
                         sh.render_popup();
                     }
                 });
@@ -536,6 +534,14 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                         sh.tick_wallpaper_slideshow();
                     }
                     if sh.popup.kind == Some(PopupKind::Calendar) {
+                        let expired_toast = sh.svc.state.toast.read().ok().is_some_and(|t| {
+                            t.as_ref().is_some_and(|m| Instant::now() >= m.expires_at)
+                        });
+                        if expired_toast {
+                            if let Ok(mut t) = sh.svc.state.toast.write() {
+                                *t = None;
+                            }
+                        }
                         sh.render_popup();
                     }
                     if sh.popup.kind == Some(PopupKind::Control) {

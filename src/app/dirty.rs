@@ -38,7 +38,7 @@ pub fn handle_dirty(flags: usize) {
             }
             let need_popup = (flags & DIRTY_THEME) != 0
                 || match kind {
-                    PopupKind::Calendar => false,
+                    PopupKind::Calendar => (flags & DIRTY_TOAST) != 0,
                     PopupKind::Control => {
                         (flags & (DIRTY_SYSSTATE | DIRTY_AUDIO | DIRTY_TOAST)) != 0
                     }

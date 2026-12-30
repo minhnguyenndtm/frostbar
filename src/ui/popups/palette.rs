@@ -222,8 +222,12 @@ pub fn render(
     let view_h = (list_bottom - list_top).max(0.0);
     let visible = ((view_h / ROW_H).floor() as usize).clamp(1, VISIBLE_ROWS);
     let len = popup.palette_entries.len();
-    popup.palette_scroll =
-        clamp_palette_scroll(popup.palette_selected, popup.palette_scroll, len, visible);
+    if popup.palette_follow_selected {
+        popup.palette_scroll =
+            clamp_palette_scroll(popup.palette_selected, popup.palette_scroll, len, visible);
+    } else {
+        popup.palette_scroll = popup.palette_scroll.min(len.saturating_sub(visible));
+    }
 
     surf.push_clip(list_rect);
     if popup.palette_entries.is_empty() {

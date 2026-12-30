@@ -104,10 +104,17 @@ impl DwmThumbnailHost {
         }
     }
 
-    /// Shows a live DWM thumbnail of `src_hwnd` aspect-fitted inside `box_phys` `(x, y, w, h)`.
+    /// Shows a live DWM thumbnail of `src_hwnd` aspect-fitted inside `base_box_phys` `(x, y, w, h)`
+    /// and positioned vertically at `y + dy_offset` without baking `dy_offset` into `last_rect`.
     /// Returns `true` when DWM accepted the live thumbnail; otherwise hides and returns `false`.
-    pub fn sync(&mut self, src_hwnd: isize, box_phys: (i32, i32, i32, i32), opacity: u8) -> bool {
-        let (box_x, box_y, box_w, box_h) = box_phys;
+    pub fn sync(
+        &mut self,
+        src_hwnd: isize,
+        base_box_phys: (i32, i32, i32, i32),
+        dy_offset: i32,
+        opacity: u8,
+    ) -> bool {
+        let (box_x, box_y, box_w, box_h) = base_box_phys;
         if self.hwnd.0.is_null() || src_hwnd == 0 || box_w < 16 || box_h < 16 {
             self.hide();
             return false;
@@ -177,7 +184,7 @@ impl DwmThumbnailHost {
                 self.hwnd,
                 HWND_TOPMOST,
                 rx,
-                ry,
+                ry + dy_offset,
                 dw,
                 dh,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
