@@ -138,7 +138,7 @@ pub(crate) fn draw_toast(
         );
         surf.stroke_rounded_rect(tr, 13.0, border, 1.0, None);
     } else {
-        surf.fill_rounded_rect(tr, 7.0, theme::rgba(9, 14, 26, 0.96));
+        surf.fill_rounded_rect(tr, 7.0, th.popup_bg);
         surf.fill_rounded_rect(
             tr,
             7.0,

@@ -298,7 +298,15 @@ pub fn draw_content(
                         let (key_bg, key_border, key_col) = if item.unbound {
                             (th.pill_bg, th.border_subtle, th.text_dim)
                         } else if item.custom {
-                            (th.pill_focused_bg, th.pill_focused_border, th.accent_cyan)
+                            (
+                                th.pill_focused_bg,
+                                th.pill_focused_border,
+                                if th.liquid_glass {
+                                    th.prominent_text
+                                } else {
+                                    th.accent_cyan
+                                },
+                            )
                         } else {
                             (th.card_bg, th.border_subtle, th.text_bright)
                         };

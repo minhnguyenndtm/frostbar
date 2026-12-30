@@ -7,8 +7,8 @@ use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 pub use glass_state::{
     active, active_base, apply_preset, clear_glass_backdrop, glass_appearance, glass_backdrop,
     glass_backdrop_rev, glass_variant, resolve_surface_is_light, set_active, set_glass_appearance,
-    set_glass_backdrop, set_glass_variant, with_surface_tone, GlassAppearance, GlassBackdrop,
-    GlassVariant,
+    set_glass_backdrop, set_glass_backdrop_bands, set_glass_variant, with_surface_tone,
+    GlassAppearance, GlassBackdrop, GlassVariant,
 };
 pub use icons::process_app_icon;
 pub use presets::{ThemePreset, PRESET_NAMES};
@@ -77,7 +77,6 @@ pub const SLIDER_THUMB_BORDER: D2D1_COLOR_F = rgba(11, 18, 32, 1.0);
 pub const WP_OVERLAY_BG: D2D1_COLOR_F = rgba(5, 9, 18, 0.85);
 pub const WP_WEBP_BG: D2D1_COLOR_F = rgba(251, 191, 36, 0.90);
 pub const DARK_TEXT: D2D1_COLOR_F = rgba(17, 17, 17, 1.0);
-pub const WHITE: D2D1_COLOR_F = rgba(255, 255, 255, 1.0);
 pub const TOOLTIP_BG: D2D1_COLOR_F = rgba(12, 18, 31, 0.96);
 
 #[derive(Clone, Copy, Debug)]
@@ -130,7 +129,6 @@ pub struct ThemePalette {
     pub wp_overlay_bg: D2D1_COLOR_F,
     pub wp_webp_bg: D2D1_COLOR_F,
     pub dark_text: D2D1_COLOR_F,
-    pub white: D2D1_COLOR_F,
     pub prominent_text: D2D1_COLOR_F,
     pub tooltip_bg: D2D1_COLOR_F,
     pub liquid_glass: bool,

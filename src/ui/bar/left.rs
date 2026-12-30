@@ -507,7 +507,7 @@ pub(super) fn draw_left(p: LeftParams<'_>) {
                         dr,
                         ws_r,
                         if dir_hov {
-                            theme::rgba(125, 207, 255, 0.22)
+                            th.ws_hover_bg
                         } else {
                             th.btn_icon_bg
                         },

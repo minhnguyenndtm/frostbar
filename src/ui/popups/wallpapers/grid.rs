@@ -395,7 +395,7 @@ pub(super) fn draw_grid(
                 bottom: cr.bottom,
             },
             FontKind::Small10,
-            th.text_bright,
+            th.prominent_text,
             TextAlign::Left,
         );
 
@@ -463,7 +463,17 @@ pub(super) fn draw_grid(
                     right: cr.right - 1.5,
                     bottom: cr.bottom - 1.5,
                 };
-                surf.stroke_rounded_rect(inner, 6.5, theme::rgba(255, 255, 255, 0.34), 1.0, None);
+                surf.stroke_rounded_rect(
+                    inner,
+                    6.5,
+                    if th.is_light {
+                        theme::rgba(15, 20, 28, 0.24)
+                    } else {
+                        theme::rgba(255, 255, 255, 0.34)
+                    },
+                    1.0,
+                    None,
+                );
             }
             surf.stroke_rounded_rect(cr, 8.0, th.ws_focused_border, 2.0, None);
         } else {

@@ -52,7 +52,7 @@ pub fn adaptive_apple_veil(
     let l = luma.clamp(0.0, 1.0);
     let contrast_t = if is_light { 1.0 - l } else { l };
     let (mut top, mut bot) = match variant {
-        GlassVariant::Clear => (0.14 + 0.10 * contrast_t, 0.20 + 0.10 * contrast_t),
+        GlassVariant::Clear => (0.22 + 0.14 * contrast_t, 0.28 + 0.14 * contrast_t),
         GlassVariant::Regular => (0.38 + 0.12 * contrast_t, 0.44 + 0.12 * contrast_t),
         GlassVariant::Tinted => (0.60 + 0.12 * contrast_t, 0.66 + 0.12 * contrast_t),
     };

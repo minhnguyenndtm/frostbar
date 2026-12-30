@@ -629,7 +629,15 @@ pub fn render(
     );
 
     let preview_r = switcher_preview_box(w, h);
-    surf.fill_rounded_rect(preview_r, 8.0, theme::rgba(10, 14, 22, 0.45));
+    surf.fill_rounded_rect(
+        preview_r,
+        8.0,
+        if th.is_light {
+            theme::rgba(15, 20, 28, 0.08)
+        } else {
+            theme::rgba(10, 14, 22, 0.45)
+        },
+    );
     surf.stroke_rounded_rect(preview_r, 8.0, th.border_subtle, 1.0, None);
 
     if let Some(idx) = selected_entry_idx {
@@ -724,7 +732,15 @@ pub fn render(
         let (state_lbl, state_bg, state_fg) = if entry.is_minimized {
             ("MIN", th.paused_bg, th.accent_warn)
         } else if popup.switcher_live_preview_ok {
-            ("LIVE", th.pill_focused_bg, th.accent_cyan)
+            (
+                "LIVE",
+                th.pill_focused_bg,
+                if th.liquid_glass {
+                    th.prominent_text
+                } else {
+                    th.accent_cyan
+                },
+            )
         } else if !entry.is_displayed {
             (
                 if lang == Lang::Vi { "ẨN" } else { "HIDDEN" },

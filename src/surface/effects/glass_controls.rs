@@ -54,7 +54,7 @@ impl LayeredSurface {
         let r = (h * 0.5).min(w * 0.5);
         if system_high_contrast() {
             let bg = if th.is_light {
-                theme::rgba(250, 250, 252, 0.98)
+                theme::rgba(0, 82, 174, 0.98)
             } else {
                 theme::rgba(24, 52, 88, 0.98)
             };
@@ -139,17 +139,36 @@ impl LayeredSurface {
         let high_contrast = system_high_contrast();
         let reduce_tp = system_reduce_transparency();
         if high_contrast {
-            let (fill, border) = match style {
-                GlassControlStyle::Container => (theme::rgba(14, 19, 32, 0.96), th.border_subtle),
-                GlassControlStyle::Prominent | GlassControlStyle::Accent => {
-                    (theme::rgba(24, 52, 88, 0.98), th.accent_cyan)
+            let (fill, border) = if th.is_light {
+                match style {
+                    GlassControlStyle::Container => {
+                        (theme::rgba(246, 248, 252, 0.96), th.border_subtle)
+                    }
+                    GlassControlStyle::Prominent | GlassControlStyle::Accent => {
+                        (theme::rgba(0, 82, 174, 0.98), th.accent_cyan)
+                    }
+                    GlassControlStyle::Hover => (theme::rgba(220, 232, 248, 0.98), th.text_bright),
+                    GlassControlStyle::Danger | GlassControlStyle::DangerProminent => {
+                        (theme::rgba(252, 224, 226, 0.98), th.accent_danger)
+                    }
+                    GlassControlStyle::Warn => (theme::rgba(254, 238, 206, 0.98), th.accent_warn),
+                    GlassControlStyle::Regular => (theme::rgba(238, 242, 248, 0.98), th.text_muted),
                 }
-                GlassControlStyle::Hover => (theme::rgba(36, 48, 72, 0.98), th.text_bright),
-                GlassControlStyle::Danger | GlassControlStyle::DangerProminent => {
-                    (theme::rgba(82, 16, 32, 0.98), th.accent_danger)
+            } else {
+                match style {
+                    GlassControlStyle::Container => {
+                        (theme::rgba(14, 19, 32, 0.96), th.border_subtle)
+                    }
+                    GlassControlStyle::Prominent | GlassControlStyle::Accent => {
+                        (theme::rgba(24, 52, 88, 0.98), th.accent_cyan)
+                    }
+                    GlassControlStyle::Hover => (theme::rgba(36, 48, 72, 0.98), th.text_bright),
+                    GlassControlStyle::Danger | GlassControlStyle::DangerProminent => {
+                        (theme::rgba(82, 16, 32, 0.98), th.accent_danger)
+                    }
+                    GlassControlStyle::Warn => (theme::rgba(76, 56, 12, 0.98), th.accent_warn),
+                    GlassControlStyle::Regular => (theme::rgba(20, 28, 46, 0.98), th.text_muted),
                 }
-                GlassControlStyle::Warn => (theme::rgba(76, 56, 12, 0.98), th.accent_warn),
-                GlassControlStyle::Regular => (theme::rgba(20, 28, 46, 0.98), th.text_muted),
             };
             self.fill_rounded_rect(rect, radius, fill);
             self.stroke_rounded_rect(rect, radius, border, 1.25, None);

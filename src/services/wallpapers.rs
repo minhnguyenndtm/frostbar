@@ -374,17 +374,18 @@ pub fn decode_supported_image(path: &Path) -> Option<DynamicImage> {
     }
 }
 
-/// Downscaled clean wallpaper buffer (<= 480px) plus top/average luminance for Apple Liquid Glass.
+/// Downscaled clean wallpaper buffer (<= 480px) plus top/bottom/average luminance for Apple Liquid Glass.
 pub struct BlurredBackdrop {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
     pub top_luma: f32,
+    pub bottom_luma: f32,
     pub avg_luma: f32,
 }
 
 /// Downscale a wallpaper into a clean premultiplied BGRA buffer (<= 480px) for Apple Liquid Glass
-/// optical lensing and measure top-band / full-image perceived luminance.
+/// optical lensing and measure top-band / bottom-band / full-image perceived luminance.
 pub fn build_blurred_backdrop_from_image(img: &DynamicImage) -> Option<BlurredBackdrop> {
     let (src_w, src_h) = (img.width(), img.height());
     if src_w == 0 || src_h == 0 {
@@ -395,13 +396,18 @@ pub fn build_blurred_backdrop_from_image(img: &DynamicImage) -> Option<BlurredBa
     let w = ((src_w as f32 * scale).round() as u32).max(1);
     let h = ((src_h as f32 * scale).round() as u32).max(1);
     let mut rgba = img.resize_exact(w, h, FilterType::Triangle).to_rgba8();
-    let top_rows = ((h as f32 * 0.14).ceil() as u32).clamp(1, h);
+    let band_rows = ((h as f32 * 0.14).ceil() as u32).clamp(1, h);
+    let bottom_start = h.saturating_sub(band_rows);
     let mut top_sum = 0.0f64;
     let mut top_cnt = 0u64;
+    let mut bot_sum = 0.0f64;
+    let mut bot_cnt = 0u64;
     let mut all_sum = 0.0f64;
     let mut all_cnt = 0u64;
     for (y, row) in rgba.rows_mut().enumerate() {
-        let in_top = (y as u32) < top_rows;
+        let yu = y as u32;
+        let in_top = yu < band_rows;
+        let in_bottom = yu >= bottom_start;
         for px in row {
             let lum_norm =
                 (0.299 * px[0] as f64 + 0.587 * px[1] as f64 + 0.114 * px[2] as f64) / 255.0;
@@ -410,6 +416,10 @@ pub fn build_blurred_backdrop_from_image(img: &DynamicImage) -> Option<BlurredBa
             if in_top {
                 top_sum += lum_norm;
                 top_cnt += 1;
+            }
+            if in_bottom {
+                bot_sum += lum_norm;
+                bot_cnt += 1;
             }
             px[3] = 255;
         }
@@ -425,11 +435,17 @@ pub fn build_blurred_backdrop_from_image(img: &DynamicImage) -> Option<BlurredBa
     } else {
         avg_luma
     };
+    let bottom_luma = if bot_cnt > 0 {
+        (bot_sum / bot_cnt as f64) as f32
+    } else {
+        avg_luma
+    };
     Some(BlurredBackdrop {
         width: w,
         height: h,
         bgra,
         top_luma,
+        bottom_luma,
         avg_luma,
     })
 }

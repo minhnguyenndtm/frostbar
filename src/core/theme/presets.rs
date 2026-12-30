@@ -7,8 +7,8 @@ use super::{
     DIVIDER, INPUT_BG, PAUSED_BG, PAUSED_BORDER, PILL_BG, PILL_BORDER, PILL_FOCUSED_BG,
     PILL_FOCUSED_BORDER, POPUP_BG, POPUP_BORDER, SLIDER_THUMB_BORDER, SLIDER_TRACK, TEXT,
     TEXT_BRIGHT, TEXT_DIM, TEXT_MUTED, TOAST_ERR_BG, TOAST_OK_BG, TOAST_OK_BORDER, TOOLTIP_BG,
-    WHITE, WP_OVERLAY_BG, WP_WEBP_BG, WS_DISPLAYED_BG, WS_FOCUSED_A, WS_FOCUSED_B,
-    WS_FOCUSED_BORDER, WS_HOVER_BG, WS_HOVER_BORDER, WS_PREV_BORDER, WS_PREV_DOT,
+    WP_OVERLAY_BG, WP_WEBP_BG, WS_DISPLAYED_BG, WS_FOCUSED_A, WS_FOCUSED_B, WS_FOCUSED_BORDER,
+    WS_HOVER_BG, WS_HOVER_BORDER, WS_PREV_BORDER, WS_PREV_DOT,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,11 +130,28 @@ fn vivid_rgb(rgb: [u8; 3]) -> [u8; 3] {
         4 => (x, 0.0, c),
         _ => (c, 0.0, x),
     };
-    [
+    let mut out = [
         ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
         ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
         ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-    ]
+    ];
+    let srgb_rel_lum = |c: [u8; 3]| -> f32 {
+        let lin = |u: u8| {
+            let s = u as f32 / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+    };
+    let mut step = 0;
+    while srgb_rel_lum(out) < 0.34 && step < 12 {
+        out = mix_rgb(out, [255, 255, 255], 0.14);
+        step += 1;
+    }
+    out
 }
 
 impl ThemePalette {
@@ -188,7 +205,6 @@ impl ThemePalette {
             wp_overlay_bg: WP_OVERLAY_BG,
             wp_webp_bg: WP_WEBP_BG,
             dark_text: DARK_TEXT,
-            white: WHITE,
             prominent_text: TEXT_BRIGHT,
             tooltip_bg: TOOLTIP_BG,
             liquid_glass: false,
@@ -247,7 +263,6 @@ impl ThemePalette {
             wp_overlay_bg: rgba(12, 14, 20, 0.72),
             wp_webp_bg: rgba(255, 214, 10, 0.92),
             dark_text: rgba(15, 20, 28, 1.0),
-            white: rgba(255, 255, 255, 1.0),
             prominent_text: rgba(255, 255, 255, 1.0),
             tooltip_bg: rgba(18, 20, 26, 0.88),
             liquid_glass: true,
@@ -271,9 +286,9 @@ impl ThemePalette {
             text_muted: rgba(30, 38, 52, 0.86),
             text_dim: rgba(30, 38, 52, 0.50),
             accent_cyan: rgba(0, 102, 214, 1.0),   // #0066D6
-            accent_sky: rgba(0, 122, 255, 1.0),    // #007AFF Apple Light System Blue
+            accent_sky: rgba(0, 110, 232, 1.0),    // #006EE8 Apple Light System Blue
             accent_indigo: rgba(88, 86, 214, 1.0), // #5856D6
-            accent_teal: rgba(36, 138, 61, 1.0),   // #248A3D
+            accent_teal: rgba(26, 122, 48, 1.0),   // #1A7A30
             accent_warn: rgba(178, 80, 0, 1.0),    // #B25000
             accent_danger: rgba(215, 0, 21, 1.0),  // #D70015
             ws_focused_a: rgba(0, 102, 214, 0.94),
@@ -306,7 +321,6 @@ impl ThemePalette {
             wp_overlay_bg: rgba(15, 20, 28, 0.72),
             wp_webp_bg: rgba(255, 214, 10, 0.92),
             dark_text: rgba(15, 20, 28, 1.0),
-            white: rgba(255, 255, 255, 1.0),
             prominent_text: rgba(255, 255, 255, 1.0),
             tooltip_bg: rgba(246, 248, 252, 0.90),
             liquid_glass: true,
@@ -368,7 +382,6 @@ impl ThemePalette {
             wp_overlay_bg: rgba(17, 17, 27, 0.85),
             wp_webp_bg: rgba(249, 226, 175, 0.90),
             dark_text: rgba(17, 17, 27, 1.0),
-            white: rgba(255, 255, 255, 1.0),
             prominent_text: rgba(245, 247, 255, 1.0),
             tooltip_bg: rgba(36, 38, 56, 0.96),
             liquid_glass: false,
@@ -395,7 +408,7 @@ impl ThemePalette {
             accent_indigo: rgba(94, 129, 172, 1.0),
             accent_teal: rgba(143, 188, 187, 1.0),
             accent_warn: rgba(235, 203, 139, 1.0),
-            accent_danger: rgba(191, 97, 106, 1.0),
+            accent_danger: rgba(232, 138, 146, 1.0),
             ws_focused_a: rgba(129, 161, 193, 0.28),
             ws_focused_b: rgba(94, 129, 172, 0.28),
             ws_focused_border: rgba(136, 192, 208, 0.55),
@@ -426,7 +439,6 @@ impl ThemePalette {
             wp_overlay_bg: rgba(34, 39, 49, 0.85),
             wp_webp_bg: rgba(235, 203, 139, 0.90),
             dark_text: rgba(34, 39, 49, 1.0),
-            white: rgba(255, 255, 255, 1.0),
             prominent_text: rgba(250, 252, 255, 1.0),
             tooltip_bg: rgba(59, 66, 82, 0.96),
             liquid_glass: false,
@@ -446,10 +458,10 @@ impl ThemePalette {
             divider: rgba(168, 153, 132, 0.22),
             text: rgba(235, 219, 178, 1.0),
             text_bright: rgba(251, 241, 199, 1.0),
-            text_muted: rgba(168, 153, 132, 1.0),
-            text_dim: rgba(168, 153, 132, 0.35),
+            text_muted: rgba(189, 174, 147, 1.0),
+            text_dim: rgba(189, 174, 147, 0.35),
             accent_cyan: rgba(131, 165, 152, 1.0),
-            accent_sky: rgba(69, 133, 136, 1.0),
+            accent_sky: rgba(104, 172, 175, 1.0),
             accent_indigo: rgba(211, 134, 155, 1.0),
             accent_teal: rgba(142, 192, 124, 1.0),
             accent_warn: rgba(250, 189, 47, 1.0),
@@ -484,7 +496,6 @@ impl ThemePalette {
             wp_overlay_bg: rgba(24, 24, 24, 0.85),
             wp_webp_bg: rgba(250, 189, 47, 0.90),
             dark_text: rgba(28, 28, 28, 1.0),
-            white: rgba(255, 255, 255, 1.0),
             prominent_text: rgba(251, 241, 199, 1.0),
             tooltip_bg: rgba(60, 56, 54, 0.96),
             liquid_glass: false,
@@ -576,7 +587,6 @@ impl ThemePalette {
             wp_overlay_bg: rgb_of(darker, 0.85),
             wp_webp_bg: rgb_of(warn, 0.90),
             dark_text: rgba(14, 14, 18, 1.0),
-            white: rgba(255, 255, 255, 1.0),
             prominent_text: rgb_of(text_bright, 1.0),
             tooltip_bg: rgb_of(tooltip, 0.96),
             liquid_glass: false,

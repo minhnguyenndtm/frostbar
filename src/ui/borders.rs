@@ -145,7 +145,7 @@ pub fn resolve_border_colors(
                 crate::core::theme::rgba(230, 242, 255, 0.84),
             ];
             let inactive = if palette.is_light {
-                crate::core::theme::rgba(15, 20, 28, 0.16)
+                crate::core::theme::rgba(15, 20, 28, 0.26)
             } else {
                 crate::core::theme::rgba(255, 255, 255, 0.22)
             };

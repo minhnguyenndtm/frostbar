@@ -295,7 +295,15 @@ fn draw_choice_row(
             opt.label,
             cr,
             FontKind::Small10Semi,
-            if active { th.text_bright } else { th.text },
+            if active {
+                if th.liquid_glass {
+                    th.prominent_text
+                } else {
+                    th.text_bright
+                }
+            } else {
+                th.text
+            },
             TextAlign::Center,
         );
         if cr.bottom > body_top && cr.top < body_bottom {

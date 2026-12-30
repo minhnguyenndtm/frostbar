@@ -438,8 +438,13 @@ fn refresh_glass_backdrop(state: &AppState, path: Option<&Path>) {
         .and_then(crate::services::wallpapers::build_blurred_backdrop);
     match built {
         Some(b) => {
-            crate::core::theme::set_glass_backdrop(
-                b.width, b.height, b.bgra, b.top_luma, b.avg_luma,
+            crate::core::theme::set_glass_backdrop_bands(
+                b.width,
+                b.height,
+                b.bgra,
+                b.top_luma,
+                b.bottom_luma,
+                b.avg_luma,
             );
         }
         None => {

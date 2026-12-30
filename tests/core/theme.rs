@@ -366,3 +366,118 @@ fn with_surface_tone_restores_on_nested_and_panic_unwind() {
 
     let _ = apply_preset("frost");
 }
+
+fn srgb_to_lin(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn rel_lum(c: D2D1_COLOR_F) -> f32 {
+    0.2126 * srgb_to_lin(c.r.clamp(0.0, 1.0))
+        + 0.7152 * srgb_to_lin(c.g.clamp(0.0, 1.0))
+        + 0.0722 * srgb_to_lin(c.b.clamp(0.0, 1.0))
+}
+
+fn blend_over(fg: D2D1_COLOR_F, bg: D2D1_COLOR_F) -> D2D1_COLOR_F {
+    let a = fg.a.clamp(0.0, 1.0);
+    D2D1_COLOR_F {
+        r: fg.r * a + bg.r * (1.0 - a),
+        g: fg.g * a + bg.g * (1.0 - a),
+        b: fg.b * a + bg.b * (1.0 - a),
+        a: 1.0,
+    }
+}
+
+fn contrast_ratio(a: D2D1_COLOR_F, b: D2D1_COLOR_F) -> f32 {
+    let la = rel_lum(a);
+    let lb = rel_lum(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+#[test]
+fn all_themes_meet_wcag_aa_contrast_and_bottom_luma_works() {
+    let palettes = [
+        ("frost", ThemePalette::frost()),
+        ("apple_liquid_dark", ThemePalette::apple_liquid_dark()),
+        ("apple_liquid_light", ThemePalette::apple_liquid_light()),
+        ("catppuccin", ThemePalette::catppuccin()),
+        ("nord", ThemePalette::nord()),
+        ("gruvbox", ThemePalette::gruvbox()),
+        (
+            "wallpaper_dark_accent",
+            ThemePalette::from_wallpaper_rgb([25, 35, 90], [100, 18, 40], [18, 22, 30]),
+        ),
+    ];
+
+    for (name, p) in &palettes {
+        let base_bg = if p.is_light {
+            frostbar::core::theme::rgba(248, 250, 252, 1.0)
+        } else {
+            frostbar::core::theme::rgba(12, 14, 18, 1.0)
+        };
+        let popup_bg = blend_over(p.popup_bg, base_bg);
+        let card_bg = blend_over(p.card_bg, popup_bg);
+        let fg = blend_over(p.text, popup_bg);
+        let fg_muted = blend_over(p.text_muted, card_bg);
+        let accent = blend_over(p.accent_cyan, card_bg);
+
+        assert!(
+            contrast_ratio(fg, popup_bg) >= 4.5,
+            "{name}: text vs popup_bg contrast {:.2} < 4.5",
+            contrast_ratio(fg, popup_bg)
+        );
+        assert!(
+            contrast_ratio(fg_muted, card_bg) >= 4.5,
+            "{name}: text_muted vs card_bg contrast {:.2} < 4.5",
+            contrast_ratio(fg_muted, card_bg)
+        );
+        assert!(
+            contrast_ratio(accent, card_bg) >= 3.0,
+            "{name}: accent_cyan vs card_bg contrast {:.2} < 3.0",
+            contrast_ratio(accent, card_bg)
+        );
+        if p.is_light {
+            assert!(
+                contrast_ratio(blend_over(p.accent_teal, popup_bg), popup_bg) >= 4.5,
+                "{name}: accent_teal vs popup_bg contrast {:.2} < 4.5",
+                contrast_ratio(blend_over(p.accent_teal, popup_bg), popup_bg)
+            );
+        }
+    }
+
+    // Verify bottom_luma is measured independently from top_luma.
+    let mut img = image::RgbaImage::new(64, 64);
+    for (x, y, px) in img.enumerate_pixels_mut() {
+        let _ = x;
+        *px = if y < 32 {
+            image::Rgba([20, 20, 24, 255])
+        } else {
+            image::Rgba([245, 245, 248, 255])
+        };
+    }
+    let dyn_img = image::DynamicImage::ImageRgba8(img);
+    let built = frostbar::services::wallpapers::build_blurred_backdrop_from_image(&dyn_img)
+        .expect("backdrop built");
+    assert!(
+        built.top_luma < 0.2 && built.bottom_luma > 0.9,
+        "expected dark top ({:.2}) and bright bottom ({:.2})",
+        built.top_luma,
+        built.bottom_luma
+    );
+    let _rev = frostbar::core::theme::set_glass_backdrop_bands(
+        built.width,
+        built.height,
+        built.bgra,
+        built.top_luma,
+        built.bottom_luma,
+        built.avg_luma,
+    );
+    let stored = frostbar::core::theme::glass_backdrop().expect("stored backdrop");
+    assert!((stored.top_luma - built.top_luma).abs() < 1e-4);
+    assert!((stored.bottom_luma - built.bottom_luma).abs() < 1e-4);
+    frostbar::core::theme::clear_glass_backdrop();
+}

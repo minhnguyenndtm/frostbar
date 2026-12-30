@@ -132,7 +132,7 @@ pub(super) fn draw_quick_tiles(
                 tr,
                 8.0,
                 if is_hover(tr) {
-                    theme::rgba(125, 207, 255, 0.40)
+                    th.ws_hover_border
                 } else {
                     th.border_subtle
                 },

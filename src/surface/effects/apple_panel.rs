@@ -84,7 +84,11 @@ impl LayeredSurface {
             self.lens_cache.borrow_mut().clear();
         }
         let luma = if is_bar {
-            backdrop.top_luma
+            if band_v0 > 0.5 {
+                backdrop.bottom_luma
+            } else {
+                backdrop.top_luma
+            }
         } else {
             backdrop.avg_luma
         };
@@ -380,13 +384,19 @@ impl LayeredSurface {
         };
 
         let track_bg = if system_high_contrast() {
-            theme::rgba(18, 22, 32, 0.96)
+            if th.is_light {
+                theme::rgba(242, 246, 252, 0.96)
+            } else {
+                theme::rgba(18, 22, 32, 0.96)
+            }
         } else if th.is_light {
             theme::rgba(15, 20, 28, 0.13)
         } else {
             theme::rgba(255, 255, 255, 0.14)
         };
-        let track_border = if th.is_light {
+        let track_border = if system_high_contrast() {
+            th.text_muted
+        } else if th.is_light {
             theme::rgba(15, 20, 28, 0.16)
         } else {
             theme::rgba(255, 255, 255, 0.18)

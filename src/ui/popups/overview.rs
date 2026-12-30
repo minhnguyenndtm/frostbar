@@ -490,7 +490,7 @@ pub fn draw_content(
     let hover = popup.hover_pt;
     let is_hover = |r: D2D_RECT_F| hover.is_some_and(|(hx, hy)| rect_contains(r, hx, hy));
 
-    common::draw_panel_kind(surf, w, h, crate::surface::GlassKind::Popup);
+    common::draw_panel_kind(surf, w, h, crate::surface::GlassKind::PopupText);
 
     let all_workspaces = state
         .wm
@@ -919,7 +919,11 @@ pub fn draw_content(
                         badge_r,
                         FontKind::Small10Semi,
                         if ws.has_focus {
-                            th.accent_cyan
+                            if th.liquid_glass {
+                                th.prominent_text
+                            } else {
+                                th.accent_cyan
+                            }
                         } else {
                             th.text_bright
                         },
@@ -1005,7 +1009,17 @@ pub fn draw_content(
                             } else {
                                 surf.fill_rounded_rect(empty_r, 6.0, th.pill_focused_bg);
                             }
-                            surf.stroke_rounded_rect(empty_r, 6.0, th.accent_cyan, 1.5, None);
+                            surf.stroke_rounded_rect(
+                                empty_r,
+                                6.0,
+                                if th.liquid_glass {
+                                    th.ws_focused_border
+                                } else {
+                                    th.accent_cyan
+                                },
+                                1.5,
+                                None,
+                            );
                         } else if eh {
                             surf.fill_rounded_rect(empty_r, 6.0, th.card_hover);
                         }
@@ -1015,7 +1029,11 @@ pub fn draw_content(
                             empty_r,
                             FontKind::Small10,
                             if is_selected {
-                                th.text_bright
+                                if th.liquid_glass {
+                                    th.prominent_text
+                                } else {
+                                    th.text_bright
+                                }
                             } else {
                                 th.text_muted
                             },
@@ -1054,7 +1072,17 @@ pub fn draw_content(
                                 } else {
                                     surf.fill_rounded_rect(wr, 6.0, th.pill_focused_bg);
                                 }
-                                surf.stroke_rounded_rect(wr, 6.0, th.accent_cyan, 1.5, None);
+                                surf.stroke_rounded_rect(
+                                    wr,
+                                    6.0,
+                                    if th.liquid_glass {
+                                        th.ws_focused_border
+                                    } else {
+                                        th.accent_cyan
+                                    },
+                                    1.5,
+                                    None,
+                                );
                                 surf.fill_rounded_rect(
                                     D2D_RECT_F {
                                         left: wr.left + 2.0,

@@ -120,7 +120,7 @@ pub fn render(
             search_r,
             7.0,
             if popup.wp_search_focused {
-                theme::rgba(125, 207, 255, 0.65)
+                th.ws_focused_border
             } else {
                 th.border_subtle
             },
@@ -254,14 +254,8 @@ pub fn render(
                 };
                 surf.draw_glass_control(fr, 12.0, st);
             } else if active {
-                surf.fill_gradient_rounded_rect(
-                    fr,
-                    7.0,
-                    theme::rgba(56, 189, 248, 0.28),
-                    theme::rgba(129, 140, 248, 0.28),
-                    false,
-                );
-                surf.stroke_rounded_rect(fr, 7.0, theme::rgba(125, 207, 255, 0.55), 1.0, None);
+                surf.fill_gradient_rounded_rect(fr, 7.0, th.ws_focused_a, th.ws_focused_b, false);
+                surf.stroke_rounded_rect(fr, 7.0, th.ws_focused_border, 1.0, None);
             } else {
                 surf.fill_rounded_rect(fr, 7.0, if hov { th.card_hover } else { th.card_bg });
                 surf.stroke_rounded_rect(fr, 7.0, th.border_subtle, 1.0, None);

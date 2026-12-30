@@ -444,8 +444,14 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
 
     // ================= DRAW =================
     let bar_is_light = if th.liquid_glass {
-        let top_luma = theme::glass_backdrop().map_or(0.25, |b| b.top_luma);
-        let next = theme::resolve_surface_is_light(top_luma, bw.last_glass_light);
+        let edge_luma = theme::glass_backdrop().map_or(0.25, |b| {
+            if bar_bottom {
+                b.bottom_luma
+            } else {
+                b.top_luma
+            }
+        });
+        let next = theme::resolve_surface_is_light(edge_luma, bw.last_glass_light);
         bw.last_glass_light = Some(next);
         next
     } else {

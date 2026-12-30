@@ -120,8 +120,10 @@ pub struct GlassBackdrop {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
-    /// Mean perceived luminance (`0.0..=1.0`) of top band (drives Bar adaptive tone).
+    /// Mean perceived luminance (`0.0..=1.0`) of top band (drives top Bar adaptive tone).
     pub top_luma: f32,
+    /// Mean perceived luminance (`0.0..=1.0`) of bottom band (drives bottom Bar adaptive tone).
+    pub bottom_luma: f32,
     /// Mean perceived luminance (`0.0..=1.0`) of full wallpaper (drives Popup/OSD/Tooltip tone).
     pub avg_luma: f32,
 }
@@ -209,6 +211,17 @@ pub fn set_glass_backdrop(
     top_luma: f32,
     avg_luma: f32,
 ) -> u64 {
+    set_glass_backdrop_bands(width, height, bgra, top_luma, avg_luma, avg_luma)
+}
+
+pub fn set_glass_backdrop_bands(
+    width: u32,
+    height: u32,
+    bgra: Vec<u8>,
+    top_luma: f32,
+    bottom_luma: f32,
+    avg_luma: f32,
+) -> u64 {
     let rev = GLASS_BACKDROP_REV.fetch_add(1, Ordering::AcqRel) + 1;
     if let Ok(mut guard) = glass_backdrop_slot().write() {
         *guard = Some(Arc::new(GlassBackdrop {
@@ -217,6 +230,7 @@ pub fn set_glass_backdrop(
             height,
             bgra,
             top_luma: top_luma.clamp(0.0, 1.0),
+            bottom_luma: bottom_luma.clamp(0.0, 1.0),
             avg_luma: avg_luma.clamp(0.0, 1.0),
         }));
     }

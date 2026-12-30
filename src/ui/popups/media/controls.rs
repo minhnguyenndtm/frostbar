@@ -273,14 +273,8 @@ pub(super) fn draw_transport(
             };
             surf.draw_glass_control(r, 16.0, st);
         } else if active {
-            surf.fill_gradient_rounded_rect(
-                r,
-                8.0,
-                theme::rgba(56, 189, 248, 0.30),
-                theme::rgba(129, 140, 248, 0.30),
-                false,
-            );
-            surf.stroke_rounded_rect(r, 8.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+            surf.fill_gradient_rounded_rect(r, 8.0, th.ws_focused_a, th.ws_focused_b, false);
+            surf.stroke_rounded_rect(r, 8.0, th.ws_focused_border, 1.0, None);
         } else {
             surf.fill_rounded_rect(
                 r,
@@ -295,7 +289,7 @@ pub(super) fn draw_transport(
                 r,
                 8.0,
                 if enabled && is_hover(r) {
-                    theme::rgba(125, 207, 255, 0.40)
+                    th.ws_hover_border
                 } else {
                     th.border_subtle
                 },
@@ -321,7 +315,7 @@ pub(super) fn draw_transport(
         if matches!(action, HitAction::MediaCycleRepeat) && repeat_mode == MediaRepeatMode::Track {
             let badge_cx = r.right - 6.0;
             let badge_cy = r.top + 7.0;
-            surf.fill_circle(badge_cx, badge_cy, 7.0, th.accent_sky);
+            surf.fill_circle(badge_cx, badge_cy, 7.0, th.accent_cyan);
             surf.draw_text(
                 ctx,
                 "1",
@@ -332,7 +326,7 @@ pub(super) fn draw_transport(
                     bottom: badge_cy + 7.0,
                 },
                 FontKind::Small10Semi,
-                if th.liquid_glass {
+                if th.is_light {
                     th.prominent_text
                 } else {
                     th.dark_text
@@ -375,7 +369,11 @@ pub(super) fn draw_transport(
             },
             play_r,
             FontKind::Icon15,
-            th.prominent_text,
+            if play_hover {
+                th.text_bright
+            } else {
+                th.prominent_text
+            },
             TextAlign::Center,
         );
     } else {
@@ -479,14 +477,8 @@ pub(super) fn draw_sessions(
             };
             surf.draw_glass_control(chip_r, 14.0, st);
         } else if active {
-            surf.fill_gradient_rounded_rect(
-                chip_r,
-                7.0,
-                theme::rgba(56, 189, 248, 0.30),
-                theme::rgba(129, 140, 248, 0.30),
-                false,
-            );
-            surf.stroke_rounded_rect(chip_r, 7.0, theme::rgba(125, 207, 255, 0.60), 1.0, None);
+            surf.fill_gradient_rounded_rect(chip_r, 7.0, th.ws_focused_a, th.ws_focused_b, false);
+            surf.stroke_rounded_rect(chip_r, 7.0, th.ws_focused_border, 1.0, None);
         } else {
             surf.fill_rounded_rect(
                 chip_r,
@@ -501,7 +493,7 @@ pub(super) fn draw_sessions(
                 chip_r,
                 7.0,
                 if is_hover(chip_r) {
-                    theme::rgba(125, 207, 255, 0.40)
+                    th.ws_hover_border
                 } else {
                     th.border_subtle
                 },
