@@ -3,7 +3,9 @@ use std::sync::OnceLock;
 
 use windows::core::{s, w};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 
 pub const WM_IME_STARTCOMPOSITION: u32 = 0x010D;
 pub const WM_IME_ENDCOMPOSITION: u32 = 0x010E;
@@ -54,7 +56,7 @@ struct ImmApi {
 fn imm_api() -> Option<&'static ImmApi> {
     static API: OnceLock<Option<ImmApi>> = OnceLock::new();
     API.get_or_init(|| unsafe {
-        let module = LoadLibraryW(w!("imm32.dll")).ok()?;
+        let module = LoadLibraryExW(w!("imm32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         let get_context = std::mem::transmute::<FarProc, ImmGetContextFn>(GetProcAddress(
             module,
             s!("ImmGetContext"),

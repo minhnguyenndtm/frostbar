@@ -120,12 +120,40 @@ pub(super) fn get_window_class(hwnd: HWND) -> String {
 
 pub(super) fn get_window_title(hwnd: HWND) -> String {
     let mut buf = [0u16; 256];
-    let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
-    if len <= 0 {
-        String::new()
-    } else {
-        String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
     }
+    if pid == std::process::id() {
+        let len = unsafe { GetWindowTextW(hwnd, &mut buf) };
+        return if len <= 0 {
+            String::new()
+        } else {
+            String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
+        };
+    }
+    // Avoid blocking the WM thread indefinitely on hung cross-process windows.
+    let mut copied = 0usize;
+    let res = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_GETTEXT,
+            WPARAM(buf.len()),
+            LPARAM(buf.as_mut_ptr() as isize),
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            50,
+            Some(&mut copied),
+        )
+    };
+    if res.0 == 0 || copied == 0 {
+        return String::new();
+    }
+    let max_len = copied.min(buf.len());
+    let len = buf[..max_len]
+        .iter()
+        .position(|&u| u == 0)
+        .unwrap_or(max_len);
+    String::from_utf16_lossy(&buf[..len])
 }
 
 pub(super) fn get_process_name(hwnd: HWND) -> (u32, String) {

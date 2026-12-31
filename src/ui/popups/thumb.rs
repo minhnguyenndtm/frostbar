@@ -283,7 +283,7 @@ impl DwmThumbnailHost {
 
 impl Drop for DwmThumbnailHost {
     fn drop(&mut self) {
-        self.hide();
+        self.destroy();
     }
 }
 

@@ -5,12 +5,16 @@ use std::thread;
 use std::time::Duration;
 
 use windows::core::{w, GUID, PCWSTR};
-use windows::Win32::Foundation::{GlobalFree, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL, HWND};
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+use windows::Win32::Foundation::{
+    GlobalFree, LocalFree, ERROR_SUCCESS, HANDLE, HGLOBAL, HLOCAL, HWND,
 };
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+};
+use windows::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
 use windows::Win32::System::Power::{
     PowerEnumerate, PowerGetActiveScheme, PowerReadFriendlyName, PowerSetActiveScheme,
     ACCESS_SCHEME,
@@ -20,7 +24,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
     VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{DragQueryFileW, ShellExecuteW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, IsIconic, IsWindow, IsWindowVisible, SW_SHOWNORMAL,
 };
@@ -227,24 +231,174 @@ pub(super) fn reveal_in_explorer(path: &std::path::Path) {
     shell_open_verb("explorer.exe", Some(&arg), false);
 }
 
+pub(super) enum ClipboardPayload {
+    Text(String),
+    Files(String),
+    ImagePng(Vec<u8>),
+    ImageDib(Vec<u8>),
+}
+
+const CF_DIB_READ: u32 = 8;
+const CF_UNICODETEXT_READ: u32 = 13;
+const CF_HDROP_READ: u32 = 15;
+const MAX_CLIPBOARD_FILES_READ: u32 = 32;
+const MAX_CLIPBOARD_DIB_BYTES_READ: usize = 64 * 1024 * 1024;
+
+struct ReadClipboardGuard;
+impl Drop for ReadClipboardGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseClipboard();
+        }
+    }
+}
+
+struct ReadGlobalLockGuard(HGLOBAL);
+impl Drop for ReadGlobalLockGuard {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = GlobalUnlock(self.0);
+        }
+    }
+}
+
+unsafe fn open_clipboard_retry(hwnd: HWND) -> bool {
+    for attempt in 0..3 {
+        if OpenClipboard(hwnd).is_ok() {
+            return true;
+        }
+        if attempt < 2 {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+    false
+}
+
+unsafe fn read_raw_bytes_locked(format: u32, max_bytes: usize) -> Option<Vec<u8>> {
+    let handle = GetClipboardData(format).ok()?;
+    let hglobal = HGLOBAL(handle.0);
+    let size = GlobalSize(hglobal);
+    if size == 0 || size > max_bytes {
+        return None;
+    }
+    let ptr = GlobalLock(hglobal) as *const u8;
+    if ptr.is_null() {
+        return None;
+    }
+    let _lock = ReadGlobalLockGuard(hglobal);
+    Some(std::slice::from_raw_parts(ptr, size).to_vec())
+}
+
+unsafe fn read_unicode_text_locked(max_units: usize) -> Option<String> {
+    if max_units == 0 {
+        return None;
+    }
+    let handle = GetClipboardData(CF_UNICODETEXT_READ).ok()?;
+    let hglobal = HGLOBAL(handle.0);
+    let byte_size = GlobalSize(hglobal);
+    let safe_units = max_units.min(byte_size / std::mem::size_of::<u16>());
+    if safe_units == 0 {
+        return None;
+    }
+    let ptr = GlobalLock(hglobal) as *const u16;
+    if ptr.is_null() {
+        return None;
+    }
+    let _lock = ReadGlobalLockGuard(hglobal);
+    let slice = std::slice::from_raw_parts(ptr, safe_units);
+    let len = slice.iter().position(|&u| u == 0).unwrap_or(slice.len());
+    Some(String::from_utf16_lossy(&slice[..len]))
+}
+
+/// Reads clipboard payload (`CF_HDROP`, `CF_UNICODETEXT`, or `PNG`/`CF_DIB`) on a background
+/// thread while skipping entries tagged with `ExcludeClipboardContentFromMonitorProcessing`.
+pub(super) fn read_clipboard_payload_if_allowed(
+    hwnd: HWND,
+    max_units: usize,
+) -> Option<ClipboardPayload> {
+    unsafe {
+        if !open_clipboard_retry(hwnd) {
+            return None;
+        }
+        let _cb = ReadClipboardGuard;
+        let excl_fmt = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+        if excl_fmt != 0 && IsClipboardFormatAvailable(excl_fmt).is_ok() {
+            return None;
+        }
+        if IsClipboardFormatAvailable(CF_HDROP_READ).is_ok() {
+            if let Ok(handle) = GetClipboardData(CF_HDROP_READ) {
+                let hdrop = HDROP(handle.0);
+                let count = DragQueryFileW(hdrop, u32::MAX, None).min(MAX_CLIPBOARD_FILES_READ);
+                if count > 0 {
+                    let mut paths = Vec::with_capacity(count as usize);
+                    let mut buf = [0u16; 1024];
+                    let mut total_chars = 0usize;
+                    for i in 0..count {
+                        let len = DragQueryFileW(hdrop, i, Some(&mut buf)) as usize;
+                        if len == 0 || len >= buf.len() {
+                            continue;
+                        }
+                        if total_chars + len + 1 > max_units {
+                            break;
+                        }
+                        let path = String::from_utf16_lossy(&buf[..len]);
+                        if !path.trim().is_empty() {
+                            total_chars += len + 1;
+                            paths.push(path);
+                        }
+                    }
+                    if !paths.is_empty() {
+                        return Some(ClipboardPayload::Files(paths.join("\n")));
+                    }
+                }
+            }
+        }
+        if let Some(text) = read_unicode_text_locked(max_units) {
+            if !text.trim().is_empty() {
+                return Some(ClipboardPayload::Text(text));
+            }
+        }
+        let png_fmt = RegisterClipboardFormatW(w!("PNG"));
+        if png_fmt != 0 && IsClipboardFormatAvailable(png_fmt).is_ok() {
+            if let Some(bytes) = read_raw_bytes_locked(png_fmt, MAX_CLIPBOARD_IMAGE_BYTES) {
+                return Some(ClipboardPayload::ImagePng(bytes));
+            }
+        }
+        if IsClipboardFormatAvailable(CF_DIB_READ).is_ok() {
+            if let Some(bytes) = read_raw_bytes_locked(CF_DIB_READ, MAX_CLIPBOARD_DIB_BYTES_READ) {
+                return Some(ClipboardPayload::ImageDib(bytes));
+            }
+        }
+        None
+    }
+}
+
 pub(super) fn empty_recycle_bin() -> bool {
     use windows::Win32::UI::Shell::{
         SHEmptyRecycleBinW, SHERB_NOCONFIRMATION, SHERB_NOPROGRESSUI, SHERB_NOSOUND,
     };
     const E_UNEXPECTED: i32 = 0x8000_FFFFu32 as i32;
     let flags = SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND;
-    unsafe {
-        let _ = windows::Win32::System::Com::CoInitializeEx(
-            None,
-            windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
-        );
-        let res = SHEmptyRecycleBinW(HWND::default(), PCWSTR::null(), flags);
-        windows::Win32::System::Com::CoUninitialize();
-        match res {
-            Ok(()) => true,
-            Err(e) => e.code().0 == E_UNEXPECTED,
-        }
-    }
+    // Run on a short-lived STA thread so SHEmptyRecycleBinW never mismatches or uninitializes
+    // the actions thread's MTA COM apartment.
+    let handle = thread::Builder::new()
+        .name("recycle-bin".into())
+        .spawn(move || unsafe {
+            let co_ok = windows::Win32::System::Com::CoInitializeEx(
+                None,
+                windows::Win32::System::Com::COINIT_APARTMENTTHREADED,
+            )
+            .is_ok();
+            let res = SHEmptyRecycleBinW(HWND::default(), PCWSTR::null(), flags);
+            if co_ok {
+                windows::Win32::System::Com::CoUninitialize();
+            }
+            match res {
+                Ok(()) => true,
+                Err(e) => e.code().0 == E_UNEXPECTED,
+            }
+        });
+    handle.ok().and_then(|h| h.join().ok()).unwrap_or(false)
 }
 
 pub const CLR_INVALID: u32 = 0xFFFF_FFFF;

@@ -396,46 +396,13 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             if with_shell(|sh| sh.svc.state.consume_self_clipboard_seq(seq)).unwrap_or(false) {
                 return LRESULT(0);
             }
-            let enabled =
-                with_shell(|sh| sh.svc.state.config_snapshot().clipboard_history).unwrap_or(false);
-            if enabled {
-                if let Some(payload) = super::input::read_clipboard_payload_if_allowed(
-                    hwnd,
-                    frostbar::core::state::MAX_CLIPBOARD_CHARS,
-                ) {
-                    with_shell(|sh| match payload {
-                        super::input::ClipboardPayload::Text(text) => {
-                            if sh.svc.state.record_clipboard_entry_kind(
-                                text,
-                                frostbar::core::state::ClipboardKind::Text,
-                            ) && sh.popup.kind == Some(PopupKind::Clipboard)
-                            {
-                                sh.render_popup();
-                            }
-                        }
-                        super::input::ClipboardPayload::Files(paths) => {
-                            if sh.svc.state.record_clipboard_entry_kind(
-                                paths,
-                                frostbar::core::state::ClipboardKind::Files,
-                            ) && sh.popup.kind == Some(PopupKind::Clipboard)
-                            {
-                                sh.render_popup();
-                            }
-                        }
-                        super::input::ClipboardPayload::ImagePng(data) => {
-                            sh.svc
-                                .actions
-                                .send(SysAction::IngestClipboardImage { data, is_png: true });
-                        }
-                        super::input::ClipboardPayload::ImageDib(data) => {
-                            sh.svc.actions.send(SysAction::IngestClipboardImage {
-                                data,
-                                is_png: false,
-                            });
-                        }
-                    });
+            with_shell(|sh| {
+                if sh.svc.state.config_snapshot().clipboard_history {
+                    sh.svc
+                        .actions
+                        .send(SysAction::IngestClipboardUpdate { expected_seq: seq });
                 }
-            }
+            });
             LRESULT(0)
         }
         WM_POWERBROADCAST if wp.0 == PBT_APMRESUMEAUTOMATIC => {
@@ -467,7 +434,11 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                         let mut prev = m.borrow_mut();
                         if mtime.is_some() && *prev != mtime {
                             *prev = mtime;
-                            true
+                            let is_self = mtime.is_some_and(|mt| {
+                                with_shell(|sh| sh.svc.state.consume_self_config_mtime(mt))
+                                    .unwrap_or(false)
+                            });
+                            !is_self
                         } else {
                             false
                         }

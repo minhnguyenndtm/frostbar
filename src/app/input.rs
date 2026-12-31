@@ -1,4 +1,3 @@
-use frostbar::core::state::MAX_CLIPBOARD_IMAGE_BYTES;
 use windows::core::w;
 use windows::Win32::Foundation::{HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
@@ -6,20 +5,13 @@ use windows::Win32::System::DataExchange::{
     RegisterClipboardFormatW,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 
-const CF_DIB: u32 = 8;
 const CF_UNICODETEXT: u32 = 13;
-const CF_HDROP: u32 = 15;
-const MAX_CLIPBOARD_FILES: u32 = 32;
-const MAX_CLIPBOARD_DIB_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_WP_QUERY_CHARS: usize = 120;
 
-pub enum ClipboardPayload {
-    Text(String),
-    Files(String),
-    ImagePng(Vec<u8>),
-    ImageDib(Vec<u8>),
+pub fn bounded_utf16_len(units: &[u16], max_units: usize) -> usize {
+    let cap = units.len().min(max_units);
+    units[..cap].iter().position(|&u| u == 0).unwrap_or(cap)
 }
 
 pub fn decode_utf16_unit(high: &mut Option<u16>, unit: u32) -> Option<char> {
@@ -91,95 +83,25 @@ unsafe fn open_clipboard_retry(hwnd: HWND) -> bool {
     false
 }
 
-/// Reads clipboard payload (`CF_HDROP` files, `CF_UNICODETEXT`, or `PNG`/`CF_DIB` image)
-/// while skipping entries tagged with `ExcludeClipboardContentFromMonitorProcessing`.
-pub fn read_clipboard_payload_if_allowed(hwnd: HWND, max_units: usize) -> Option<ClipboardPayload> {
-    unsafe {
-        if !open_clipboard_retry(hwnd) {
-            return None;
-        }
-        let _cb = ClipboardGuard;
-        let excl_fmt = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
-        if excl_fmt != 0 && IsClipboardFormatAvailable(excl_fmt).is_ok() {
-            return None;
-        }
-        if IsClipboardFormatAvailable(CF_HDROP).is_ok() {
-            if let Ok(handle) = GetClipboardData(CF_HDROP) {
-                let hdrop = HDROP(handle.0);
-                let count = DragQueryFileW(hdrop, u32::MAX, None).min(MAX_CLIPBOARD_FILES);
-                if count > 0 {
-                    let mut paths = Vec::with_capacity(count as usize);
-                    let mut buf = [0u16; 1024];
-                    let mut total_chars = 0usize;
-                    for i in 0..count {
-                        let len = DragQueryFileW(hdrop, i, Some(&mut buf)) as usize;
-                        if len == 0 || len >= buf.len() {
-                            continue;
-                        }
-                        if total_chars + len + 1 > max_units {
-                            break;
-                        }
-                        let path = String::from_utf16_lossy(&buf[..len]);
-                        if !path.trim().is_empty() {
-                            total_chars += len + 1;
-                            paths.push(path);
-                        }
-                    }
-                    if !paths.is_empty() {
-                        return Some(ClipboardPayload::Files(paths.join("\n")));
-                    }
-                }
-            }
-        }
-        if let Some(text) = read_unicode_text_locked(max_units) {
-            if !text.trim().is_empty() {
-                return Some(ClipboardPayload::Text(text));
-            }
-        }
-        let png_fmt = RegisterClipboardFormatW(w!("PNG"));
-        if png_fmt != 0 && IsClipboardFormatAvailable(png_fmt).is_ok() {
-            if let Some(bytes) = read_raw_bytes_locked(png_fmt, MAX_CLIPBOARD_IMAGE_BYTES) {
-                return Some(ClipboardPayload::ImagePng(bytes));
-            }
-        }
-        if IsClipboardFormatAvailable(CF_DIB).is_ok() {
-            if let Some(bytes) = read_raw_bytes_locked(CF_DIB, MAX_CLIPBOARD_DIB_BYTES) {
-                return Some(ClipboardPayload::ImageDib(bytes));
-            }
-        }
-        None
-    }
-}
-
-unsafe fn read_raw_bytes_locked(format: u32, max_bytes: usize) -> Option<Vec<u8>> {
-    let handle = GetClipboardData(format).ok()?;
-    let hglobal = HGLOBAL(handle.0);
-    let size = GlobalSize(hglobal);
-    if size == 0 || size > max_bytes {
-        return None;
-    }
-    let ptr = GlobalLock(hglobal) as *const u8;
-    if ptr.is_null() {
-        return None;
-    }
-    let _lock = GlobalLockGuard(hglobal);
-    Some(std::slice::from_raw_parts(ptr, size).to_vec())
-}
-
 unsafe fn read_unicode_text_locked(max_units: usize) -> Option<String> {
+    if max_units == 0 {
+        return None;
+    }
     let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
     let hglobal = HGLOBAL(handle.0);
+    let byte_size = GlobalSize(hglobal);
+    let safe_units = max_units.min(byte_size / std::mem::size_of::<u16>());
+    if safe_units == 0 {
+        return None;
+    }
     let ptr = GlobalLock(hglobal) as *const u16;
     if ptr.is_null() {
         return None;
     }
     let _lock = GlobalLockGuard(hglobal);
-    let mut len = 0usize;
-    while len < max_units && *ptr.add(len) != 0 {
-        len += 1;
-    }
-    let slice = std::slice::from_raw_parts(ptr, len);
-    Some(String::from_utf16_lossy(slice))
+    let slice = std::slice::from_raw_parts(ptr, safe_units);
+    let len = bounded_utf16_len(slice, max_units);
+    Some(String::from_utf16_lossy(&slice[..len]))
 }
 
 fn read_clipboard_text_inner(
@@ -225,6 +147,15 @@ mod tests {
         assert_eq!(high, Some(0xD83D));
         assert_eq!(decode_utf16_unit(&mut high, 0xDE00), Some('😀'));
         assert_eq!(high, None);
+    }
+
+    #[test]
+    fn bounded_utf16_len_stops_at_slice_end_without_nul() {
+        let no_nul = [b'a' as u16, b'b' as u16, b'c' as u16];
+        assert_eq!(bounded_utf16_len(&no_nul, 512), 3);
+        assert_eq!(bounded_utf16_len(&no_nul, 2), 2);
+        let with_nul = [b'a' as u16, 0, b'b' as u16];
+        assert_eq!(bounded_utf16_len(&with_nul, 512), 1);
     }
 
     #[test]

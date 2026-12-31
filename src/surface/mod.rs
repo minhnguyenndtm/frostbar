@@ -147,6 +147,36 @@ impl LayeredSurface {
                 let _ = DeleteDC(hdc);
                 return Err(windows::core::Error::from_win32());
             };
+            // Ensure GDI objects are released if Direct2D creation or BindDC fails (e.g. WARP fallback).
+            struct GdiCleanupGuard {
+                hdc: HDC,
+                dib: HBITMAP,
+                old_obj: HGDIOBJ,
+                armed: bool,
+            }
+            impl Drop for GdiCleanupGuard {
+                fn drop(&mut self) {
+                    if self.armed {
+                        unsafe {
+                            if !self.old_obj.0.is_null() {
+                                SelectObject(self.hdc, self.old_obj);
+                            }
+                            if !self.dib.0.is_null() {
+                                let _ = DeleteObject(HGDIOBJ(self.dib.0));
+                            }
+                            if !self.hdc.0.is_null() {
+                                let _ = DeleteDC(self.hdc);
+                            }
+                        }
+                    }
+                }
+            }
+            let mut gdi_guard = GdiCleanupGuard {
+                hdc,
+                dib,
+                old_obj,
+                armed: true,
+            };
 
             let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: rt_type,
@@ -171,6 +201,7 @@ impl LayeredSurface {
             };
             target.BindDC(hdc, &rc)?;
             let brush = target.CreateSolidColorBrush(&theme::TEXT, None)?;
+            gdi_guard.armed = false;
 
             Ok(Self {
                 hdc,
@@ -508,6 +539,26 @@ pub fn rect_contains(r: D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
 
+pub fn decode_image_rgba_bounded(
+    bytes: &[u8],
+    max_dim: u32,
+    max_alloc_bytes: u64,
+) -> Option<image::RgbaImage> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(max_dim);
+    limits.max_image_height = Some(max_dim);
+    limits.max_alloc = Some(max_alloc_bytes);
+    reader.limits(limits);
+    let img = reader.decode().ok()?;
+    if img.width() == 0 || img.height() == 0 || img.width() > max_dim || img.height() > max_dim {
+        return None;
+    }
+    Some(img.to_rgba8())
+}
+
 pub fn rgba_to_premul_bgra(rgba: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; rgba.len()];
     for (src, dst) in rgba
@@ -523,4 +574,27 @@ pub fn rgba_to_premul_bgra(rgba: &[u8]) -> Vec<u8> {
         dst[3] = src[3];
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_image_rgba_bounded;
+
+    fn encode_png(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([10, 20, 30, 255]));
+        let mut out = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .expect("encode png");
+        out
+    }
+
+    #[test]
+    fn decode_image_rgba_bounded_accepts_valid_and_rejects_oversized() {
+        let small = encode_png(4, 3);
+        let decoded = decode_image_rgba_bounded(&small, 16, 1024 * 1024).expect("valid png");
+        assert_eq!(decoded.dimensions(), (4, 3));
+
+        let too_wide = encode_png(32, 4);
+        assert!(decode_image_rgba_bounded(&too_wide, 16, 1024 * 1024).is_none());
+    }
 }

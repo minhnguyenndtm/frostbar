@@ -28,7 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
 use crate::core::i18n::{format_wp_applied, strings};
 use crate::core::state::{
-    AppState, ClipboardImage, ControlState, DIRTY_BORDERS, DIRTY_SYSSTATE, DIRTY_THEME, DIRTY_WM,
+    AppState, ClipboardImage, ClipboardKind, ControlState, DIRTY_BORDERS, DIRTY_CLIPBOARD,
+    DIRTY_SYSSTATE, DIRTY_THEME, DIRTY_WM, MAX_CLIPBOARD_CHARS,
 };
 
 pub(super) const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -123,9 +124,8 @@ pub enum SysAction {
         payload: ClipboardWritePayload,
         target_hwnd: Option<isize>,
     },
-    IngestClipboardImage {
-        data: Vec<u8>,
-        is_png: bool,
+    IngestClipboardUpdate {
+        expected_seq: u32,
     },
     PickColorAtCursor {
         rgb_format: bool,
@@ -384,14 +384,42 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                             state.set_toast(s.toast_copied, false, 1600);
                         }
                     }
-                    SysAction::IngestClipboardImage { data, is_png } => {
-                        let built = if is_png {
-                            power::build_clipboard_image_from_png(data)
-                        } else {
-                            power::build_clipboard_image_from_dib(&data)
+                    SysAction::IngestClipboardUpdate { expected_seq } => {
+                        let cur_seq =
+                            windows::Win32::System::DataExchange::GetClipboardSequenceNumber();
+                        if expected_seq != 0 && cur_seq != expected_seq {
+                            continue;
+                        }
+                        if !state.config_snapshot().clipboard_history {
+                            continue;
+                        }
+                        let Some(payload) = power::read_clipboard_payload_if_allowed(
+                            HWND::default(),
+                            MAX_CLIPBOARD_CHARS,
+                        ) else {
+                            continue;
                         };
-                        if let Some(img) = built {
-                            let _ = state.record_clipboard_image(Arc::new(img));
+                        match payload {
+                            power::ClipboardPayload::Text(text) => {
+                                if state.record_clipboard_entry_kind(text, ClipboardKind::Text) {
+                                    state.notify(DIRTY_CLIPBOARD);
+                                }
+                            }
+                            power::ClipboardPayload::Files(paths) => {
+                                if state.record_clipboard_entry_kind(paths, ClipboardKind::Files) {
+                                    state.notify(DIRTY_CLIPBOARD);
+                                }
+                            }
+                            power::ClipboardPayload::ImagePng(data) => {
+                                if let Some(img) = power::build_clipboard_image_from_png(data) {
+                                    let _ = state.record_clipboard_image(Arc::new(img));
+                                }
+                            }
+                            power::ClipboardPayload::ImageDib(data) => {
+                                if let Some(img) = power::build_clipboard_image_from_dib(&data) {
+                                    let _ = state.record_clipboard_image(Arc::new(img));
+                                }
+                            }
                         }
                     }
                     SysAction::PickColorAtCursor { rgb_format } => {

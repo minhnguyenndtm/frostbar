@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use windows::core::{s, w, GUID, PCWSTR};
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 
 use crate::core::state::{BluetoothDevice, BtDeviceKind};
 
@@ -63,7 +65,7 @@ struct CfgMgrApi {
 fn cfgmgr_api() -> Option<&'static CfgMgrApi> {
     static API: OnceLock<Option<CfgMgrApi>> = OnceLock::new();
     API.get_or_init(|| unsafe {
-        let m = LoadLibraryW(w!("cfgmgr32.dll")).ok()?;
+        let m = LoadLibraryExW(w!("cfgmgr32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         let list_size = std::mem::transmute::<FarProc, CmGetDeviceIdListSizeWFn>(GetProcAddress(
             m,
             s!("CM_Get_Device_ID_List_SizeW"),

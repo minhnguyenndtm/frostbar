@@ -589,3 +589,9 @@ impl OsdWindow {
         }
     }
 }
+
+impl Drop for OsdWindow {
+    fn drop(&mut self) {
+        self.destroy();
+    }
+}

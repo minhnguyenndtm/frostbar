@@ -26,8 +26,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetForegroundWindow, GetWindowThreadProcessId, KillTimer, SetTimer,
-    WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER,
+    WA_INACTIVE, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CHAR, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSCHAR,
+    WM_SYSKEYDOWN, WM_TIMER,
 };
 
 use frostbar::core::state::TIMER_POPUP_FOCUS_RECHECK;
@@ -179,6 +180,14 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     sh.tooltip.hide();
                 }
                 sh.ensure_anim_timer();
+            });
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            with_shell(|sh| {
+                if sh.popup.dragging_slider.take().is_some() {
+                    sh.render_popup();
+                }
             });
             LRESULT(0)
         }

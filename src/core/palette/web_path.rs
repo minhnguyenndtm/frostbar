@@ -145,6 +145,26 @@ pub(super) fn push_path_entries(out: &mut Vec<PaletteEntry>, term: &str, lang: L
         });
         return;
     }
+    // Avoid blocking the UI thread on SMB timeouts for UNC network paths.
+    if t.starts_with("\\\\") {
+        if t.len() > 2 {
+            out.push(PaletteEntry {
+                mode: PaletteMode::All,
+                title: t.to_string(),
+                subtitle: if lang == Lang::Vi {
+                    "Mở đường dẫn mạng"
+                } else {
+                    "Open network path"
+                }
+                .into(),
+                badge: "PATH".into(),
+                action: PaletteAction::OpenTarget(t.to_string()),
+                score: 25_000,
+                match_indices: Vec::new(),
+            });
+        }
+        return;
+    }
     let expanded = expand_env_path(t);
     let path = Path::new(&expanded);
     if path.exists() {
@@ -404,6 +424,17 @@ mod tests {
         assert!(out.iter().any(|e| e.title == "alpha_file.txt"));
         assert!(!out.iter().any(|e| e.title == "beta.txt"));
         let _ = fs::remove_dir_all(&dir);
+
+        let mut unc_out = Vec::new();
+        push_path_entries(&mut unc_out, r"\\nonexistent-host\share", Lang::En);
+        assert_eq!(unc_out.len(), 1);
+        assert_eq!(
+            unc_out[0].action,
+            PaletteAction::OpenTarget(r"\\nonexistent-host\share".into())
+        );
+        let mut unc_root = Vec::new();
+        push_path_entries(&mut unc_root, r"\\", Lang::En);
+        assert!(unc_root.is_empty());
     }
 
     #[test]

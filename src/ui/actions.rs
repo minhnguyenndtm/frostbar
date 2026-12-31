@@ -215,11 +215,17 @@ impl UiShell {
                 }
                 if !self.svc.state.is_try_mode() {
                     let path = crate::core::config::Config::config_path();
-                    let _ = crate::core::config::Config::patch_file(
+                    if crate::core::config::Config::patch_file(
                         &path,
                         &["media_preferred_app"],
                         serde_json::Value::String(trimmed),
-                    );
+                    )
+                    .is_ok()
+                    {
+                        self.svc.state.note_self_config_mtime(
+                            crate::core::config::Config::config_mtime(&path),
+                        );
+                    }
                 }
                 if self.popup.kind == Some(PopupKind::Media) {
                     self.render_popup();

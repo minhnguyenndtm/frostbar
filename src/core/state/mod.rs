@@ -78,6 +78,7 @@ pub struct AppState {
     self_clip_in_flight: AtomicBool,
     self_clip_before: AtomicU32,
     self_clip_seq: AtomicU32,
+    self_cfg_mtime: std::sync::Mutex<Option<std::time::SystemTime>>,
     pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
     viz_gate: (std::sync::Mutex<bool>, std::sync::Condvar),
@@ -112,6 +113,7 @@ impl AppState {
             self_clip_in_flight: AtomicBool::new(false),
             self_clip_before: AtomicU32::new(0),
             self_clip_seq: AtomicU32::new(0),
+            self_cfg_mtime: std::sync::Mutex::new(None),
             pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
             viz_gate: (std::sync::Mutex::new(viz_wanted), std::sync::Condvar::new()),
@@ -215,6 +217,22 @@ impl AppState {
         self.self_clip_seq
             .compare_exchange(seq, 0, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
+    }
+
+    pub fn note_self_config_mtime(&self, mtime: Option<std::time::SystemTime>) {
+        if let Ok(mut g) = self.self_cfg_mtime.lock() {
+            *g = mtime;
+        }
+    }
+
+    pub fn consume_self_config_mtime(&self, mtime: std::time::SystemTime) -> bool {
+        if let Ok(mut g) = self.self_cfg_mtime.lock() {
+            if *g == Some(mtime) {
+                *g = None;
+                return true;
+            }
+        }
+        false
     }
 
     pub fn config_snapshot(&self) -> Config {
@@ -778,5 +796,16 @@ mod tests {
         assert_eq!(cfg.pomodoro.break_mins, 60);
         assert_eq!(cfg.custom_pill.interval_secs, 5);
         assert_eq!(cfg.custom_pill.label.chars().count(), 16);
+    }
+
+    #[test]
+    fn self_config_mtime_consumes_once_and_ignores_mismatch() {
+        let state = AppState::new(Config::default());
+        let t1 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(100);
+        let t2 = std::time::UNIX_EPOCH + std::time::Duration::from_secs(200);
+        state.note_self_config_mtime(Some(t1));
+        assert!(!state.consume_self_config_mtime(t2));
+        assert!(state.consume_self_config_mtime(t1));
+        assert!(!state.consume_self_config_mtime(t1));
     }
 }

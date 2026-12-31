@@ -415,6 +415,19 @@ impl HoverPreviewWindow {
     }
 }
 
+impl Drop for HoverPreviewWindow {
+    fn drop(&mut self) {
+        self.surface = None;
+        self.visible = false;
+        if !self.hwnd.0.is_null() {
+            unsafe {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            self.hwnd = HWND::default();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

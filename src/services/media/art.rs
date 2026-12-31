@@ -77,8 +77,7 @@ fn load_album_art(
     reader.ReadBytes(&mut bytes).ok()?;
     let _ = reader.Close();
 
-    let decoded = image::load_from_memory(&bytes).ok()?;
-    let rgba = decoded.to_rgba8();
+    let rgba = crate::surface::decode_image_rgba_bounded(&bytes, 4096, 64 * 1024 * 1024)?;
     let (src_w, src_h) = rgba.dimensions();
     if src_w == 0 || src_h == 0 {
         return None;

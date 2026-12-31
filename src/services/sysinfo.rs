@@ -246,7 +246,7 @@ pub fn spawn(state: Arc<AppState>) {
             let (mut prev_idle, mut prev_kernel, mut prev_user) = read_system_times();
             let mut tick = 0u32;
             let mut wlan = WlanClient::new();
-            let mut net_buf = vec![0u8; 16384];
+            let mut net_buf = vec![0u64; 16384 / std::mem::size_of::<u64>()];
             let mut last_bar: Option<BarSysSnapshot> = None;
             let mut best_if_idx: Option<u32> = None;
             let mut prev_if: Option<(Option<u32>, u64, u64, Instant)> = None;
@@ -531,8 +531,11 @@ fn read_battery() -> (bool, u8, bool, Option<u32>, bool) {
 
 fn read_network(
     wlan: &mut WlanClient,
-    buf: &mut Vec<u8>,
+    buf: &mut Vec<u64>,
 ) -> (NetworkKind, String, u8, Option<u32>) {
+    const _: () =
+        assert!(std::mem::align_of::<u64>() >= std::mem::align_of::<IP_ADAPTER_ADDRESSES_LH>());
+    const MIN_WORDS: usize = 16384 / std::mem::size_of::<u64>();
     // Check best route interface first (8.8.8.8 in network byte order)
     let mut best_idx = 0u32;
     let best_ok = unsafe { GetBestInterface(u32::from_be_bytes([8, 8, 8, 8]), &mut best_idx) }
@@ -540,33 +543,35 @@ fn read_network(
     let best_opt = best_ok.then_some(best_idx);
 
     if best_ok {
-        if buf.len() < 16384 {
-            buf.resize(16384, 0);
+        if buf.len() < MIN_WORDS {
+            buf.resize(MIN_WORDS, 0);
         }
-        let mut buf_len = buf.len() as u32;
+        let mut buf_len = (buf.len() * std::mem::size_of::<u64>()) as u32;
         let mut ret = unsafe {
             GetAdaptersAddresses(
                 0, // AF_UNSPEC
                 GAA_FLAG_INCLUDE_PREFIX,
                 None,
-                Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
+                Some(buf.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>()),
                 &mut buf_len,
             )
         };
         if ret == ERROR_BUFFER_OVERFLOW.0 && buf_len > 0 && buf_len <= 2 * 1024 * 1024 {
-            buf.resize(buf_len as usize, 0);
+            let needed_words = (buf_len as usize).div_ceil(std::mem::size_of::<u64>());
+            buf.resize(needed_words, 0);
+            buf_len = (buf.len() * std::mem::size_of::<u64>()) as u32;
             ret = unsafe {
                 GetAdaptersAddresses(
                     0,
                     GAA_FLAG_INCLUDE_PREFIX,
                     None,
-                    Some(buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH),
+                    Some(buf.as_mut_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>()),
                     &mut buf_len,
                 )
             };
         }
         if ret == ERROR_SUCCESS.0 {
-            let mut cur = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+            let mut cur = buf.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
             while !cur.is_null() {
                 unsafe {
                     let ad = &*cur;

@@ -253,6 +253,12 @@ impl TooltipWindow {
     }
 }
 
+impl Drop for TooltipWindow {
+    fn drop(&mut self) {
+        self.destroy();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{clamp_tooltip_pos, scale_px};

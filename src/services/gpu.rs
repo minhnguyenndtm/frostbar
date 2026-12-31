@@ -11,7 +11,9 @@ use windows::Win32::Foundation::{ERROR_NOT_ENOUGH_MEMORY, ERROR_SUCCESS, HANDLE,
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE,
 };
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
+};
 
 use crate::core::state::GpuInfo;
 
@@ -60,7 +62,7 @@ struct PerfApi {
 fn perf_api() -> Option<&'static PerfApi> {
     static API: OnceLock<Option<PerfApi>> = OnceLock::new();
     API.get_or_init(|| unsafe {
-        let m = LoadLibraryW(w!("advapi32.dll")).ok()?;
+        let m = LoadLibraryExW(w!("advapi32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         let open = std::mem::transmute::<FarProc, PerfOpenQueryHandleFn>(GetProcAddress(
             m,
             s!("PerfOpenQueryHandle"),
@@ -137,7 +139,7 @@ struct KmtApi {
 fn kmt_api() -> Option<&'static KmtApi> {
     static API: OnceLock<Option<KmtApi>> = OnceLock::new();
     API.get_or_init(|| unsafe {
-        let m = LoadLibraryW(w!("gdi32.dll")).ok()?;
+        let m = LoadLibraryExW(w!("gdi32.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         let open = std::mem::transmute::<FarProc, D3dkmtOpenFn>(GetProcAddress(
             m,
             s!("D3DKMTOpenAdapterFromLuid"),

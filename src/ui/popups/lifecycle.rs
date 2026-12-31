@@ -536,6 +536,7 @@ impl UiShell {
         self.popup.hits.clear();
 
         crate::ui::ime::cancel_composition(self.popup_hwnd);
+        self.last_pos = (x, y);
         self.render_popup();
         let init_dy =
             if crate::core::theme::active().liquid_glass && self.popup.flow_anim.is_active() {
@@ -853,18 +854,26 @@ impl UiShell {
         let prev_pos = self.last_pos;
         self.last_pos = (x, y);
         let mut geom_changed = prev_pos != (x, y);
+        let mut resized = false;
         if let Some(surf) = self.popup.surface.as_mut() {
             let need_resize =
                 surf.width != lw || surf.height != lh || (surf.dpi - mon.dpi).abs() >= 0.01;
             if need_resize {
                 let _ = surf.resize(lw, lh, mon.dpi);
                 geom_changed = true;
+                resized = true;
             }
         }
         if geom_changed {
             self.tooltip.hide();
         }
         let is_glass = crate::core::theme::active().liquid_glass;
+        if (resized || prev_pos != (x, y))
+            && is_glass
+            && unsafe { IsWindowVisible(self.popup_hwnd).as_bool() }
+        {
+            self.recapture_popup_backdrop();
+        }
         let reduce_motion = crate::surface::system_reduce_motion();
         let region = if is_glass {
             ScreenRegion::from_phys_rect(

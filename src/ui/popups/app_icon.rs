@@ -397,8 +397,11 @@ pub fn load_appx_icon_bgra(
     let xml = std::fs::read_to_string(&manifest_path).ok()?;
     let rel_logo = parse_appx_logo_rel_path(&xml)?;
     let logo_path = pick_best_appx_logo_file(&pkg_root, &rel_logo, prefer_light_surface)?;
+    if std::fs::metadata(&logo_path).ok()?.len() > 4 * 1024 * 1024 {
+        return None;
+    }
     let bytes = std::fs::read(&logo_path).ok()?;
-    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let img = crate::surface::decode_image_rgba_bounded(&bytes, 2048, 32 * 1024 * 1024)?;
     let (src_w, src_h) = img.dimensions();
     if src_w == 0 || src_h == 0 {
         return None;
