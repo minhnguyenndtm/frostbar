@@ -238,6 +238,59 @@ fn read_if_octets(best_idx: Option<u32>) -> Option<(Option<u32>, u64, u64)> {
     out
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BtPollAction {
+    None,
+    Clear,
+    Query,
+}
+
+fn decide_bt_poll_action(
+    bt_on: bool,
+    prev_bt_on: bool,
+    want_poll: bool,
+    prev_want_poll: bool,
+    control_open: bool,
+    tick: u32,
+) -> BtPollAction {
+    if !bt_on {
+        return BtPollAction::Clear;
+    }
+    if !want_poll {
+        return BtPollAction::None;
+    }
+    let turned_on = !prev_bt_on;
+    let poll_enabled = !prev_want_poll;
+    if turned_on
+        || poll_enabled
+        || tick.is_multiple_of(30)
+        || (control_open && tick.is_multiple_of(5))
+    {
+        BtPollAction::Query
+    } else {
+        BtPollAction::None
+    }
+}
+
+fn apply_bt_devices_update(
+    ctrl: &mut crate::core::state::ControlState,
+    next_bt: Vec<crate::core::state::BluetoothDevice>,
+) -> bool {
+    if ctrl.bluetooth != Some(true) {
+        if ctrl.bt_devices.is_empty() {
+            false
+        } else {
+            ctrl.bt_devices.clear();
+            true
+        }
+    } else if ctrl.bt_devices != next_bt {
+        ctrl.bt_devices = next_bt;
+        true
+    } else {
+        false
+    }
+}
+
 pub fn spawn(state: Arc<AppState>) {
     thread::Builder::new()
         .name("sysinfo".into())
@@ -251,6 +304,8 @@ pub fn spawn(state: Arc<AppState>) {
             let mut best_if_idx: Option<u32> = None;
             let mut prev_if: Option<(Option<u32>, u64, u64, Instant)> = None;
             let mut gpu_sampler = crate::services::gpu::GpuSampler::default();
+            let mut prev_bt_on = false;
+            let mut prev_want_bt_poll = false;
 
             loop {
                 let (idle, kernel, user) = read_system_times();
@@ -341,35 +396,44 @@ pub fn spawn(state: Arc<AppState>) {
                 };
 
                 let bt_on = state.control.read().ok().and_then(|c| c.bluetooth) == Some(true);
-                if !bt_on {
-                    let cleared = state.control.write().ok().is_some_and(|mut c| {
-                        if c.bt_devices.is_empty() {
-                            false
-                        } else {
-                            c.bt_devices.clear();
-                            true
+                let control_open = state.is_control_popup_open();
+                let want_bt_poll = cfg.bar_modules.bluetooth_battery || control_open;
+                match decide_bt_poll_action(
+                    bt_on,
+                    prev_bt_on,
+                    want_bt_poll,
+                    prev_want_bt_poll,
+                    control_open,
+                    tick,
+                ) {
+                    BtPollAction::Clear => {
+                        let cleared = state.control.write().ok().is_some_and(|mut c| {
+                            if c.bt_devices.is_empty() {
+                                false
+                            } else {
+                                c.bt_devices.clear();
+                                true
+                            }
+                        });
+                        if cleared {
+                            state.notify(crate::core::state::DIRTY_SYSSTATE);
                         }
-                    });
-                    if cleared {
-                        state.notify(crate::core::state::DIRTY_SYSSTATE);
                     }
-                } else if (cfg.bar_modules.bluetooth_battery || state.is_control_popup_open())
-                    && (tick.is_multiple_of(30)
-                        || (state.is_control_popup_open() && tick.is_multiple_of(5)))
-                {
-                    let next_bt = crate::services::bluetooth::query_bluetooth_devices();
-                    let changed = state.control.write().ok().is_some_and(|mut c| {
-                        if c.bt_devices != next_bt {
-                            c.bt_devices = next_bt;
-                            true
-                        } else {
-                            false
+                    BtPollAction::Query => {
+                        let next_bt = crate::services::bluetooth::query_bluetooth_devices();
+                        let changed = state
+                            .control
+                            .write()
+                            .ok()
+                            .is_some_and(|mut c| apply_bt_devices_update(&mut c, next_bt));
+                        if changed {
+                            state.notify(crate::core::state::DIRTY_SYSSTATE);
                         }
-                    });
-                    if changed {
-                        state.notify(crate::core::state::DIRTY_SYSSTATE);
                     }
+                    BtPollAction::None => {}
                 }
+                prev_bt_on = bt_on;
+                prev_want_bt_poll = want_bt_poll;
 
                 let cur_bar = if let Ok(mut s) = state.sysinfo.write() {
                     s.cpu_usage = cpu;
@@ -1190,5 +1254,81 @@ mod tests {
         assert!(is_fullscreen_notification_state(3)); // QUNS_RUNNING_D3D_FULL_SCREEN
         assert!(is_fullscreen_notification_state(4)); // QUNS_PRESENTATION_MODE
         assert!(!is_fullscreen_notification_state(5)); // QUNS_ACCEPTS_NOTIFICATIONS
+    }
+
+    #[test]
+    fn decide_bt_poll_action_refreshes_on_transitions_and_clears_when_off() {
+        // Startup race: tick 0 sees BT unknown/off, tick 1 sees BT on with pill enabled.
+        assert_eq!(
+            decide_bt_poll_action(false, false, true, false, false, 0),
+            BtPollAction::Clear
+        );
+        assert_eq!(
+            decide_bt_poll_action(true, false, true, true, false, 1),
+            BtPollAction::Query
+        );
+        // BT turns on while polling is disabled -> no wasted scan.
+        assert_eq!(
+            decide_bt_poll_action(true, false, false, false, false, 1),
+            BtPollAction::None
+        );
+        // Enabling pill or opening Control Center mid-cycle triggers immediate query.
+        assert_eq!(
+            decide_bt_poll_action(true, true, true, false, false, 7),
+            BtPollAction::Query
+        );
+        assert_eq!(
+            decide_bt_poll_action(true, true, true, false, true, 7),
+            BtPollAction::Query
+        );
+        // Steady state respects 30s (bar pill) and 5s (Control popup open) cadence.
+        assert_eq!(
+            decide_bt_poll_action(true, true, true, true, false, 1),
+            BtPollAction::None
+        );
+        assert_eq!(
+            decide_bt_poll_action(true, true, true, true, false, 5),
+            BtPollAction::None
+        );
+        assert_eq!(
+            decide_bt_poll_action(true, true, true, true, true, 5),
+            BtPollAction::Query
+        );
+        assert_eq!(
+            decide_bt_poll_action(true, true, true, true, false, 30),
+            BtPollAction::Query
+        );
+        // Turning BT off clears immediately.
+        assert_eq!(
+            decide_bt_poll_action(false, true, true, true, false, 12),
+            BtPollAction::Clear
+        );
+    }
+
+    #[test]
+    fn apply_bt_devices_update_guards_against_bt_turning_off_mid_scan() {
+        use crate::core::state::{BluetoothDevice, BtDeviceKind, ControlState};
+
+        let sample = vec![BluetoothDevice {
+            id: "dev1".into(),
+            name: "Headphones".into(),
+            connected: true,
+            battery: Some(80),
+            kind: BtDeviceKind::Headphones,
+        }];
+        let mut ctrl = ControlState {
+            bluetooth: Some(true),
+            ..Default::default()
+        };
+
+        assert!(apply_bt_devices_update(&mut ctrl, sample.clone()));
+        assert_eq!(ctrl.bt_devices, sample);
+        assert!(!apply_bt_devices_update(&mut ctrl, sample.clone()));
+
+        // BT turns off while a scan was in flight -> clear instead of storing stale devices.
+        ctrl.bluetooth = Some(false);
+        assert!(apply_bt_devices_update(&mut ctrl, sample.clone()));
+        assert!(ctrl.bt_devices.is_empty());
+        assert!(!apply_bt_devices_update(&mut ctrl, sample));
     }
 }

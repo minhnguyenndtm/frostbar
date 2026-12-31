@@ -195,6 +195,9 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                             Ok(on) => {
                                 if let Ok(mut c) = state.control.write() {
                                     c.bluetooth = Some(on);
+                                    if !on {
+                                        c.bt_devices.clear();
+                                    }
                                 }
                                 state.notify(DIRTY_SYSSTATE);
                                 state.set_toast(
@@ -532,11 +535,17 @@ fn refresh_control_state(state: &AppState, wmi: &Option<IWbemServices>) {
         .read()
         .map(|c| (c.caffeine, c.bt_devices.clone()))
         .unwrap_or((false, Vec::new()));
+    let bluetooth = registry::read_bluetooth().ok().flatten();
+    let bt_devices = if bluetooth == Some(true) {
+        bt_devices
+    } else {
+        Vec::new()
+    };
     let next = ControlState {
         brightness: brightness::get_brightness_wmi(wmi),
         dark_mode: registry::read_dark_mode(),
         dnd: registry::read_dnd(),
-        bluetooth: registry::read_bluetooth().ok().flatten(),
+        bluetooth,
         bt_devices,
         power_plans: power::read_power_plans(),
         caffeine,
