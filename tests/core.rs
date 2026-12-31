@@ -3,6 +3,7 @@ mod core {
     mod borders_palette_deep;
     mod config_deep;
     mod config_i18n;
+    mod config_reload_try_toast;
     mod config_unit;
     mod i18n_deep;
     mod i18n_unit;
