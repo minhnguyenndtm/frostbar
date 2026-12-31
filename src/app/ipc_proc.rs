@@ -499,41 +499,24 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                         }
                         sh.tick_wallpaper_slideshow();
                     }
-                    if sh.popup.kind == Some(PopupKind::Calendar) {
-                        let expired_toast = sh.svc.state.toast.read().ok().is_some_and(|t| {
-                            t.as_ref().is_some_and(|m| Instant::now() >= m.expires_at)
-                        });
-                        if expired_toast {
-                            if let Ok(mut t) = sh.svc.state.toast.write() {
-                                *t = None;
-                            }
+                    let expired_toast = sh.svc.state.toast.read().ok().is_some_and(|t| {
+                        t.as_ref().is_some_and(|m| Instant::now() >= m.expires_at)
+                    });
+                    if expired_toast {
+                        if let Ok(mut t) = sh.svc.state.toast.write() {
+                            *t = None;
                         }
-                        sh.render_popup();
                     }
-                    if sh.popup.kind == Some(PopupKind::Control) {
-                        let expired_conf = sh
-                            .popup
-                            .confirm_power
-                            .is_some_and(|(_, at)| at.elapsed().as_secs() >= 4);
-                        let expired_toast = sh.svc.state.toast.read().ok().is_some_and(|t| {
-                            t.as_ref().is_some_and(|m| Instant::now() >= m.expires_at)
-                        });
-                        if expired_toast {
-                            if let Ok(mut t) = sh.svc.state.toast.write() {
-                                *t = None;
-                            }
-                        }
-                        if expired_conf || expired_toast {
-                            sh.render_popup();
-                        }
-                    } else if sh.popup.kind == Some(PopupKind::Wallpapers) {
-                        let expired_toast = sh.svc.state.toast.read().ok().is_some_and(|t| {
-                            t.as_ref().is_some_and(|m| Instant::now() >= m.expires_at)
-                        });
-                        if expired_toast {
-                            if let Ok(mut t) = sh.svc.state.toast.write() {
-                                *t = None;
-                            }
+                    if let Some(kind) = sh.popup.kind {
+                        let expired_conf = kind == PopupKind::Control
+                            && sh
+                                .popup
+                                .confirm_power
+                                .is_some_and(|(_, at)| at.elapsed().as_secs() >= 4);
+                        if kind == PopupKind::Calendar
+                            || expired_conf
+                            || (expired_toast && kind != PopupKind::Switcher)
+                        {
                             sh.render_popup();
                         }
                     }

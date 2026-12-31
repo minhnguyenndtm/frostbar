@@ -458,10 +458,10 @@ impl UiShell {
         self.bars.iter().position(|b| b.hwnd == hwnd)
     }
 
-    /// Triggers the non-activating OSD pill on volume, brightness, or media changes,
+    /// Triggers the non-activating OSD pill on volume, brightness, media, or fallback toast changes,
     /// suppressing during startup grace (2s) or while the corresponding popup is open.
     pub fn maybe_show_osd_for_dirty(&mut self, flags: usize) {
-        use crate::core::state::{DIRTY_AUDIO, DIRTY_MEDIA, DIRTY_SYSSTATE};
+        use crate::core::state::{DIRTY_AUDIO, DIRTY_MEDIA, DIRTY_SYSSTATE, DIRTY_TOAST};
         let cfg = self.svc.state.config_snapshot();
         let in_grace = self.started_at.elapsed() < std::time::Duration::from_secs(2);
         let mut payload: Option<osd::OsdPayload> = None;
@@ -547,6 +547,28 @@ impl UiShell {
                         title: next.0,
                         artist: next.1,
                         is_playing: next.2,
+                    });
+                }
+            }
+        }
+
+        if flags & DIRTY_TOAST != 0 && payload.is_none() {
+            let toast = self.svc.state.toast.read().ok().and_then(|t| {
+                t.as_ref()
+                    .filter(|m| std::time::Instant::now() < m.expires_at)
+                    .cloned()
+            });
+            if let Some(t) = toast {
+                if should_show_toast_osd(
+                    self.svc.state.lang(),
+                    &t,
+                    self.popup.kind.is_some(),
+                    cfg.osd.enabled,
+                    in_grace,
+                ) {
+                    payload = Some(osd::OsdPayload::Toast {
+                        text: t.text,
+                        is_error: t.is_error,
                     });
                 }
             }
@@ -684,6 +706,26 @@ pub(crate) fn resolve_reload_theme_schedule(
         theme,
         appearance,
     }
+}
+
+pub(crate) fn should_show_toast_osd(
+    lang: crate::core::i18n::Lang,
+    toast: &crate::core::state::ToastMessage,
+    popup_open: bool,
+    osd_enabled: bool,
+    in_grace: bool,
+) -> bool {
+    if !osd_enabled || popup_open {
+        return false;
+    }
+    if in_grace && !toast.is_error {
+        return false;
+    }
+    let dup_audio = toast.text == crate::core::i18n::audio_mute_msg(lang, true)
+        || toast.text == crate::core::i18n::audio_mute_msg(lang, false)
+        || toast.text == crate::core::i18n::audio_mic_mute_msg(lang, true)
+        || toast.text == crate::core::i18n::audio_mic_mute_msg(lang, false);
+    !dup_audio
 }
 
 #[cfg(test)]

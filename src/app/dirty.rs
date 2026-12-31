@@ -6,6 +6,24 @@ use frostbar::ui::PopupKind;
 
 use super::with_shell;
 
+fn popup_needs_render(kind: PopupKind, flags: usize) -> bool {
+    (flags & DIRTY_THEME) != 0
+        || match kind {
+            PopupKind::Calendar => (flags & DIRTY_TOAST) != 0,
+            PopupKind::Control => (flags & (DIRTY_SYSSTATE | DIRTY_AUDIO | DIRTY_TOAST)) != 0,
+            PopupKind::System => (flags & (DIRTY_SYSINFO | DIRTY_WM | DIRTY_TOAST)) != 0,
+            PopupKind::Wallpapers => (flags & (DIRTY_WALLPAPERS | DIRTY_TOAST)) != 0,
+            PopupKind::Palette => (flags & (DIRTY_WM | DIRTY_TOAST | DIRTY_CLIPBOARD)) != 0,
+            PopupKind::Switcher => false,
+            PopupKind::Media => (flags & (DIRTY_MEDIA | DIRTY_TOAST)) != 0,
+            PopupKind::Cheatsheet => (flags & DIRTY_TOAST) != 0,
+            PopupKind::Notes => (flags & DIRTY_TOAST) != 0,
+            PopupKind::Overview => (flags & (DIRTY_WM | DIRTY_TOAST)) != 0,
+            PopupKind::Clipboard => (flags & (DIRTY_CLIPBOARD | DIRTY_TOAST)) != 0,
+            PopupKind::Settings => (flags & DIRTY_TOAST) != 0,
+        }
+}
+
 pub fn handle_dirty(flags: usize) {
     with_shell(|sh| {
         if flags & DIRTY_WM != 0 {
@@ -40,33 +58,43 @@ pub fn handle_dirty(flags: usize) {
                     s.clear_lens_cache();
                 }
             }
-            let need_popup = (flags & DIRTY_THEME) != 0
-                || match kind {
-                    PopupKind::Calendar => (flags & DIRTY_TOAST) != 0,
-                    PopupKind::Control => {
-                        (flags & (DIRTY_SYSSTATE | DIRTY_AUDIO | DIRTY_TOAST)) != 0
-                    }
-                    PopupKind::System => (flags & (DIRTY_SYSINFO | DIRTY_WM)) != 0,
-                    PopupKind::Wallpapers => (flags & (DIRTY_WALLPAPERS | DIRTY_TOAST)) != 0,
-                    PopupKind::Palette => {
-                        let dirty = (flags & (DIRTY_WM | DIRTY_TOAST | DIRTY_CLIPBOARD)) != 0;
-                        if dirty {
-                            sh.refresh_palette_entries();
-                        }
-                        dirty
-                    }
-                    PopupKind::Switcher => false,
-                    PopupKind::Media => (flags & DIRTY_MEDIA) != 0,
-                    PopupKind::Cheatsheet => false,
-                    PopupKind::Notes => false,
-                    PopupKind::Overview => (flags & DIRTY_WM) != 0,
-                    PopupKind::Clipboard => (flags & DIRTY_CLIPBOARD) != 0,
-                    PopupKind::Settings => false,
-                };
+            let need_popup = popup_needs_render(kind, flags);
+            if kind == PopupKind::Palette && need_popup && (flags & DIRTY_THEME) == 0 {
+                sh.refresh_palette_entries();
+            }
             if need_popup {
                 sh.render_popup();
             }
         }
         sh.maybe_show_osd_for_dirty(flags);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dirty_toast_rerenders_every_toast_enabled_popup() {
+        let all = [
+            PopupKind::Calendar,
+            PopupKind::Control,
+            PopupKind::System,
+            PopupKind::Wallpapers,
+            PopupKind::Palette,
+            PopupKind::Media,
+            PopupKind::Cheatsheet,
+            PopupKind::Notes,
+            PopupKind::Overview,
+            PopupKind::Clipboard,
+            PopupKind::Settings,
+        ];
+        for kind in all {
+            assert!(
+                popup_needs_render(kind, DIRTY_TOAST),
+                "{kind:?} must re-render on DIRTY_TOAST"
+            );
+        }
+        assert!(!popup_needs_render(PopupKind::Switcher, DIRTY_TOAST));
+    }
 }

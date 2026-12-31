@@ -103,6 +103,7 @@ pub fn render(
             th.text_muted,
             TextAlign::Center,
         );
+        crate::ui::popups::common::draw_active_toast(ctx, surf, state, &mut popup.hits);
         let _ = surf.end_and_present(hwnd, win_x, win_y);
         return;
     }
@@ -290,5 +291,6 @@ pub fn render(
         );
     }
 
+    crate::ui::popups::common::draw_active_toast(ctx, surf, state, &mut popup.hits);
     let _ = surf.end_and_present(hwnd, win_x, win_y);
 }

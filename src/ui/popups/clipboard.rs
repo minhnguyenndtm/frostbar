@@ -690,6 +690,7 @@ pub fn render(
         TextAlign::Left,
     );
 
+    crate::ui::popups::common::draw_active_toast(ctx, surf, state, &mut popup.hits);
     let _ = surf.end_and_present(hwnd, win_x, win_y);
 }
 

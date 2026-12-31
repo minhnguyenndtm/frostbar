@@ -4082,3 +4082,199 @@ fn control_clear_audio_selection_resets_to_default_en_vi_frost_and_liquid_glass(
         }
     }
 }
+
+#[test]
+fn popup_toast_renders_and_consumes_clicks_across_missing_popups() {
+    use crate::core::config::Config;
+    use crate::core::state::AppState;
+    use crate::ui::popups::{
+        cheatsheet, clipboard, common, media, notes, overview, palette, settings, system,
+    };
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    let cases = [
+        ("frost", Lang::En, false, "Copied"),
+        ("frost", Lang::Vi, true, "Không tìm thấy micro"),
+        (
+            "liquid-glass",
+            Lang::En,
+            true,
+            "Failed to parse config.json",
+        ),
+        ("liquid-glass", Lang::Vi, false, "Pomodoro: Nghỉ giải lao!"),
+    ];
+
+    for (preset, lang, is_error, text) in cases {
+        crate::core::theme::apply_preset(preset);
+        let cfg = Config {
+            language: if lang == Lang::Vi { "vi" } else { "en" }.into(),
+            ..Default::default()
+        };
+        let state = AppState::new(cfg);
+        state.set_toast(text, is_error, 5000);
+
+        let popups: &[(PopupKind, i32, i32)] = &[
+            (PopupKind::Notes, 420, 440),
+            (PopupKind::Palette, 520, 440),
+            (PopupKind::Settings, 420, 460),
+            (PopupKind::Clipboard, 380, 420),
+            (PopupKind::System, 420, 440),
+            (PopupKind::Media, 340, 220),
+            (PopupKind::Overview, 640, 420),
+            (PopupKind::Cheatsheet, 520, 440),
+        ];
+        for &(kind, lw, lh) in popups {
+            let mut popup = PopupState {
+                kind: Some(kind),
+                surface: Some(LayeredSurface::new(&ctx, lw, lh, 96.0).expect("surf")),
+                ..Default::default()
+            };
+            match kind {
+                PopupKind::Notes => notes::render(&ctx, HWND::default(), &state, &mut popup, 0, 0),
+                PopupKind::Palette => {
+                    palette::render(&ctx, HWND::default(), &state, &mut popup, 0, 0)
+                }
+                PopupKind::Settings => {
+                    settings::render(&ctx, HWND::default(), &state, &mut popup, 0, 0)
+                }
+                PopupKind::Clipboard => {
+                    clipboard::render(&ctx, HWND::default(), &state, &mut popup, 0, 0)
+                }
+                PopupKind::System => {
+                    system::render(&ctx, HWND::default(), &state, &mut popup, 0, 0)
+                }
+                PopupKind::Media => media::render(&ctx, HWND::default(), &state, &mut popup, 0, 0),
+                PopupKind::Overview => {
+                    overview::render(&ctx, HWND::default(), &state, &mut popup, 0, 0)
+                }
+                PopupKind::Cheatsheet => {
+                    cheatsheet::render(&ctx, HWND::default(), &state, &mut popup, 0, 0)
+                }
+                _ => unreachable!(),
+            }
+            let tr = common::toast_rect(lw as f32, lh as f32);
+            let last = popup.hits.last().expect("toast hit must be last");
+            assert!(
+                matches!(last.action, HitAction::ConsumeClick)
+                    && (last.rect.left - tr.left).abs() < 0.01
+                    && (last.rect.top - tr.top).abs() < 0.01
+                    && (last.rect.right - tr.right).abs() < 0.01
+                    && (last.rect.bottom - tr.bottom).abs() < 0.01,
+                "{kind:?} ({preset}/{lang:?}) missing ConsumeClick toast hit"
+            );
+        }
+
+        let osd_surf = LayeredSurface::new(&ctx, 340, 44, 96.0).expect("osd surf");
+        osd_surf.begin();
+        crate::ui::osd::draw_osd(
+            &ctx,
+            &osd_surf,
+            &crate::ui::osd::OsdPayload::Toast {
+                text: text.into(),
+                is_error,
+            },
+            lang,
+        );
+        let _ = osd_surf.end_and_present(HWND::default(), 0, 0);
+    }
+
+    // Expired toast must not emit a ConsumeClick overlay hit.
+    crate::core::theme::apply_preset("frost");
+    let state = AppState::new(Config::default());
+    if let Ok(mut t) = state.toast.write() {
+        *t = Some(crate::core::state::ToastMessage {
+            text: "Expired".into(),
+            is_error: false,
+            expires_at: std::time::Instant::now() - std::time::Duration::from_millis(10),
+        });
+    }
+    let mut notes_popup = PopupState {
+        kind: Some(PopupKind::Notes),
+        surface: Some(LayeredSurface::new(&ctx, 420, 440, 96.0).expect("surf")),
+        ..Default::default()
+    };
+    notes::render(&ctx, HWND::default(), &state, &mut notes_popup, 0, 0);
+    assert!(
+        !notes_popup
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, HitAction::ConsumeClick)),
+        "expired toast must not push ConsumeClick"
+    );
+}
+
+#[test]
+fn should_show_toast_osd_filters_popups_grace_and_audio_duplicates() {
+    use crate::core::i18n::{audio_mic_mute_msg, audio_mute_msg, strings};
+    use crate::core::state::ToastMessage;
+    use crate::ui::should_show_toast_osd;
+
+    let mk = |text: &str, is_error: bool| ToastMessage {
+        text: text.into(),
+        is_error,
+        expires_at: std::time::Instant::now() + std::time::Duration::from_secs(2),
+    };
+
+    for lang in [Lang::En, Lang::Vi] {
+        let s = strings(lang);
+        assert!(should_show_toast_osd(
+            lang,
+            &mk(s.no_mic_device, true),
+            false,
+            true,
+            false
+        ));
+        assert!(should_show_toast_osd(
+            lang,
+            &mk(s.toast_cfg_err, true),
+            false,
+            true,
+            true
+        ));
+        assert!(!should_show_toast_osd(
+            lang,
+            &mk(s.no_mic_device, true),
+            true,
+            true,
+            false
+        ));
+        assert!(!should_show_toast_osd(
+            lang,
+            &mk(s.no_mic_device, true),
+            false,
+            false,
+            false
+        ));
+        assert!(should_show_toast_osd(
+            lang,
+            &mk("Pomodoro: Break time!", false),
+            false,
+            true,
+            false
+        ));
+        assert!(!should_show_toast_osd(
+            lang,
+            &mk("Pomodoro: Break time!", false),
+            false,
+            true,
+            true
+        ));
+        for muted in [false, true] {
+            assert!(!should_show_toast_osd(
+                lang,
+                &mk(audio_mute_msg(lang, muted), false),
+                false,
+                true,
+                false
+            ));
+            assert!(!should_show_toast_osd(
+                lang,
+                &mk(audio_mic_mute_msg(lang, muted), false),
+                false,
+                true,
+                false
+            ));
+        }
+    }
+}

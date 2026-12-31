@@ -37,6 +37,10 @@ pub enum OsdPayload {
         artist: String,
         is_playing: bool,
     },
+    Toast {
+        text: String,
+        is_error: bool,
+    },
 }
 
 unsafe extern "system" fn osd_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -64,6 +68,18 @@ pub fn compute_osd_rect_for_edge(
     is_media: bool,
 ) -> (i32, i32, i32, i32) {
     let (lw, lh) = if is_media { (288, 52) } else { (228, 46) };
+    compute_osd_rect_for_size(mon, position, bar_offset_y, bar_height, bar_bottom, lw, lh)
+}
+
+fn compute_osd_rect_for_size(
+    mon: &MonitorInfo,
+    position: &str,
+    bar_offset_y: i32,
+    bar_height: i32,
+    bar_bottom: bool,
+    lw: i32,
+    lh: i32,
+) -> (i32, i32, i32, i32) {
     let pw = scale_px(lw, mon.dpi);
     let ph = scale_px(lh, mon.dpi);
     let pad = scale_px(8, mon.dpi);
@@ -248,6 +264,49 @@ pub fn draw_osd(ctx: &D2DContext, surf: &LayeredSurface, payload: &OsdPayload, l
                 );
             }
         }
+        OsdPayload::Toast { text, is_error } => {
+            let (icon, accent) = if *is_error {
+                (icons::CLOSE, th.accent_danger)
+            } else {
+                (icons::CHECK_CIRCLE, th.accent_teal)
+            };
+            surf.fill_rounded_rect(
+                D2D_RECT_F {
+                    left: 6.0,
+                    top: 10.0,
+                    right: 9.0,
+                    bottom: h - 10.0,
+                },
+                1.5,
+                accent,
+            );
+            surf.draw_text(
+                ctx,
+                icon,
+                D2D_RECT_F {
+                    left: 14.0,
+                    top: 0.0,
+                    right: 36.0,
+                    bottom: h,
+                },
+                FontKind::Icon13,
+                accent,
+                TextAlign::Center,
+            );
+            surf.draw_text(
+                ctx,
+                text,
+                D2D_RECT_F {
+                    left: 40.0,
+                    top: 0.0,
+                    right: (w - 14.0).max(40.0),
+                    bottom: h,
+                },
+                FontKind::Small11,
+                th.text_bright,
+                TextAlign::Left,
+            );
+        }
     }
 }
 
@@ -423,14 +482,19 @@ impl OsdWindow {
             self.hide();
             return;
         }
-        let is_media = matches!(payload, OsdPayload::Media { .. });
-        let (x, y, lw, lh) = compute_osd_rect_for_edge(
+        let (lw, lh) = match payload {
+            OsdPayload::Media { .. } => (288, 52),
+            OsdPayload::Toast { .. } => (340, 44),
+            _ => (228, 46),
+        };
+        let (x, y, lw, lh) = compute_osd_rect_for_size(
             mon,
             &cfg.position,
             bar_offset_y,
             bar_height,
             bar_bottom,
-            is_media,
+            lw,
+            lh,
         );
         let safe_dpi = mon.dpi.max(48.0);
         if self.surface.is_none() {

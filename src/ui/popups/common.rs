@@ -116,6 +116,28 @@ pub(crate) fn toast_rect(w: f32, h: f32) -> D2D_RECT_F {
     }
 }
 
+pub(crate) fn active_toast(state: &crate::core::state::AppState) -> Option<ToastMessage> {
+    state.toast.read().ok().and_then(|t| {
+        t.as_ref()
+            .filter(|m| std::time::Instant::now() < m.expires_at)
+            .cloned()
+    })
+}
+
+pub(crate) fn draw_active_toast(
+    ctx: &D2DContext,
+    surf: &LayeredSurface,
+    state: &crate::core::state::AppState,
+    hits: &mut Vec<HitRect>,
+) {
+    if let Some(t) = active_toast(state) {
+        let w = surf.width as f32;
+        let h = surf.height as f32;
+        draw_toast(ctx, surf, w, h, &t);
+        push_hit(hits, toast_rect(w, h), HitAction::ConsumeClick);
+    }
+}
+
 pub(crate) fn draw_toast(
     ctx: &D2DContext,
     surf: &LayeredSurface,
