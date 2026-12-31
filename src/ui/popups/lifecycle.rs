@@ -379,6 +379,7 @@ impl UiShell {
             PopupKind::Control => {
                 self.popup.control_tab = ControlTab::Controls;
                 self.popup.mixer_scroll_y = 0.0;
+                self.popup.clear_control_audio_selection();
                 self.popup.show_out_menu = false;
                 self.popup.show_in_menu = false;
                 self.popup.confirm_power = None;
@@ -646,6 +647,7 @@ impl UiShell {
             self.popup.last_closed = Some((kind, Instant::now()));
         }
         self.popup.clear_sys_state();
+        self.popup.clear_control_audio_selection();
         self.popup.show_out_menu = false;
         self.popup.show_in_menu = false;
         self.popup.confirm_power = None;

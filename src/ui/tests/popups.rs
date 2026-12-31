@@ -3969,3 +3969,116 @@ fn palette_action_focus_restore_classification() {
         "dir".into()
     )));
 }
+
+#[test]
+fn control_clear_audio_selection_resets_to_default_en_vi_frost_and_liquid_glass() {
+    use crate::core::state::AudioDevice;
+    use crate::core::theme;
+    use crate::ui::HitRect;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    let sample_slider_row = |surf: &LayeredSurface, hit: &HitRect| -> Vec<[u8; 4]> {
+        let cy = ((hit.rect.top + hit.rect.bottom) * 0.5).round() as i32;
+        let x0 = hit.rect.left.round() as i32 + 4;
+        let x1 = (hit.rect.right.round() as i32).saturating_sub(4);
+        (x0..x1)
+            .step_by(6)
+            .map(|x| surf.pixel_bgra(x, cy))
+            .collect()
+    };
+
+    for (preset, lw, lh) in [("frost", 344, 540), ("liquid-glass", 356, 564)] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+            if let Ok(mut audio) = state.audio.write() {
+                audio.playback = vec![
+                    AudioDevice {
+                        id: "out-a".into(),
+                        name: "Old Speakers".into(),
+                        volume: 10,
+                        is_muted: true,
+                        is_default: false,
+                    },
+                    AudioDevice {
+                        id: "out-b".into(),
+                        name: "New Headphones".into(),
+                        volume: 90,
+                        is_muted: false,
+                        is_default: true,
+                    },
+                ];
+                audio.recording = vec![
+                    AudioDevice {
+                        id: "in-a".into(),
+                        name: "Old Mic".into(),
+                        volume: 15,
+                        is_muted: true,
+                        is_default: false,
+                    },
+                    AudioDevice {
+                        id: "in-b".into(),
+                        name: "New USB Mic".into(),
+                        volume: 85,
+                        is_muted: false,
+                        is_default: true,
+                    },
+                ];
+            }
+
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Control),
+                surface: Some(LayeredSurface::new(&ctx, lw, lh, 96.0).expect("ctrl surf")),
+                control_tab: ControlTab::Controls,
+                selected_out_id: "out-a".into(),
+                selected_in_id: "in-a".into(),
+                ..Default::default()
+            };
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            let out_hit_stale = popup
+                .hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::Slider(SliderKind::PlaybackVol, _)))
+                .cloned()
+                .expect("playback slider hit");
+            let stale_out_px =
+                sample_slider_row(popup.surface.as_ref().expect("surf"), &out_hit_stale);
+
+            popup.clear_control_audio_selection();
+            assert!(popup.selected_out_id.is_empty());
+            assert!(popup.selected_in_id.is_empty());
+
+            popup.hits.clear();
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            let out_hit_reset = popup
+                .hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::Slider(SliderKind::PlaybackVol, _)))
+                .cloned()
+                .expect("playback slider hit after reset");
+            let reset_out_px =
+                sample_slider_row(popup.surface.as_ref().expect("surf"), &out_hit_reset);
+
+            assert_ne!(
+                stale_out_px, reset_out_px,
+                "preset={preset} lang={lang:?}: playback slider must switch from old device A to default B after clear"
+            );
+
+            let mut fresh = PopupState {
+                kind: Some(PopupKind::Control),
+                surface: Some(LayeredSurface::new(&ctx, lw, lh, 96.0).expect("fresh surf")),
+                control_tab: ControlTab::Controls,
+                ..Default::default()
+            };
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut fresh, 0, 0);
+            let fresh_out_px =
+                sample_slider_row(fresh.surface.as_ref().expect("surf"), &out_hit_reset);
+            assert_eq!(
+                reset_out_px, fresh_out_px,
+                "preset={preset} lang={lang:?}: reset Control Center must match fresh default rendering"
+            );
+        }
+    }
+}

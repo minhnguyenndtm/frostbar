@@ -725,6 +725,11 @@ impl PopupState {
         self.notes_follow_match = false;
     }
 
+    pub fn clear_control_audio_selection(&mut self) {
+        self.selected_out_id.clear();
+        self.selected_in_id.clear();
+    }
+
     pub fn clear_switcher_state(&mut self) {
         self.switcher_alt_mode = false;
         self.switcher_scroll = 0;
