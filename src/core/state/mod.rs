@@ -3,7 +3,7 @@ pub use models::*;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -71,7 +71,7 @@ pub const POPUP_OTHER: u8 = 4;
 pub struct AppState {
     pub config: RwLock<Config>,
     lang: AtomicU8, // 0 = En, 1 = Vi
-    active_popup: AtomicU8,
+    active_popup: Arc<AtomicU8>,
     try_mode: AtomicBool,
     fullscreen_paused: AtomicBool,
     pub ipc_hwnd: AtomicU64,
@@ -106,7 +106,7 @@ impl AppState {
         Self {
             config: RwLock::new(config),
             lang: AtomicU8::new(lang_code),
-            active_popup: AtomicU8::new(POPUP_NONE),
+            active_popup: Arc::new(AtomicU8::new(POPUP_NONE)),
             try_mode: AtomicBool::new(false),
             fullscreen_paused: AtomicBool::new(false),
             ipc_hwnd: AtomicU64::new(0),
@@ -159,6 +159,10 @@ impl AppState {
 
     pub fn active_popup(&self) -> u8 {
         self.active_popup.load(Ordering::Acquire)
+    }
+
+    pub fn active_popup_flag(&self) -> Arc<AtomicU8> {
+        self.active_popup.clone()
     }
 
     pub fn is_control_popup_open(&self) -> bool {

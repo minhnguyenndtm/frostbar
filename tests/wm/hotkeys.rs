@@ -389,6 +389,9 @@ fn hotkey_handle_reinstall_and_system_resumed_channel() {
         sender,
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
+        Arc::new(std::sync::atomic::AtomicU8::new(
+            frostbar::core::state::POPUP_NONE,
+        )),
         CustomKeymap::default(),
     );
     let deadline = Instant::now() + Duration::from_millis(500);

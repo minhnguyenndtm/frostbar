@@ -386,7 +386,13 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                     3500,
                 );
             }
-            let hk_handle = crate::wm::hotkeys::spawn(hk_sender, hk_resize, hk_paused, initial_km);
+            let hk_handle = crate::wm::hotkeys::spawn(
+                hk_sender,
+                hk_resize,
+                hk_paused,
+                state.active_popup_flag(),
+                initial_km,
+            );
             guard.hk_handle = Some(hk_handle.clone());
             let mons = current_monitors();
             let tree = WmTree::new(mons, &cfg);

@@ -15,7 +15,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::{match_hotkey_ext, match_mark_mode_key, CustomKeymap, Modifiers};
 use crate::core::state::{
-    WM_OPEN_CLIPBOARD, WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE, WM_SWITCHER_COMMIT, WM_SWITCHER_STEP,
+    POPUP_NONE, WM_OPEN_CLIPBOARD, WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE, WM_SWITCHER_COMMIT,
+    WM_SWITCHER_STEP,
 };
 use crate::wm::win32::BuiltinWmSender;
 
@@ -26,6 +27,7 @@ pub(super) struct HookCtx {
     pub(super) sender: BuiltinWmSender,
     pub(super) resize_mode: Arc<AtomicBool>,
     pub(super) paused: Arc<AtomicBool>,
+    pub(super) active_popup: Arc<AtomicU8>,
     pub(super) keymap: Arc<RwLock<CustomKeymap>>,
     pub(super) on_desk: Arc<AtomicBool>,
     pub(super) workspace_alt_tab: Arc<AtomicBool>,
@@ -128,6 +130,21 @@ pub(super) fn should_intercept_alt_tab(
         true
     } else {
         !mods.shift && (on_desk || ws_alt_tab)
+    }
+}
+
+/// Suppresses WM modal key interception (`resize`, `merge`, `mark-set`, `mark-jump`)
+/// whenever a FrostBar popup is open so typing, navigation, Enter, and Esc reach the popup.
+pub(super) fn effective_modal_flags(
+    popup_open: bool,
+    resize_mode: bool,
+    merge_mode: bool,
+    mark_mode: u8,
+) -> (bool, bool, u8) {
+    if popup_open {
+        (false, false, 0)
+    } else {
+        (resize_mode, merge_mode, mark_mode)
     }
 }
 
@@ -268,9 +285,13 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                         let Some(ctx) = borrow.as_ref() else {
                             return false;
                         };
-                        let resize_mode = ctx.resize_mode.load(Ordering::Acquire);
-                        let merge_mode = ctx.merge_mode.load(Ordering::Acquire);
-                        let mark_mode = ctx.mark_mode.load(Ordering::Acquire);
+                        let popup_open = ctx.active_popup.load(Ordering::Acquire) != POPUP_NONE;
+                        let (resize_mode, merge_mode, mark_mode) = effective_modal_flags(
+                            popup_open,
+                            ctx.resize_mode.load(Ordering::Acquire),
+                            ctx.merge_mode.load(Ordering::Acquire),
+                            ctx.mark_mode.load(Ordering::Acquire),
+                        );
                         let resize_step =
                             f32::from_bits(ctx.resize_step_bits.load(Ordering::Acquire));
                         let paused = ctx.paused.load(Ordering::Acquire);
@@ -331,8 +352,11 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
 
 #[cfg(test)]
 mod switcher_close_tests {
-    use super::{is_clipboard_win_v_trigger, is_switcher_close_key, should_intercept_alt_tab};
-    use crate::wm::hotkeys::{match_hotkey_ext, Modifiers};
+    use super::{
+        effective_modal_flags, is_clipboard_win_v_trigger, is_switcher_close_key,
+        should_intercept_alt_tab,
+    };
+    use crate::wm::hotkeys::{match_hotkey_ext, match_mark_mode_key, Modifiers};
     use crate::wm::WmCommand;
 
     #[test]
@@ -422,5 +446,77 @@ mod switcher_close_tests {
             false,
         ));
         assert!(!is_clipboard_win_v_trigger(0x43, win, true, false));
+    }
+
+    #[test]
+    fn popup_open_bypasses_modal_modes_for_typing_and_navigation() {
+        assert_eq!(
+            effective_modal_flags(false, true, false, 0),
+            (true, false, 0)
+        );
+        assert_eq!(
+            effective_modal_flags(false, false, true, 0),
+            (false, true, 0)
+        );
+        assert_eq!(
+            effective_modal_flags(false, false, false, 1),
+            (false, false, 1)
+        );
+        assert_eq!(
+            effective_modal_flags(false, false, false, 2),
+            (false, false, 2)
+        );
+
+        let (resize, merge, mark) = effective_modal_flags(true, true, true, 2);
+        assert_eq!((resize, merge, mark), (false, false, 0));
+
+        // Plain keys (h/j/k/l, a-z, arrows, Enter, Esc) must reach the popup instead of WM modes.
+        let none = Modifiers::default();
+        for vk in [
+            0x48, 0x4A, 0x4B, 0x4C, // h, j, k, l
+            0x41, 0x5A, // a, z
+            0x25, 0x26, 0x27, 0x28, // arrow keys
+            0x0D, 0x1B, // Enter, Esc
+        ] {
+            assert_eq!(
+                match_hotkey_ext(vk, none, resize, merge, false, 5.0, "wt", None),
+                None,
+                "vk {vk:#x} must not be swallowed when popup is open"
+            );
+        }
+        // Without popup open, resize/merge/mark still swallow those keys.
+        assert_eq!(
+            match_hotkey_ext(0x48, none, true, false, false, 5.0, "wt", None),
+            Some(WmCommand::ResizeEdge {
+                dx_pct: -5.0,
+                dy_pct: 0.0
+            })
+        );
+        assert_eq!(
+            match_hotkey_ext(0x1B, none, false, true, false, 5.0, "wt", None),
+            Some(WmCommand::DisableBindingMode("merge".into()))
+        );
+        assert_eq!(
+            match_mark_mode_key(0x41, none, false),
+            Some(WmCommand::MarkSet('a'))
+        );
+        // Regular global hotkeys (e.g. Alt+Space, Alt+Shift+Tab) remain reachable while a popup is open.
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let alt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            match_hotkey_ext(0x20, alt, resize, merge, false, 5.0, "wt", None),
+            Some(WmCommand::OpenPalette)
+        );
+        assert_eq!(
+            match_hotkey_ext(0x09, alt_shift, resize, merge, false, 5.0, "wt", None),
+            Some(WmCommand::OpenOverview)
+        );
     }
 }

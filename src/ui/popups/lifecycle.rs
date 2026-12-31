@@ -348,6 +348,19 @@ impl UiShell {
             _ => crate::core::state::POPUP_OTHER,
         };
         self.svc.state.set_active_popup(popup_code);
+        let active_modes: Vec<String> = self
+            .svc
+            .state
+            .wm
+            .read()
+            .ok()
+            .map(|w| w.binding_modes.iter().map(|(n, _)| n.clone()).collect())
+            .unwrap_or_default();
+        for mode in active_modes {
+            self.svc
+                .wm
+                .send_cmd(crate::wm::WmCommand::DisableBindingMode(mode));
+        }
 
         match kind {
             PopupKind::Calendar => {

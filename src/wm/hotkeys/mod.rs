@@ -152,6 +152,7 @@ pub fn spawn(
     sender: BuiltinWmSender,
     resize_mode: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
+    active_popup: Arc<AtomicU8>,
     initial_keymap: CustomKeymap,
 ) -> HotkeyHandle {
     let thread_id = Arc::new(AtomicU32::new(0));
@@ -187,6 +188,7 @@ pub fn spawn(
                 sender,
                 resize_mode,
                 paused,
+                active_popup,
                 keymap: km_clone,
                 on_desk: on_desk_clone,
                 workspace_alt_tab: workspace_alt_tab_clone,
