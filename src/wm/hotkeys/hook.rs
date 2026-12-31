@@ -19,6 +19,7 @@ use crate::core::state::{
     WM_SWITCHER_STEP,
 };
 use crate::wm::win32::BuiltinWmSender;
+use crate::wm::WmCommand;
 
 pub const FROSTBAR_INJECTED_TAG: usize = 0xF505_7B4A;
 const VK_UNASSIGNED_MASK: u16 = 0xE8;
@@ -156,6 +157,32 @@ pub(super) fn is_clipboard_win_v_trigger(
     paused: bool,
 ) -> bool {
     enabled && !paused && vk == 0x56 && mods.any_win() && !mods.alt && !mods.ctrl && !mods.shift
+}
+
+/// Commands that replace or dismiss the active Alt+Tab switcher so releasing Alt
+/// later must not send a stale `WM_SWITCHER_COMMIT` or hijack keys in the new popup.
+pub(super) fn should_clear_switcher_on_cmd(cmd: &WmCommand) -> bool {
+    matches!(
+        cmd,
+        WmCommand::OpenWallpapers
+            | WmCommand::OpenPalette
+            | WmCommand::OpenCheatsheet
+            | WmCommand::OpenNotes
+            | WmCommand::OpenOverview
+            | WmCommand::OpenClipboard
+            | WmCommand::OpenQuickSettings
+            | WmCommand::OpenSwitcher
+            | WmCommand::OpenSettings
+            | WmCommand::OpenCalendar
+            | WmCommand::OpenControl
+            | WmCommand::OpenSystem
+            | WmCommand::OpenMedia
+            | WmCommand::ClosePopup
+            | WmCommand::OpenNotifications
+            | WmCommand::SwitchWindows
+            | WmCommand::LockWorkstation
+            | WmCommand::Screenshot
+    )
 }
 
 pub(super) unsafe extern "system" fn keyboard_hook_proc(
@@ -299,6 +326,7 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                         if is_clipboard_win_v_trigger(vk, mods, win_v, paused) {
                             let ipc = ctx.ipc_hwnd.load(Ordering::Acquire);
                             if ipc != 0 {
+                                ctx.switcher_active.store(false, Ordering::Release);
                                 send_unassigned_mask_key();
                                 unsafe {
                                     let _ = PostMessageW(
@@ -330,6 +358,9 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                             "__TERMINAL__",
                             km_guard.as_deref(),
                         ) {
+                            if should_clear_switcher_on_cmd(&cmd) {
+                                ctx.switcher_active.store(false, Ordering::Release);
+                            }
                             if mods.alt || mods.any_win() {
                                 send_unassigned_mask_key();
                             }
@@ -354,7 +385,7 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
 mod switcher_close_tests {
     use super::{
         effective_modal_flags, is_clipboard_win_v_trigger, is_switcher_close_key,
-        should_intercept_alt_tab,
+        should_clear_switcher_on_cmd, should_intercept_alt_tab,
     };
     use crate::wm::hotkeys::{match_hotkey_ext, match_mark_mode_key, Modifiers};
     use crate::wm::WmCommand;
@@ -518,5 +549,47 @@ mod switcher_close_tests {
             match_hotkey_ext(0x09, alt_shift, resize, merge, false, 5.0, "wt", None),
             Some(WmCommand::OpenOverview)
         );
+    }
+
+    #[test]
+    fn popup_commands_clear_switcher_active_flag() {
+        for cmd in [
+            WmCommand::OpenPalette,
+            WmCommand::OpenNotes,
+            WmCommand::OpenSettings,
+            WmCommand::OpenQuickSettings,
+            WmCommand::OpenOverview,
+            WmCommand::OpenCheatsheet,
+            WmCommand::OpenClipboard,
+            WmCommand::OpenWallpapers,
+            WmCommand::OpenCalendar,
+            WmCommand::OpenControl,
+            WmCommand::OpenSystem,
+            WmCommand::OpenMedia,
+            WmCommand::OpenSwitcher,
+            WmCommand::ClosePopup,
+            WmCommand::OpenNotifications,
+            WmCommand::SwitchWindows,
+            WmCommand::LockWorkstation,
+            WmCommand::Screenshot,
+        ] {
+            assert!(
+                should_clear_switcher_on_cmd(&cmd),
+                "{cmd:?} should clear switcher_active"
+            );
+        }
+
+        for cmd in [
+            WmCommand::ToggleMute,
+            WmCommand::ToggleMicMute,
+            WmCommand::MediaToggle,
+            WmCommand::ToggleDnd,
+            WmCommand::AdjustVolume(5),
+        ] {
+            assert!(
+                !should_clear_switcher_on_cmd(&cmd),
+                "{cmd:?} should keep switcher_active"
+            );
+        }
     }
 }

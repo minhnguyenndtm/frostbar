@@ -635,6 +635,9 @@ impl UiShell {
     }
 
     pub fn switcher_commit(&mut self) {
+        if !should_commit_switcher(self.popup.kind) {
+            return;
+        }
         let Some(entry) =
             crate::ui::popups::switcher::selected_filtered_entry(&self.popup).cloned()
         else {
@@ -652,6 +655,10 @@ impl UiShell {
             let _ = self.close_popup_restore_focus();
         }
     }
+}
+
+pub(crate) fn should_commit_switcher(kind: Option<PopupKind>) -> bool {
+    kind == Some(PopupKind::Switcher)
 }
 
 pub(crate) fn palette_action_restores_focus(action: &PaletteAction) -> bool {
@@ -693,5 +700,29 @@ mod tests {
         assert_eq!(remove_switcher_entry(&mut v, 0), 0);
         assert!(v.is_empty());
         assert_eq!(remove_switcher_entry(&mut v, 0), 0);
+    }
+
+    #[test]
+    fn switcher_commit_guard_only_allows_switcher_popup() {
+        assert!(should_commit_switcher(Some(PopupKind::Switcher)));
+        assert!(!should_commit_switcher(None));
+        for kind in [
+            PopupKind::Calendar,
+            PopupKind::Control,
+            PopupKind::System,
+            PopupKind::Wallpapers,
+            PopupKind::Palette,
+            PopupKind::Media,
+            PopupKind::Cheatsheet,
+            PopupKind::Notes,
+            PopupKind::Overview,
+            PopupKind::Clipboard,
+            PopupKind::Settings,
+        ] {
+            assert!(
+                !should_commit_switcher(Some(kind)),
+                "stale switcher commit must not close {kind:?}"
+            );
+        }
     }
 }
