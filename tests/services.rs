@@ -1,4 +1,5 @@
 mod services {
+    mod fuzz_edge_cases;
     mod ipc;
     mod visualizer;
     mod visualizer_deep;
