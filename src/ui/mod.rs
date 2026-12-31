@@ -553,12 +553,7 @@ impl UiShell {
         }
 
         if flags & DIRTY_TOAST != 0 && payload.is_none() {
-            let toast = self.svc.state.toast.read().ok().and_then(|t| {
-                t.as_ref()
-                    .filter(|m| std::time::Instant::now() < m.expires_at)
-                    .cloned()
-            });
-            if let Some(t) = toast {
+            if let Some(t) = crate::ui::popups::common::active_toast(&self.svc.state) {
                 if should_show_toast_osd(
                     self.svc.state.lang(),
                     &t,
@@ -653,20 +648,23 @@ pub(crate) fn resolve_reload_theme_schedule(
             appearance: fresh.glass_appearance.clone(),
         };
     }
-    if old_schedule != &fresh.theme_schedule {
+    let resolve_slot = |fallback_theme: &str, fallback_appearance: &str| {
         let slot = eval_slot();
         let (theme, appearance) = match slot {
             Some(s) => {
                 let (t, a) = fresh.theme_schedule.slot_target(s);
                 (t.to_string(), a.to_string())
             }
-            None => (fresh.theme.clone(), fresh.glass_appearance.clone()),
+            None => (fallback_theme.to_string(), fallback_appearance.to_string()),
         };
-        return ReloadThemeDecision {
+        ReloadThemeDecision {
             slot,
             theme,
             appearance,
-        };
+        }
+    };
+    if old_schedule != &fresh.theme_schedule {
+        return resolve_slot(&fresh.theme, &fresh.glass_appearance);
     }
     let theme_changed = manual_theme_pending || fresh.theme != last_cfg_theme.0;
     let appearance_changed =
@@ -693,19 +691,7 @@ pub(crate) fn resolve_reload_theme_schedule(
             appearance: old_appearance.to_string(),
         };
     }
-    let slot = eval_slot();
-    let (theme, appearance) = match slot {
-        Some(s) => {
-            let (t, a) = fresh.theme_schedule.slot_target(s);
-            (t.to_string(), a.to_string())
-        }
-        None => (old_theme.to_string(), old_appearance.to_string()),
-    };
-    ReloadThemeDecision {
-        slot,
-        theme,
-        appearance,
-    }
+    resolve_slot(old_theme, old_appearance)
 }
 
 pub(crate) fn should_show_toast_osd(

@@ -840,18 +840,22 @@ fn build_clipboard_image_parts(
 const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 const MAX_CLIPBOARD_IMAGE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
 
-pub(super) fn build_clipboard_image_from_png(png_bytes: Vec<u8>) -> Option<ClipboardImage> {
-    if png_bytes.is_empty()
-        || png_bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES
-        || !png_bytes.starts_with(PNG_MAGIC)
-    {
+fn decode_clipboard_png(png_bytes: &[u8]) -> Option<image::RgbaImage> {
+    if !png_bytes.starts_with(PNG_MAGIC) {
         return None;
     }
-    let rgba = crate::surface::decode_image_rgba_bounded(
-        &png_bytes,
+    crate::surface::decode_image_rgba_bounded(
+        png_bytes,
         MAX_CLIPBOARD_IMAGE_DIM,
         MAX_CLIPBOARD_IMAGE_ALLOC_BYTES,
-    )?;
+    )
+}
+
+pub(super) fn build_clipboard_image_from_png(png_bytes: Vec<u8>) -> Option<ClipboardImage> {
+    if png_bytes.is_empty() || png_bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+        return None;
+    }
+    let rgba = decode_clipboard_png(&png_bytes)?;
     let (w, h) = rgba.dimensions();
     build_clipboard_image_parts(w, h, rgba.as_raw(), png_bytes)
 }
@@ -866,14 +870,7 @@ pub(super) fn copy_image_to_clipboard(
     img: &ClipboardImage,
     suppress_echo: Option<&AppState>,
 ) -> bool {
-    if !img.png.starts_with(PNG_MAGIC) {
-        return false;
-    }
-    let Some(rgba) = crate::surface::decode_image_rgba_bounded(
-        &img.png,
-        MAX_CLIPBOARD_IMAGE_DIM,
-        MAX_CLIPBOARD_IMAGE_ALLOC_BYTES,
-    ) else {
+    let Some(rgba) = decode_clipboard_png(&img.png) else {
         return false;
     };
     let Some(dib) = build_dib_from_rgba(rgba.width(), rgba.height(), rgba.as_raw()) else {

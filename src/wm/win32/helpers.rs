@@ -229,10 +229,14 @@ pub(super) fn is_right_button_down() -> bool {
     unsafe { GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0 }
 }
 
-pub(super) fn is_shell_or_frostbar_class(cls: &str) -> bool {
+pub(super) fn is_frostbar_class(cls: &str) -> bool {
     cls.as_bytes()
         .get(..8)
         .is_some_and(|p| p.eq_ignore_ascii_case(b"frostbar"))
+}
+
+pub(super) fn is_shell_or_frostbar_class(cls: &str) -> bool {
+    is_frostbar_class(cls)
         || cls.eq_ignore_ascii_case("Progman")
         || cls.eq_ignore_ascii_case("WorkerW")
         || cls.eq_ignore_ascii_case("Shell_TrayWnd")

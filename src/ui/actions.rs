@@ -627,21 +627,18 @@ impl UiShell {
     pub fn patch_and_reload_config(&mut self, key_path: &[&str], value: serde_json::Value) {
         let cur = self.svc.state.config_snapshot();
         let path = crate::core::config::Config::config_path();
-        match persist_config_patch(self.svc.state.is_try_mode(), &cur, &path, key_path, value) {
-            PatchConfigOutcome::Memory(next) => {
-                if key_path == ["theme"] {
-                    self.pending_manual_theme = true;
-                } else if key_path == ["glass_appearance"] {
-                    self.pending_manual_appearance = true;
-                }
-                self.apply_loaded_config(*next);
+        let outcome =
+            persist_config_patch(self.svc.state.is_try_mode(), &cur, &path, key_path, value);
+        if !matches!(outcome, PatchConfigOutcome::Error(_)) {
+            if key_path == ["theme"] {
+                self.pending_manual_theme = true;
+            } else if key_path == ["glass_appearance"] {
+                self.pending_manual_appearance = true;
             }
+        }
+        match outcome {
+            PatchConfigOutcome::Memory(next) => self.apply_loaded_config(*next),
             PatchConfigOutcome::Disk => {
-                if key_path == ["theme"] {
-                    self.pending_manual_theme = true;
-                } else if key_path == ["glass_appearance"] {
-                    self.pending_manual_appearance = true;
-                }
                 let ipc = self
                     .svc
                     .state

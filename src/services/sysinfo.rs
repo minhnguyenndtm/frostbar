@@ -272,17 +272,21 @@ fn decide_bt_poll_action(
     }
 }
 
+fn clear_bt_devices(ctrl: &mut crate::core::state::ControlState) -> bool {
+    if ctrl.bt_devices.is_empty() {
+        false
+    } else {
+        ctrl.bt_devices.clear();
+        true
+    }
+}
+
 fn apply_bt_devices_update(
     ctrl: &mut crate::core::state::ControlState,
     next_bt: Vec<crate::core::state::BluetoothDevice>,
 ) -> bool {
     if ctrl.bluetooth != Some(true) {
-        if ctrl.bt_devices.is_empty() {
-            false
-        } else {
-            ctrl.bt_devices.clear();
-            true
-        }
+        clear_bt_devices(ctrl)
     } else if ctrl.bt_devices != next_bt {
         ctrl.bt_devices = next_bt;
         true
@@ -407,14 +411,11 @@ pub fn spawn(state: Arc<AppState>) {
                     tick,
                 ) {
                     BtPollAction::Clear => {
-                        let cleared = state.control.write().ok().is_some_and(|mut c| {
-                            if c.bt_devices.is_empty() {
-                                false
-                            } else {
-                                c.bt_devices.clear();
-                                true
-                            }
-                        });
+                        let cleared = state
+                            .control
+                            .write()
+                            .ok()
+                            .is_some_and(|mut c| clear_bt_devices(&mut c));
                         if cleared {
                             state.notify(crate::core::state::DIRTY_SYSSTATE);
                         }
