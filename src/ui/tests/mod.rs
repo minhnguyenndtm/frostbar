@@ -193,3 +193,205 @@ fn populated_state(lang: Lang) -> Arc<AppState> {
     state.set_viz_bars([1, 4, 8, 9, 6, 3, 7, 2]);
     state
 }
+
+#[test]
+fn reload_theme_schedule_preserves_slot_on_unrelated_setting() {
+    use super::{resolve_reload_theme_schedule, ReloadThemeDecision};
+    use crate::core::config::ScheduleSlot;
+
+    let mut fresh = Config {
+        theme: "frost".into(),
+        glass_appearance: "auto".into(),
+        theme_schedule: crate::core::config::ThemeScheduleConfig {
+            enabled: true,
+            mode: "hours".into(),
+            day_theme: "liquid-glass".into(),
+            day_appearance: "light".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let old_sched = fresh.theme_schedule.clone();
+    let last_disk = ("frost".to_string(), "auto".to_string());
+
+    // Unrelated reload (e.g. toggling GPU pill / smart_gaps / pinning app):
+    // must keep active scheduled theme/appearance and slot.
+    let res = resolve_reload_theme_schedule(
+        "liquid-glass",
+        "light",
+        &old_sched,
+        Some(ScheduleSlot::Day),
+        &last_disk,
+        false,
+        false,
+        &fresh,
+        || panic!("eval_slot should not run when last_schedule_slot is already active"),
+    );
+    assert_eq!(
+        res,
+        ReloadThemeDecision {
+            slot: Some(ScheduleSlot::Day),
+            theme: "liquid-glass".into(),
+            appearance: "light".into(),
+        }
+    );
+
+    // Same invariant when last_schedule_slot was lost/None while enabled (e.g. windows mode).
+    fresh.theme_schedule.mode = "windows".into();
+    let old_win_sched = fresh.theme_schedule.clone();
+    let recovered = resolve_reload_theme_schedule(
+        "frost",
+        "auto",
+        &old_win_sched,
+        None,
+        &last_disk,
+        false,
+        false,
+        &fresh,
+        || Some(ScheduleSlot::Day),
+    );
+    assert_eq!(
+        recovered,
+        ReloadThemeDecision {
+            slot: Some(ScheduleSlot::Day),
+            theme: "liquid-glass".into(),
+            appearance: "light".into(),
+        }
+    );
+}
+
+#[test]
+fn reload_theme_schedule_respects_manual_and_schedule_changes() {
+    use super::{resolve_reload_theme_schedule, ReloadThemeDecision};
+    use crate::core::config::ScheduleSlot;
+
+    let fresh = Config {
+        theme: "frost".into(),
+        glass_appearance: "auto".into(),
+        theme_schedule: crate::core::config::ThemeScheduleConfig {
+            enabled: true,
+            day_theme: "liquid-glass".into(),
+            day_appearance: "light".into(),
+            night_theme: "liquid-glass".into(),
+            night_appearance: "dark".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let old_sched = fresh.theme_schedule.clone();
+    let last_disk = ("frost".to_string(), "auto".to_string());
+
+    // Manual theme switch via UI to the exact static disk value ("frost") still wins
+    // and keeps last_schedule_slot so it sticks until the next boundary.
+    let manual_same = resolve_reload_theme_schedule(
+        "liquid-glass",
+        "light",
+        &old_sched,
+        Some(ScheduleSlot::Day),
+        &last_disk,
+        true,
+        false,
+        &fresh,
+        || Some(ScheduleSlot::Day),
+    );
+    assert_eq!(
+        manual_same,
+        ReloadThemeDecision {
+            slot: Some(ScheduleSlot::Day),
+            theme: "frost".into(),
+            appearance: "light".into(),
+        }
+    );
+
+    // Manual appearance switch while disk theme is still "frost" must not revert theme.
+    let mut fresh_dark = fresh.clone();
+    fresh_dark.glass_appearance = "dark".into();
+    let manual_app = resolve_reload_theme_schedule(
+        "liquid-glass",
+        "light",
+        &old_sched,
+        Some(ScheduleSlot::Day),
+        &last_disk,
+        false,
+        true,
+        &fresh_dark,
+        || Some(ScheduleSlot::Day),
+    );
+    assert_eq!(
+        manual_app,
+        ReloadThemeDecision {
+            slot: Some(ScheduleSlot::Day),
+            theme: "liquid-glass".into(),
+            appearance: "dark".into(),
+        }
+    );
+
+    // External config edit changing theme to "nord" applies "nord" and keeps slot.
+    let mut fresh_nord = fresh.clone();
+    fresh_nord.theme = "nord".into();
+    let ext_edit = resolve_reload_theme_schedule(
+        "liquid-glass",
+        "light",
+        &old_sched,
+        Some(ScheduleSlot::Day),
+        &last_disk,
+        false,
+        false,
+        &fresh_nord,
+        || Some(ScheduleSlot::Day),
+    );
+    assert_eq!(
+        ext_edit,
+        ReloadThemeDecision {
+            slot: Some(ScheduleSlot::Day),
+            theme: "nord".into(),
+            appearance: "light".into(),
+        }
+    );
+
+    // Schedule edit re-evaluates slot immediately.
+    let mut fresh_sched = fresh.clone();
+    fresh_sched.theme_schedule.night_theme = "catppuccin".into();
+    let sched_edit = resolve_reload_theme_schedule(
+        "nord",
+        "light",
+        &old_sched,
+        Some(ScheduleSlot::Day),
+        &last_disk,
+        false,
+        false,
+        &fresh_sched,
+        || Some(ScheduleSlot::Night),
+    );
+    assert_eq!(
+        sched_edit,
+        ReloadThemeDecision {
+            slot: Some(ScheduleSlot::Night),
+            theme: "catppuccin".into(),
+            appearance: "dark".into(),
+        }
+    );
+
+    // Disabling schedule clears slot and restores static config theme/appearance.
+    let mut fresh_off = fresh.clone();
+    fresh_off.theme_schedule.enabled = false;
+    let disabled = resolve_reload_theme_schedule(
+        "liquid-glass",
+        "light",
+        &old_sched,
+        Some(ScheduleSlot::Day),
+        &last_disk,
+        false,
+        false,
+        &fresh_off,
+        || panic!("eval_slot must not run when schedule is disabled"),
+    );
+    assert_eq!(
+        disabled,
+        ReloadThemeDecision {
+            slot: None,
+            theme: "frost".into(),
+            appearance: "auto".into(),
+        }
+    );
+}

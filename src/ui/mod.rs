@@ -48,6 +48,9 @@ pub struct UiShell {
     last_osd_brightness: Option<u8>,
     last_osd_media: Option<(String, String, bool)>,
     last_schedule_slot: Option<ScheduleSlot>,
+    last_cfg_theme: (String, String),
+    pending_manual_theme: bool,
+    pending_manual_appearance: bool,
     slideshow_last_change: Instant,
     slideshow_last_path: Option<PathBuf>,
     slideshow_seed: u64,
@@ -107,6 +110,9 @@ impl UiShell {
             last_osd_brightness: None,
             last_osd_media: None,
             last_schedule_slot: None,
+            last_cfg_theme: (cfg.theme.clone(), cfg.glass_appearance.clone()),
+            pending_manual_theme: false,
+            pending_manual_appearance: false,
             slideshow_last_change: Instant::now(),
             slideshow_last_path: None,
             slideshow_seed: SystemTime::now()
@@ -147,6 +153,8 @@ impl UiShell {
         let fresh = match crate::core::config::Config::try_load() {
             Ok(c) => c,
             Err(_) => {
+                self.pending_manual_theme = false;
+                self.pending_manual_appearance = false;
                 let msg = strings(self.svc.state.lang()).toast_cfg_err;
                 self.svc.state.set_toast(msg, true, 3500);
                 return;
@@ -172,31 +180,31 @@ impl UiShell {
         let media_pref_next = fresh.media_preferred_app.clone();
         let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
 
-        let sched_changed = old.theme_schedule != fresh.theme_schedule;
-        let sched_slot = if !fresh.theme_schedule.enabled {
-            self.last_schedule_slot = None;
-            None
-        } else if sched_changed {
-            let win_light = fresh
-                .theme_schedule
-                .is_windows_mode()
-                .then(crate::core::config::read_windows_apps_light_theme)
-                .flatten();
-            let slot = fresh
-                .theme_schedule
-                .effective_slot(local_minutes(), win_light);
-            self.last_schedule_slot = slot;
-            slot
-        } else {
-            None
-        };
-        let (eff_theme, eff_appearance) = match sched_slot {
-            Some(slot) => {
-                let (t, a) = fresh.theme_schedule.slot_target(slot);
-                (t.to_string(), a.to_string())
-            }
-            None => (fresh.theme.clone(), fresh.glass_appearance.clone()),
-        };
+        let manual_theme_pending = std::mem::take(&mut self.pending_manual_theme);
+        let manual_appearance_pending = std::mem::take(&mut self.pending_manual_appearance);
+        let decision = resolve_reload_theme_schedule(
+            &old.theme,
+            &old.glass_appearance,
+            &old.theme_schedule,
+            self.last_schedule_slot,
+            &self.last_cfg_theme,
+            manual_theme_pending,
+            manual_appearance_pending,
+            &fresh,
+            || {
+                let win_light = fresh
+                    .theme_schedule
+                    .is_windows_mode()
+                    .then(crate::core::config::read_windows_apps_light_theme)
+                    .flatten();
+                fresh
+                    .theme_schedule
+                    .effective_slot(local_minutes(), win_light)
+            },
+        );
+        self.last_schedule_slot = decision.slot;
+        self.last_cfg_theme = (fresh.theme.clone(), fresh.glass_appearance.clone());
+        let (eff_theme, eff_appearance) = (decision.theme, decision.appearance);
         let mut stored = fresh.clone();
         stored.theme = eff_theme.clone();
         stored.glass_appearance = eff_appearance.clone();
@@ -594,6 +602,87 @@ impl UiShell {
 
     pub fn hit_test(hits: &[HitRect], x: f32, y: f32) -> Option<&HitRect> {
         types::hit_test(hits, x, y)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ReloadThemeDecision {
+    pub(crate) slot: Option<ScheduleSlot>,
+    pub(crate) theme: String,
+    pub(crate) appearance: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_reload_theme_schedule(
+    old_theme: &str,
+    old_appearance: &str,
+    old_schedule: &crate::core::config::ThemeScheduleConfig,
+    last_schedule_slot: Option<ScheduleSlot>,
+    last_cfg_theme: &(String, String),
+    manual_theme_pending: bool,
+    manual_appearance_pending: bool,
+    fresh: &crate::core::config::Config,
+    eval_slot: impl FnOnce() -> Option<ScheduleSlot>,
+) -> ReloadThemeDecision {
+    if !fresh.theme_schedule.enabled {
+        return ReloadThemeDecision {
+            slot: None,
+            theme: fresh.theme.clone(),
+            appearance: fresh.glass_appearance.clone(),
+        };
+    }
+    if old_schedule != &fresh.theme_schedule {
+        let slot = eval_slot();
+        let (theme, appearance) = match slot {
+            Some(s) => {
+                let (t, a) = fresh.theme_schedule.slot_target(s);
+                (t.to_string(), a.to_string())
+            }
+            None => (fresh.theme.clone(), fresh.glass_appearance.clone()),
+        };
+        return ReloadThemeDecision {
+            slot,
+            theme,
+            appearance,
+        };
+    }
+    let theme_changed = manual_theme_pending || fresh.theme != last_cfg_theme.0;
+    let appearance_changed =
+        manual_appearance_pending || fresh.glass_appearance != last_cfg_theme.1;
+    if theme_changed || appearance_changed {
+        return ReloadThemeDecision {
+            slot: last_schedule_slot,
+            theme: if theme_changed {
+                fresh.theme.clone()
+            } else {
+                old_theme.to_string()
+            },
+            appearance: if appearance_changed {
+                fresh.glass_appearance.clone()
+            } else {
+                old_appearance.to_string()
+            },
+        };
+    }
+    if last_schedule_slot.is_some() {
+        return ReloadThemeDecision {
+            slot: last_schedule_slot,
+            theme: old_theme.to_string(),
+            appearance: old_appearance.to_string(),
+        };
+    }
+    let slot = eval_slot();
+    let (theme, appearance) = match slot {
+        Some(s) => {
+            let (t, a) = fresh.theme_schedule.slot_target(s);
+            (t.to_string(), a.to_string())
+        }
+        None => (old_theme.to_string(), old_appearance.to_string()),
+    };
+    ReloadThemeDecision {
+        slot,
+        theme,
+        appearance,
     }
 }
 

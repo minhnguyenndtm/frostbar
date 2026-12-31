@@ -615,8 +615,20 @@ impl UiShell {
         let cur = self.svc.state.config_snapshot();
         let path = crate::core::config::Config::config_path();
         match persist_config_patch(self.svc.state.is_try_mode(), &cur, &path, key_path, value) {
-            PatchConfigOutcome::Memory(next) => self.apply_loaded_config(*next),
+            PatchConfigOutcome::Memory(next) => {
+                if key_path == ["theme"] {
+                    self.pending_manual_theme = true;
+                } else if key_path == ["glass_appearance"] {
+                    self.pending_manual_appearance = true;
+                }
+                self.apply_loaded_config(*next);
+            }
             PatchConfigOutcome::Disk => {
+                if key_path == ["theme"] {
+                    self.pending_manual_theme = true;
+                } else if key_path == ["glass_appearance"] {
+                    self.pending_manual_appearance = true;
+                }
                 let ipc = self
                     .svc
                     .state
