@@ -110,6 +110,27 @@ fn is_switcher_close_key(vk: u32) -> bool {
     vk == VK_DELETE.0 as u32 || vk == 0x57 // 'W'
 }
 
+/// Pure predicate deciding whether `VK_TAB` should be swallowed by the built-in Alt+Tab switcher.
+/// When the switcher is already active, both `Alt+Tab` and `Alt+Shift+Tab` step it.
+/// Otherwise only unshifted `Alt+Tab` opens the switcher on `0 Desk` or with `workspace_alt_tab`,
+/// letting `Alt+Shift+Tab` fall through to the keymap (`OpenOverview`).
+pub(super) fn should_intercept_alt_tab(
+    mods: Modifiers,
+    on_desk: bool,
+    ws_alt_tab: bool,
+    switcher_active: bool,
+    paused: bool,
+) -> bool {
+    if paused || !mods.alt || mods.ctrl || mods.any_win() {
+        return false;
+    }
+    if switcher_active {
+        true
+    } else {
+        !mods.shift && (on_desk || ws_alt_tab)
+    }
+}
+
 /// Pure predicate for opt-in `Win+V` Clipboard History interception.
 pub(super) fn is_clipboard_win_v_trigger(
     vk: u32,
@@ -175,12 +196,7 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
                         let on_desk = ctx.on_desk.load(Ordering::Acquire);
                         let ws_alt_tab = ctx.workspace_alt_tab.load(Ordering::Acquire);
                         let paused = ctx.paused.load(Ordering::Acquire);
-                        if mods.alt
-                            && !mods.ctrl
-                            && !mods.any_win()
-                            && (on_desk || ws_alt_tab || active)
-                            && !paused
-                        {
+                        if should_intercept_alt_tab(mods, on_desk, ws_alt_tab, active, paused) {
                             // Mask the swallowed Alt+Tab so releasing Alt won't focus app menu bars.
                             send_unassigned_mask_key();
                             ctx.switcher_active.store(true, Ordering::Release);
@@ -315,14 +331,75 @@ pub(super) unsafe extern "system" fn keyboard_hook_proc(
 
 #[cfg(test)]
 mod switcher_close_tests {
-    use super::{is_clipboard_win_v_trigger, is_switcher_close_key};
-    use crate::wm::hotkeys::Modifiers;
+    use super::{is_clipboard_win_v_trigger, is_switcher_close_key, should_intercept_alt_tab};
+    use crate::wm::hotkeys::{match_hotkey_ext, Modifiers};
+    use crate::wm::WmCommand;
 
     #[test]
     fn del_and_w_close_only() {
         assert!(is_switcher_close_key(0x2E));
         assert!(is_switcher_close_key(0x57));
         assert!(!is_switcher_close_key(0x09));
+    }
+
+    #[test]
+    fn alt_tab_intercept_matrix_preserves_overview_shortcut() {
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let alt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        let alt_ctrl = Modifiers {
+            alt: true,
+            ctrl: true,
+            ..Default::default()
+        };
+        let alt_win = Modifiers {
+            alt: true,
+            lwin: true,
+            ..Default::default()
+        };
+
+        // switcher_active = false, shift = false: intercepts only on 0 Desk or workspace_alt_tab.
+        assert!(!should_intercept_alt_tab(alt, false, false, false, false));
+        assert!(should_intercept_alt_tab(alt, true, false, false, false));
+        assert!(should_intercept_alt_tab(alt, false, true, false, false));
+        assert!(should_intercept_alt_tab(alt, true, true, false, false));
+
+        // switcher_active = false, shift = true: never intercepts so Overview hotkey still fires.
+        assert!(!should_intercept_alt_tab(
+            alt_shift, false, false, false, false
+        ));
+        assert!(!should_intercept_alt_tab(
+            alt_shift, true, false, false, false
+        ));
+        assert!(!should_intercept_alt_tab(
+            alt_shift, false, true, false, false
+        ));
+        assert!(!should_intercept_alt_tab(
+            alt_shift, true, true, false, false
+        ));
+        assert_eq!(
+            match_hotkey_ext(0x09, alt_shift, false, false, false, 5.0, "wt", None),
+            Some(WmCommand::OpenOverview)
+        );
+
+        // switcher_active = true: both forward Alt+Tab and reverse Alt+Shift+Tab step the switcher.
+        assert!(should_intercept_alt_tab(alt, false, false, true, false));
+        assert!(should_intercept_alt_tab(
+            alt_shift, false, false, true, false
+        ));
+        assert!(should_intercept_alt_tab(alt_shift, true, true, true, false));
+
+        // Paused or extra modifiers never intercept.
+        assert!(!should_intercept_alt_tab(alt, true, true, true, true));
+        assert!(!should_intercept_alt_tab(alt_shift, true, true, true, true));
+        assert!(!should_intercept_alt_tab(alt_ctrl, true, true, true, false));
+        assert!(!should_intercept_alt_tab(alt_win, true, true, true, false));
     }
 
     #[test]
