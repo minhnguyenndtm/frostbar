@@ -259,26 +259,7 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                 return LRESULT(0);
             }
             if wp.0 == 23 {
-                with_shell(|sh| {
-                    let enabled = sh
-                        .svc
-                        .state
-                        .config
-                        .write()
-                        .map(|mut cfg| {
-                            cfg.bar_autohide = !cfg.bar_autohide;
-                            cfg.bar_autohide
-                        })
-                        .unwrap_or(false);
-                    sh.set_bar_autohide(enabled);
-                    let msg = match (sh.svc.state.lang(), enabled) {
-                        (frostbar::core::i18n::Lang::Vi, true) => "Tự ẩn thanh bar: Bật",
-                        (frostbar::core::i18n::Lang::Vi, false) => "Tự ẩn thanh bar: Tắt",
-                        (frostbar::core::i18n::Lang::En, true) => "Bar auto-hide: ON",
-                        (frostbar::core::i18n::Lang::En, false) => "Bar auto-hide: OFF",
-                    };
-                    sh.svc.state.set_toast(msg, false, 1800);
-                });
+                with_shell(|sh| sh.toggle_bar_autohide());
                 return LRESULT(0);
             }
             let action = match wp.0 {

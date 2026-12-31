@@ -604,48 +604,41 @@ impl UiShell {
         }
     }
 
+    pub fn toggle_bar_autohide(&mut self) {
+        let enabled = !self.svc.state.config_snapshot().bar_autohide;
+        let msg = bar_autohide_toast(self.svc.state.lang(), enabled);
+        self.pending_reload_toast = Some(msg.to_string());
+        self.patch_and_reload_config(&["bar_autohide"], serde_json::Value::Bool(enabled));
+    }
+
     pub fn patch_and_reload_config(&mut self, key_path: &[&str], value: serde_json::Value) {
-        if self.svc.state.is_try_mode() {
-            let cur = self.svc.state.config_snapshot();
-            let Ok(raw) = serde_json::to_string(&cur) else {
-                return;
-            };
-            let patched = match crate::core::config::patch_config_json(&raw, key_path, value) {
-                Ok(s) => s,
-                Err(err) => {
-                    self.svc.state.set_toast(err, true, 3000);
-                    return;
-                }
-            };
-            let Ok(mut next) = serde_json::from_str::<crate::core::config::Config>(&patched) else {
-                return;
-            };
-            next.normalize();
-            next.hide_taskbar = false;
-            self.apply_loaded_config(next);
-            return;
-        }
+        let cur = self.svc.state.config_snapshot();
         let path = crate::core::config::Config::config_path();
-        if let Err(err) = crate::core::config::Config::patch_file(&path, key_path, value) {
-            self.svc.state.set_toast(err, true, 3000);
-            return;
-        }
-        let ipc = self
-            .svc
-            .state
-            .ipc_hwnd
-            .load(std::sync::atomic::Ordering::Acquire) as usize;
-        if ipc != 0 {
-            unsafe {
-                let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
-                    HWND(ipc as _),
-                    crate::core::state::WM_RELOAD_CONFIG,
-                    windows::Win32::Foundation::WPARAM(0),
-                    windows::Win32::Foundation::LPARAM(0),
-                );
+        match persist_config_patch(self.svc.state.is_try_mode(), &cur, &path, key_path, value) {
+            PatchConfigOutcome::Memory(next) => self.apply_loaded_config(*next),
+            PatchConfigOutcome::Disk => {
+                let ipc = self
+                    .svc
+                    .state
+                    .ipc_hwnd
+                    .load(std::sync::atomic::Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                            HWND(ipc as _),
+                            crate::core::state::WM_RELOAD_CONFIG,
+                            windows::Win32::Foundation::WPARAM(0),
+                            windows::Win32::Foundation::LPARAM(0),
+                        );
+                    }
+                } else {
+                    self.apply_config_reload();
+                }
             }
-        } else {
-            self.apply_config_reload();
+            PatchConfigOutcome::Error(err) => {
+                self.pending_reload_toast = None;
+                self.svc.state.set_toast(err, true, 3000);
+            }
         }
     }
 
@@ -802,5 +795,156 @@ impl UiShell {
             MediaKeyAction::ToggleShuffle => self.svc.media.toggle_shuffle(),
             MediaKeyAction::CycleRepeat => self.svc.media.cycle_repeat(),
         }
+    }
+}
+
+fn bar_autohide_toast(lang: crate::core::i18n::Lang, enabled: bool) -> &'static str {
+    match (lang, enabled) {
+        (crate::core::i18n::Lang::Vi, true) => "Tự ẩn thanh bar: Bật",
+        (crate::core::i18n::Lang::Vi, false) => "Tự ẩn thanh bar: Tắt",
+        (crate::core::i18n::Lang::En, true) => "Bar auto-hide: ON",
+        (crate::core::i18n::Lang::En, false) => "Bar auto-hide: OFF",
+    }
+}
+
+enum PatchConfigOutcome {
+    Memory(Box<crate::core::config::Config>),
+    Disk,
+    Error(String),
+}
+
+fn persist_config_patch(
+    try_mode: bool,
+    current: &crate::core::config::Config,
+    path: &std::path::Path,
+    key_path: &[&str],
+    value: serde_json::Value,
+) -> PatchConfigOutcome {
+    if try_mode {
+        let Ok(raw) = serde_json::to_string(current) else {
+            return PatchConfigOutcome::Error("serialize failed".into());
+        };
+        let patched = match crate::core::config::patch_config_json(&raw, key_path, value) {
+            Ok(s) => s,
+            Err(err) => return PatchConfigOutcome::Error(err),
+        };
+        let Ok(mut next) = serde_json::from_str::<crate::core::config::Config>(&patched) else {
+            return PatchConfigOutcome::Error("parse failed".into());
+        };
+        next.normalize();
+        next.hide_taskbar = false;
+        return PatchConfigOutcome::Memory(Box::new(next));
+    }
+    match crate::core::config::Config::patch_file(path, key_path, value) {
+        Ok(()) => PatchConfigOutcome::Disk,
+        Err(err) => PatchConfigOutcome::Error(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::config::Config;
+    use crate::core::i18n::Lang;
+
+    #[test]
+    fn bar_autohide_toast_en_and_vi() {
+        assert_eq!(bar_autohide_toast(Lang::En, true), "Bar auto-hide: ON");
+        assert_eq!(bar_autohide_toast(Lang::En, false), "Bar auto-hide: OFF");
+        assert_eq!(bar_autohide_toast(Lang::Vi, true), "Tự ẩn thanh bar: Bật");
+        assert_eq!(bar_autohide_toast(Lang::Vi, false), "Tự ẩn thanh bar: Tắt");
+    }
+
+    #[test]
+    fn bar_autohide_persists_on_disk_and_skips_disk_in_try_mode() {
+        let dir =
+            std::env::temp_dir().join(format!("frostbar-s05-autohide-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let cfg_path = dir.join("config.json");
+        let initial = r#"{"bar_autohide":false,"theme":"frost"}"#;
+        std::fs::write(&cfg_path, initial).expect("seed config");
+
+        let mut cur = Config {
+            bar_autohide: false,
+            hide_taskbar: true,
+            ..Default::default()
+        };
+
+        // In --try mode, toggling bar_autohide stays in memory and never touches disk.
+        match persist_config_patch(
+            true,
+            &cur,
+            &cfg_path,
+            &["bar_autohide"],
+            serde_json::Value::Bool(true),
+        ) {
+            PatchConfigOutcome::Memory(next) => {
+                assert!(next.bar_autohide);
+                assert!(!next.hide_taskbar);
+                cur = *next;
+            }
+            _ => panic!("expected Memory outcome in --try mode"),
+        }
+        assert_eq!(
+            std::fs::read_to_string(&cfg_path).expect("read unchanged config"),
+            initial
+        );
+        // Subsequent unrelated --try patch retains bar_autohide.
+        match persist_config_patch(
+            true,
+            &cur,
+            &cfg_path,
+            &["theme"],
+            serde_json::Value::String("liquid-glass".into()),
+        ) {
+            PatchConfigOutcome::Memory(next) => {
+                assert!(next.bar_autohide);
+                assert_eq!(next.theme, "liquid-glass");
+            }
+            _ => panic!("expected Memory outcome on second --try patch"),
+        }
+
+        // In normal mode, toggling bar_autohide writes disk so later reloads keep it.
+        assert!(matches!(
+            persist_config_patch(
+                false,
+                &Config::default(),
+                &cfg_path,
+                &["bar_autohide"],
+                serde_json::Value::Bool(true),
+            ),
+            PatchConfigOutcome::Disk
+        ));
+        assert!(matches!(
+            persist_config_patch(
+                false,
+                &Config::default(),
+                &cfg_path,
+                &["theme"],
+                serde_json::Value::String("liquid-glass".into()),
+            ),
+            PatchConfigOutcome::Disk
+        ));
+        let saved: Config =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).expect("read saved config"))
+                .expect("parse saved config");
+        assert!(saved.bar_autohide);
+        assert_eq!(saved.theme, "liquid-glass");
+
+        // Corrupt JSON surfaces an error instead of overwriting silently.
+        std::fs::write(&cfg_path, "{invalid").expect("write corrupt json");
+        assert!(matches!(
+            persist_config_patch(
+                false,
+                &Config::default(),
+                &cfg_path,
+                &["bar_autohide"],
+                serde_json::Value::Bool(false),
+            ),
+            PatchConfigOutcome::Error(_)
+        ));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
