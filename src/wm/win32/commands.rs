@@ -32,7 +32,9 @@ impl super::WmRuntime {
 
     fn is_frostbar_window(hwnd: HWND) -> bool {
         let cls = get_window_class(hwnd);
-        cls.len() >= 8 && cls[..8].eq_ignore_ascii_case("frostbar")
+        cls.as_bytes()
+            .get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"frostbar"))
     }
 
     pub(super) fn apply_window_opacity(&mut self, raw: isize, pct: u8) {

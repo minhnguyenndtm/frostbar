@@ -231,6 +231,9 @@ impl WmCommand {
                 while i + 1 < tokens.len() {
                     let val_str = tokens[i + 1].trim_end_matches('%');
                     let val = val_str.parse::<f32>().ok()?;
+                    if !val.is_finite() {
+                        return None;
+                    }
                     match tokens[i] {
                         "--width" => dw = val,
                         "--height" => dh = val,

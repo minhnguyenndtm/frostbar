@@ -475,6 +475,12 @@ impl WmTree {
         let cur_mon_id = self.monitors[self.focused_monitor_idx].id.clone();
         let target_mon_id = self.monitors[target_mon_idx].id.clone();
         let other_displayed = self.displayed_ws.get(&target_mon_id).cloned();
+        if is_desk_name(&ws_name)
+            || !self.workspaces.contains_key(&ws_name)
+            || other_displayed.as_deref().is_some_and(is_desk_name)
+        {
+            return false;
+        }
 
         let moved_floats = self
             .workspaces

@@ -19,9 +19,9 @@ pub(super) fn remap_floating_rect(rect: Rect, from: &MonitorRect, to: &MonitorRe
     let rel_x = (rect.left as f64 - from.rect.left as f64) / from_w as f64;
     let rel_y = (rect.top as f64 - from.rect.top as f64) / from_h as f64;
     let left = (to.rect.left + (rel_x * to_w as f64).round() as i32)
-        .clamp(to.rect.left, to.rect.right - new_w);
+        .clamp(to.rect.left, (to.rect.right - new_w).max(to.rect.left));
     let top = (to.rect.top + (rel_y * to_h as f64).round() as i32)
-        .clamp(to.rect.top, to.rect.bottom - new_h);
+        .clamp(to.rect.top, (to.rect.bottom - new_h).max(to.rect.top));
     Rect {
         left,
         top,
@@ -548,5 +548,50 @@ impl WmTree {
             }
         }
         nearest.map(|(i, _)| i)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remap_floating_rect_survives_degenerate_target_monitor() {
+        let from = MonitorRect {
+            id: "m1".into(),
+            device_name: "DISPLAY1".into(),
+            rect: Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            },
+            dpi: 96.0,
+            is_primary: true,
+        };
+        let degenerate = MonitorRect {
+            id: "m2".into(),
+            device_name: "DISPLAY2".into(),
+            rect: Rect {
+                left: -100,
+                top: -50,
+                right: -100,
+                bottom: -50,
+            },
+            dpi: 144.0,
+            is_primary: false,
+        };
+        let r = remap_floating_rect(
+            Rect {
+                left: 100,
+                top: 100,
+                right: 900,
+                bottom: 700,
+            },
+            &from,
+            &degenerate,
+        );
+        assert_eq!(r.left, -100);
+        assert_eq!(r.top, -50);
     }
 }

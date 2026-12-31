@@ -747,6 +747,10 @@ impl super::WmRuntime {
             let hwnd = HWND(drag.hwnd as _);
             let alive = unsafe { IsWindow(hwnd).as_bool() };
             let fg = unsafe { GetForegroundWindow().0 as isize };
+            // Latch once foreground actually lands so a delayed transition doesn't abort the drag.
+            if !drag.focus_established && fg == drag.hwnd {
+                drag.focus_established = true;
+            }
             let focus_lost = drag.focus_established && fg != 0 && fg != drag.hwnd;
             if !alive
                 || !alt_drag_should_continue(
@@ -774,7 +778,7 @@ impl super::WmRuntime {
                 self.suppress_events = true;
                 focus_window_reliable(hwnd);
                 self.suppress_events = false;
-                drag.focus_established = true;
+                drag.focus_established = unsafe { GetForegroundWindow().0 as isize == drag.hwnd };
                 self.publish_state();
             }
             let next_rect = compute_alt_drag_rect(

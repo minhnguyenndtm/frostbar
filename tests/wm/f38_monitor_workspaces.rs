@@ -1,5 +1,7 @@
 use frostbar::core::config::WmConfig;
-use frostbar::wm::tree::{is_desk_name, MonitorRect, Rect, WindowMode, WmTree, Workspace};
+use frostbar::wm::tree::{
+    is_desk_name, Direction, MonitorRect, Rect, WindowMode, WmTree, Workspace,
+};
 use frostbar::wm::WmCommand;
 
 fn mon_rect(idx: usize, rect: Rect, dpi: f32, is_primary: bool) -> MonitorRect {
@@ -294,13 +296,14 @@ fn desk_guard_blocks_swap_and_moving_desk_workspace() {
     let mut tree = WmTree::new(vec![m0.clone(), m1.clone()], &cfg);
     let ws0 = tree.displayed_ws[&m0.id].clone();
 
-    // Both monitors on desk -> both swap and move-workspace are refused.
+    // Both monitors on desk -> swap, move-workspace, and move-workspace-direction are refused.
     assert!(tree.toggle_desktop());
     assert!(!tree.swap_active_workspaces(1));
     assert!(!tree.move_workspace_to_relative_monitor(1));
+    assert!(!tree.move_workspace_direction(Direction::Right));
     assert!(tree.toggle_desktop());
 
-    // Target monitor alone on desk -> swap is refused, while moving real ws0 replaces desk cleanly.
+    // Target monitor alone on desk -> swap and move-workspace-direction are refused, while moving real ws0 replaces desk cleanly.
     tree.displayed_ws.insert(m1.id.clone(), "0-2".into());
     tree.workspaces.insert(
         "0-2".into(),
@@ -308,10 +311,27 @@ fn desk_guard_blocks_swap_and_moving_desk_workspace() {
     );
     tree.focused_monitor_idx = 0;
     assert!(!tree.swap_active_workspaces(1));
+    assert!(!tree.move_workspace_direction(Direction::Right));
     assert!(tree.move_workspace_to_relative_monitor(1));
     assert_eq!(tree.displayed_ws[&m1.id], ws0);
     assert!(!tree.workspaces.contains_key("0-2"));
     assert!(!is_desk_name(&tree.displayed_ws[&m0.id]));
+}
+
+#[test]
+fn wm_command_parse_rejects_non_finite_resize() {
+    assert_eq!(WmCommand::parse("resize --width inf"), None);
+    assert_eq!(WmCommand::parse("resize --width -inf"), None);
+    assert_eq!(WmCommand::parse("resize --width NaN"), None);
+    assert_eq!(WmCommand::parse("resize --width 5 --height inf"), None);
+    assert_eq!(WmCommand::parse("resize --width 5 --height NaN"), None);
+    assert_eq!(
+        WmCommand::parse("resize --width 5% --height -2%"),
+        Some(WmCommand::Resize {
+            dw_pct: 5.0,
+            dh_pct: -2.0
+        })
+    );
 }
 
 #[test]

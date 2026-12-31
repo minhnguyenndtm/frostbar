@@ -230,7 +230,9 @@ pub(super) fn is_right_button_down() -> bool {
 }
 
 pub(super) fn is_shell_or_frostbar_class(cls: &str) -> bool {
-    (cls.len() >= 8 && cls[..8].eq_ignore_ascii_case("frostbar"))
+    cls.as_bytes()
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"frostbar"))
         || cls.eq_ignore_ascii_case("Progman")
         || cls.eq_ignore_ascii_case("WorkerW")
         || cls.eq_ignore_ascii_case("Shell_TrayWnd")
@@ -660,5 +662,15 @@ mod tests {
         assert!(!is_unread_title_change("", ""));
         assert!(!is_unread_title_change("Discord", ""));
         assert!(!is_unread_title_change("", "   "));
+    }
+
+    #[test]
+    fn shell_or_frostbar_class_handles_multibyte_utf8() {
+        assert!(super::is_shell_or_frostbar_class("FrostBarPopup"));
+        assert!(super::is_shell_or_frostbar_class("frostbar"));
+        assert!(super::is_shell_or_frostbar_class("Progman"));
+        assert!(!super::is_shell_or_frostbar_class("ééééé"));
+        assert!(!super::is_shell_or_frostbar_class("abcdefgếx"));
+        assert!(!super::is_shell_or_frostbar_class("Notepad"));
     }
 }
