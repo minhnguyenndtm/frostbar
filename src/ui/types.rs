@@ -532,6 +532,7 @@ pub struct PopupState {
     pub clip_selected: usize,
     pub clip_scroll: usize,
     pub clip_follow_selected: bool,
+    pub prev_foreground: Option<isize>,
     // Quick Settings
     pub settings_tab: SettingsTab,
     pub settings_scroll_y: f32,
@@ -662,6 +663,7 @@ impl Default for PopupState {
             clip_selected: 0,
             clip_scroll: 0,
             clip_follow_selected: true,
+            prev_foreground: None,
             settings_tab: SettingsTab::General,
             settings_scroll_y: 0.0,
             settings_max_scroll_y: 0.0,

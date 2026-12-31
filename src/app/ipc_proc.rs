@@ -16,7 +16,9 @@ use frostbar::services::taskbar;
 use frostbar::ui::{self, PopupKind};
 use frostbar::wm::{resolve_brightness_target, resolve_volume_target, WmCommand};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::DataExchange::RemoveClipboardFormatListener;
+use windows::Win32::System::DataExchange::{
+    GetClipboardSequenceNumber, RemoveClipboardFormatListener,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, KillTimer, PostQuitMessage, SPI_SETDESKWALLPAPER, WM_CLIPBOARDUPDATE, WM_CLOSE,
     WM_DESTROY, WM_DISPLAYCHANGE, WM_ENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
@@ -386,6 +388,10 @@ pub unsafe extern "system" fn ipc_wnd_proc(
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
+            let seq = unsafe { GetClipboardSequenceNumber() };
+            if with_shell(|sh| sh.svc.state.consume_self_clipboard_seq(seq)).unwrap_or(false) {
+                return LRESULT(0);
+            }
             let enabled =
                 with_shell(|sh| sh.svc.state.config_snapshot().clipboard_history).unwrap_or(false);
             if enabled {

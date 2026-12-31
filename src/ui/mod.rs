@@ -16,7 +16,7 @@ use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND};
 use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    CreateWindowExW, DestroyWindow, ShowWindow, SW_SHOWNOACTIVATE, WS_EX_LAYERED, WS_EX_NOACTIVATE,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
@@ -397,7 +397,7 @@ impl UiShell {
             if !autohide {
                 bar::render(&self.ctx, &self.svc.state, &mut bw);
                 unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOW);
+                    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 }
             }
             self.bars.push(bw);

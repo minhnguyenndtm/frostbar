@@ -707,27 +707,52 @@ impl UiShell {
         filtered_clipboard_entries(&all, &full_query)
     }
 
-    pub fn copy_clipboard_key(&mut self, key: String) {
-        let act = match self.svc.state.clipboard_entry(&key) {
-            Some(entry) if entry.kind == ClipboardKind::Image => match entry.image {
-                Some(img) => crate::services::actions::SysAction::CopyImage(img),
-                None => return,
-            },
-            Some(entry) if entry.kind == ClipboardKind::Files => {
-                crate::services::actions::SysAction::CopyFiles(clipboard_file_paths(&entry.text))
+    fn clipboard_payload_for_key(
+        &self,
+        key: String,
+    ) -> Option<crate::services::actions::ClipboardWritePayload> {
+        use crate::services::actions::ClipboardWritePayload;
+        match self.svc.state.clipboard_entry(&key) {
+            Some(entry) if entry.kind == ClipboardKind::Image => {
+                entry.image.map(ClipboardWritePayload::Image)
             }
-            _ => crate::services::actions::SysAction::CopyText(key),
+            Some(entry) if entry.kind == ClipboardKind::Files => Some(
+                ClipboardWritePayload::Files(clipboard_file_paths(&entry.text)),
+            ),
+            _ => Some(ClipboardWritePayload::Text(key)),
+        }
+    }
+
+    pub fn copy_clipboard_key(&mut self, key: String) {
+        use crate::services::actions::{ClipboardWritePayload, SysAction};
+        let Some(payload) = self.clipboard_payload_for_key(key) else {
+            return;
+        };
+        let act = match payload {
+            ClipboardWritePayload::Image(img) => SysAction::CopyImage(img),
+            ClipboardWritePayload::Files(paths) => SysAction::CopyFiles(paths),
+            ClipboardWritePayload::Text(text) => SysAction::CopyText(text),
         };
         self.svc.actions.send(act);
     }
 
-    pub fn clipboard_copy_selected(&mut self) {
+    pub fn paste_clipboard_key(&mut self, key: String) {
+        let Some(payload) = self.clipboard_payload_for_key(key) else {
+            return;
+        };
+        let target_hwnd = self.close_popup_restore_focus();
+        self.svc
+            .actions
+            .send(crate::services::actions::SysAction::PasteClipboard {
+                payload,
+                target_hwnd,
+            });
+    }
+
+    pub fn clipboard_paste_selected(&mut self) {
         let filtered = self.clipboard_filtered_entries();
         if let Some(entry) = filtered.get(self.popup.clip_selected) {
-            self.copy_clipboard_key(entry.text.clone());
-            let msg = strings(self.svc.state.lang()).toast_copied;
-            self.svc.state.set_toast(msg, false, 1600);
-            self.close_popup();
+            self.paste_clipboard_key(entry.text.clone());
         }
     }
 

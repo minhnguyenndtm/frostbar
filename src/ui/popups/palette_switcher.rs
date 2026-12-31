@@ -321,11 +321,11 @@ impl UiShell {
     }
 
     pub fn run_palette_entry_with_admin(&mut self, idx: usize, as_admin: bool) {
-        let Some(action) = self
+        let Some((mode, action)) = self
             .popup
             .palette_entries
             .get(idx)
-            .map(|e| e.action.clone())
+            .map(|e| (e.mode, e.action.clone()))
         else {
             return;
         };
@@ -346,8 +346,23 @@ impl UiShell {
                 self.svc.actions.send(SysAction::SavePaletteFrecency(snap));
             }
         }
+        if mode == PaletteMode::Clipboard {
+            if let PaletteAction::CopyText(text) = action {
+                if !text.is_empty() {
+                    self.paste_clipboard_key(text);
+                } else {
+                    let _ = self.close_popup_restore_focus();
+                }
+                return;
+            }
+        }
         let mon = self.popup.monitor.clone();
-        self.close_popup();
+        let saved_fg = self.popup.prev_foreground;
+        if palette_action_restores_focus(&action) {
+            let _ = self.close_popup_restore_focus();
+        } else {
+            self.close_popup();
+        }
         match action {
             PaletteAction::FocusWindow(h) => {
                 self.svc.wm.send_cmd(WmCommand::FocusContainerId(h));
@@ -360,6 +375,7 @@ impl UiShell {
             }
             PaletteAction::OpenPopup(kind) => {
                 if let Some(m) = mon.or_else(|| self.focused_or_primary_monitor()) {
+                    self.popup.prev_foreground = saved_fg;
                     self.open_popup(kind, m);
                 }
             }
@@ -500,7 +516,7 @@ impl UiShell {
         if text.is_empty() {
             return;
         }
-        self.close_popup();
+        let _ = self.close_popup_restore_focus();
         self.copy_clipboard_key(text);
         let msg = strings(self.svc.state.lang()).toast_copied;
         self.svc.state.set_toast(msg, false, 1500);
@@ -633,9 +649,26 @@ impl UiShell {
 
     pub fn switcher_cancel(&mut self) {
         if self.popup.kind == Some(PopupKind::Switcher) {
-            self.close_popup();
+            let _ = self.close_popup_restore_focus();
         }
     }
+}
+
+pub(crate) fn palette_action_restores_focus(action: &PaletteAction) -> bool {
+    matches!(
+        action,
+        PaletteAction::CopyText(_)
+            | PaletteAction::CopyDiagnostics
+            | PaletteAction::ClearClipboard { .. }
+            | PaletteAction::SetTheme(_)
+            | PaletteAction::SetGlassVariant(_)
+            | PaletteAction::SetGlassAppearance(_)
+            | PaletteAction::SetAudioOutput(_)
+            | PaletteAction::SetPowerPlan(_)
+            | PaletteAction::SaveWindowRule { .. }
+            | PaletteAction::RenameWorkspace(_)
+            | PaletteAction::EmptyRecycleBin
+    )
 }
 
 #[cfg(test)]

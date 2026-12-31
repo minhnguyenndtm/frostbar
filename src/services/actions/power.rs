@@ -2,11 +2,13 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
+use std::time::Duration;
 
 use windows::core::{w, GUID, PCWSTR};
 use windows::Win32::Foundation::{GlobalFree, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Power::{
@@ -14,14 +16,18 @@ use windows::Win32::System::Power::{
     ACCESS_SCHEME,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_LWIN,
+    GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
+    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT,
+    VK_LWIN, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, IsIconic, IsWindow, IsWindowVisible, SW_SHOWNORMAL,
+};
 
 use super::{wide_null, CREATE_NO_WINDOW};
 use crate::core::state::{
-    ClipboardImage, PowerPlan, MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_IMAGE_DIM,
+    AppState, ClipboardImage, PowerPlan, MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_IMAGE_DIM,
 };
 
 pub(super) fn guid_to_string(g: &GUID) -> String {
@@ -282,13 +288,35 @@ pub(super) fn sample_color_at_cursor() -> Option<u32> {
     }
 }
 
-pub(super) fn copy_text_to_clipboard(text: &str) -> bool {
+unsafe fn open_clipboard_with_retry() -> bool {
+    for attempt in 0..5 {
+        if OpenClipboard(HWND::default()).is_ok() {
+            return true;
+        }
+        if attempt < 4 {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    false
+}
+
+pub(super) fn copy_text_to_clipboard(text: &str, suppress_echo: Option<&AppState>) -> bool {
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
+        if !open_clipboard_with_retry() {
             return false;
         }
         let ok = EmptyClipboard().is_ok() && set_unicode_text_locked(text);
+        if ok {
+            if let Some(st) = suppress_echo {
+                st.begin_self_clipboard_write(GetClipboardSequenceNumber());
+            }
+        }
         let _ = CloseClipboard();
+        if ok {
+            if let Some(st) = suppress_echo {
+                st.finish_self_clipboard_write(GetClipboardSequenceNumber());
+            }
+        }
         ok
     }
 }
@@ -321,7 +349,7 @@ pub(super) fn build_dropfiles_bytes(paths: &[String]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-pub(super) fn copy_files_to_clipboard(paths: &[String]) -> bool {
+pub(super) fn copy_files_to_clipboard(paths: &[String], suppress_echo: Option<&AppState>) -> bool {
     let Some(drop_bytes) = build_dropfiles_bytes(paths) else {
         return false;
     };
@@ -333,7 +361,7 @@ pub(super) fn copy_files_to_clipboard(paths: &[String]) -> bool {
         .collect::<Vec<_>>()
         .join("\r\n");
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
+        if !open_clipboard_with_retry() {
             return false;
         }
         let ok = if EmptyClipboard().is_ok() {
@@ -343,7 +371,17 @@ pub(super) fn copy_files_to_clipboard(paths: &[String]) -> bool {
         } else {
             false
         };
+        if ok {
+            if let Some(st) = suppress_echo {
+                st.begin_self_clipboard_write(GetClipboardSequenceNumber());
+            }
+        }
         let _ = CloseClipboard();
+        if ok {
+            if let Some(st) = suppress_echo {
+                st.finish_self_clipboard_write(GetClipboardSequenceNumber());
+            }
+        }
         ok
     }
 }
@@ -664,7 +702,10 @@ pub(super) fn build_clipboard_image_from_dib(dib_bytes: &[u8]) -> Option<Clipboa
     build_clipboard_image_parts(w, h, &rgba, png)
 }
 
-pub(super) fn copy_image_to_clipboard(img: &ClipboardImage) -> bool {
+pub(super) fn copy_image_to_clipboard(
+    img: &ClipboardImage,
+    suppress_echo: Option<&AppState>,
+) -> bool {
     let Ok(decoded) = image::load_from_memory_with_format(&img.png, image::ImageFormat::Png) else {
         return false;
     };
@@ -673,7 +714,7 @@ pub(super) fn copy_image_to_clipboard(img: &ClipboardImage) -> bool {
         return false;
     };
     unsafe {
-        if OpenClipboard(HWND::default()).is_err() {
+        if !open_clipboard_with_retry() {
             return false;
         }
         let ok = if EmptyClipboard().is_ok() {
@@ -688,7 +729,17 @@ pub(super) fn copy_image_to_clipboard(img: &ClipboardImage) -> bool {
         } else {
             false
         };
+        if ok {
+            if let Some(st) = suppress_echo {
+                st.begin_self_clipboard_write(GetClipboardSequenceNumber());
+            }
+        }
         let _ = CloseClipboard();
+        if ok {
+            if let Some(st) = suppress_echo {
+                st.finish_self_clipboard_write(GetClipboardSequenceNumber());
+            }
+        }
         ok
     }
 }
@@ -720,25 +771,126 @@ unsafe fn set_unicode_text_locked(text: &str) -> bool {
     set_raw_clipboard_locked(13, bytes)
 }
 
-pub(super) fn send_win_a() {
-    let make_key = |vk: u16, flags: u32| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 {
-            ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(vk),
-                wScan: 0,
-                dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(flags),
-                time: 0,
-                dwExtraInfo: 0,
+pub(super) fn build_ctrl_v_inputs() -> [INPUT; 4] {
+    let make_key = |vk: u16, flags: u32| {
+        let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16 };
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: scan,
+                    dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(flags),
+                    time: 0,
+                    dwExtraInfo: crate::wm::hotkeys::FROSTBAR_INJECTED_TAG,
+                },
             },
-        },
+        }
     };
-    let inputs = [
+    [
+        make_key(VK_CONTROL.0, 0),
+        make_key(0x56, 0), // 'V'
+        make_key(0x56, KEYEVENTF_KEYUP.0),
+        make_key(VK_CONTROL.0, KEYEVENTF_KEYUP.0),
+    ]
+}
+
+fn any_paste_modifier_down() -> bool {
+    const MODS: [VIRTUAL_KEY; 8] = [
+        VK_LWIN,
+        VK_RWIN,
+        VK_LMENU,
+        VK_RMENU,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_LCONTROL,
+        VK_RCONTROL,
+    ];
+    unsafe { MODS.iter().any(|vk| GetAsyncKeyState(vk.0 as i32) < 0) }
+}
+
+fn wait_modifiers_clear() -> bool {
+    for _ in 0..12 {
+        if !any_paste_modifier_down() {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+pub(super) fn paste_into_window(raw_hwnd: isize) -> bool {
+    if raw_hwnd == 0 {
+        return false;
+    }
+    let hwnd = HWND(raw_hwnd as _);
+    let is_valid = unsafe {
+        IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+    };
+    if !is_valid {
+        return false;
+    }
+
+    let mut is_fg = false;
+    for _ in 0..16 {
+        if unsafe { GetForegroundWindow() == hwnd } {
+            is_fg = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    if !is_fg {
+        crate::wm::win32::focus_window_reliable(hwnd);
+        thread::sleep(Duration::from_millis(20));
+        if unsafe { GetForegroundWindow() != hwnd } {
+            return false;
+        }
+    }
+
+    if !wait_modifiers_clear() {
+        return false;
+    }
+
+    // Allow multi-process renderers (Browser/Electron/WinUI) time to restore the caret.
+    thread::sleep(Duration::from_millis(30));
+
+    let still_target = unsafe { IsWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd };
+    if !still_target {
+        return false;
+    }
+
+    let inputs = build_ctrl_v_inputs();
+    let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+    sent == inputs.len() as u32
+}
+
+pub(super) fn build_win_a_inputs() -> [INPUT; 4] {
+    let make_key = |vk: u16, flags: u32| {
+        let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16 };
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(vk),
+                    wScan: scan,
+                    dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(flags),
+                    time: 0,
+                    dwExtraInfo: crate::wm::hotkeys::FROSTBAR_INJECTED_TAG,
+                },
+            },
+        }
+    };
+    [
         make_key(VK_LWIN.0, 0),
         make_key(0x41, 0), // 'A'
         make_key(0x41, KEYEVENTF_KEYUP.0),
         make_key(VK_LWIN.0, KEYEVENTF_KEYUP.0),
-    ];
+    ]
+}
+
+pub(super) fn send_win_a() {
+    let _ = wait_modifiers_clear();
+    let inputs = build_win_a_inputs();
     unsafe {
         let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }

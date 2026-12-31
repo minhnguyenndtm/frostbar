@@ -2,9 +2,67 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST,
-    SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW,
+    AllowSetForegroundWindow, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, KillTimer, SetForegroundWindow, SetWindowPos, ShowWindow, ASFW_ANY,
+    HWND_NOTOPMOST, HWND_TOPMOST, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_SHOW,
 };
+
+pub(crate) fn select_prev_foreground(
+    existing: Option<isize>,
+    current_fg: isize,
+    is_own_process: bool,
+    preserve_existing: bool,
+) -> Option<isize> {
+    if preserve_existing && existing.is_some() {
+        existing
+    } else if current_fg != 0 && !is_own_process {
+        Some(current_fg)
+    } else if existing.is_some() && (current_fg == 0 || is_own_process) {
+        existing
+    } else {
+        None
+    }
+}
+
+fn is_own_process_hwnd(hwnd: HWND) -> bool {
+    if hwnd.0.is_null() {
+        return false;
+    }
+    let mut pid = 0u32;
+    unsafe {
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    pid == std::process::id()
+}
+
+fn is_restorable_hwnd(raw: isize) -> bool {
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(raw as _);
+    unsafe {
+        IsWindow(hwnd).as_bool() && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+    }
+}
+
+fn restore_foreground_window(raw: isize) -> bool {
+    if !is_restorable_hwnd(raw) {
+        return false;
+    }
+    let hwnd = HWND(raw as _);
+    let mut target_pid = 0u32;
+    unsafe {
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut target_pid));
+        if target_pid != 0 {
+            let _ = AllowSetForegroundWindow(target_pid);
+        }
+        let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() != hwnd {
+            crate::wm::win32::focus_window_reliable(hwnd);
+        }
+        GetForegroundWindow() == hwnd
+    }
+}
 
 use crate::surface::ScreenRegion;
 use crate::ui::popups::{
@@ -223,18 +281,26 @@ impl UiShell {
             }
         }
         if self.popup.kind == Some(kind) {
-            self.close_popup();
+            let _ = self.close_popup_restore_focus();
             return;
         }
         let was_open = self.popup.kind.is_some();
+        let fg = unsafe { GetForegroundWindow() };
+        let next_prev_fg = select_prev_foreground(
+            self.popup.prev_foreground,
+            fg.0 as isize,
+            is_own_process_hwnd(fg),
+            was_open,
+        );
         let last_closed_ms = self
             .popup
             .last_closed
             .map(|(_, at)| at.elapsed().as_millis() as u64);
         let allow_live_capture = crate::surface::should_capture_live(was_open, last_closed_ms);
-        if self.popup.kind.is_some() {
-            self.close_popup();
+        if was_open {
+            let _ = self.close_popup_inner(false);
         }
+        self.popup.prev_foreground = next_prev_fg;
 
         self.tooltip.hide();
         self.hover_preview.hide(&mut self.thumb);
@@ -539,6 +605,21 @@ impl UiShell {
     }
 
     pub fn close_popup(&mut self) {
+        let _ = self.close_popup_inner(false);
+    }
+
+    pub fn close_popup_restore_focus(&mut self) -> Option<isize> {
+        self.close_popup_inner(true)
+    }
+
+    fn close_popup_inner(&mut self, restore_focus: bool) -> Option<isize> {
+        unsafe {
+            let _ = KillTimer(
+                self.popup_hwnd,
+                crate::core::state::TIMER_POPUP_FOCUS_RECHECK,
+            );
+        }
+        let prev_fg = self.popup.prev_foreground.take();
         self.svc
             .state
             .set_active_popup(crate::core::state::POPUP_NONE);
@@ -632,6 +713,18 @@ impl UiShell {
         self.popup.surface = None;
         self.svc.wallpapers.clear_memory_cache();
         self.ctx.clear_text_caches();
+        // Hand foreground back BEFORE hiding popup_hwnd so FrostBar still holds the foreground lock.
+        let restored_target = if restore_focus {
+            prev_fg.filter(|&raw| {
+                if !is_restorable_hwnd(raw) {
+                    return false;
+                }
+                let _ = restore_foreground_window(raw);
+                true
+            })
+        } else {
+            None
+        };
         unsafe {
             let _ = SetWindowPos(
                 self.popup_hwnd,
@@ -644,6 +737,7 @@ impl UiShell {
             );
         }
         self.tick_bar_autohide();
+        restored_target
     }
 
     /// Temporarily hides the open popup, flushes DWM, and re-captures the screen area

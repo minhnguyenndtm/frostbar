@@ -2,7 +2,7 @@ mod models;
 pub use models::*;
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -59,6 +59,7 @@ pub const DIRTY_CLIPBOARD: usize = 1 << 11;
 
 pub const TIMER_BRIGHT: usize = 3;
 pub const TIMER_ANIM: usize = 4;
+pub const TIMER_POPUP_FOCUS_RECHECK: usize = 0xF0C5;
 
 pub const POPUP_NONE: u8 = 0;
 pub const POPUP_CONTROL: u8 = 1;
@@ -73,6 +74,9 @@ pub struct AppState {
     try_mode: AtomicBool,
     fullscreen_paused: AtomicBool,
     pub ipc_hwnd: AtomicU64,
+    self_clip_in_flight: AtomicBool,
+    self_clip_before: AtomicU32,
+    self_clip_seq: AtomicU32,
     pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
     viz_gate: (std::sync::Mutex<bool>, std::sync::Condvar),
@@ -104,6 +108,9 @@ impl AppState {
             try_mode: AtomicBool::new(false),
             fullscreen_paused: AtomicBool::new(false),
             ipc_hwnd: AtomicU64::new(0),
+            self_clip_in_flight: AtomicBool::new(false),
+            self_clip_before: AtomicU32::new(0),
+            self_clip_seq: AtomicU32::new(0),
             pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
             viz_gate: (std::sync::Mutex::new(viz_wanted), std::sync::Condvar::new()),
@@ -161,6 +168,52 @@ impl AppState {
 
     pub fn is_media_popup_open(&self) -> bool {
         self.active_popup() == POPUP_MEDIA
+    }
+
+    /// Arms self-copy echo suppression BEFORE `CloseClipboard()` to avoid the race where
+    /// `WM_CLIPBOARDUPDATE` arrives before `finish_self_clipboard_write()` runs.
+    pub fn begin_self_clipboard_write(&self, seq_before_close: u32) {
+        self.self_clip_seq.store(0, Ordering::Release);
+        self.self_clip_before
+            .store(seq_before_close, Ordering::Release);
+        self.self_clip_in_flight.store(true, Ordering::Release);
+    }
+
+    /// Finalizes suppression with the sequence number AFTER `CloseClipboard()` (which bumps
+    /// the sequence when Windows synthesizes `CF_LOCALE`/`CF_TEXT`/`CF_OEMTEXT`).
+    /// Does not re-arm if `WM_CLIPBOARDUPDATE` already consumed the in-flight write.
+    pub fn finish_self_clipboard_write(&self, seq_after_close: u32) {
+        if self.self_clip_in_flight.swap(false, Ordering::AcqRel) {
+            self.self_clip_before.store(0, Ordering::Release);
+            self.self_clip_seq.store(seq_after_close, Ordering::Release);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn mark_self_clipboard_seq(&self, seq: u32) {
+        self.self_clip_in_flight.store(false, Ordering::Release);
+        self.self_clip_before.store(0, Ordering::Release);
+        self.self_clip_seq.store(seq, Ordering::Release);
+    }
+
+    pub fn consume_self_clipboard_seq(&self, seq: u32) -> bool {
+        if seq == 0 {
+            return false;
+        }
+        if self.self_clip_in_flight.load(Ordering::Acquire) {
+            let before = self.self_clip_before.load(Ordering::Acquire);
+            if before != 0
+                && seq.wrapping_sub(before) < 16
+                && self.self_clip_in_flight.swap(false, Ordering::AcqRel)
+            {
+                self.self_clip_before.store(0, Ordering::Release);
+                self.self_clip_seq.store(0, Ordering::Release);
+                return true;
+            }
+        }
+        self.self_clip_seq
+            .compare_exchange(seq, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
     }
 
     pub fn config_snapshot(&self) -> Config {

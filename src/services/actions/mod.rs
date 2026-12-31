@@ -87,6 +87,12 @@ pub fn spawn_custom_pill_refresh(state: Arc<AppState>, cfg: crate::core::config:
         });
 }
 
+pub enum ClipboardWritePayload {
+    Text(String),
+    Files(Vec<String>),
+    Image(Arc<ClipboardImage>),
+}
+
 pub enum SysAction {
     RefreshState,
     ToggleBluetooth,
@@ -98,7 +104,9 @@ pub enum SysAction {
     Screenshot,
     Notifications,
     Settings,
-    OpenPrivacySettings { camera: bool },
+    OpenPrivacySettings {
+        camera: bool,
+    },
     SwitchWindows,
     Lock,
     Sleep,
@@ -111,10 +119,22 @@ pub enum SysAction {
     CopyText(String),
     CopyFiles(Vec<String>),
     CopyImage(Arc<ClipboardImage>),
-    IngestClipboardImage { data: Vec<u8>, is_png: bool },
-    PickColorAtCursor { rgb_format: bool },
+    PasteClipboard {
+        payload: ClipboardWritePayload,
+        target_hwnd: Option<isize>,
+    },
+    IngestClipboardImage {
+        data: Vec<u8>,
+        is_png: bool,
+    },
+    PickColorAtCursor {
+        rgb_format: bool,
+    },
     LaunchPath(PathBuf),
-    OpenTarget { target: String, as_admin: bool },
+    OpenTarget {
+        target: String,
+        as_admin: bool,
+    },
     ShellExecAdmin(String),
     RevealInExplorer(PathBuf),
     EmptyRecycleBin,
@@ -323,21 +343,45 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                         refresh_glass_backdrop(&state, opt_path.as_deref());
                     }
                     SysAction::CopyText(text) => {
-                        if power::copy_text_to_clipboard(&text) {
+                        if power::copy_text_to_clipboard(&text, Some(&state)) {
                             let s = strings(state.lang());
                             state.set_toast(s.toast_copied, false, 1800);
                         }
                     }
                     SysAction::CopyFiles(paths) => {
-                        if power::copy_files_to_clipboard(&paths) {
+                        if power::copy_files_to_clipboard(&paths, Some(&state)) {
                             let s = strings(state.lang());
                             state.set_toast(s.toast_copied, false, 1800);
                         }
                     }
                     SysAction::CopyImage(img) => {
-                        if power::copy_image_to_clipboard(&img) {
+                        if power::copy_image_to_clipboard(&img, Some(&state)) {
                             let s = strings(state.lang());
                             state.set_toast(s.toast_copied, false, 1800);
+                        }
+                    }
+                    SysAction::PasteClipboard {
+                        payload,
+                        target_hwnd,
+                    } => {
+                        let copied = match payload {
+                            ClipboardWritePayload::Text(text) => {
+                                power::copy_text_to_clipboard(&text, Some(&state))
+                            }
+                            ClipboardWritePayload::Files(paths) => {
+                                power::copy_files_to_clipboard(&paths, Some(&state))
+                            }
+                            ClipboardWritePayload::Image(img) => {
+                                power::copy_image_to_clipboard(&img, Some(&state))
+                            }
+                        };
+                        if !copied {
+                            continue;
+                        }
+                        let pasted = target_hwnd.is_some_and(power::paste_into_window);
+                        if !pasted {
+                            let s = strings(state.lang());
+                            state.set_toast(s.toast_copied, false, 1600);
                         }
                     }
                     SysAction::IngestClipboardImage { data, is_png } => {
@@ -360,7 +404,7 @@ pub fn spawn(state: Arc<AppState>) -> ActionSender {
                             }
                         });
                         match formatted {
-                            Some(text) if power::copy_text_to_clipboard(&text) => {
+                            Some(text) if power::copy_text_to_clipboard(&text, None) => {
                                 state.set_toast(
                                     crate::core::i18n::format_color_picked(lang, &text),
                                     false,

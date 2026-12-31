@@ -30,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER,
 };
 
-const POPUP_FOCUS_RECHECK_TIMER: usize = 0xF0C5;
+use frostbar::core::state::TIMER_POPUP_FOCUS_RECHECK;
 
 fn is_own_process_window(hwnd: HWND) -> bool {
     if hwnd.0.is_null() {
@@ -85,7 +85,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                                 unsafe {
                                     let _ = SetTimer(
                                         hwnd,
-                                        POPUP_FOCUS_RECHECK_TIMER,
+                                        TIMER_POPUP_FOCUS_RECHECK,
                                         (250 - elapsed) as u32,
                                         None,
                                     );
@@ -100,9 +100,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
             }
         }
         WM_TIMER => {
-            if wp.0 == POPUP_FOCUS_RECHECK_TIMER {
+            if wp.0 == TIMER_POPUP_FOCUS_RECHECK {
                 unsafe {
-                    let _ = KillTimer(hwnd, POPUP_FOCUS_RECHECK_TIMER);
+                    let _ = KillTimer(hwnd, TIMER_POPUP_FOCUS_RECHECK);
                 }
                 with_shell(|sh| {
                     if sh.popup.kind.is_some() {
@@ -462,7 +462,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         has_filter,
                     ) {
                         match act {
-                            OverviewKeyAction::ClosePopup => sh.close_popup(),
+                            OverviewKeyAction::ClosePopup => {
+                                let _ = sh.close_popup_restore_focus();
+                            }
                             OverviewKeyAction::ExitAndClearFilter => {
                                 ime::cancel_composition(hwnd);
                                 sh.overview_exit_and_clear_filter();
@@ -513,7 +515,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         has_filter,
                     ) {
                         match act {
-                            WpKeyAction::ClosePopup => sh.close_popup(),
+                            WpKeyAction::ClosePopup => {
+                                let _ = sh.close_popup_restore_focus();
+                            }
                             WpKeyAction::ExitAndClearSearch => {
                                 ime::cancel_composition(hwnd);
                                 sh.wp_exit_and_clear_search();
@@ -554,7 +558,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         !sh.popup.sys_query.is_empty() || !sh.popup.sys_ime_comp.is_empty();
                     if let Some(act) = resolve_system_key(vk, ctrl_down, alt_down, has_filter) {
                         match act {
-                            SystemKeyAction::ClosePopup => sh.close_popup(),
+                            SystemKeyAction::ClosePopup => {
+                                let _ = sh.close_popup_restore_focus();
+                            }
                             SystemKeyAction::ToggleTab => {
                                 sh.popup.sys_tab = sh.popup.sys_tab.toggle();
                                 sh.render_popup();
@@ -605,7 +611,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         has_confirm,
                     ) {
                         match act {
-                            ControlKeyAction::ClosePopup => sh.close_popup(),
+                            ControlKeyAction::ClosePopup => {
+                                let _ = sh.close_popup_restore_focus();
+                            }
                             ControlKeyAction::DismissOverlay => {
                                 sh.popup.show_out_menu = false;
                                 sh.popup.show_in_menu = false;
@@ -666,7 +674,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             }
                         }
                     } else if vk == VK_ESCAPE.0 {
-                        sh.close_popup();
+                        let _ = sh.close_popup_restore_focus();
                     } else if vk == b'F' as u16 && ctrl_down && !alt_down {
                         ime::cancel_composition(hwnd);
                         sh.notes_enter_search();
@@ -739,7 +747,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     ) {
                         use frostbar::ui::popups::settings::SettingsKeyAction;
                         match act {
-                            SettingsKeyAction::ClosePopup => sh.close_popup(),
+                            SettingsKeyAction::ClosePopup => {
+                                let _ = sh.close_popup_restore_focus();
+                            }
                             SettingsKeyAction::SetTab(tab) => {
                                 if sh.popup.settings_tab != tab {
                                     sh.popup.settings_tab = tab;
@@ -767,7 +777,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         resolve_switcher_key(vk, ctrl_down, alt_down, shift_down, has_filter)
                     {
                         match act {
-                            SwitcherKeyAction::ClosePopup => sh.close_popup(),
+                            SwitcherKeyAction::ClosePopup => {
+                                let _ = sh.close_popup_restore_focus();
+                            }
                             SwitcherKeyAction::ClearFilter => {
                                 sh.popup.switcher_high_surrogate = None;
                                 sh.popup.switcher_ime_comp.clear();
@@ -809,7 +821,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                         }
                     }
                 } else if vk == VK_ESCAPE.0 {
-                    sh.close_popup();
+                    let _ = sh.close_popup_restore_focus();
                 } else if sh.popup.kind == Some(PopupKind::Media) {
                     let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
                     let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
@@ -820,7 +832,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     let shift_down = GetKeyState(VK_SHIFT.0 as i32) < 0;
                     let alt_down = GetKeyState(VK_MENU.0 as i32) < 0;
                     if vk == VK_RETURN.0 {
-                        sh.calendar_commit_note();
+                        if (lp.0 & (1 << 30)) == 0 {
+                            sh.calendar_commit_note();
+                        }
                     } else if vk == b'V' as u16 && ctrl_down {
                         if let Some(text) = read_clipboard_text(hwnd) {
                             sh.popup.cal_note_high_surrogate = None;
@@ -917,7 +931,9 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.render_popup();
                         }
                     } else if vk == VK_RETURN.0 {
-                        sh.clipboard_copy_selected();
+                        if (lp.0 & (1 << 30)) == 0 {
+                            sh.clipboard_paste_selected();
+                        }
                     } else if vk == b'B' as u16 && ctrl_down {
                         sh.clipboard_toggle_pin_selected();
                     } else if vk == VK_DELETE.0 {
@@ -985,12 +1001,14 @@ pub unsafe extern "system" fn popup_wnd_proc(
                             sh.render_popup();
                         }
                     } else if vk == VK_RETURN.0 {
-                        let shift_down =
-                            unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
-                        sh.run_palette_entry_with_admin(
-                            sh.popup.palette_selected,
-                            ctrl_down && shift_down,
-                        );
+                        if (lp.0 & (1 << 30)) == 0 {
+                            let shift_down =
+                                unsafe { (GetKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0 };
+                            sh.run_palette_entry_with_admin(
+                                sh.popup.palette_selected,
+                                ctrl_down && shift_down,
+                            );
+                        }
                     } else if vk == b'B' as u16 && ctrl_down {
                         sh.palette_toggle_pin(sh.popup.palette_selected);
                     } else if vk == b'O' as u16 && ctrl_down {

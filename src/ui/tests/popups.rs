@@ -3909,3 +3909,63 @@ fn palette_wave1_renders_highlight_icons_and_confirm_footer_offscreen() {
     }
     theme::apply_preset("frost");
 }
+
+#[test]
+fn select_prev_foreground_preserves_external_window() {
+    use crate::ui::popups::select_prev_foreground;
+    // Fresh external foreground is captured.
+    assert_eq!(
+        select_prev_foreground(None, 0x1234, false, false),
+        Some(0x1234)
+    );
+    // Own-process window or zero HWND is ignored when empty.
+    assert_eq!(select_prev_foreground(None, 0x5678, true, false), None);
+    assert_eq!(select_prev_foreground(None, 0, false, false), None);
+    // Switching from one popup to another preserves the original external window.
+    assert_eq!(
+        select_prev_foreground(Some(0x1234), 0x9999, false, true),
+        Some(0x1234)
+    );
+    // Even if foreground briefly flips to our own process, existing external target stays.
+    assert_eq!(
+        select_prev_foreground(Some(0x1234), 0x5678, true, false),
+        Some(0x1234)
+    );
+    // Fresh open from a different external window replaces old value.
+    assert_eq!(
+        select_prev_foreground(Some(0x1234), 0x2222, false, false),
+        Some(0x2222)
+    );
+}
+
+#[test]
+fn palette_action_focus_restore_classification() {
+    use crate::core::palette::PaletteAction;
+    use crate::ui::popups::palette_action_restores_focus;
+    assert!(palette_action_restores_focus(&PaletteAction::CopyText(
+        "hi".into()
+    )));
+    assert!(palette_action_restores_focus(
+        &PaletteAction::CopyDiagnostics
+    ));
+    assert!(palette_action_restores_focus(
+        &PaletteAction::ClearClipboard {
+            include_pinned: false
+        }
+    ));
+    assert!(palette_action_restores_focus(&PaletteAction::SetTheme(
+        "frost".into()
+    )));
+    assert!(!palette_action_restores_focus(&PaletteAction::FocusWindow(
+        123
+    )));
+    assert!(!palette_action_restores_focus(&PaletteAction::OpenPopup(
+        PopupKind::Clipboard
+    )));
+    assert!(!palette_action_restores_focus(&PaletteAction::LaunchApp(
+        std::path::PathBuf::from("notepad.exe")
+    )));
+    assert!(!palette_action_restores_focus(&PaletteAction::ShellExec(
+        "dir".into()
+    )));
+}

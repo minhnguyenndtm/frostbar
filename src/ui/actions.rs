@@ -174,7 +174,9 @@ impl UiShell {
                     self.open_popup(kind, m);
                 }
             }
-            HitAction::ClosePopup => self.close_popup(),
+            HitAction::ClosePopup => {
+                let _ = self.close_popup_restore_focus();
+            }
             HitAction::SetControlTab(tab) => self.set_control_tab(tab),
             HitAction::MediaPrev => self.svc.media.prev(),
             HitAction::MediaToggle => self.svc.media.toggle(),
@@ -406,10 +408,7 @@ impl UiShell {
                 self.palette_delete_clip(idx);
             }
             HitAction::ClipboardCopy(text) => {
-                self.copy_clipboard_key(text);
-                let msg = crate::core::i18n::strings(self.svc.state.lang()).toast_copied;
-                self.svc.state.set_toast(msg, false, 1600);
-                self.close_popup();
+                self.paste_clipboard_key(text);
             }
             HitAction::ClipboardPin(text) => {
                 self.svc.state.toggle_clipboard_pin(&text);

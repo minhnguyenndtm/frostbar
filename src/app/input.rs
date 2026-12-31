@@ -79,11 +79,23 @@ pub fn read_clipboard_text_capped(hwnd: HWND, max_units: usize) -> Option<String
     read_clipboard_text_inner(hwnd, max_units, false)
 }
 
+unsafe fn open_clipboard_retry(hwnd: HWND) -> bool {
+    for attempt in 0..3 {
+        if OpenClipboard(hwnd).is_ok() {
+            return true;
+        }
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    false
+}
+
 /// Reads clipboard payload (`CF_HDROP` files, `CF_UNICODETEXT`, or `PNG`/`CF_DIB` image)
 /// while skipping entries tagged with `ExcludeClipboardContentFromMonitorProcessing`.
 pub fn read_clipboard_payload_if_allowed(hwnd: HWND, max_units: usize) -> Option<ClipboardPayload> {
     unsafe {
-        if OpenClipboard(hwnd).is_err() {
+        if !open_clipboard_retry(hwnd) {
             return None;
         }
         let _cb = ClipboardGuard;
@@ -176,7 +188,7 @@ fn read_clipboard_text_inner(
     respect_exclude_format: bool,
 ) -> Option<String> {
     unsafe {
-        if OpenClipboard(hwnd).is_err() {
+        if !open_clipboard_retry(hwnd) {
             return None;
         }
         let _cb = ClipboardGuard;

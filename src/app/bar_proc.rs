@@ -6,8 +6,9 @@ use frostbar::wm::WmCommand;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, PostMessageW, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    DefWindowProcW, PostMessageW, MA_NOACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN,
 };
 
 use super::{hi_i16, lo_i16, track_leave, wheel_delta, with_shell, WM_DPICHANGED, WM_MOUSELEAVE};
@@ -31,6 +32,7 @@ pub unsafe extern "system" fn bar_wnd_proc(
     lp: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_CLOSE => {
             with_shell(|sh| {
                 let ipc = sh.svc.state.ipc_hwnd.load(Ordering::Acquire);

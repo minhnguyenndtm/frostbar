@@ -260,3 +260,92 @@ fn clipboard_image_dib_and_png_roundtrip_dedup_and_caps() {
         .count();
     assert_eq!(unpinned_imgs, MAX_CLIPBOARD_IMAGES);
 }
+
+#[test]
+fn ctrl_v_inputs_use_injected_tag_and_correct_order() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        INPUT_KEYBOARD, KEYEVENTF_KEYUP, VK_CONTROL,
+    };
+    let inputs = super::power::build_ctrl_v_inputs();
+    assert_eq!(inputs.len(), 4);
+    for inp in &inputs {
+        assert_eq!(inp.r#type, INPUT_KEYBOARD);
+    }
+    let k0 = unsafe { inputs[0].Anonymous.ki };
+    let k1 = unsafe { inputs[1].Anonymous.ki };
+    let k2 = unsafe { inputs[2].Anonymous.ki };
+    let k3 = unsafe { inputs[3].Anonymous.ki };
+    assert_eq!(k0.wVk, VK_CONTROL);
+    assert_eq!(k0.dwFlags.0 & KEYEVENTF_KEYUP.0, 0);
+    assert_eq!(k1.wVk.0, 0x56);
+    assert_eq!(k1.dwFlags.0 & KEYEVENTF_KEYUP.0, 0);
+    assert_eq!(k2.wVk.0, 0x56);
+    assert_ne!(k2.dwFlags.0 & KEYEVENTF_KEYUP.0, 0);
+    assert_eq!(k3.wVk, VK_CONTROL);
+    assert_ne!(k3.dwFlags.0 & KEYEVENTF_KEYUP.0, 0);
+    let tag = crate::wm::hotkeys::FROSTBAR_INJECTED_TAG;
+    for ki in [k0, k1, k2, k3] {
+        assert_eq!(ki.dwExtraInfo, tag);
+    }
+    assert!(crate::wm::hotkeys::is_injected_key_event(
+        windows::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT_FLAGS(0),
+        tag,
+        0x56
+    ));
+}
+
+#[test]
+fn self_clipboard_seq_is_consumed_once() {
+    let state = AppState::new(Default::default());
+    assert!(!state.consume_self_clipboard_seq(0));
+    assert!(!state.consume_self_clipboard_seq(42));
+    state.mark_self_clipboard_seq(42);
+    assert!(!state.consume_self_clipboard_seq(0));
+    assert!(!state.consume_self_clipboard_seq(41));
+    assert!(state.consume_self_clipboard_seq(42));
+    assert!(!state.consume_self_clipboard_seq(42));
+
+    // Normal path: CloseClipboard bumps sequence (e.g. 386 -> 389).
+    state.begin_self_clipboard_write(386);
+    state.finish_self_clipboard_write(389);
+    assert!(!state.consume_self_clipboard_seq(386));
+    assert!(state.consume_self_clipboard_seq(389));
+    assert!(!state.consume_self_clipboard_seq(389));
+
+    // Race path: WM_CLIPBOARDUPDATE arrives before finish_self_clipboard_write runs.
+    state.begin_self_clipboard_write(386);
+    assert!(state.consume_self_clipboard_seq(389));
+    state.finish_self_clipboard_write(389);
+    assert!(!state.consume_self_clipboard_seq(389));
+}
+
+#[test]
+fn win_a_inputs_use_injected_tag_and_correct_order() {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT_KEYBOARD, KEYEVENTF_KEYUP, VK_LWIN};
+    let inputs = super::power::build_win_a_inputs();
+    assert_eq!(inputs.len(), 4);
+    for inp in &inputs {
+        assert_eq!(inp.r#type, INPUT_KEYBOARD);
+    }
+    let k0 = unsafe { inputs[0].Anonymous.ki };
+    let k1 = unsafe { inputs[1].Anonymous.ki };
+    let k2 = unsafe { inputs[2].Anonymous.ki };
+    let k3 = unsafe { inputs[3].Anonymous.ki };
+    assert_eq!(k0.wVk, VK_LWIN);
+    assert_eq!(k0.dwFlags.0 & KEYEVENTF_KEYUP.0, 0);
+    assert_eq!(k1.wVk.0, 0x41);
+    assert_eq!(k1.dwFlags.0 & KEYEVENTF_KEYUP.0, 0);
+    assert_eq!(k2.wVk.0, 0x41);
+    assert_ne!(k2.dwFlags.0 & KEYEVENTF_KEYUP.0, 0);
+    assert_eq!(k3.wVk, VK_LWIN);
+    assert_ne!(k3.dwFlags.0 & KEYEVENTF_KEYUP.0, 0);
+    let tag = crate::wm::hotkeys::FROSTBAR_INJECTED_TAG;
+    for ki in [k0, k1, k2, k3] {
+        assert_eq!(ki.dwExtraInfo, tag);
+    }
+    assert!(crate::wm::hotkeys::is_injected_key_event(
+        windows::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT_FLAGS(0),
+        tag,
+        0x41
+    ));
+}
