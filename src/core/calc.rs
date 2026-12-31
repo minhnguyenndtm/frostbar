@@ -191,7 +191,7 @@ impl Parser {
             ("ceil", &[x]) => x.ceil(),
             ("pow", &[a, b]) => a.powf(b),
             ("root", &[x, n]) if n != 0.0 => {
-                if x < 0.0 && (n.fract() == 0.0) && (n.round() as i64).abs() % 2 == 1 {
+                if x < 0.0 && n.rem_euclid(2.0) == 1.0 {
                     -(-x).powf(1.0 / n)
                 } else {
                     x.powf(1.0 / n)
@@ -383,6 +383,9 @@ mod tests {
         assert_eq!(eval_expr("logn(8, 2)").as_deref(), Some("3"));
         assert_eq!(eval_expr("root(27, 3)").as_deref(), Some("3"));
         assert_eq!(eval_expr("root(-8, 3)").as_deref(), Some("-2"));
+        assert_eq!(eval_expr("root(-8, -3)").as_deref(), Some("-0.5"));
+        assert_eq!(eval_expr("root(-8, -2^63)"), None);
+        assert_eq!(eval_expr("root(-8, -2^64)"), None);
         assert_eq!(eval_expr("pow(2, 10)").as_deref(), Some("1024"));
         assert_eq!(
             eval_expr("round(2.6) + floor(2.9) + ceil(2.1)").as_deref(),

@@ -218,6 +218,18 @@ fn en_and_vi_strings_non_empty() {
     }
     assert_eq!(strings(Lang::En).wp_all, "All");
     assert_eq!(strings(Lang::Vi).wp_all, "Tất cả");
+    let en = strings(Lang::En);
+    let vi = strings(Lang::Vi);
+    assert_eq!(en.control_tip, "Control Center");
+    assert_eq!(en.control_title, "Control");
+    assert_eq!(en.dark, "Dark");
+    assert_eq!(en.light, "Light");
+    assert_eq!(en.power_plan_label, "POWER PLAN");
+    assert_ne!(en.control_tip, vi.control_tip);
+    assert_ne!(en.control_title, vi.control_title);
+    assert_ne!(en.dark, vi.dark);
+    assert_ne!(en.light, vi.light);
+    assert_ne!(en.power_plan_label, vi.power_plan_label);
 }
 
 #[test]

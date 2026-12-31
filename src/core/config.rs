@@ -100,7 +100,21 @@ impl WmConfig {
         self.outer_right = self.outer_right.clamp(0, 128);
         self.outer_bottom = self.outer_bottom.clamp(0, 128);
         self.outer_left = self.outer_left.clamp(0, 128);
-        self.workspaces.retain(|w| !w.trim().is_empty());
+        let mut seen_ws = std::collections::HashSet::new();
+        self.workspaces = std::mem::take(&mut self.workspaces)
+            .into_iter()
+            .filter_map(|w| {
+                let tw = w.trim();
+                if tw.is_empty()
+                    || crate::wm::tree::is_desk_name(tw)
+                    || !seen_ws.insert(tw.to_string())
+                {
+                    None
+                } else {
+                    Some(tw.to_string())
+                }
+            })
+            .collect();
         if self.workspaces.is_empty() {
             self.workspaces = (1..=6).map(|i| i.to_string()).collect();
         }
@@ -110,7 +124,7 @@ impl WmConfig {
             .filter_map(|(k, v)| {
                 let tk = k.trim();
                 let tv = v.trim();
-                if tk.is_empty() || tv.is_empty() {
+                if tk.is_empty() || tv.is_empty() || crate::wm::tree::is_desk_name(tk) {
                     None
                 } else {
                     Some((tk.to_string(), tv.to_string()))
@@ -1579,5 +1593,40 @@ mod tests {
             cfg.theme_schedule.effective_slot(12 * 60, Some(false)),
             Some(ScheduleSlot::Day)
         );
+    }
+
+    #[test]
+    fn wm_workspaces_and_monitors_filter_desk_names_trim_and_dedup() {
+        let mut cfg = Config::default();
+        cfg.wm.workspaces = vec![
+            "0".into(),
+            "0-1".into(),
+            " 1 ".into(),
+            "1".into(),
+            " ".into(),
+            "2".into(),
+        ];
+        cfg.wm
+            .workspace_monitors
+            .insert("0".into(), "primary".into());
+        cfg.wm
+            .workspace_monitors
+            .insert("0-2".into(), "secondary".into());
+        cfg.wm
+            .workspace_monitors
+            .insert(" 3 ".into(), " primary ".into());
+        cfg.normalize();
+        assert_eq!(cfg.wm.workspaces, vec!["1", "2", "3"]);
+        assert!(!cfg.wm.workspace_monitors.contains_key("0"));
+        assert!(!cfg.wm.workspace_monitors.contains_key("0-2"));
+        assert_eq!(
+            cfg.wm.workspace_monitors.get("3").map(String::as_str),
+            Some("primary")
+        );
+
+        cfg.wm.workspaces = vec!["0".into(), "0-1".into()];
+        cfg.wm.workspace_monitors.clear();
+        cfg.normalize();
+        assert_eq!(cfg.wm.workspaces, vec!["1", "2", "3", "4", "5", "6"]);
     }
 }
