@@ -2,7 +2,7 @@ use super::*;
 
 /// Remaps a floating window rect proportionally from `from` monitor into `to` monitor,
 /// scaling size by relative DPI and clamping safely inside `to.rect` (supports signed `i32`).
-fn remap_floating_rect(rect: Rect, from: &MonitorRect, to: &MonitorRect) -> Rect {
+pub(super) fn remap_floating_rect(rect: Rect, from: &MonitorRect, to: &MonitorRect) -> Rect {
     let from_w = from.rect.width().max(1);
     let from_h = from.rect.height().max(1);
     let to_w = to.rect.width().max(1);

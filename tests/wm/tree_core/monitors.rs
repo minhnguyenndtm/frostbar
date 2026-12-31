@@ -19,7 +19,7 @@ fn dpi_scales_gaps_on_secondary_monitor() {
 }
 
 #[test]
-fn add_window_without_rule_uses_monitor_rect_not_focused_workspace() {
+fn add_window_without_rule_uses_focused_workspace_not_monitor_rect() {
     let cfg = pinned_dual_monitor_cfg();
     // Secondary monitor sits at negative x coordinates, left of the primary.
     let secondary = MonitorRect {
@@ -42,7 +42,7 @@ fn add_window_without_rule_uses_monitor_rect_not_focused_workspace() {
         Some("5")
     );
 
-    // Window rect lies inside the primary monitor, so it must go to WS "5".
+    // Even when window rect lies inside the primary monitor, S13 places it on focused WS "2".
     let primary_rect = Rect {
         left: 100,
         top: 100,
@@ -52,18 +52,18 @@ fn add_window_without_rule_uses_monitor_rect_not_focused_workspace() {
     assert!(tree.add_window(7, "P".into(), "app".into(), primary_rect, false, None));
     assert!(
         tree.workspaces
-            .get("5")
+            .get("2")
             .and_then(|ws| ws.root.as_ref())
             .is_some_and(|r| r.contains(7)),
-        "window should be placed on the primary monitor's WS 5"
+        "window should be placed on focused WS 2"
     );
     assert!(
         !tree
             .workspaces
-            .get("2")
+            .get("5")
             .and_then(|ws| ws.root.as_ref())
             .is_some_and(|r| r.contains(7)),
-        "window must not be placed on focused WS 2"
+        "window must not follow rect to primary monitor's WS 5"
     );
 }
 

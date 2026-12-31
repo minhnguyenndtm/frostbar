@@ -47,8 +47,24 @@ fn single_monitor_is_noop() {
 fn focus_relative_monitor_wraps_and_restores_focus() {
     let cfg = WmConfig::default();
     let mut tree = WmTree::new(vec![mon(0, true), mon(1, false), mon(2, false)], &cfg);
-    tree.add_window(10, "A".into(), "a.exe".into(), rect_on(0), false, None);
-    tree.add_window(20, "B".into(), "b.exe".into(), rect_on(1), false, None);
+    let ws1 = tree.displayed_ws[&mon(0, true).id].clone();
+    let ws2 = tree.displayed_ws[&mon(1, false).id].clone();
+    tree.add_window(
+        10,
+        "A".into(),
+        "a.exe".into(),
+        rect_on(0),
+        false,
+        Some(&ws1),
+    );
+    tree.add_window(
+        20,
+        "B".into(),
+        "b.exe".into(),
+        rect_on(1),
+        false,
+        Some(&ws2),
+    );
     // Leave monitor 2 empty to verify focused_hwnd becomes None.
     tree.set_focus(10);
 
@@ -80,11 +96,25 @@ fn focus_relative_monitor_wraps_and_restores_focus() {
 fn move_focused_to_relative_monitor_follow_and_no_follow() {
     let cfg = WmConfig::default();
     let mut tree = WmTree::new(vec![mon(0, true), mon(1, false)], &cfg);
-    tree.add_window(10, "A".into(), "a.exe".into(), rect_on(0), false, None);
-    tree.add_window(11, "B".into(), "b.exe".into(), rect_on(0), true, None);
-    tree.add_window(20, "C".into(), "c.exe".into(), rect_on(1), false, None);
     let ws1 = tree.displayed_ws[&mon(0, true).id].clone();
     let ws2 = tree.displayed_ws[&mon(1, false).id].clone();
+    tree.add_window(
+        10,
+        "A".into(),
+        "a.exe".into(),
+        rect_on(0),
+        false,
+        Some(&ws1),
+    );
+    tree.add_window(11, "B".into(), "b.exe".into(), rect_on(0), true, Some(&ws1));
+    tree.add_window(
+        20,
+        "C".into(),
+        "c.exe".into(),
+        rect_on(1),
+        false,
+        Some(&ws2),
+    );
     tree.set_focus(11);
 
     // Move floating window to monitor 1 without following.
@@ -118,9 +148,24 @@ fn move_focused_to_relative_monitor_follow_and_no_follow() {
 fn desk_guard_exits_desk_on_focus_and_never_moves_onto_desk() {
     let cfg = WmConfig::default();
     let mut tree = WmTree::new(vec![mon(0, true), mon(1, false)], &cfg);
-    tree.add_window(10, "A".into(), "a.exe".into(), rect_on(0), false, None);
-    tree.add_window(20, "B".into(), "b.exe".into(), rect_on(1), false, None);
+    let ws1 = tree.displayed_ws[&mon(0, true).id].clone();
     let real_ws2 = tree.displayed_ws[&mon(1, false).id].clone();
+    tree.add_window(
+        10,
+        "A".into(),
+        "a.exe".into(),
+        rect_on(0),
+        false,
+        Some(&ws1),
+    );
+    tree.add_window(
+        20,
+        "B".into(),
+        "b.exe".into(),
+        rect_on(1),
+        false,
+        Some(&real_ws2),
+    );
     tree.set_focus(10);
 
     // Both monitors on desk: focus_relative_monitor exits desk cleanly and focuses monitor 1.
@@ -201,4 +246,139 @@ fn wm_command_parse_monitor_commands() {
     assert_eq!(WmCommand::parse("move-to-monitor"), None);
     assert_eq!(WmCommand::parse("move-to-monitor up"), None);
     assert_eq!(WmCommand::parse("move-to-monitor next --bogus"), None);
+}
+
+#[test]
+fn new_window_opens_on_focused_workspace_regardless_of_rect_and_respects_rules() {
+    let cfg = WmConfig::default();
+    let m0 = MonitorRect {
+        id: r"\\.\DISPLAY1".into(),
+        device_name: r"\\.\DISPLAY1".into(),
+        rect: Rect {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1080,
+        },
+        dpi: 96.0,
+        is_primary: true,
+    };
+    let m1 = MonitorRect {
+        id: r"\\.\DISPLAY2".into(),
+        device_name: r"\\.\DISPLAY2".into(),
+        rect: Rect {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        },
+        dpi: 144.0,
+        is_primary: false,
+    };
+    let mut tree = WmTree::new(vec![m0.clone(), m1.clone()], &cfg);
+    let ws0 = tree.displayed_ws[&m0.id].clone();
+    let ws1 = tree.displayed_ws[&m1.id].clone();
+    let rect_m1 = Rect {
+        left: -1620,
+        top: 150,
+        right: -720,
+        bottom: 750,
+    };
+    let rect_m0 = Rect {
+        left: 200,
+        top: 120,
+        right: 800,
+        bottom: 520,
+    };
+
+    // Focused monitor is m0: tiled window with rect on m1 still lands on ws0.
+    assert_eq!(tree.focused_monitor_idx, 0);
+    assert!(tree.add_window(10, "Tiled".into(), "t.exe".into(), rect_m1, false, None));
+    assert_eq!(tree.windows[&10].workspace_id, ws0);
+    assert_eq!(tree.focused_hwnd, Some(10));
+
+    // Floating window with rect on m1 (144 DPI) while m0 (96 DPI) is focused lands on ws0 and remaps into m0.
+    assert!(tree.add_window(11, "Float".into(), "f.exe".into(), rect_m1, true, None));
+    assert_eq!(tree.windows[&11].workspace_id, ws0);
+    if let WindowMode::Floating(r) = tree.windows[&11].mode {
+        assert!(
+            r.left >= m0.rect.left
+                && r.top >= m0.rect.top
+                && r.right <= m0.rect.right
+                && r.bottom <= m0.rect.bottom,
+            "floating rect should remap onto focused monitor m0: {r:?}"
+        );
+        assert_eq!(r.width(), 600);
+        assert_eq!(r.height(), 400);
+    } else {
+        panic!("expected floating window");
+    }
+
+    // Explicit rule workspace overrides focused workspace.
+    assert!(tree.add_window(
+        12,
+        "Rule".into(),
+        "r.exe".into(),
+        rect_m0,
+        false,
+        Some(&ws1),
+    ));
+    assert_eq!(tree.windows[&12].workspace_id, ws1);
+
+    // Focus m1: new window with rect on m0 now lands on ws1.
+    assert!(tree.focus_relative_monitor(1));
+    assert_eq!(tree.focused_monitor_idx, 1);
+    assert!(tree.add_window(13, "OnM1".into(), "m1.exe".into(), rect_m0, false, None));
+    assert_eq!(tree.windows[&13].workspace_id, ws1);
+}
+
+#[test]
+fn new_and_background_windows_on_desk_use_focused_monitor_saved_workspace() {
+    let cfg = WmConfig::default();
+    let mut tree = WmTree::new(vec![mon(0, true), mon(1, false)], &cfg);
+    let ws0 = tree.displayed_ws[&mon(0, true).id].clone();
+    let ws1 = tree.displayed_ws[&mon(1, false).id].clone();
+    assert!(tree.add_window(
+        10,
+        "A".into(),
+        "a.exe".into(),
+        rect_on(0),
+        false,
+        Some(&ws0)
+    ));
+    assert!(tree.add_window(
+        20,
+        "B".into(),
+        "b.exe".into(),
+        rect_on(1),
+        false,
+        Some(&ws1)
+    ));
+    assert!(tree.set_focus(20));
+    assert_eq!(tree.focused_monitor_idx, 1);
+
+    // Background window on 0 Desk with rect on monitor 0 stays on 0 Desk, targets ws1, remaps float to monitor 1.
+    assert!(tree.toggle_desktop());
+    assert!(tree.any_monitor_on_desk());
+    assert_eq!(tree.focused_hwnd, None);
+    assert!(tree.add_window_background(30, "Bg".into(), "bg.exe".into(), rect_on(0), true));
+    assert!(tree.any_monitor_on_desk());
+    assert_eq!(tree.focused_hwnd, None);
+    assert_eq!(tree.windows[&30].workspace_id, ws1);
+    if let WindowMode::Floating(r) = tree.windows[&30].mode {
+        assert!(
+            r.left >= 1920 && r.right <= 3840,
+            "background floating rect should remap onto monitor 1: {r:?}"
+        );
+    } else {
+        panic!("expected floating background window");
+    }
+
+    // Foreground/normal new window on 0 Desk with rect on monitor 0 exits desk all and lands on ws1.
+    assert!(tree.add_window(40, "Fg".into(), "fg.exe".into(), rect_on(0), false, None));
+    assert!(!tree.any_monitor_on_desk());
+    assert_eq!(tree.focused_monitor_idx, 1);
+    assert_eq!(tree.windows[&40].workspace_id, ws1);
+    assert_eq!(tree.focused_hwnd, Some(40));
+    assert!(tree.workspaces.keys().all(|name| !is_desk_name(name)));
 }

@@ -142,6 +142,8 @@ fn snap_focused_floating_converts_tiled_and_respects_monitor_dpi() {
     let left_mon = mon(-1920, 0, 1920, 1080, 144.0, false);
     let primary = mon(0, 0, 1920, 1080, 96.0, true);
     let mut tree = WmTree::new(vec![primary.clone(), left_mon.clone()], &cfg);
+    let primary_ws = tree.displayed_ws[&primary.id].clone();
+    let left_ws = tree.displayed_ws[&left_mon.id].clone();
 
     tree.add_window(
         10,
@@ -154,7 +156,7 @@ fn snap_focused_floating_converts_tiled_and_respects_monitor_dpi() {
             bottom: 600,
         },
         false,
-        None,
+        Some(&primary_ws),
     );
     tree.add_window(
         20,
@@ -167,7 +169,7 @@ fn snap_focused_floating_converts_tiled_and_respects_monitor_dpi() {
             bottom: 600,
         },
         false,
-        None,
+        Some(&left_ws),
     );
 
     // Tiled window on primary snaps to right half and becomes floating.

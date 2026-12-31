@@ -313,7 +313,7 @@ fn new_window_without_override_exits_desk_all_monitors_to_saved_workspace() {
     assert!(!tree.any_monitor_on_desk());
     assert_eq!(tree.displayed_ws.get(mon1).map(String::as_str), Some("1"));
     assert_eq!(tree.displayed_ws.get(mon2).map(String::as_str), Some("2"));
-    assert_eq!(tree.windows[&3].workspace_id, "1");
+    assert_eq!(tree.windows[&3].workspace_id, "2");
     assert_eq!(tree.focused_hwnd, Some(3));
     assert!(tree.workspaces.keys().all(|name| !is_desk_name(name)));
 }
@@ -368,7 +368,7 @@ fn move_window_and_desk_override_cannot_place_windows_on_desk() {
     ));
     let placed_ws = &tree.windows[&5].workspace_id;
     assert!(!is_desk_name(placed_ws));
-    assert_eq!(placed_ws, "1");
+    assert_eq!(placed_ws, "2");
     assert!(!tree.any_monitor_on_desk());
 }
 

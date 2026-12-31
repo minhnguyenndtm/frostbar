@@ -562,13 +562,22 @@ impl super::WmRuntime {
                 evaluate_window_eligibility(hwnd, &self.cfg, &self.ignored_uipi)
             {
                 let floating = rule.action == RuleAction::Floating;
+                let ws_override = rule.workspace.clone().or_else(|| {
+                    let midx = self.tree.monitor_idx_for_rect(rect);
+                    let mid = self.tree.monitors.get(midx)?.id.as_str();
+                    self.tree
+                        .displayed_ws
+                        .get(mid)
+                        .filter(|n| !crate::wm::tree::is_desk_name(n))
+                        .cloned()
+                });
                 if self.tree.add_window(
                     raw,
                     title,
                     proc_name,
                     rect,
                     floating,
-                    rule.workspace.as_deref(),
+                    ws_override.as_deref(),
                 ) {
                     self.tree.set_window_pid(raw, pid);
                     self.apply_rule_match(raw, &rule);

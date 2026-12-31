@@ -163,8 +163,30 @@ impl WmTree {
         detached
     }
 
+    fn floating_rect_on_workspace(&self, current_rect: Rect, ws_name: &str) -> Rect {
+        if current_rect.width() <= 0 || current_rect.height() <= 0 {
+            return current_rect;
+        }
+        let Some(target_mon) = self
+            .workspaces
+            .get(ws_name)
+            .and_then(|ws| self.monitors.iter().find(|m| m.id == ws.monitor_id))
+        else {
+            return current_rect;
+        };
+        let (cx, cy) = current_rect.center();
+        let Some(src_mon) = self.monitors.iter().find(|m| m.rect.contains_point(cx, cy)) else {
+            return current_rect;
+        };
+        if src_mon.id == target_mon.id {
+            return current_rect;
+        }
+        monitors::remap_floating_rect(current_rect, src_mon, target_mon)
+    }
+
     /// Adds a window that became visible in the background while `0 Desk` is active,
-    /// placing it on its saved workspace without exiting `0 Desk` or stealing focus (`WM-05`).
+    /// placing it on the focused monitor's saved workspace without exiting `0 Desk`
+    /// or stealing focus (`WM-05`).
     pub fn add_window_background(
         &mut self,
         hwnd: isize,
@@ -176,11 +198,12 @@ impl WmTree {
         if self.windows.contains_key(&hwnd) {
             return false;
         }
-        let midx = self.monitor_idx_for_rect(current_rect);
         let mid = self
-            .monitors
-            .get(midx)
-            .map(|m| m.id.clone())
+            .desktop_toggle
+            .focused_monitor_id
+            .clone()
+            .filter(|id| self.monitors.iter().any(|m| &m.id == id))
+            .or_else(|| self.focused_monitor().map(|m| m.id.clone()))
             .unwrap_or_default();
         let ws_name = self
             .desktop_toggle
@@ -203,7 +226,7 @@ impl WmTree {
             );
         }
         let mode = if floating {
-            WindowMode::Floating(current_rect)
+            WindowMode::Floating(self.floating_rect_on_workspace(current_rect, &ws_name))
         } else {
             WindowMode::Tiling
         };
@@ -263,17 +286,8 @@ impl WmTree {
         let ws_name = if let Some(name) = override_ws {
             name.to_string()
         } else {
-            let midx = self.monitor_idx_for_rect(current_rect);
-            let mid = self
-                .monitors
-                .get(midx)
-                .map(|m| m.id.clone())
-                .unwrap_or_default();
-            self.displayed_ws
-                .get(&mid)
+            self.focused_workspace_name()
                 .filter(|n| !is_desk_name(n))
-                .cloned()
-                .or_else(|| self.focused_workspace_name().filter(|n| !is_desk_name(n)))
                 .unwrap_or_else(|| "1".into())
         };
 
@@ -290,7 +304,12 @@ impl WmTree {
         }
 
         let mode = if floating {
-            WindowMode::Floating(current_rect)
+            let r = if override_ws.is_none() {
+                self.floating_rect_on_workspace(current_rect, &ws_name)
+            } else {
+                current_rect
+            };
+            WindowMode::Floating(r)
         } else {
             WindowMode::Tiling
         };
