@@ -71,6 +71,7 @@ pub struct AppState {
     lang: AtomicU8, // 0 = En, 1 = Vi
     active_popup: AtomicU8,
     try_mode: AtomicBool,
+    fullscreen_paused: AtomicBool,
     pub ipc_hwnd: AtomicU64,
     pub pending_dirty: AtomicUsize,
     pub viz_bars: AtomicU64, // 8 bytes, each 0..=9
@@ -101,6 +102,7 @@ impl AppState {
             lang: AtomicU8::new(lang_code),
             active_popup: AtomicU8::new(POPUP_NONE),
             try_mode: AtomicBool::new(false),
+            fullscreen_paused: AtomicBool::new(false),
             ipc_hwnd: AtomicU64::new(0),
             pending_dirty: AtomicUsize::new(0),
             viz_bars: AtomicU64::new(0),
@@ -194,10 +196,31 @@ impl AppState {
         self.config.read().map(|c| c.hide_taskbar).unwrap_or(true)
     }
 
+    pub fn is_fullscreen_paused(&self) -> bool {
+        self.fullscreen_paused.load(Ordering::Acquire)
+    }
+
+    pub fn set_fullscreen_paused(&self, paused: bool) {
+        if self.fullscreen_paused.swap(paused, Ordering::AcqRel) != paused {
+            self.sync_viz_gate();
+        }
+    }
+
+    fn sync_viz_gate(&self) {
+        let wanted = self
+            .config
+            .read()
+            .map(|c| c.visualizer_enabled && c.bar_modules.visualizer)
+            .unwrap_or(false)
+            && !self.is_fullscreen_paused();
+        self.set_viz_wanted(wanted);
+    }
+
     pub fn update_config(&self, cfg: Config) {
         let lang = cfg.lang();
         let borders = cfg.borders.clone();
-        let viz_wanted = cfg.visualizer_enabled && cfg.bar_modules.visualizer;
+        let viz_wanted =
+            cfg.visualizer_enabled && cfg.bar_modules.visualizer && !self.is_fullscreen_paused();
         if let Ok(mut g) = self.config.write() {
             *g = cfg;
         }

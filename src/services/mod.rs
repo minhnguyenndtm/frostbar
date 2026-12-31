@@ -1,5 +1,7 @@
 pub mod actions;
 pub mod audio;
+pub mod bluetooth;
+pub mod gpu;
 pub mod ipc;
 pub mod media;
 pub mod sysinfo;

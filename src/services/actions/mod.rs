@@ -455,12 +455,17 @@ fn refresh_glass_backdrop(state: &AppState, path: Option<&Path>) {
 }
 
 fn refresh_control_state(state: &AppState, wmi: &Option<IWbemServices>) {
-    let caffeine = state.control.read().map(|c| c.caffeine).unwrap_or(false);
+    let (caffeine, bt_devices) = state
+        .control
+        .read()
+        .map(|c| (c.caffeine, c.bt_devices.clone()))
+        .unwrap_or((false, Vec::new()));
     let next = ControlState {
         brightness: brightness::get_brightness_wmi(wmi),
         dark_mode: registry::read_dark_mode(),
         dnd: registry::read_dnd(),
         bluetooth: registry::read_bluetooth().ok().flatten(),
+        bt_devices,
         power_plans: power::read_power_plans(),
         caffeine,
     };

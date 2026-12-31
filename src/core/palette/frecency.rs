@@ -79,6 +79,7 @@ pub fn frecency_key(action: &PaletteAction) -> Option<String> {
         PaletteAction::SetAudioOutput(id) => Some(format!("audio:{id}")),
         PaletteAction::SetPowerPlan(guid) => Some(format!("power_plan:{guid}")),
         PaletteAction::OpenConfig => Some("cmd:OpenConfig".into()),
+        PaletteAction::CopyDiagnostics => Some("cmd:CopyDiagnostics".into()),
         PaletteAction::FocusWindow(_)
         | PaletteAction::ShellExec(_)
         | PaletteAction::RenameWorkspace(_)

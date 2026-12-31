@@ -1,6 +1,7 @@
 pub mod apps;
 pub mod calc;
 pub mod config;
+pub mod diagnostics;
 pub mod i18n;
 pub mod palette;
 pub mod state;

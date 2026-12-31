@@ -20,6 +20,7 @@ pub const WIFI_0: &str = "\u{F092B}";
 pub const WIFI_OFF: &str = "\u{F092E}";
 pub const CPU: &str = "\u{F4BC}";
 pub const RAM: &str = "\u{F035B}";
+pub const GPU: &str = "\u{F061A}";
 pub const BOLT: &str = "\u{F140B}";
 pub const BAT_4: &str = "\u{F240}";
 pub const BAT_3: &str = "\u{F241}";
@@ -30,6 +31,25 @@ pub const CHEV_L: &str = "\u{F0141}";
 pub const CHEV_R: &str = "\u{F0142}";
 pub const BT: &str = "\u{F00AF}";
 pub const BT_OFF: &str = "\u{F00B2}";
+pub const BT_MOUSE: &str = "\u{F037D}";
+pub const BT_KEYB: &str = "\u{F030C}";
+pub const BT_HEAD: &str = "\u{F02CB}";
+pub const BT_SPEAK: &str = "\u{F04C3}";
+pub const BT_GAME: &str = "\u{F0297}";
+pub const BT_PHONE: &str = "\u{F011C}";
+
+pub const fn bt_device_icon(kind: crate::core::state::BtDeviceKind) -> &'static str {
+    use crate::core::state::BtDeviceKind;
+    match kind {
+        BtDeviceKind::Mouse => BT_MOUSE,
+        BtDeviceKind::Keyboard => BT_KEYB,
+        BtDeviceKind::Headphones => BT_HEAD,
+        BtDeviceKind::Speaker => BT_SPEAK,
+        BtDeviceKind::Gamepad => BT_GAME,
+        BtDeviceKind::Phone => BT_PHONE,
+        BtDeviceKind::Other => BT,
+    }
+}
 pub const IMG: &str = "\u{F02EB}";
 pub const TUNE: &str = "\u{F1542}";
 pub const BELL: &str = "\u{F009C}";
@@ -85,6 +105,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("WIFI_OFF", WIFI_OFF),
     ("CPU", CPU),
     ("RAM", RAM),
+    ("GPU", GPU),
     ("BOLT", BOLT),
     ("BAT_4", BAT_4),
     ("BAT_3", BAT_3),
@@ -95,6 +116,12 @@ pub const ALL: &[(&str, &str)] = &[
     ("CHEV_R", CHEV_R),
     ("BT", BT),
     ("BT_OFF", BT_OFF),
+    ("BT_MOUSE", BT_MOUSE),
+    ("BT_KEYB", BT_KEYB),
+    ("BT_HEAD", BT_HEAD),
+    ("BT_SPEAK", BT_SPEAK),
+    ("BT_GAME", BT_GAME),
+    ("BT_PHONE", BT_PHONE),
     ("IMG", IMG),
     ("TUNE", TUNE),
     ("BELL", BELL),

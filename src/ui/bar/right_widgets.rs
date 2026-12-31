@@ -183,6 +183,162 @@ pub(super) fn draw_ram(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) fn draw_gpu(
+    bw: &mut BarWindow,
+    ctx: &D2DContext,
+    s: &Strings,
+    sys: &SysInfoState,
+    gpu_txt: &str,
+    gpu_w: f32,
+    mut rx: f32,
+    v24_t: f32,
+    v24_b: f32,
+    is_hover: &impl Fn(D2D_RECT_F) -> bool,
+    dock: DockCtx,
+) -> f32 {
+    let th = theme::active();
+    let Some(g) = sys.gpus.first() else {
+        return rx;
+    };
+    rx -= gpu_w;
+    let gpu_r = D2D_RECT_F {
+        left: rx,
+        top: v24_t,
+        right: rx + gpu_w,
+        bottom: v24_b,
+    };
+    let hov = is_hover(gpu_r);
+    let hot = g.load_pct > 85 || g.temp_c.is_some_and(|t| t >= 85);
+    let gpu_col = if hot { th.accent_danger } else { th.text };
+    let surf = &bw.surface;
+    dock.lift(surf, gpu_r, 6.0, !th.liquid_glass && hov, || {
+        if !th.liquid_glass && hov {
+            surf.fill_rounded_rect(gpu_r, 6.0, th.ws_hover_bg);
+        }
+        surf.draw_text(
+            ctx,
+            icons::GPU,
+            D2D_RECT_F {
+                left: gpu_r.left + 2.0,
+                top: gpu_r.top,
+                right: gpu_r.left + 16.0,
+                bottom: gpu_r.bottom,
+            },
+            FontKind::Icon13,
+            if hot {
+                th.accent_danger
+            } else {
+                th.accent_teal
+            },
+            TextAlign::Center,
+        );
+        surf.draw_text(
+            ctx,
+            gpu_txt,
+            D2D_RECT_F {
+                left: gpu_r.left + 19.0,
+                top: gpu_r.top,
+                right: gpu_r.right - 2.0,
+                bottom: gpu_r.bottom,
+            },
+            FontKind::Regular12,
+            gpu_col,
+            TextAlign::Left,
+        );
+    });
+    let vram = crate::services::gpu::format_vram_pair(g.vram_used_bytes, g.vram_total_bytes);
+    let tip = match g.temp_c {
+        Some(t) => format!("{} · {}% · {} · {}°C", g.name, g.load_pct, vram, t),
+        None => format!("{} · {}% · {} ({})", g.name, g.load_pct, vram, s.gpu_tip),
+    };
+    bw.hits.push(HitRect {
+        rect: gpu_r,
+        action: HitAction::OpenPopup(PopupKind::System),
+        tooltip: Some(tip),
+    });
+    rx
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_bt_battery(
+    bw: &mut BarWindow,
+    ctx: &D2DContext,
+    bt_devices: &[crate::core::state::BluetoothDevice],
+    bt_bat_txt: &str,
+    bt_bat_w: f32,
+    mut rx: f32,
+    v24_t: f32,
+    v24_b: f32,
+    is_hover: &impl Fn(D2D_RECT_F) -> bool,
+    dock: DockCtx,
+) -> f32 {
+    let th = theme::active();
+    let Some(dev) = bt_devices.iter().find(|d| d.battery.is_some()) else {
+        return rx;
+    };
+    rx -= bt_bat_w;
+    let br = D2D_RECT_F {
+        left: rx,
+        top: v24_t,
+        right: rx + bt_bat_w,
+        bottom: v24_b,
+    };
+    let hov = is_hover(br);
+    let col = if dev.is_low_battery() {
+        th.accent_danger
+    } else {
+        th.text
+    };
+    let surf = &bw.surface;
+    dock.lift(surf, br, 6.0, !th.liquid_glass && hov, || {
+        if !th.liquid_glass && hov {
+            surf.fill_rounded_rect(br, 6.0, th.ws_hover_bg);
+        }
+        surf.draw_text(
+            ctx,
+            icons::bt_device_icon(dev.kind),
+            D2D_RECT_F {
+                left: br.left + 2.0,
+                top: br.top,
+                right: br.left + 16.0,
+                bottom: br.bottom,
+            },
+            FontKind::Icon13,
+            if dev.is_low_battery() {
+                th.accent_danger
+            } else {
+                th.accent_cyan
+            },
+            TextAlign::Center,
+        );
+        surf.draw_text(
+            ctx,
+            bt_bat_txt,
+            D2D_RECT_F {
+                left: br.left + 19.0,
+                top: br.top,
+                right: br.right - 2.0,
+                bottom: br.bottom,
+            },
+            FontKind::Regular12,
+            col,
+            TextAlign::Left,
+        );
+    });
+    let tip = bt_devices
+        .iter()
+        .filter_map(|d| d.battery.map(|p| format!("{} · {p}%", d.name)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    bw.hits.push(HitRect {
+        rect: br,
+        action: HitAction::OpenPopup(PopupKind::Control),
+        tooltip: Some(tip),
+    });
+    rx
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw_cpu(
     bw: &mut BarWindow,
     ctx: &D2DContext,

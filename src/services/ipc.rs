@@ -173,18 +173,53 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         .map(|t| t.clone())
         .unwrap_or_default();
 
-    let privacy = state
+    let (privacy, gpus_json) = state
         .sysinfo
         .read()
         .map(|s| {
-            json!({
-                "mic_in_use": s.mic_in_use,
-                "mic_apps": s.mic_apps,
-                "cam_in_use": s.cam_in_use,
-                "cam_apps": s.cam_apps,
-            })
+            let gpus: Vec<Value> = s
+                .gpus
+                .iter()
+                .map(|g| {
+                    json!({
+                        "name": g.name,
+                        "load_pct": g.load_pct,
+                        "vram_used_mb": g.vram_used_bytes / (1024 * 1024),
+                        "vram_total_mb": g.vram_total_bytes / (1024 * 1024),
+                        "temp_c": g.temp_c,
+                    })
+                })
+                .collect();
+            (
+                json!({
+                    "mic_in_use": s.mic_in_use,
+                    "mic_apps": s.mic_apps,
+                    "cam_in_use": s.cam_in_use,
+                    "cam_apps": s.cam_apps,
+                }),
+                Value::Array(gpus),
+            )
         })
-        .unwrap_or(Value::Null);
+        .unwrap_or((Value::Null, Value::Array(Vec::new())));
+
+    let bt_devices_json = state
+        .control
+        .read()
+        .map(|c| {
+            Value::Array(
+                c.bt_devices
+                    .iter()
+                    .map(|d| {
+                        json!({
+                            "name": d.name,
+                            "battery": d.battery,
+                            "low": d.is_low_battery(),
+                        })
+                    })
+                    .collect(),
+            )
+        })
+        .unwrap_or_else(|_| Value::Array(Vec::new()));
 
     let cfg = state.config_snapshot();
     let mut out = json!({
@@ -192,11 +227,22 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         "version": env!("CARGO_PKG_VERSION"),
         "try_mode": state.is_try_mode(),
         "bar_position": cfg.bar_position,
+        "bar_autohide": cfg.bar_autohide,
+        "bar_autohide_mode": cfg.bar_autohide_mode,
+        "bar_middle_click": cfg.bar_middle_click,
+        "context_rules": {
+            "battery_calm": cfg.context_rules.battery_calm,
+            "pause_on_fullscreen": cfg.context_rules.pause_on_fullscreen,
+            "calm_active": crate::surface::calm_motion_override(),
+            "fullscreen_paused": state.is_fullscreen_paused(),
+        },
         "pinned_apps_count": cfg.pinned_apps.len(),
         "workspace_alt_tab": cfg.wm.workspace_alt_tab,
         "clipboard_win_v": cfg.clipboard_win_v,
         "bar_hover_preview": cfg.bar_hover_preview,
         "privacy": privacy,
+        "gpus": gpus_json,
+        "bluetooth_devices": bt_devices_json,
         "theme": cfg.theme,
         "glass_variant": cfg.glass_variant,
         "glass_appearance": cfg.glass_appearance,
@@ -256,6 +302,29 @@ pub fn dispatch_cmd_text(
         let hwnd = state.wm.read().ok().and_then(|g| g.focused_window_handle());
         let info = hwnd.and_then(inspect_window);
         return json!({ "ok": true, "inspect": info });
+    }
+    if tokens[0].eq_ignore_ascii_case("diagnostics") {
+        let report = crate::core::diagnostics::collect_diagnostics(state);
+        return json!({ "ok": true, "diagnostics": report });
+    }
+    if tokens[0].eq_ignore_ascii_case("autohide-mode") && tokens.len() == 2 {
+        let mode = match tokens[1].to_ascii_lowercase().as_str() {
+            "always" => "always",
+            "dodge" => "dodge",
+            _ => {
+                return json!({ "ok": false, "error": "invalid autohide-mode (expected always|dodge)" });
+            }
+        };
+        if let Ok(mut cfg) = state.config.write() {
+            cfg.bar_autohide_mode = mode.into();
+        }
+        persist_ipc_config_key(
+            state,
+            &["bar_autohide_mode"],
+            serde_json::Value::String(mode.into()),
+        );
+        state.notify(DIRTY_WM | DIRTY_SYSSTATE);
+        return json!({ "ok": true, "bar_autohide_mode": mode });
     }
     if tokens[0].eq_ignore_ascii_case("pomodoro-toggle") {
         let work_mins = state.config_snapshot().pomodoro.work_mins;

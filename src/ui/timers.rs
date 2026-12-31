@@ -151,10 +151,32 @@ impl UiShell {
         self.ensure_anim_timer();
     }
 
+    pub fn invalidate_dodge_cache(&mut self) {
+        self.dodge_rects_at = None;
+    }
+
+    fn cached_dodge_rects(&mut self) -> Vec<[i32; 4]> {
+        let fresh = self
+            .dodge_rects_at
+            .is_some_and(|t| t.elapsed().as_millis() < 200);
+        if !fresh {
+            self.dodge_rects = bar::collect_visible_window_rects();
+            self.dodge_rects_at = Some(Instant::now());
+        }
+        self.dodge_rects.clone()
+    }
+
     pub fn tick_bar_autohide(&mut self) {
-        if !self.svc.state.config_snapshot().bar_autohide {
+        let cfg = self.svc.state.config_snapshot();
+        if !cfg.bar_autohide {
             return;
         }
+        let dodge = cfg.bar_autohide_is_dodge();
+        let win_rects = if dodge {
+            self.cached_dodge_rects()
+        } else {
+            Vec::new()
+        };
         let mut pt = POINT::default();
         let cursor = unsafe { GetCursorPos(&mut pt).is_ok() }.then_some((pt.x, pt.y));
         let (bar_h, bar_off_y) = self.svc.state.bar_metrics();
@@ -168,15 +190,24 @@ impl UiShell {
             let popup_on_mon = popup_mon
                 .as_ref()
                 .is_some_and(|pm| monitors_match(pm, &bw.monitor));
-            let want = bar::should_show_autohide_bar_for_monitor_edge(
-                cursor,
-                &bw.monitor,
-                bar_h,
-                bar_off_y,
-                bw.autohide_shown,
-                popup_on_mon || bw.drag.is_some(),
-                bar_bottom,
-            );
+            let bar_clear = dodge
+                && !bar::any_window_overlaps_bar(
+                    bar::monitor_bar_strip_rect(&bw.monitor, bar_h, bar_off_y, bar_bottom),
+                    &win_rects,
+                );
+            let want = if bar_clear {
+                true
+            } else {
+                bar::should_show_autohide_bar_for_monitor_edge(
+                    cursor,
+                    &bw.monitor,
+                    bar_h,
+                    bar_off_y,
+                    bw.autohide_shown,
+                    popup_on_mon || bw.drag.is_some(),
+                    bar_bottom,
+                )
+            };
             if want != bw.autohide_shown {
                 bw.autohide_shown = want;
                 if want {
@@ -547,6 +578,9 @@ impl UiShell {
     /// Advances the wallpaper slideshow on the existing clock timer when enabled and due.
     /// Uses `SysAction::SetWallpaper`, which also refreshes wallpaper auto-color / glass backdrop.
     pub fn tick_wallpaper_slideshow(&mut self) -> bool {
+        if self.svc.state.is_fullscreen_paused() {
+            return false;
+        }
         let (interval_mins, shuffle) = match self.svc.state.config.read() {
             Ok(cfg) => (
                 cfg.wallpaper_slideshow_mins,
@@ -567,7 +601,11 @@ impl UiShell {
     /// preserving manual theme switches until the next boundary.
     pub fn apply_theme_schedule_at(&mut self, now_mins: u16) -> Option<ScheduleSlot> {
         let sched = self.svc.state.config_snapshot().theme_schedule;
-        let Some(slot) = sched.current_slot(now_mins) else {
+        let win_light = sched
+            .is_windows_mode()
+            .then(crate::core::config::read_windows_apps_light_theme)
+            .flatten();
+        let Some(slot) = sched.effective_slot(now_mins, win_light) else {
             self.last_schedule_slot = None;
             return None;
         };

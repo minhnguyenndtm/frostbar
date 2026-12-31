@@ -181,7 +181,24 @@ impl UiShell {
             HitAction::MediaNext => self.svc.media.next(),
             HitAction::MediaToggleShuffle => self.svc.media.toggle_shuffle(),
             HitAction::MediaCycleRepeat => self.svc.media.cycle_repeat(),
-            HitAction::MediaSelectSession(id) => self.svc.media.select_session(id),
+            HitAction::MediaSelectSession(id) => {
+                let trimmed = id.trim().to_string();
+                self.svc.media.select_session(trimmed.clone());
+                if let Ok(mut cfg) = self.svc.state.config.write() {
+                    cfg.media_preferred_app = trimmed.clone();
+                }
+                if !self.svc.state.is_try_mode() {
+                    let path = crate::core::config::Config::config_path();
+                    let _ = crate::core::config::Config::patch_file(
+                        &path,
+                        &["media_preferred_app"],
+                        serde_json::Value::String(trimmed),
+                    );
+                }
+                if self.popup.kind == Some(PopupKind::Media) {
+                    self.render_popup();
+                }
+            }
             HitAction::TogglePlaybackMute => {
                 let target = self.svc.state.audio.read().ok().and_then(|a| {
                     let dev = if !self.popup.selected_out_id.is_empty()
@@ -252,6 +269,9 @@ impl UiShell {
             HitAction::MixerAppRow(_) => {}
             HitAction::SwitcherToggleScope => {
                 self.switcher_toggle_scope();
+            }
+            HitAction::SwitcherCloseWindow(hwnd) => {
+                self.switcher_close_hwnd(hwnd);
             }
             HitAction::DismissControlMenus => {
                 self.popup.show_out_menu = false;
@@ -451,6 +471,19 @@ impl UiShell {
                 self.close_popup();
             }
         }
+    }
+
+    pub fn launch_new_window_for_hwnd(&mut self, win_hwnd: isize) {
+        let Some(exe) = crate::ui::popups::app_icon::query_window_exe_path(win_hwnd) else {
+            return;
+        };
+        let lower = exe.to_ascii_lowercase();
+        if lower.ends_with("\\applicationframehost.exe") || lower == "applicationframehost.exe" {
+            return;
+        }
+        self.svc
+            .actions
+            .send(SysAction::LaunchPath(std::path::PathBuf::from(exe)));
     }
 
     pub fn launch_pinned_app(&mut self, pin_idx: usize) {

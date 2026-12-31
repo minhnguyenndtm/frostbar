@@ -459,6 +459,7 @@ pub fn required_height(
     let bot_pad = if is_apple { 6.0 } else { 12.0 };
     let total = header_h
         + tiles::quick_tiles_height(is_apple)
+        + tiles::bt_strip_height(ctrl)
         + 8.0
         + sliders::sliders_height(ctrl, audio, is_apple)
         + 8.0
@@ -466,4 +467,55 @@ pub fn required_height(
         + power::power_buttons_height(is_apple)
         + bot_pad;
     (total.ceil() as i32).max(base)
+}
+
+#[cfg(test)]
+mod bt_strip_tests {
+    use super::*;
+    use crate::core::config::Config;
+    use crate::core::state::{AudioState, BluetoothDevice, BtDeviceKind, ControlState};
+    use crate::surface::LayeredSurface;
+
+    #[test]
+    fn required_height_grows_and_control_renders_bt_battery_strip() {
+        let mut ctrl = ControlState {
+            bluetooth: Some(true),
+            ..Default::default()
+        };
+        let audio = AudioState::default();
+        let h_empty = required_height(&ctrl, &audio, false, false);
+        ctrl.bt_devices = vec![
+            BluetoothDevice {
+                id: "c1".into(),
+                name: "MX Master 3S".into(),
+                connected: true,
+                battery: Some(12),
+                kind: BtDeviceKind::Mouse,
+            },
+            BluetoothDevice {
+                id: "c2".into(),
+                name: "WH-1000XM5".into(),
+                connected: true,
+                battery: Some(80),
+                kind: BtDeviceKind::Headphones,
+            },
+        ];
+        let h_with_bt = required_height(&ctrl, &audio, false, false);
+        assert!(h_with_bt >= h_empty);
+
+        let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+        let state = AppState::new(Config::default());
+        if let Ok(mut c) = state.control.write() {
+            *c = ctrl;
+        }
+        let mut popup = PopupState {
+            surface: LayeredSurface::new(&ctx, 344, h_with_bt, 96.0).ok(),
+            ..Default::default()
+        };
+        render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        assert!(popup.hits.iter().any(|h| h
+            .tooltip
+            .as_deref()
+            .is_some_and(|t| t.contains("MX Master 3S"))));
+    }
 }

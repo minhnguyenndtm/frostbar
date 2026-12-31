@@ -61,6 +61,7 @@ pub enum PaletteAction {
     SysPower(PowerOp),
     EmptyRecycleBin,
     OpenConfig,
+    CopyDiagnostics,
     ClearClipboard {
         include_pinned: bool,
     },

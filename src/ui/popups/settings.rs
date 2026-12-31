@@ -130,6 +130,28 @@ const BAR_POSITION_OPTS: &[ChoiceOption] = &[
     },
 ];
 
+const BAR_MIDDLE_CLICK_OPTS: &[ChoiceOption] = &[
+    ChoiceOption {
+        label: "Close",
+        value: "close",
+    },
+    ChoiceOption {
+        label: "New window",
+        value: "new_window",
+    },
+];
+
+const BAR_AUTOHIDE_MODE_OPTS: &[ChoiceOption] = &[
+    ChoiceOption {
+        label: "Always",
+        value: "always",
+    },
+    ChoiceOption {
+        label: "Dodge",
+        value: "dodge",
+    },
+];
+
 const THEME_OPTS: &[ChoiceOption] = &[
     ChoiceOption {
         label: "Frost",
@@ -638,22 +660,64 @@ pub fn draw_content(
             }
             rows
         }
-        SettingsTab::Bar => vec![ChoiceRow {
-            key_path: &["bar_position"],
-            label: tr(lang, "Bar position", "Vị trí thanh bar"),
-            current: if cfg.bar_is_bottom() { "bottom" } else { "top" },
-            options: BAR_POSITION_OPTS
-                .iter()
-                .map(|o| ChoiceOption {
-                    label: match o.value {
-                        "top" => s.opt_top,
-                        "bottom" => s.opt_bottom,
-                        _ => o.label,
-                    },
-                    value: o.value,
-                })
-                .collect(),
-        }],
+        SettingsTab::Bar => vec![
+            ChoiceRow {
+                key_path: &["bar_position"],
+                label: tr(lang, "Bar position", "Vị trí thanh bar"),
+                current: if cfg.bar_is_bottom() { "bottom" } else { "top" },
+                options: BAR_POSITION_OPTS
+                    .iter()
+                    .map(|o| ChoiceOption {
+                        label: match o.value {
+                            "top" => s.opt_top,
+                            "bottom" => s.opt_bottom,
+                            _ => o.label,
+                        },
+                        value: o.value,
+                    })
+                    .collect(),
+            },
+            ChoiceRow {
+                key_path: &["bar_middle_click"],
+                label: tr(lang, "Middle-click app", "Chuột giữa lên app"),
+                current: if cfg.bar_middle_click_is_new_window() {
+                    "new_window"
+                } else {
+                    "close"
+                },
+                options: BAR_MIDDLE_CLICK_OPTS
+                    .iter()
+                    .map(|o| ChoiceOption {
+                        label: match (lang, o.value) {
+                            (Lang::Vi, "close") => "Đóng",
+                            (Lang::Vi, "new_window") => "Mở mới",
+                            _ => o.label,
+                        },
+                        value: o.value,
+                    })
+                    .collect(),
+            },
+            ChoiceRow {
+                key_path: &["bar_autohide_mode"],
+                label: tr(lang, "Auto-hide mode", "Chế độ tự ẩn"),
+                current: if cfg.bar_autohide_is_dodge() {
+                    "dodge"
+                } else {
+                    "always"
+                },
+                options: BAR_AUTOHIDE_MODE_OPTS
+                    .iter()
+                    .map(|o| ChoiceOption {
+                        label: match (lang, o.value) {
+                            (Lang::Vi, "always") => "Luôn ẩn",
+                            (Lang::Vi, "dodge") => "Né cửa sổ",
+                            _ => o.label,
+                        },
+                        value: o.value,
+                    })
+                    .collect(),
+            },
+        ],
         SettingsTab::Wm => Vec::new(),
     };
 
@@ -669,6 +733,26 @@ pub fn draw_content(
                 key_path: &["bar_autohide"],
                 label: tr(lang, "Auto-hide bar", "Tự ẩn thanh bar"),
                 value: cfg.bar_autohide,
+                dimmed: false,
+            },
+            ToggleItem {
+                key_path: &["context_rules", "battery_calm"],
+                label: tr(
+                    lang,
+                    "Calm animations on battery",
+                    "Giảm hiệu ứng khi dùng pin",
+                ),
+                value: cfg.context_rules.battery_calm,
+                dimmed: false,
+            },
+            ToggleItem {
+                key_path: &["context_rules", "pause_on_fullscreen"],
+                label: tr(
+                    lang,
+                    "Pause polling on fullscreen",
+                    "Tạm dừng khi toàn màn hình",
+                ),
+                value: cfg.context_rules.pause_on_fullscreen,
                 dimmed: false,
             },
             ToggleItem {
@@ -828,9 +912,21 @@ pub fn draw_content(
                 dimmed: false,
             },
             ToggleItem {
+                key_path: &["bar_modules", "gpu"],
+                label: tr(lang, "GPU usage", "Chỉ số GPU"),
+                value: cfg.bar_modules.gpu,
+                dimmed: false,
+            },
+            ToggleItem {
                 key_path: &["bar_modules", "battery"],
                 label: tr(lang, "Battery indicator", "Pin"),
                 value: cfg.bar_modules.battery,
+                dimmed: false,
+            },
+            ToggleItem {
+                key_path: &["bar_modules", "bluetooth_battery"],
+                label: tr(lang, "Bluetooth battery", "Pin thiết bị Bluetooth"),
+                value: cfg.bar_modules.bluetooth_battery,
                 dimmed: false,
             },
             ToggleItem {

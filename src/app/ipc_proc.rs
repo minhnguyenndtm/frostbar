@@ -369,6 +369,10 @@ pub unsafe extern "system" fn ipc_wnd_proc(
                             _ => {}
                         }
                     }
+                    if param_str.eq_ignore_ascii_case("ImmersiveColorSet") {
+                        let st = frostbar::ui::local_systemtime();
+                        let _ = sh.apply_theme_schedule_at(st.wHour * 60 + st.wMinute);
+                    }
                     if wp_changed || param_str.eq_ignore_ascii_case("ImmersiveColorSet") {
                         sh.recapture_popup_backdrop();
                     }

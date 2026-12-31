@@ -239,3 +239,41 @@ fn render_offscreen_without_art_sessions_or_media() {
     }
     theme::apply_preset("frost");
 }
+
+#[test]
+fn render_offscreen_preferred_app_shows_auto_chip_with_single_session() {
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+    theme::apply_preset("frost");
+    let state = test_state(Lang::Vi);
+    let mut cfg = state.config_snapshot();
+    cfg.media_preferred_app = "Spotify.exe".into();
+    state.update_config(cfg);
+    if let Ok(mut media) = state.media.write() {
+        *media = MediaState {
+            title: "Pinned Track".into(),
+            artist: "Artist".into(),
+            source_app: "Spotify.exe".into(),
+            active_session_id: "Spotify.exe".into(),
+            sessions: vec![MediaSessionSummary {
+                id: "Spotify.exe".into(),
+                label: "Spotify".into(),
+                title: "Pinned Track".into(),
+                is_playing: true,
+            }],
+            ..Default::default()
+        };
+    }
+    let mut popup = PopupState {
+        surface: LayeredSurface::new(&ctx, 348, 270, 96.0).ok(),
+        ..Default::default()
+    };
+    render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+    assert!(popup
+        .hits
+        .iter()
+        .any(|h| matches!(&h.action, HitAction::MediaSelectSession(id) if id.is_empty())));
+    assert!(popup
+        .hits
+        .iter()
+        .any(|h| matches!(&h.action, HitAction::MediaSelectSession(id) if id == "Spotify.exe")));
+}

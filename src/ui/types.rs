@@ -69,13 +69,15 @@ impl SettingsTab {
 pub enum SystemTab {
     #[default]
     Performance,
+    Gpu,
     Storage,
 }
 
 impl SystemTab {
     pub const fn toggle(self) -> Self {
         match self {
-            Self::Performance => Self::Storage,
+            Self::Performance => Self::Gpu,
+            Self::Gpu => Self::Storage,
             Self::Storage => Self::Performance,
         }
     }
@@ -188,6 +190,7 @@ pub enum HitAction {
     OpenConfigFile,
     // Switcher
     SwitcherToggleScope,
+    SwitcherCloseWindow(isize),
     // Control overlays
     DismissControlMenus,
     ConsumeClick,

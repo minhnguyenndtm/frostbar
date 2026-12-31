@@ -318,6 +318,18 @@ fn default_true() -> bool {
     true
 }
 
+fn default_bar_middle_click() -> String {
+    "close".into()
+}
+
+fn default_bar_autohide_mode() -> String {
+    "always".into()
+}
+
+fn default_schedule_mode() -> String {
+    "hours".into()
+}
+
 fn trim_non_empty(value: Option<String>) -> Option<String> {
     value
         .map(|v| v.trim().to_string())
@@ -483,7 +495,11 @@ pub struct BarModulesConfig {
     pub network: bool,
     pub cpu: bool,
     pub ram: bool,
+    #[serde(default)]
+    pub gpu: bool,
     pub battery: bool,
+    #[serde(default)]
+    pub bluetooth_battery: bool,
     pub tray: bool,
     pub quick_actions: bool,
 }
@@ -501,7 +517,9 @@ impl Default for BarModulesConfig {
             network: true,
             cpu: true,
             ram: true,
+            gpu: false,
             battery: true,
+            bluetooth_battery: false,
             tray: true,
             quick_actions: true,
         }
@@ -550,6 +568,9 @@ pub enum ScheduleSlot {
 #[serde(default)]
 pub struct ThemeScheduleConfig {
     pub enabled: bool,
+    /// `"hours"` (day_start/night_start) or `"windows"` (follow AppsUseLightTheme).
+    #[serde(default = "default_schedule_mode")]
+    pub mode: String,
     pub day_start: String,
     pub night_start: String,
     pub day_theme: String,
@@ -562,6 +583,7 @@ impl Default for ThemeScheduleConfig {
     fn default() -> Self {
         Self {
             enabled: false,
+            mode: "hours".into(),
             day_start: "06:30".into(),
             night_start: "18:30".into(),
             day_theme: "liquid-glass".into(),
@@ -569,6 +591,73 @@ impl Default for ThemeScheduleConfig {
             night_theme: "liquid-glass".into(),
             night_appearance: "dark".into(),
         }
+    }
+}
+
+/// Opt-in runtime context overrides (never written back into `config.json`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ContextRulesConfig {
+    /// On battery or Battery Saver: calm non-essential UI animations.
+    pub battery_calm: bool,
+    /// During fullscreen / presentation mode: pause visualizer and wallpaper slideshow.
+    pub pause_on_fullscreen: bool,
+}
+
+/// Maps Windows `AppsUseLightTheme` (`true` = Light, `false` = Dark) to schedule slot.
+pub const fn resolve_windows_theme_slot(apps_use_light_theme: bool) -> ScheduleSlot {
+    if apps_use_light_theme {
+        ScheduleSlot::Day
+    } else {
+        ScheduleSlot::Night
+    }
+}
+
+/// Reads `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`.
+pub fn read_windows_apps_light_theme() -> Option<bool> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, REG_DWORD,
+        REG_VALUE_TYPE,
+    };
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let name: Vec<u16> = "AppsUseLightTheme".encode_utf16().chain(Some(0)).collect();
+    let mut hkey = HKEY::default();
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(subkey.as_ptr()),
+            0,
+            KEY_READ,
+            &mut hkey,
+        )
+    };
+    if opened.is_err() {
+        return None;
+    }
+    let mut kind = REG_VALUE_TYPE::default();
+    let mut val = 0u32;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            PCWSTR(name.as_ptr()),
+            None,
+            Some(&mut kind),
+            Some((&mut val as *mut u32).cast()),
+            Some(&mut size),
+        )
+    };
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    if status.is_ok() && kind == REG_DWORD && size == 4 {
+        Some(val != 0)
+    } else {
+        None
     }
 }
 
@@ -615,6 +704,11 @@ pub fn resolve_schedule_slot(now_mins: u16, day_start: u16, night_start: u16) ->
 
 impl ThemeScheduleConfig {
     pub fn normalize(&mut self) {
+        self.mode = if self.mode.trim().eq_ignore_ascii_case("windows") {
+            "windows".into()
+        } else {
+            "hours".into()
+        };
         self.day_start = match parse_hhmm(&self.day_start) {
             Some(m) => format!("{:02}:{:02}", m / 60, m % 60),
             None => "06:30".into(),
@@ -635,6 +729,25 @@ impl ThemeScheduleConfig {
         self.night_appearance = theme::GlassAppearance::parse(&self.night_appearance)
             .as_str()
             .to_string();
+    }
+
+    pub fn is_windows_mode(&self) -> bool {
+        self.mode.eq_ignore_ascii_case("windows")
+    }
+
+    pub fn effective_slot(
+        &self,
+        now_mins: u16,
+        windows_light: Option<bool>,
+    ) -> Option<ScheduleSlot> {
+        if !self.enabled {
+            return None;
+        }
+        if self.is_windows_mode() {
+            windows_light.map(resolve_windows_theme_slot)
+        } else {
+            self.current_slot(now_mins)
+        }
     }
 
     pub fn current_slot(&self, now_mins: u16) -> Option<ScheduleSlot> {
@@ -720,6 +833,7 @@ pub struct Config {
     pub glass_variant: String,
     pub glass_appearance: String,
     pub theme_schedule: ThemeScheduleConfig,
+    pub context_rules: ContextRulesConfig,
     pub font_family: String,
     pub wallpaper_dir: String,
     pub wallpaper_slideshow_mins: u32,
@@ -733,12 +847,21 @@ pub struct Config {
     pub clipboard_win_v: bool,
     pub hide_taskbar: bool,
     pub bar_autohide: bool,
+    /// Auto-hide strategy when `bar_autohide` is enabled (`"always"` | `"dodge"`).
+    #[serde(default = "default_bar_autohide_mode")]
+    pub bar_autohide_mode: String,
     pub bar_position: String,
     pub bar_height: i32,
     pub bar_offset_y: i32,
+    /// Middle-click behavior on bar app icons (`"close"` | `"new_window"`).
+    #[serde(default = "default_bar_middle_click")]
+    pub bar_middle_click: String,
     /// Show live DWM window preview card when hovering bar app icons.
     #[serde(default = "default_true")]
     pub bar_hover_preview: bool,
+    /// Preferred SMTC media player app ID (`""` = Auto / follow Windows).
+    #[serde(default)]
+    pub media_preferred_app: String,
     #[serde(default)]
     pub pinned_apps: Vec<PinnedAppConfig>,
     pub visualizer_enabled: bool,
@@ -766,6 +889,7 @@ impl Default for Config {
             glass_variant: "regular".into(),
             glass_appearance: "auto".into(),
             theme_schedule: ThemeScheduleConfig::default(),
+            context_rules: ContextRulesConfig::default(),
             font_family: theme::FONT_FAMILY.into(),
             wallpaper_dir: String::new(),
             wallpaper_slideshow_mins: 0,
@@ -775,10 +899,13 @@ impl Default for Config {
             clipboard_win_v: false,
             hide_taskbar: true,
             bar_autohide: false,
+            bar_autohide_mode: "always".into(),
             bar_position: "top".into(),
             bar_height: 32,
             bar_offset_y: 6,
+            bar_middle_click: "close".into(),
             bar_hover_preview: true,
+            media_preferred_app: String::new(),
             pinned_apps: Vec::new(),
             visualizer_enabled: true,
             show_workspace_window_count: false,
@@ -847,6 +974,21 @@ impl Config {
         } else {
             "top".into()
         };
+        self.bar_autohide_mode = if self.bar_autohide_mode.trim().eq_ignore_ascii_case("dodge") {
+            "dodge".into()
+        } else {
+            "always".into()
+        };
+        self.bar_middle_click = if self
+            .bar_middle_click
+            .trim()
+            .eq_ignore_ascii_case("new_window")
+        {
+            "new_window".into()
+        } else {
+            "close".into()
+        };
+        self.media_preferred_app = self.media_preferred_app.trim().to_string();
         let mut seen_pins = std::collections::HashSet::new();
         self.pinned_apps = std::mem::take(&mut self.pinned_apps)
             .into_iter()
@@ -887,6 +1029,14 @@ impl Config {
 
     pub fn bar_is_bottom(&self) -> bool {
         self.bar_position.eq_ignore_ascii_case("bottom")
+    }
+
+    pub fn bar_middle_click_is_new_window(&self) -> bool {
+        self.bar_middle_click.eq_ignore_ascii_case("new_window")
+    }
+
+    pub fn bar_autohide_is_dodge(&self) -> bool {
+        self.bar_autohide_mode.eq_ignore_ascii_case("dodge")
     }
 
     pub fn borders_enabled(&self) -> bool {
@@ -1373,5 +1523,61 @@ mod tests {
         assert_eq!(v["theme"], "nord");
         assert_eq!(v["bar_autohide"], true);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn bar_middle_click_and_media_preferred_normalize() {
+        let mut cfg = Config {
+            bar_middle_click: " NEW_WINDOW ".into(),
+            media_preferred_app: "  Spotify.exe  ".into(),
+            ..Default::default()
+        };
+        cfg.normalize();
+        assert_eq!(cfg.bar_middle_click, "new_window");
+        assert!(cfg.bar_middle_click_is_new_window());
+        assert_eq!(cfg.media_preferred_app, "Spotify.exe");
+
+        cfg.bar_middle_click = "invalid_value".into();
+        cfg.normalize();
+        assert_eq!(cfg.bar_middle_click, "close");
+        assert!(!cfg.bar_middle_click_is_new_window());
+    }
+
+    #[test]
+    fn wave2_autohide_mode_schedule_mode_and_context_rules() {
+        let mut cfg = Config {
+            bar_autohide_mode: " DODGE ".into(),
+            ..Default::default()
+        };
+        cfg.theme_schedule.enabled = true;
+        cfg.theme_schedule.mode = " WINDOWS ".into();
+        cfg.normalize();
+        assert_eq!(cfg.bar_autohide_mode, "dodge");
+        assert!(cfg.bar_autohide_is_dodge());
+        assert_eq!(cfg.theme_schedule.mode, "windows");
+        assert!(cfg.theme_schedule.is_windows_mode());
+        assert_eq!(
+            cfg.theme_schedule.effective_slot(22 * 60, Some(true)),
+            Some(ScheduleSlot::Day)
+        );
+        assert_eq!(
+            cfg.theme_schedule.effective_slot(12 * 60, Some(false)),
+            Some(ScheduleSlot::Night)
+        );
+        assert_eq!(cfg.theme_schedule.effective_slot(12 * 60, None), None);
+        assert!(!cfg.context_rules.battery_calm);
+        assert!(!cfg.context_rules.pause_on_fullscreen);
+
+        cfg.bar_autohide_mode = "bogus".into();
+        cfg.theme_schedule.mode = "invalid".into();
+        cfg.normalize();
+        assert_eq!(cfg.bar_autohide_mode, "always");
+        assert!(!cfg.bar_autohide_is_dodge());
+        assert_eq!(cfg.theme_schedule.mode, "hours");
+        assert!(!cfg.theme_schedule.is_windows_mode());
+        assert_eq!(
+            cfg.theme_schedule.effective_slot(12 * 60, Some(false)),
+            Some(ScheduleSlot::Day)
+        );
     }
 }

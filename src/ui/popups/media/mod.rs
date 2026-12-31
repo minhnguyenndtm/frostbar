@@ -255,12 +255,25 @@ pub fn render(
         is_hover,
     );
     controls::draw_transport(ctx, surf, &mut popup.hits, s, &media, w, is_hover);
-    controls::draw_sessions(ctx, surf, &mut popup.hits, &media, w, is_hover);
-    let content_bottom = if media.sessions.len() > 1 {
-        244.0
+    let preferred_app = state.config_snapshot().media_preferred_app;
+    let is_vi = state.lang() == crate::core::i18n::Lang::Vi;
+    let show_sessions = media.sessions.len() > 1
+        || (!preferred_app.trim().is_empty() && !media.sessions.is_empty());
+    let auto_tip = if is_vi {
+        "Tự động theo Windows"
     } else {
-        198.0
+        "Follow Windows automatically"
     };
+    controls::draw_sessions(
+        ctx,
+        surf,
+        &mut popup.hits,
+        &media,
+        &preferred_app,
+        auto_tip,
+        is_hover,
+    );
+    let content_bottom = if show_sessions { 244.0 } else { 198.0 };
     if h >= content_bottom + 16.0 {
         surf.draw_text(
             ctx,

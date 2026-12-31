@@ -428,11 +428,15 @@ pub(super) fn draw_sessions(
     surf: &LayeredSurface,
     hits: &mut Vec<HitRect>,
     media: &MediaState,
-    w: f32,
+    preferred_app: &str,
+    auto_tip: &str,
     is_hover: impl Fn(D2D_RECT_F) -> bool,
 ) {
+    let w = surf.width as f32;
     let th = theme::active();
-    if media.sessions.len() <= 1 {
+    let pref = preferred_app.trim();
+    let show_strip = media.sessions.len() > 1 || (!pref.is_empty() && !media.sessions.is_empty());
+    if !show_strip {
         return;
     }
     surf.fill_rect(
@@ -446,17 +450,80 @@ pub(super) fn draw_sessions(
     );
     let max_x = w - 14.0;
     let mut sx = 14.0;
+    if !pref.is_empty() {
+        let auto_lbl = "Auto";
+        let chip_w = (ctx.measure_text(auto_lbl, FontKind::Small10) + 16.0).max(44.0);
+        let chip_r = D2D_RECT_F {
+            left: sx,
+            top: 214.0,
+            right: sx + chip_w,
+            bottom: 242.0,
+        };
+        if th.liquid_glass {
+            surf.draw_glass_control(
+                chip_r,
+                14.0,
+                if is_hover(chip_r) {
+                    GlassControlStyle::Hover
+                } else {
+                    GlassControlStyle::Regular
+                },
+            );
+        } else {
+            surf.fill_rounded_rect(
+                chip_r,
+                7.0,
+                if is_hover(chip_r) {
+                    th.card_hover
+                } else {
+                    th.card_bg
+                },
+            );
+            surf.stroke_rounded_rect(
+                chip_r,
+                7.0,
+                if is_hover(chip_r) {
+                    th.ws_hover_border
+                } else {
+                    th.border_subtle
+                },
+                1.0,
+                None,
+            );
+        }
+        surf.draw_text(
+            ctx,
+            auto_lbl,
+            chip_r,
+            FontKind::Small10,
+            th.text_muted,
+            TextAlign::Center,
+        );
+        hits.push(HitRect {
+            rect: chip_r,
+            action: HitAction::MediaSelectSession(String::new()),
+            tooltip: Some(auto_tip.to_string()),
+        });
+        sx += chip_w + 6.0;
+    }
     let total_sessions = media.sessions.len();
     for (sess_idx, sess) in media.sessions.iter().enumerate() {
-        let label = if sess.label.is_empty() {
+        let base_label = if sess.label.is_empty() {
             sess.id.as_str()
         } else {
             sess.label.as_str()
         };
-        if label.is_empty() {
+        if base_label.is_empty() {
             continue;
         }
-        let chip_w = (ctx.measure_text(label, FontKind::Small10) + 18.0).clamp(46.0, 130.0);
+        let is_preferred = !pref.is_empty()
+            && (sess.id.eq_ignore_ascii_case(pref) || sess.label.eq_ignore_ascii_case(pref));
+        let label = if is_preferred {
+            format!("• {base_label}")
+        } else {
+            base_label.to_string()
+        };
+        let chip_w = (ctx.measure_text(&label, FontKind::Small10) + 18.0).clamp(46.0, 136.0);
         if sx + chip_w > max_x + 0.5 {
             let rem = total_sessions.saturating_sub(sess_idx);
             if rem > 0 {
@@ -527,7 +594,7 @@ pub(super) fn draw_sessions(
         }
         surf.draw_text(
             ctx,
-            label,
+            &label,
             D2D_RECT_F {
                 left: chip_r.left + 6.0,
                 top: chip_r.top,

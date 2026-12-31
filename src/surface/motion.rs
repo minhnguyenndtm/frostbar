@@ -87,9 +87,23 @@ fn accessibility_flags() -> u8 {
     fresh
 }
 
-/// Honors Windows' "Show animations in Windows" accessibility setting (`Reduce Motion`).
+static CALM_MOTION_OVERRIDE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Enables or disables runtime calm-motion override (e.g. battery saver context rule).
+pub fn set_calm_motion_override(calm: bool) {
+    CALM_MOTION_OVERRIDE.store(calm, Ordering::Release);
+}
+
+pub fn calm_motion_override() -> bool {
+    CALM_MOTION_OVERRIDE.load(Ordering::Acquire)
+}
+
+/// Honors Windows' "Show animations in Windows" accessibility setting (`Reduce Motion`)
+/// and any active runtime calm-motion context rule.
 pub fn system_reduce_motion() -> bool {
-    accessibility_flags() & A11Y_REDUCE_MOTION != 0
+    (accessibility_flags() & A11Y_REDUCE_MOTION != 0)
+        || CALM_MOTION_OVERRIDE.load(Ordering::Acquire)
 }
 
 /// Honors Windows' "Transparency effects" setting (`EnableTransparency == 0`).

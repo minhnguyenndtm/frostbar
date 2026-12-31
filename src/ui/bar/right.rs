@@ -15,6 +15,7 @@ pub(super) struct RightParams<'a> {
     pub sys: &'a SysInfoState,
     pub audio_def: Option<&'a AudioDevice>,
     pub bt_on: Option<bool>,
+    pub bt_devices: &'a [crate::core::state::BluetoothDevice],
     pub caffeine_on: bool,
     pub tray_items: &'a [TrayItem],
     pub tray_bmps: &'a [Option<ID2D1Bitmap>],
@@ -29,9 +30,13 @@ pub(super) struct RightParams<'a> {
     pub net_w: f32,
     pub cpu_txt: &'a str,
     pub ram_txt: &'a str,
+    pub gpu_txt: &'a str,
+    pub bt_bat_txt: &'a str,
     pub bat_txt: &'a str,
     pub cpu_w: f32,
     pub ram_w: f32,
+    pub gpu_w: f32,
+    pub bt_bat_w: f32,
     pub bat_w: f32,
     pub right_rect: D2D_RECT_F,
     pub pad_x: f32,
@@ -49,6 +54,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         sys,
         audio_def,
         bt_on,
+        bt_devices,
         caffeine_on,
         tray_items,
         tray_bmps,
@@ -63,9 +69,13 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         net_w,
         cpu_txt,
         ram_txt,
+        gpu_txt,
+        bt_bat_txt,
         bat_txt,
         cpu_w,
         ram_w,
+        gpu_w,
+        bt_bat_w,
         bat_w,
         right_rect,
         pad_x,
@@ -354,6 +364,24 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         if bat_w > 0.0 {
             rx = right_widgets::draw_battery(
                 bw, ctx, lang, sys, bat_txt, bat_w, rx, v24_t, v24_b, dock,
+            );
+            drew_status = true;
+        }
+        if bt_bat_w > 0.0 {
+            if drew_status {
+                rx -= 4.0;
+            }
+            rx = right_widgets::draw_bt_battery(
+                bw, ctx, bt_devices, bt_bat_txt, bt_bat_w, rx, v24_t, v24_b, &is_hover, dock,
+            );
+            drew_status = true;
+        }
+        if gpu_w > 0.0 {
+            if drew_status {
+                rx -= 4.0;
+            }
+            rx = right_widgets::draw_gpu(
+                bw, ctx, s, sys, gpu_txt, gpu_w, rx, v24_t, v24_b, &is_hover, dock,
             );
             drew_status = true;
         }

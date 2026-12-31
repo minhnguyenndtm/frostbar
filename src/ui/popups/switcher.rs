@@ -560,8 +560,19 @@ pub fn render(
                 TextAlign::Center,
             );
 
+            let row_hovered = is_hover(rr);
+            let close_r = D2D_RECT_F {
+                left: badge_r.left - 24.0,
+                top: (rr.top + rr.bottom - 20.0) * 0.5,
+                right: badge_r.left - 4.0,
+                bottom: (rr.top + rr.bottom + 20.0) * 0.5,
+            };
             let t_left = rr.left + 36.0;
-            let t_right = (badge_r.left - 6.0).max(t_left);
+            let t_right = if row_hovered {
+                (close_r.left - 6.0).max(t_left)
+            } else {
+                (badge_r.left - 6.0).max(t_left)
+            };
             let app = if entry.process_name.is_empty() {
                 s.app_fallback
             } else {
@@ -609,6 +620,42 @@ pub fn render(
                 action: HitAction::FocusWindow(entry.win_id.clone()),
                 tooltip: None,
             });
+            if row_hovered && close_r.left > t_left {
+                let close_hovered = is_hover(close_r);
+                let (close_bg, close_fg) = if close_hovered {
+                    (
+                        theme::rgba(200, 48, 48, 0.92),
+                        theme::rgba(255, 255, 255, 1.0),
+                    )
+                } else if on_apple_sel {
+                    (theme::rgba(0, 0, 0, 0.22), th.prominent_text)
+                } else if th.is_light {
+                    (theme::rgba(15, 23, 42, 0.08), th.text_muted)
+                } else {
+                    (theme::rgba(255, 255, 255, 0.10), th.text_muted)
+                };
+                surf.fill_rounded_rect(close_r, 5.0, close_bg);
+                surf.draw_text(
+                    ctx,
+                    "×",
+                    close_r,
+                    FontKind::Semi12,
+                    close_fg,
+                    TextAlign::Center,
+                );
+                popup.hits.push(HitRect {
+                    rect: close_r,
+                    action: HitAction::SwitcherCloseWindow(entry.hwnd),
+                    tooltip: Some(
+                        if lang == Lang::Vi {
+                            "Đóng cửa sổ"
+                        } else {
+                            "Close window"
+                        }
+                        .to_string(),
+                    ),
+                });
+            }
         }
         surf.pop_clip();
 
@@ -883,4 +930,44 @@ pub fn render(
     );
 
     let _ = surf.end_and_present(hwnd, win_x, win_y);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::config::Config;
+    use crate::core::state::SwitcherEntry;
+    use crate::surface::LayeredSurface;
+    use crate::ui::types::hit_test;
+
+    #[test]
+    fn hover_row_exposes_close_button_with_hit_priority() {
+        let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+        let state = AppState::new(Config::default());
+        let mut popup = PopupState {
+            surface: LayeredSurface::new(&ctx, 760, 440, 96.0).ok(),
+            switcher_entries: vec![SwitcherEntry {
+                hwnd: 4242,
+                win_id: "4242".into(),
+                process_name: "notepad.exe".into(),
+                title: "Untitled - Notepad".into(),
+                workspace_label: "1".into(),
+                workspace_name: "1".into(),
+                is_displayed: true,
+                is_minimized: false,
+            }],
+            hover_pt: Some((120.0, LIST_TOP + 12.0)),
+            ..Default::default()
+        };
+        render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        let close_hit = popup
+            .hits
+            .iter()
+            .find(|h| matches!(h.action, HitAction::SwitcherCloseWindow(4242)))
+            .expect("expected hover close hit rect");
+        let cx = (close_hit.rect.left + close_hit.rect.right) * 0.5;
+        let cy = (close_hit.rect.top + close_hit.rect.bottom) * 0.5;
+        let top = hit_test(&popup.hits, cx, cy).expect("hit at close button center");
+        assert!(matches!(top.action, HitAction::SwitcherCloseWindow(4242)));
+    }
 }

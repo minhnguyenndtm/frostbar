@@ -9,6 +9,14 @@ use crate::surface::{
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, HitRect};
 
+pub(super) fn bt_strip_height(ctrl: &ControlState) -> f32 {
+    if ctrl.bluetooth == Some(true) && ctrl.bt_devices.iter().any(|d| d.battery.is_some()) {
+        30.0
+    } else {
+        0.0
+    }
+}
+
 pub(super) fn quick_tiles_height(is_apple: bool) -> f32 {
     if is_apple {
         122.0 + 8.0 + 34.0
@@ -246,6 +254,49 @@ pub(super) fn draw_quick_tiles(
         is_apple,
         HitAction::ToggleCaffeine,
     );
+
+    let extra_h = bt_strip_height(ctrl);
+    if extra_h > 0.0 {
+        let strip_top = y + total_h + 6.0;
+        let strip_bot = strip_top + 24.0;
+        let with_bat: Vec<_> = ctrl
+            .bt_devices
+            .iter()
+            .filter(|d| d.battery.is_some())
+            .collect();
+        let max_chips = with_bat.len().min(3);
+        let gap = 6.0;
+        let chip_w = (cw - gap * (max_chips.saturating_sub(1) as f32)) / max_chips.max(1) as f32;
+        for (i, dev) in with_bat.iter().take(3).enumerate() {
+            let Some(pct) = dev.battery else { continue };
+            let cr = D2D_RECT_F {
+                left: mod_x + i as f32 * (chip_w + gap),
+                top: strip_top,
+                right: mod_x + i as f32 * (chip_w + gap) + chip_w,
+                bottom: strip_bot,
+            };
+            let fg = if dev.is_low_battery() {
+                th.accent_danger
+            } else {
+                th.text
+            };
+            if is_apple {
+                surf.draw_glass_control(cr, 12.0, GlassControlStyle::Regular);
+            } else {
+                surf.fill_rounded_rect(cr, 7.0, th.card_bg);
+                surf.stroke_rounded_rect(cr, 7.0, th.border_subtle, 1.0, None);
+            }
+            let icon = icons::bt_device_icon(dev.kind);
+            let txt = format!("{icon} {pct}%");
+            surf.draw_text(ctx, &txt, cr, FontKind::Small10Semi, fg, TextAlign::Center);
+            hits.push(HitRect {
+                rect: cr,
+                action: HitAction::ConsumeClick,
+                tooltip: Some(format!("{} · {pct}%", dev.name)),
+            });
+        }
+        return total_h + extra_h;
+    }
     total_h
 }
 

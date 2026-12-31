@@ -54,6 +54,8 @@ pub struct UiShell {
     anim_timer_active: bool,
     bright_timer_active: bool,
     last_anim_tick: Instant,
+    dodge_rects: Vec<[i32; 4]>,
+    dodge_rects_at: Option<Instant>,
 }
 
 impl UiShell {
@@ -113,6 +115,8 @@ impl UiShell {
             anim_timer_active: false,
             bright_timer_active: false,
             last_anim_tick: Instant::now(),
+            dodge_rects: Vec::new(),
+            dodge_rects_at: None,
         };
         shell.rebuild_bars();
         Ok(shell)
@@ -160,7 +164,10 @@ impl UiShell {
         let sw_changed = old.software_render != fresh.software_render;
         let font_changed = old.font_family != fresh.font_family;
         let hide_changed = old.hide_taskbar != fresh.hide_taskbar;
-        let autohide_changed = old.bar_autohide != fresh.bar_autohide;
+        let autohide_changed = old.bar_autohide != fresh.bar_autohide
+            || old.bar_autohide_mode != fresh.bar_autohide_mode;
+        let media_pref_changed = old.media_preferred_app != fresh.media_preferred_app;
+        let media_pref_next = fresh.media_preferred_app.clone();
         let (_, bad_keys) = crate::wm::hotkeys::compile_keybindings(&fresh.wm.keybindings);
 
         let sched_changed = old.theme_schedule != fresh.theme_schedule;
@@ -168,7 +175,14 @@ impl UiShell {
             self.last_schedule_slot = None;
             None
         } else if sched_changed {
-            let slot = fresh.theme_schedule.current_slot(local_minutes());
+            let win_light = fresh
+                .theme_schedule
+                .is_windows_mode()
+                .then(crate::core::config::read_windows_apps_light_theme)
+                .flatten();
+            let slot = fresh
+                .theme_schedule
+                .effective_slot(local_minutes(), win_light);
             self.last_schedule_slot = slot;
             slot
         } else {
@@ -205,8 +219,17 @@ impl UiShell {
             surf.clear_lens_cache();
         }
 
+        if !fresh.context_rules.battery_calm {
+            crate::surface::set_calm_motion_override(false);
+        }
+        if !fresh.context_rules.pause_on_fullscreen {
+            self.svc.state.set_fullscreen_paused(false);
+        }
         if !fresh.bar_hover_preview {
             self.hide_hover_preview();
+        }
+        if media_pref_changed {
+            self.svc.media.select_session(media_pref_next);
         }
         if font_changed {
             let _ = self.ctx.reload_font(&fresh.font_family);
@@ -219,6 +242,7 @@ impl UiShell {
             self.rebuild_bars();
         } else {
             if autohide_changed {
+                self.invalidate_dodge_cache();
                 self.set_bar_autohide(fresh.bar_autohide);
             } else {
                 self.render_all_bars();

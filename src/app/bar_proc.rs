@@ -368,18 +368,35 @@ pub unsafe extern "system" fn bar_wnd_proc(
                             _ => {}
                         }
                     } else if is_middle {
+                        let new_win = sh
+                            .svc
+                            .state
+                            .config_snapshot()
+                            .bar_middle_click_is_new_window();
                         match action {
-                            HitAction::ToggleBarWindow(win_hwnd)
-                            | HitAction::PinnedBarApp {
-                                hwnd: Some(win_hwnd),
-                                ..
-                            } => {
-                                sh.handle_action(
-                                    HitAction::CloseWindow(win_hwnd),
-                                    Some(mon),
-                                    false,
-                                    true,
-                                );
+                            HitAction::PinnedBarApp { pin_idx, hwnd } => {
+                                if new_win {
+                                    sh.launch_pinned_app(pin_idx);
+                                } else if let Some(win_hwnd) = hwnd {
+                                    sh.handle_action(
+                                        HitAction::CloseWindow(win_hwnd),
+                                        Some(mon),
+                                        false,
+                                        true,
+                                    );
+                                }
+                            }
+                            HitAction::ToggleBarWindow(win_hwnd) => {
+                                if new_win {
+                                    sh.launch_new_window_for_hwnd(win_hwnd);
+                                } else {
+                                    sh.handle_action(
+                                        HitAction::CloseWindow(win_hwnd),
+                                        Some(mon),
+                                        false,
+                                        true,
+                                    );
+                                }
                             }
                             _ => {}
                         }

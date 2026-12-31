@@ -11,6 +11,10 @@ pub fn handle_dirty(flags: usize) {
         if flags & DIRTY_WM != 0 {
             sh.tooltip.hide();
             sh.hide_hover_preview();
+            sh.invalidate_dodge_cache();
+            if sh.svc.state.config_snapshot().bar_autohide {
+                sh.tick_bar_autohide();
+            }
         }
         if flags & (DIRTY_BORDERS | DIRTY_THEME) != 0 {
             sh.sync_borders();

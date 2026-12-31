@@ -194,6 +194,15 @@ pub struct DiskInfo {
     pub total_bytes: u64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpuInfo {
+    pub name: String,
+    pub load_pct: u8,
+    pub vram_used_bytes: u64,
+    pub vram_total_bytes: u64,
+    pub temp_c: Option<i16>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SysInfoState {
     pub cpu_usage: f32,
@@ -201,6 +210,8 @@ pub struct SysInfoState {
     pub mem_used_gb: f32,
     pub mem_total_gb: f32,
     pub history: VecDeque<(u8, u8)>, // (cpu, ram) max 60 samples
+    pub gpus: Vec<GpuInfo>,
+    pub gpu_history: VecDeque<u8>, // active gpu load % max 60 samples
     pub has_battery: bool,
     pub battery_pct: u8,
     pub is_charging: bool,
@@ -336,12 +347,40 @@ pub struct PowerPlan {
     pub active: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BtDeviceKind {
+    Mouse,
+    Keyboard,
+    Headphones,
+    Speaker,
+    Gamepad,
+    Phone,
+    #[default]
+    Other,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BluetoothDevice {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
+    pub battery: Option<u8>,
+    pub kind: BtDeviceKind,
+}
+
+impl BluetoothDevice {
+    pub fn is_low_battery(&self) -> bool {
+        self.battery.is_some_and(|b| b <= 15)
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ControlState {
     pub brightness: Option<u8>,
     pub dark_mode: bool,
     pub dnd: bool,
     pub bluetooth: Option<bool>,
+    pub bt_devices: Vec<BluetoothDevice>,
     pub power_plans: Vec<PowerPlan>,
     pub caffeine: bool,
 }

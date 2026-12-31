@@ -241,12 +241,25 @@ impl UiShell {
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
         let bar_bottom = self.svc.state.bar_is_bottom();
         let media_sessions = if kind == PopupKind::Media {
-            self.svc
+            let count = self
+                .svc
                 .state
                 .media
                 .read()
                 .map(|m| m.sessions.len())
-                .unwrap_or(0)
+                .unwrap_or(0);
+            let has_pref = !self
+                .svc
+                .state
+                .config_snapshot()
+                .media_preferred_app
+                .trim()
+                .is_empty();
+            if has_pref && count >= 1 {
+                count.max(2)
+            } else {
+                count
+            }
         } else {
             0
         };
@@ -648,12 +661,25 @@ impl UiShell {
         }
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
         let media_sessions = if kind == PopupKind::Media {
-            self.svc
+            let count = self
+                .svc
                 .state
                 .media
                 .read()
                 .map(|m| m.sessions.len())
-                .unwrap_or(0)
+                .unwrap_or(0);
+            let has_pref = !self
+                .svc
+                .state
+                .config_snapshot()
+                .media_preferred_app
+                .trim()
+                .is_empty();
+            if has_pref && count >= 1 {
+                count.max(2)
+            } else {
+                count
+            }
         } else {
             0
         };
@@ -697,12 +723,25 @@ impl UiShell {
         };
         let (bar_height, bar_offset_y) = self.svc.state.bar_metrics();
         let media_sessions = if kind == PopupKind::Media {
-            self.svc
+            let count = self
+                .svc
                 .state
                 .media
                 .read()
                 .map(|m| m.sessions.len())
-                .unwrap_or(0)
+                .unwrap_or(0);
+            let has_pref = !self
+                .svc
+                .state
+                .config_snapshot()
+                .media_preferred_app
+                .trim()
+                .is_empty();
+            if has_pref && count >= 1 {
+                count.max(2)
+            } else {
+                count
+            }
         } else {
             0
         };

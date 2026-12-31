@@ -266,6 +266,7 @@ pub fn render(
     let wm = state.wm.read().ok().map(|g| g.clone()).unwrap_or_default();
     let cpu_hist: Vec<u8> = sys.history.iter().map(|&(c, _)| c).collect();
     let mem_hist: Vec<u8> = sys.history.iter().map(|&(_, m)| m).collect();
+    let gpu_hist: Vec<u8> = sys.gpu_history.iter().copied().collect();
 
     let total_wins = wm.total_windows();
     let full_query = crate::ui::ime::effective_query(&popup.sys_query, &popup.sys_ime_comp);
@@ -326,14 +327,15 @@ pub fn render(
         th.border_subtle,
     );
 
-    // Tabs: CPU & RAM | Storage
+    // Tabs: CPU & RAM | GPU | Storage
     let tab_top = 50.0;
     let tab_h = 28.0;
     let tab_gap = 6.0;
-    let tab_w = (w - 24.0 - tab_gap) * 0.5;
+    let tab_w = (w - 24.0 - tab_gap * 2.0) / 3.0;
     let tab_rad = if th.liquid_glass { 10.0 } else { 7.0 };
     for (i, (tab, lbl)) in [
         (SystemTab::Performance, s.sys_tab_perf),
+        (SystemTab::Gpu, s.sys_tab_gpu),
         (SystemTab::Storage, s.sys_tab_storage),
     ]
     .iter()
@@ -519,6 +521,134 @@ pub fn render(
             th.text_muted,
             TextAlign::Right,
         );
+    } else if popup.sys_tab == SystemTab::Gpu {
+        popup.sys_disk_rect = None;
+        popup.sys_disk_max_scroll_y = 0.0;
+
+        let gpu_card = D2D_RECT_F {
+            left: 12.0,
+            top: card_y,
+            right: w - 12.0,
+            bottom: card_y + card_h,
+        };
+        if th.liquid_glass {
+            surf.draw_glass_control(gpu_card, 12.0, GlassControlStyle::Container);
+        } else {
+            surf.fill_rounded_rect(gpu_card, 9.0, th.card_bg);
+            surf.stroke_rounded_rect(gpu_card, 9.0, th.border_subtle, 1.0, None);
+        }
+        if let Some(g) = sys.gpus.first() {
+            let extra = if sys.gpus.len() > 1 {
+                format!(" (+{})", sys.gpus.len() - 1)
+            } else {
+                String::new()
+            };
+            let right_stat = match g.temp_c {
+                Some(t) => format!("{}% · {}°C", g.load_pct, t),
+                None => format!("{}%", g.load_pct),
+            };
+            let stat_w = (ctx.measure_text(&right_stat, FontKind::Val16) + 10.0).max(58.0);
+            let name_right = (gpu_card.right - 10.0 - stat_w).max(gpu_card.left + 60.0);
+            surf.draw_text(
+                ctx,
+                &format!("{}{}", g.name, extra),
+                D2D_RECT_F {
+                    left: gpu_card.left + 10.0,
+                    top: gpu_card.top + 8.0,
+                    right: name_right,
+                    bottom: gpu_card.top + 26.0,
+                },
+                FontKind::Small10Semi,
+                th.text_muted,
+                TextAlign::Left,
+            );
+            surf.draw_text(
+                ctx,
+                &right_stat,
+                D2D_RECT_F {
+                    left: name_right,
+                    top: gpu_card.top + 6.0,
+                    right: gpu_card.right - 10.0,
+                    bottom: gpu_card.top + 28.0,
+                },
+                FontKind::Val16,
+                if g.load_pct > 85 || g.temp_c.is_some_and(|t| t >= 85) {
+                    th.accent_danger
+                } else {
+                    th.text_bright
+                },
+                TextAlign::Right,
+            );
+            surf.draw_sparkline(
+                ctx,
+                D2D_RECT_F {
+                    left: gpu_card.left + 8.0,
+                    top: gpu_card.top + 32.0,
+                    right: gpu_card.right - 8.0,
+                    bottom: gpu_card.bottom - 26.0,
+                },
+                &gpu_hist,
+                th.accent_teal,
+                with_alpha(th.accent_teal, 0.42),
+                with_alpha(th.accent_teal, 0.02),
+            );
+            let vram_pct = if g.vram_total_bytes > 0 {
+                ((g.vram_used_bytes as f64 / g.vram_total_bytes as f64) * 100.0)
+                    .round()
+                    .clamp(0.0, 100.0) as u8
+            } else {
+                0
+            };
+            let vram_txt = format!(
+                "VRAM {}",
+                crate::services::gpu::format_vram_pair(g.vram_used_bytes, g.vram_total_bytes)
+            );
+            surf.draw_text(
+                ctx,
+                &vram_txt,
+                D2D_RECT_F {
+                    left: gpu_card.left + 10.0,
+                    top: gpu_card.bottom - 21.0,
+                    right: gpu_card.right - 10.0,
+                    bottom: gpu_card.bottom - 6.0,
+                },
+                FontKind::Small10,
+                th.text_muted,
+                TextAlign::Left,
+            );
+            let bar_r = D2D_RECT_F {
+                left: gpu_card.left + 145.0,
+                top: gpu_card.bottom - 16.0,
+                right: gpu_card.right - 10.0,
+                bottom: gpu_card.bottom - 11.0,
+            };
+            if bar_r.right > bar_r.left + 20.0 {
+                surf.fill_rounded_rect(bar_r, 2.5, th.slider_track);
+                let bw = bar_r.right - bar_r.left;
+                if vram_pct > 0 {
+                    let fw = (bw * (vram_pct as f32 / 100.0)).max(5.0).min(bw);
+                    surf.fill_rounded_rect(
+                        D2D_RECT_F {
+                            left: bar_r.left,
+                            top: bar_r.top,
+                            right: bar_r.left + fw,
+                            bottom: bar_r.bottom,
+                        },
+                        2.5,
+                        th.accent_teal,
+                    );
+                }
+            }
+        } else {
+            surf.draw_text(
+                ctx,
+                s.gpu_unavailable,
+                gpu_card,
+                FontKind::Small11,
+                th.text_muted,
+                TextAlign::Center,
+            );
+        }
     } else {
         let storage_card = D2D_RECT_F {
             left: 12.0,
@@ -1245,5 +1375,58 @@ impl UiShell {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod gpu_tab_tests {
+    use super::*;
+    use crate::core::config::Config;
+    use crate::core::state::GpuInfo;
+    use crate::surface::LayeredSurface;
+
+    #[test]
+    fn system_tab_cycles_through_three_tabs_and_renders_gpu_offscreen() {
+        assert_eq!(SystemTab::Performance.toggle(), SystemTab::Gpu);
+        assert_eq!(SystemTab::Gpu.toggle(), SystemTab::Storage);
+        assert_eq!(SystemTab::Storage.toggle(), SystemTab::Performance);
+
+        let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+        let state = AppState::new(Config::default());
+        let mut popup = PopupState {
+            surface: LayeredSurface::new(&ctx, 360, 460, 96.0).ok(),
+            sys_tab: SystemTab::Gpu,
+            ..Default::default()
+        };
+        // Empty GPU state renders cleanly.
+        render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        assert!(popup
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, HitAction::SetSystemTab(SystemTab::Gpu))));
+
+        // Populated GPU with and without temperature renders cleanly.
+        if let Ok(mut sys) = state.sysinfo.write() {
+            sys.gpus = vec![GpuInfo {
+                name: "Intel HD Graphics 4400".into(),
+                load_pct: 37,
+                vram_used_bytes: 512 * 1024 * 1024,
+                vram_total_bytes: 2 * 1024 * 1024 * 1024,
+                temp_c: None,
+            }];
+            sys.gpu_history.push_back(20);
+            sys.gpu_history.push_back(37);
+        }
+        popup.hits.clear();
+        render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        if let Ok(mut sys) = state.sysinfo.write() {
+            sys.gpus[0].temp_c = Some(62);
+        }
+        popup.hits.clear();
+        render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+        assert!(popup
+            .hits
+            .iter()
+            .any(|h| matches!(h.action, HitAction::SetSystemTab(SystemTab::Storage))));
     }
 }

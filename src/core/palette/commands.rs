@@ -1100,6 +1100,37 @@ pub(super) fn push_commands(
             });
         }
     }
+    let diag_before = out.len();
+    push_command(
+        out,
+        term,
+        lang,
+        "Copy Diagnostics",
+        "Chép báo cáo chẩn đoán",
+        "diagnostics · debug · info · chan doan · system info",
+        PaletteAction::CopyDiagnostics,
+    );
+    if out.len() == diag_before {
+        if let Some((score, _)) = ["diagnostics", "debug", "chan doan", "system info"]
+            .iter()
+            .find_map(|a| fuzzy_score(term, a))
+        {
+            out.push(PaletteEntry {
+                mode: PaletteMode::Commands,
+                title: if lang == Lang::Vi {
+                    "Chép báo cáo chẩn đoán"
+                } else {
+                    "Copy Diagnostics"
+                }
+                .into(),
+                subtitle: "diagnostics · debug · info · chan doan · system info".into(),
+                badge: "CMD".into(),
+                action: PaletteAction::CopyDiagnostics,
+                score,
+                match_indices: Vec::new(),
+            });
+        }
+    }
     let clear_all = lower_term.contains("all");
     push_command(
         out,

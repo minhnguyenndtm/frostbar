@@ -41,6 +41,8 @@ struct BarSysSnapshot {
     net_kind: NetworkKind,
     net_ssid: String,
     wifi_bucket: u8,
+    gpu_pct: u8,
+    gpu_temp_c: Option<i16>,
     mic_in_use: bool,
     cam_in_use: bool,
 }
@@ -248,6 +250,7 @@ pub fn spawn(state: Arc<AppState>) {
             let mut last_bar: Option<BarSysSnapshot> = None;
             let mut best_if_idx: Option<u32> = None;
             let mut prev_if: Option<(Option<u32>, u64, u64, Instant)> = None;
+            let mut gpu_sampler = crate::services::gpu::GpuSampler::default();
 
             loop {
                 let (idle, kernel, user) = read_system_times();
@@ -265,7 +268,30 @@ pub fn spawn(state: Arc<AppState>) {
                 };
 
                 let (mem_pct, used_gb, total_gb) = read_memory();
-                let (has_bat, bat_pct, charging, bat_secs_left) = read_battery();
+                let (has_bat, bat_pct, charging, bat_secs_left, on_battery_or_saver) =
+                    read_battery();
+                let cfg = state.config_snapshot();
+                let ctx_rules = cfg.context_rules;
+                let want_gpu = (cfg.bar_modules.gpu || state.is_system_popup_open())
+                    && !state.is_fullscreen_paused();
+                let gpus_opt = if want_gpu {
+                    Some(gpu_sampler.sample(true, ""))
+                } else {
+                    gpu_sampler.rest();
+                    None
+                };
+                crate::surface::set_calm_motion_override(should_calm_on_battery(
+                    ctx_rules.battery_calm,
+                    on_battery_or_saver,
+                ));
+                if ctx_rules.pause_on_fullscreen {
+                    if tick.is_multiple_of(2) {
+                        let fs = query_fullscreen_notification_state();
+                        state.set_fullscreen_paused(fs);
+                    }
+                } else {
+                    state.set_fullscreen_paused(false);
+                }
                 let net_opt = if tick.is_multiple_of(3) {
                     let (kind, ssid, sig, idx) = read_network(&mut wlan, &mut net_buf);
                     best_if_idx = idx;
@@ -314,6 +340,37 @@ pub fn spawn(state: Arc<AppState>) {
                     None
                 };
 
+                let bt_on = state.control.read().ok().and_then(|c| c.bluetooth) == Some(true);
+                if !bt_on {
+                    let cleared = state.control.write().ok().is_some_and(|mut c| {
+                        if c.bt_devices.is_empty() {
+                            false
+                        } else {
+                            c.bt_devices.clear();
+                            true
+                        }
+                    });
+                    if cleared {
+                        state.notify(crate::core::state::DIRTY_SYSSTATE);
+                    }
+                } else if (cfg.bar_modules.bluetooth_battery || state.is_control_popup_open())
+                    && (tick.is_multiple_of(30)
+                        || (state.is_control_popup_open() && tick.is_multiple_of(5)))
+                {
+                    let next_bt = crate::services::bluetooth::query_bluetooth_devices();
+                    let changed = state.control.write().ok().is_some_and(|mut c| {
+                        if c.bt_devices != next_bt {
+                            c.bt_devices = next_bt;
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if changed {
+                        state.notify(crate::core::state::DIRTY_SYSSTATE);
+                    }
+                }
+
                 let cur_bar = if let Ok(mut s) = state.sysinfo.write() {
                     s.cpu_usage = cpu;
                     s.mem_usage = mem_pct;
@@ -338,6 +395,14 @@ pub fn spawn(state: Arc<AppState>) {
                     if let Some(disks) = disks_opt {
                         s.disks = disks;
                     }
+                    if let Some(gpus) = gpus_opt {
+                        let primary_load = gpus.first().map_or(0, |g| g.load_pct);
+                        s.gpu_history.push_back(primary_load);
+                        if s.gpu_history.len() > 60 {
+                            s.gpu_history.pop_front();
+                        }
+                        s.gpus = gpus;
+                    }
                     if let Some((mic_apps, cam_apps)) = privacy_opt {
                         s.mic_in_use = !mic_apps.is_empty();
                         s.mic_apps = mic_apps;
@@ -353,6 +418,16 @@ pub fn spawn(state: Arc<AppState>) {
                         net_kind: s.net_kind,
                         net_ssid: s.net_ssid.clone(),
                         wifi_bucket: wifi_signal_bucket(s.wifi_signal),
+                        gpu_pct: if cfg.bar_modules.gpu {
+                            s.gpus.first().map_or(0, |g| g.load_pct)
+                        } else {
+                            0
+                        },
+                        gpu_temp_c: if cfg.bar_modules.gpu {
+                            s.gpus.first().and_then(|g| g.temp_c)
+                        } else {
+                            None
+                        },
                         mic_in_use: s.mic_in_use,
                         cam_in_use: s.cam_in_use,
                     })
@@ -410,20 +485,48 @@ fn read_memory() -> (f32, f32, f32) {
     (0.0, 0.0, 0.0)
 }
 
-fn read_battery() -> (bool, u8, bool, Option<u32>) {
+/// Returns `true` when calm-motion override should activate for battery/saver context.
+pub const fn should_calm_on_battery(enabled: bool, on_battery_or_saver: bool) -> bool {
+    enabled && on_battery_or_saver
+}
+
+/// Returns `true` for Win32 `QUERY_USER_NOTIFICATION_STATE` values that indicate
+/// fullscreen/busy/presentation mode (`QUNS_BUSY=2`, `QUNS_RUNNING_D3D_FULL_SCREEN=3`, `QUNS_PRESENTATION_MODE=4`).
+pub const fn is_fullscreen_notification_state(state_raw: i32) -> bool {
+    matches!(state_raw, 2..=4)
+}
+
+fn query_fullscreen_notification_state() -> bool {
+    use windows::Win32::UI::Shell::SHQueryUserNotificationState;
+    unsafe {
+        SHQueryUserNotificationState()
+            .map(|q| is_fullscreen_notification_state(q.0))
+            .unwrap_or(false)
+    }
+}
+
+fn read_battery() -> (bool, u8, bool, Option<u32>, bool) {
     let mut sps = SYSTEM_POWER_STATUS::default();
     unsafe {
         if GetSystemPowerStatus(&mut sps).is_ok() {
+            let saver = sps.SystemStatusFlag == 1;
             // 128 = no system battery, 255 = unknown
             if sps.BatteryFlag & 128 != 0 || sps.BatteryLifePercent == 255 {
-                return (false, 0, false, None);
+                return (false, 0, false, None, saver);
             }
             let charging = sps.ACLineStatus == 1 || (sps.BatteryFlag & 8 != 0);
+            let on_battery_or_saver = sps.ACLineStatus == 0 || saver;
             let secs_left = parse_battery_life_secs(sps.BatteryLifeTime, charging);
-            return (true, sps.BatteryLifePercent.min(100), charging, secs_left);
+            return (
+                true,
+                sps.BatteryLifePercent.min(100),
+                charging,
+                secs_left,
+                on_battery_or_saver,
+            );
         }
     }
-    (false, 0, false, None)
+    (false, 0, false, None, false)
 }
 
 fn read_network(
@@ -1069,5 +1172,18 @@ mod tests {
     fn read_consent_store_smoke_does_not_panic() {
         let _ = read_consent_store_active_apps("microphone");
         let _ = read_consent_store_active_apps("webcam");
+    }
+
+    #[test]
+    fn context_rules_helpers_match_expected_states() {
+        assert!(!should_calm_on_battery(false, true));
+        assert!(!should_calm_on_battery(true, false));
+        assert!(should_calm_on_battery(true, true));
+
+        assert!(!is_fullscreen_notification_state(1)); // QUNS_NOT_PRESENT
+        assert!(is_fullscreen_notification_state(2)); // QUNS_BUSY
+        assert!(is_fullscreen_notification_state(3)); // QUNS_RUNNING_D3D_FULL_SCREEN
+        assert!(is_fullscreen_notification_state(4)); // QUNS_PRESENTATION_MODE
+        assert!(!is_fullscreen_notification_state(5)); // QUNS_ACCEPTS_NOTIFICATIONS
     }
 }

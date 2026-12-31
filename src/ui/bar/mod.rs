@@ -248,6 +248,114 @@ pub fn autohide_present_params_for_edge(
     (offset_y, alpha)
 }
 
+/// Computes the physical screen rect `[left, top, right, bottom]` occupied by the bar strip.
+pub fn monitor_bar_strip_rect(
+    mon: &crate::ui::MonitorInfo,
+    bar_height: i32,
+    bar_offset_y: i32,
+    bar_bottom: bool,
+) -> [i32; 4] {
+    let band_px = crate::surface::scale_px((bar_height + bar_offset_y).max(1), mon.dpi);
+    if bar_bottom {
+        [
+            mon.left,
+            mon.bottom.saturating_sub(band_px),
+            mon.right,
+            mon.bottom,
+        ]
+    } else {
+        [
+            mon.left,
+            mon.top,
+            mon.right,
+            mon.top.saturating_add(band_px),
+        ]
+    }
+}
+
+/// Returns `true` when two `[left, top, right, bottom]` rects share positive overlap area.
+pub const fn rects_intersect(a: [i32; 4], b: [i32; 4]) -> bool {
+    a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+}
+
+/// Returns `true` if any window rect overlaps `bar_rect`.
+pub fn any_window_overlaps_bar(bar_rect: [i32; 4], window_rects: &[[i32; 4]]) -> bool {
+    window_rects.iter().any(|&wr| rects_intersect(bar_rect, wr))
+}
+
+/// Enumerates visible, non-minimized, non-cloaked top-level app window rects (excluding FrostBar and shell chrome).
+pub fn collect_visible_window_rects() -> Vec<[i32; 4]> {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
+    use windows::Win32::System::Threading::GetCurrentProcessId;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible,
+    };
+
+    struct Ctx {
+        own_pid: u32,
+        out: Vec<[i32; 4]>,
+    }
+
+    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &mut *(lp.0 as *mut Ctx);
+        if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == ctx.own_pid {
+            return BOOL(1);
+        }
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        if cloaked != 0 {
+            return BOOL(1);
+        }
+        let mut cls_buf = [0u16; 64];
+        let cls_len = GetClassNameW(hwnd, &mut cls_buf);
+        if cls_len > 0 {
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]);
+            if matches!(
+                cls.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return BOOL(1);
+            }
+        }
+        let mut rc = RECT::default();
+        let ok = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut rc as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_ok()
+            || GetWindowRect(hwnd, &mut rc).is_ok();
+        if ok && rc.right - rc.left > 1 && rc.bottom - rc.top > 1 {
+            ctx.out.push([rc.left, rc.top, rc.right, rc.bottom]);
+        }
+        BOOL(1)
+    }
+
+    let mut ctx = Ctx {
+        own_pid: unsafe { GetCurrentProcessId() },
+        out: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.out
+}
+
 pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
     let th = theme::active();
     let lang = state.lang();
@@ -288,8 +396,12 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         .ok()
         .map(|m| m.clone())
         .unwrap_or_default();
-    let bt_on = state.control.read().ok().and_then(|c| c.bluetooth);
-    let caffeine_on = state.control.read().ok().is_some_and(|c| c.caffeine);
+    let (bt_on, caffeine_on, bt_devices) = state
+        .control
+        .read()
+        .ok()
+        .map(|c| (c.bluetooth, c.caffeine, c.bt_devices.clone()))
+        .unwrap_or((None, false, Vec::new()));
     let tray_items = state
         .tray
         .read()
@@ -391,6 +503,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         bw,
         s,
         &sys,
+        &bt_devices,
         audio_def.as_ref(),
         tray_count,
         caffeine_on,
@@ -709,6 +822,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                 sys: &sys,
                 audio_def: audio_def.as_ref(),
                 bt_on,
+                bt_devices: &bt_devices,
                 caffeine_on,
                 tray_items: &tray_items,
                 tray_bmps: &tray_bmps,
@@ -723,9 +837,13 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                 net_w: rm.net_w,
                 cpu_txt: &rm.cpu_txt,
                 ram_txt: &rm.ram_txt,
+                gpu_txt: &rm.gpu_txt,
+                bt_bat_txt: &rm.bt_bat_txt,
                 bat_txt: &rm.bat_txt,
                 cpu_w: rm.cpu_w,
                 ram_w: rm.ram_w,
+                gpu_w: rm.gpu_w,
+                bt_bat_w: rm.bt_bat_w,
                 bat_w: rm.bat_w,
                 right_rect,
                 pad_x,
@@ -824,4 +942,41 @@ pub fn render_viz_only(state: &AppState, bw: &mut BarWindow) -> bool {
         let _ = surf.end_and_present(bw.hwnd, bar_x, win_y);
     });
     true
+}
+
+#[cfg(test)]
+mod dodge_tests {
+    use super::*;
+
+    fn mon(left: i32, top: i32, right: i32, bottom: i32, dpi: f32) -> crate::ui::MonitorInfo {
+        crate::ui::MonitorInfo {
+            device_name: "DISPLAY1".into(),
+            left,
+            top,
+            right,
+            bottom,
+            is_primary: true,
+            dpi,
+        }
+    }
+
+    #[test]
+    fn strip_rect_and_overlap_handle_edges_dpi_and_signed_coords() {
+        let m_top = mon(-1080, -1080, 840, 0, 120.0); // 125% scale: 38 * 1.25 = 48px
+        let bar_top = monitor_bar_strip_rect(&m_top, 32, 6, false);
+        assert_eq!(bar_top, [-1080, -1080, 840, -1032]);
+        assert!(!any_window_overlaps_bar(bar_top, &[[-500, -1032, 0, -200]]));
+        assert!(any_window_overlaps_bar(bar_top, &[[-500, -1040, 0, -200]]));
+        // Window on another monitor does not overlap.
+        assert!(!any_window_overlaps_bar(
+            bar_top,
+            &[[900, -1080, 1600, -500]]
+        ));
+
+        let m_bot = mon(0, 0, 1920, 1080, 96.0);
+        let bar_bot = monitor_bar_strip_rect(&m_bot, 32, 6, true);
+        assert_eq!(bar_bot, [0, 1042, 1920, 1080]);
+        assert!(!any_window_overlaps_bar(bar_bot, &[[100, 100, 800, 1042]]));
+        assert!(any_window_overlaps_bar(bar_bot, &[[100, 100, 800, 1050]]));
+    }
 }

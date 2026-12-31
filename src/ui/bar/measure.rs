@@ -30,9 +30,13 @@ pub(super) struct RightMeasure {
     pub net_w: f32,
     pub cpu_txt: String,
     pub ram_txt: String,
+    pub gpu_txt: String,
+    pub bt_bat_txt: String,
     pub bat_txt: String,
     pub cpu_w: f32,
     pub ram_w: f32,
+    pub gpu_w: f32,
+    pub bt_bat_w: f32,
     pub bat_w: f32,
     pub tray_strip_w: f32,
     pub tray_gap_extra: f32,
@@ -241,6 +245,7 @@ pub(super) fn measure_right(
     bw: &mut BarWindow,
     s: &crate::core::i18n::Strings,
     sys: &SysInfoState,
+    bt_devices: &[crate::core::state::BluetoothDevice],
     audio_def: Option<&AudioDevice>,
     tray_count: usize,
     caffeine_on: bool,
@@ -290,6 +295,26 @@ pub(super) fn measure_right(
     };
     let ram_w = if mods.ram {
         14.0 + 4.0 + ctx.measure_text(&ram_txt, FontKind::Regular12) + 6.0
+    } else {
+        0.0
+    };
+    let gpu_txt = sys
+        .gpus
+        .first()
+        .map(|g| format!("{}%", g.load_pct))
+        .unwrap_or_default();
+    let gpu_w = if mods.gpu && !gpu_txt.is_empty() {
+        14.0 + 4.0 + ctx.measure_text(&gpu_txt, FontKind::Regular12) + 6.0
+    } else {
+        0.0
+    };
+    let bt_bat_txt = bt_devices
+        .iter()
+        .find_map(|d| d.battery)
+        .map(|p| format!("{p}%"))
+        .unwrap_or_default();
+    let bt_bat_w = if mods.bluetooth_battery && !bt_bat_txt.is_empty() {
+        14.0 + 4.0 + ctx.measure_text(&bt_bat_txt, FontKind::Regular12) + 6.0
     } else {
         0.0
     };
@@ -353,7 +378,7 @@ pub(super) fn measure_right(
 
     let mut status_count = 0usize;
     let mut status_sum = 0.0f32;
-    for sw in [vol_w, net_w, cpu_w, ram_w, bat_w] {
+    for sw in [vol_w, net_w, cpu_w, ram_w, gpu_w, bt_bat_w, bat_w] {
         if sw > 0.0 {
             status_sum += sw;
             status_count += 1;
@@ -391,9 +416,13 @@ pub(super) fn measure_right(
         net_w,
         cpu_txt,
         ram_txt,
+        gpu_txt,
+        bt_bat_txt,
         bat_txt,
         cpu_w,
         ram_w,
+        gpu_w,
+        bt_bat_w,
         bat_w,
         tray_strip_w,
         tray_gap_extra,

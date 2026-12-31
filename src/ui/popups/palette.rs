@@ -52,6 +52,7 @@ fn palette_fallback_icon(entry: &crate::core::palette::PaletteEntry) -> &'static
         },
         PaletteAction::EmptyRecycleBin => theme::icons::CLOSE,
         PaletteAction::OpenConfig => theme::icons::COG,
+        PaletteAction::CopyDiagnostics => theme::icons::BOLT,
         _ => theme::icons::BOLT,
     }
 }

@@ -104,6 +104,25 @@ impl UiShell {
         self.render_popup();
     }
 
+    pub fn switcher_close_hwnd(&mut self, hwnd: isize) {
+        if self.popup.kind != Some(PopupKind::Switcher) {
+            return;
+        }
+        let Some(real_idx) = self
+            .popup
+            .switcher_entries
+            .iter()
+            .position(|e| e.hwnd == hwnd)
+        else {
+            return;
+        };
+        self.svc.actions.send(SysAction::CloseWindow(hwnd));
+        let _ = remove_switcher_entry(&mut self.popup.switcher_entries, real_idx);
+        let new_len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
+        self.popup.switcher_selected = self.popup.switcher_selected.min(new_len.saturating_sub(1));
+        self.render_popup();
+    }
+
     pub fn on_switcher_filter_changed(&mut self) {
         self.popup.switcher_selected = 0;
         self.render_popup();
@@ -423,6 +442,16 @@ impl UiShell {
             PaletteAction::OpenConfig => {
                 let path = crate::core::config::Config::config_path();
                 self.svc.actions.send(SysAction::LaunchPath(path));
+            }
+            PaletteAction::CopyDiagnostics => {
+                let report = crate::core::diagnostics::collect_diagnostics(&self.svc.state);
+                self.copy_clipboard_key(report);
+                let msg = if self.svc.state.lang() == crate::core::i18n::Lang::Vi {
+                    "Đã chép báo cáo chẩn đoán"
+                } else {
+                    "Diagnostics copied"
+                };
+                self.svc.state.set_toast(msg, false, 1800);
             }
             PaletteAction::ClearClipboard { include_pinned } => {
                 self.svc.state.clear_clipboard_history(include_pinned);

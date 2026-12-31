@@ -78,7 +78,11 @@ pub fn spawn(state: Arc<AppState>) -> MediaSender {
                 GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
                     .ok()
                     .and_then(|op| op.get().ok());
-            let mut preferred_session_id: Option<String> = None;
+            let initial_pref = state.config_snapshot().media_preferred_app;
+            let mut preferred_session_id: Option<String> = {
+                let t = initial_pref.trim();
+                (!t.is_empty()).then(|| t.to_string())
+            };
             let mut art_cache = ArtCache::default();
 
             loop {
@@ -141,7 +145,10 @@ pub fn spawn(state: Arc<AppState>) -> MediaSender {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
                 let mut handle_cmd = |cmd: MediaCmd| match cmd {
-                    MediaCmd::SelectSession(id) => preferred_session_id = Some(id),
+                    MediaCmd::SelectSession(id) => {
+                        let t = id.trim();
+                        preferred_session_id = (!t.is_empty()).then(|| t.to_string());
+                    }
                     MediaCmd::Refresh => {}
                     other => dispatch_cmd(&manager_opt, preferred_session_id.as_deref(), other),
                 };
@@ -185,6 +192,34 @@ pub(super) fn session_is_playing(sess: &MediaSession) -> bool {
         .is_ok_and(|s| s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
 }
 
+/// Resolves which session index to activate given available session IDs,
+/// an optional preferred app ID (matched case-insensitively by ID or friendly label),
+/// and the fallback index (playing or Windows default session).
+pub fn resolve_preferred_session_index(
+    session_ids: &[&str],
+    preferred: Option<&str>,
+    fallback_idx: Option<usize>,
+) -> Option<usize> {
+    if session_ids.is_empty() {
+        return None;
+    }
+    if let Some(pref) = preferred.map(str::trim).filter(|p| !p.is_empty()) {
+        if let Some(i) = session_ids
+            .iter()
+            .position(|id| id.eq_ignore_ascii_case(pref))
+        {
+            return Some(i);
+        }
+        if let Some(i) = session_ids
+            .iter()
+            .position(|id| friendly_app_label(id).eq_ignore_ascii_case(pref))
+        {
+            return Some(i);
+        }
+    }
+    fallback_idx.filter(|&i| i < session_ids.len()).or(Some(0))
+}
+
 /// Prefer the explicitly selected session, then any playing session, then the
 /// current OS session, and finally the first available session.
 pub(super) fn choose_active_session(
@@ -192,20 +227,31 @@ pub(super) fn choose_active_session(
     preferred_session_id: Option<&str>,
     sessions: &[MediaSession],
 ) -> Option<MediaSession> {
-    if let Some(pref) = preferred_session_id {
-        if let Some(sess) = sessions.iter().find(|s| session_id(s) == pref) {
-            return Some(sess.clone());
-        }
+    if sessions.is_empty() {
+        return manager_opt
+            .as_ref()
+            .and_then(|mgr| mgr.GetCurrentSession().ok());
     }
-    if let Some(sess) = sessions.iter().find(|s| session_is_playing(s)) {
-        return Some(sess.clone());
-    }
-    if let Some(mgr) = manager_opt.as_ref() {
-        if let Ok(current) = mgr.GetCurrentSession() {
-            return Some(current);
-        }
-    }
-    sessions.first().cloned()
+    let ids: Vec<String> = sessions.iter().map(session_id).collect();
+    let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let playing_idx = sessions.iter().position(session_is_playing);
+    let current_idx = if playing_idx.is_none() {
+        manager_opt
+            .as_ref()
+            .and_then(|mgr| mgr.GetCurrentSession().ok())
+            .and_then(|cur| {
+                let cid = session_id(&cur);
+                ids.iter().position(|id| id == &cid)
+            })
+    } else {
+        None
+    };
+    let idx = resolve_preferred_session_index(
+        &id_refs,
+        preferred_session_id,
+        playing_idx.or(current_idx),
+    )?;
+    sessions.get(idx).cloned()
 }
 
 fn active_session(
@@ -371,5 +417,38 @@ mod tests {
         assert_eq!(ticks_to_ms(0), 0);
         assert_eq!(ticks_to_ms(10_000), 1);
         assert_eq!(ticks_to_ms(12_345_678), 1234);
+    }
+
+    #[test]
+    fn resolve_preferred_session_prefers_match_and_falls_back() {
+        let sessions = ["chrome.exe", "Spotify.exe"];
+        assert_eq!(
+            resolve_preferred_session_index(&sessions, Some("spotify.exe"), Some(0)),
+            Some(1)
+        );
+        assert_eq!(
+            resolve_preferred_session_index(&sessions, Some("spotify"), Some(0)),
+            Some(1)
+        );
+        // Preferred app closed -> fallback to Windows default / playing index.
+        let only_chrome = ["chrome.exe"];
+        assert_eq!(
+            resolve_preferred_session_index(&only_chrome, Some("Spotify.exe"), Some(0)),
+            Some(0)
+        );
+        // Reopened -> picks preferred again automatically.
+        assert_eq!(
+            resolve_preferred_session_index(&sessions, Some("Spotify.exe"), Some(0)),
+            Some(1)
+        );
+        // Auto mode follows fallback.
+        assert_eq!(
+            resolve_preferred_session_index(&sessions, None, Some(0)),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_preferred_session_index(&[], Some("Spotify.exe"), None),
+            None
+        );
     }
 }
