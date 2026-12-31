@@ -592,4 +592,50 @@ mod switcher_close_tests {
             );
         }
     }
+
+    #[test]
+    fn kb22_kb23_hook_predicate_sequences() {
+        let alt = Modifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let alt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        };
+        let win = Modifiers {
+            lwin: true,
+            ..Default::default()
+        };
+
+        // KB-2.3: holding Alt+Tab activates switcher (Alt+Shift+Tab steps back),
+        // then switching to another popup clears switcher_active so releasing Alt won't commit.
+        for (vk, mods, expected) in [
+            (0x20, alt, WmCommand::OpenPalette),
+            (b'N' as u32, alt, WmCommand::OpenNotes),
+            (0xBC, alt, WmCommand::OpenQuickSettings),
+            (b'V' as u32, alt_shift, WmCommand::OpenClipboard),
+            (0x09, alt_shift, WmCommand::OpenOverview),
+        ] {
+            assert!(should_intercept_alt_tab(alt_shift, true, true, true, false));
+            let cmd = match_hotkey_ext(vk, mods, false, false, false, 5.0, "wt", None)
+                .expect("expected popup command");
+            assert_eq!(cmd, expected);
+            assert!(should_clear_switcher_on_cmd(&cmd));
+            assert!(!should_intercept_alt_tab(
+                alt_shift, true, true, false, false
+            ));
+        }
+
+        // KB-2.2: popup_open bypasses all modal flags while Win+V remains active when opted in.
+        assert_eq!(
+            effective_modal_flags(true, true, true, 2),
+            (false, false, 0)
+        );
+        assert!(is_clipboard_win_v_trigger(0x56, win, true, false));
+        // Paused blocks both Alt+Tab interception and Win+V even on 0 Desk.
+        assert!(!should_intercept_alt_tab(alt, true, true, true, true));
+        assert!(!is_clipboard_win_v_trigger(0x56, win, true, true));
+    }
 }

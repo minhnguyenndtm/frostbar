@@ -295,10 +295,9 @@ fn apply_op(tree: &mut WmTree, cfg: &mut WmConfig, op: FuzzOp) {
             tree.focus_workspace(&n.to_string());
         }
         FuzzOp::MoveToWs(h, n, f) => {
-            // KNOWN PRODUCTION BUG (see `known_bug_scratchpad_window_moved_to_workspace`):
-            // `move_window_to_workspace` does not reject scratchpad windows, so the
-            // window ends up in both the scratchpad and a workspace. Skip such ops
-            // here until the production bug is fixed; the regression test is ignored.
+            // `move_window_to_workspace` detaches scratchpad windows (see
+            // `known_bug_scratchpad_window_moved_to_workspace`); keep fuzz ops
+            // scoped to workspace windows here so scratchpad state stays predictable.
             if !tree.scratchpad.contains(&h) {
                 tree.move_window_to_workspace(h, &n.to_string(), f);
             }

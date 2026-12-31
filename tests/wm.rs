@@ -18,4 +18,5 @@ mod wm {
     mod ux_v06;
     mod v07_features;
     mod v09_wave2;
+    mod wm_hook_popup;
 }
