@@ -154,7 +154,7 @@ See [presets/config.example.json](./presets/config.example.json):
 | `clipboard_history` / `clipboard_history_limit` / `clipboard_win_v` | bool / num / bool | `false` / `20` / `false` | RAM-only clipboard history (`text`, colors, `CF_HDROP` files, `PNG`/`CF_DIB` images) and opt-in `Win+V` capture |
 | `pomodoro` / `custom_pill` | object | disabled | Opt-in Pomodoro focus timer pill and single custom info pill (`file_path` or `command`) |
 | `software_render` | bool | `false` | Opt-in Direct2D WARP software rendering (auto-fallback still active if HW D2D fails) |
-| `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer *(restart required on change)* |
+| `visualizer_enabled` | bool | `true` | Enable WASAPI loopback audio visualizer *(hot-toggle supported)* |
 | `show_workspace_window_count` | bool | `false` | Show window count next to non-empty workspace labels on the bar |
 | `workspace_app_icons` | bool | `false` | Show dynamic Nerd Font app icons inside non-empty workspace pills |
 | `palette` | object | Google `search_url`, empty lists | `search_url` (`{query}`), `snippets`, `bookmarks` (`name`, `url`, `keyword`), single-pass `aliases`, and `custom_commands` (`name`, `command`, `subtitle`, `admin`) |
@@ -185,7 +185,7 @@ Pin workspaces using `"primary"`, `"secondary"`, a monitor index (`"0"`, `"1"`),
 }
 ```
 
-Changes to `config.json` auto-reload within ~2 seconds (or press `Alt + Shift + R` immediately). Invalid JSON keeps the previous active settings and shows an error toast. Changing `visualizer_enabled` requires a restart.
+Changes to `config.json` auto-reload within ~2 seconds (or press `Alt + Shift + R` immediately). Invalid JSON keeps the previous active settings and shows an error toast. `visualizer_enabled` hot-toggles immediately without restarting.
 
 Window rules can be declared in `wm.rules` (first match wins, evaluated before built-in ignore/floating lists). Workspace layout modes, managed windows (workspace + floating state), and scratchpad membership are saved atomically to `%LOCALAPPDATA%\frostbar\session.json` on clean exit and restored on the next launch for windows that are still open.
 

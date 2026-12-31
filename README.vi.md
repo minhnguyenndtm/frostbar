@@ -155,7 +155,7 @@ Xem file mẫu tại [presets/config.example.json](./presets/config.example.json
 | `clipboard_history` / `clipboard_history_limit` / `clipboard_win_v` | bool / num / bool | `false` / `20` / `false` | Lịch sử clipboard trong RAM (chữ, màu, tệp `CF_HDROP`, ảnh `PNG`/`CF_DIB`) và opt-in bắt `Win+V` |
 | `pomodoro` / `custom_pill` | object | tắt | Opt-in pill đếm giờ Pomodoro và 1 pill thông tin tùy biến (`file_path` hoặc `command`) |
 | `software_render` | bool | `false` | Opt-in vẽ Direct2D phần mềm (WARP); tự fallback khi HW D2D lỗi |
-| `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI *(cần khởi động lại khi đổi)* |
+| `visualizer_enabled` | bool | `true` | Bật/tắt sóng nhạc WASAPI *(hỗ trợ bật/tắt nóng)* |
 | `show_workspace_window_count` | bool | `false` | Hiện số cửa sổ cạnh tên workspace trên thanh bar |
 | `workspace_app_icons` | bool | `false` | Hiện icon Nerd Font của ứng dụng bên trong pill workspace |
 | `palette` | object | Google `search_url`, danh sách rỗng | `search_url` (`{query}`), `snippets`, `bookmarks` (`name`, `url`, `keyword`), `aliases` mở rộng 1 lượt, và `custom_commands` (`name`, `command`, `subtitle`, `admin`) |
@@ -186,7 +186,7 @@ Hỗ trợ `"primary"`, `"secondary"`, chỉ số màn hình (`"0"`, `"1"`), ho�
 }
 ```
 
-Thay đổi `config.json` tự động tải lại trong ~2 giây (hoặc nhấn `Alt + Shift + R` ngay). Nếu JSON lỗi, `frostbar` giữ nguyên cấu hình đang chạy và hiện toast cảnh báo. Đổi `visualizer_enabled` cần khởi động lại.
+Thay đổi `config.json` tự động tải lại trong ~2 giây (hoặc nhấn `Alt + Shift + R` ngay). Nếu JSON lỗi, `frostbar` giữ nguyên cấu hình đang chạy và hiện toast cảnh báo. `visualizer_enabled` bật/tắt nóng ngay lập tức không cần khởi động lại.
 
 Có thể khai báo rule cửa sổ trong `wm.rules` (khớp đầu tiên thắng, ưu tiên trước danh sách ignore/floating mặc định). Chế độ layout, cửa sổ đang quản lý (workspace + floating) và scratchpad được lưu nguyên tử vào `%LOCALAPPDATA%\frostbar\session.json` khi thoát sạch và khôi phục ở lần chạy kế tiếp cho các cửa sổ còn mở.
 
