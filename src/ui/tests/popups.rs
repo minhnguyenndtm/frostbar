@@ -4280,3 +4280,450 @@ fn should_show_toast_osd_filters_popups_grace_and_audio_duplicates() {
         }
     }
 }
+
+#[test]
+fn popup_toast_pixel_bounds_no_bleed_and_accent_en_vi_frost_and_liquid_glass() {
+    use crate::core::config::Config;
+    use crate::core::palette::{PaletteAction, PaletteEntry, PaletteMode};
+    use crate::core::state::{AppState, MediaSessionSummary, MediaState};
+    use crate::services::wallpapers::WallpaperManager;
+    use crate::ui::popups::{
+        calendar, cheatsheet, clipboard, common, control, media, notes, overview, palette,
+        settings, system, wallpapers,
+    };
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+
+    let diff_count_outside = |base: &LayeredSurface,
+                              with_toast: &LayeredSurface,
+                              safe_top: i32,
+                              safe_bot: i32,
+                              tr: (i32, i32)|
+     -> usize {
+        let mut diffs = 0usize;
+        for y in 0..base.phys_height {
+            for x in 0..base.phys_width {
+                let outside_y = y <= safe_top || y >= safe_bot;
+                let outside_x = x <= tr.0 || x >= tr.1;
+                if (outside_y || outside_x) && base.pixel_bgra(x, y) != with_toast.pixel_bgra(x, y)
+                {
+                    diffs += 1;
+                }
+            }
+        }
+        diffs
+    };
+
+    let diff_count_inside = |base: &LayeredSurface,
+                             with_toast: &LayeredSurface,
+                             tr_l: i32,
+                             tr_t: i32,
+                             tr_r: i32,
+                             tr_b: i32|
+     -> usize {
+        let mut diffs = 0usize;
+        for y in tr_t.max(0)..tr_b.min(base.phys_height) {
+            for x in tr_l.max(0)..tr_r.min(base.phys_width) {
+                if base.pixel_bgra(x, y) != with_toast.pixel_bgra(x, y) {
+                    diffs += 1;
+                }
+            }
+        }
+        diffs
+    };
+
+    let cases = [
+        ("frost", Lang::En, false, "Settings saved & schedule synced"),
+        (
+            "frost",
+            Lang::Vi,
+            true,
+            "Lỗi config.json: không tìm thấy micro mặc định — vui lòng kiểm tra",
+        ),
+        (
+            "liquid-glass",
+            Lang::En,
+            true,
+            "Configuration reload failed: invalid hotkey mapping detected",
+        ),
+        (
+            "liquid-glass",
+            Lang::Vi,
+            false,
+            "Đã lưu ghi chú tiếng Việt ă â đ ê ô ơ ư thành công",
+        ),
+    ];
+
+    let empty_wp_dir = std::env::temp_dir()
+        .join("frostbar-t03-no-wallpapers")
+        .to_string_lossy()
+        .into_owned();
+
+    // (label, kind, lw, lh, populated, safe_top_override, safe_bot_override)
+    let specs = &[
+        ("notes", PopupKind::Notes, 480, 420, true, None, None),
+        ("palette", PopupKind::Palette, 560, 400, true, None, None),
+        ("settings", PopupKind::Settings, 520, 540, false, None, None),
+        (
+            "clipboard",
+            PopupKind::Clipboard,
+            480,
+            440,
+            false,
+            None,
+            None,
+        ),
+        ("system", PopupKind::System, 420, 460, false, None, None),
+        ("media_empty", PopupKind::Media, 348, 224, false, None, None),
+        ("media_active", PopupKind::Media, 348, 270, true, None, None),
+        ("overview", PopupKind::Overview, 720, 480, false, None, None),
+        (
+            "cheatsheet",
+            PopupKind::Cheatsheet,
+            680,
+            480,
+            false,
+            None,
+            None,
+        ),
+        // Calendar full reflows its notes input box bottom when toast is shown (calendar.rs:766).
+        (
+            "calendar_full",
+            PopupKind::Calendar,
+            312,
+            468,
+            false,
+            Some(295),
+            None,
+        ),
+        (
+            "calendar_compact",
+            PopupKind::Calendar,
+            312,
+            360,
+            false,
+            None,
+            None,
+        ),
+        ("control", PopupKind::Control, 344, 540, false, None, None),
+        // Wallpapers shortens grid_bottom and hides its bottom hint strip (h - WP_FOOTER_H..h) when toast is shown.
+        (
+            "wallpapers",
+            PopupKind::Wallpapers,
+            780,
+            540,
+            false,
+            Some(494),
+            Some(540),
+        ),
+    ];
+
+    for (preset, lang, is_error, text) in cases {
+        crate::core::theme::apply_preset(preset);
+        let cfg = Config {
+            language: if lang == Lang::Vi { "vi" } else { "en" }.into(),
+            wallpaper_dir: empty_wp_dir.clone(),
+            ..Default::default()
+        };
+        let state = std::sync::Arc::new(AppState::new(cfg));
+        let wp_mgr = WallpaperManager::new(state.clone());
+
+        for &(label, kind, lw, lh, populated, safe_top_override, safe_bot_override) in specs {
+            let eff_lw = if kind == PopupKind::Control && preset == "liquid-glass" {
+                356
+            } else {
+                lw
+            };
+            let eff_lh = if kind == PopupKind::Control && preset == "liquid-glass" {
+                564
+            } else {
+                lh
+            };
+
+            let make_popup = |surf: LayeredSurface| -> PopupState {
+                let mut popup = PopupState {
+                    kind: Some(kind),
+                    surface: Some(surf),
+                    ..Default::default()
+                };
+                if populated {
+                    match kind {
+                        PopupKind::Notes => {
+                            popup.notes_text =
+                                "Tiêu đề\n- [ ] Mục 1 ă â đ ê ô ơ ư\n- [x] Hoàn tất".into();
+                            popup.notes_ime_comp = "việt".into();
+                        }
+                        PopupKind::Palette => {
+                            popup.palette_query = "ghi chú".into();
+                            popup.palette_entries = vec![PaletteEntry {
+                                mode: PaletteMode::Commands,
+                                title: "System: Empty Recycle Bin".into(),
+                                subtitle: "empty recycle bin".into(),
+                                badge: "CMD".into(),
+                                action: PaletteAction::EmptyRecycleBin,
+                                score: 10,
+                                match_indices: vec![0, 1],
+                            }];
+                            popup.palette_selected = 0;
+                            popup.palette_confirm = Some(PaletteAction::EmptyRecycleBin);
+                        }
+                        PopupKind::Media => {
+                            if let Ok(mut m) = state.media.write() {
+                                *m = MediaState {
+                                    title: "Bản nhạc thử nghiệm dài tiếng Việt".into(),
+                                    artist: "Nghệ sĩ Demo".into(),
+                                    is_playing: true,
+                                    can_prev: true,
+                                    can_next: true,
+                                    active_session_id: "s1".into(),
+                                    sessions: vec![
+                                        MediaSessionSummary {
+                                            id: "s1".into(),
+                                            label: "Spotify".into(),
+                                            title: "Track 1".into(),
+                                            is_playing: true,
+                                        },
+                                        MediaSessionSummary {
+                                            id: "s2".into(),
+                                            label: "Chrome".into(),
+                                            title: "Track 2".into(),
+                                            is_playing: false,
+                                        },
+                                    ],
+                                    ..Default::default()
+                                };
+                            }
+                        }
+                        _ => {}
+                    }
+                } else if kind == PopupKind::Media {
+                    if let Ok(mut m) = state.media.write() {
+                        *m = MediaState::default();
+                    }
+                }
+                popup
+            };
+
+            let render_popup = |popup: &mut PopupState| match kind {
+                PopupKind::Notes => notes::render(&ctx, HWND::default(), &state, popup, 0, 0),
+                PopupKind::Palette => palette::render(&ctx, HWND::default(), &state, popup, 0, 0),
+                PopupKind::Settings => settings::render(&ctx, HWND::default(), &state, popup, 0, 0),
+                PopupKind::Clipboard => {
+                    clipboard::render(&ctx, HWND::default(), &state, popup, 0, 0)
+                }
+                PopupKind::System => system::render(&ctx, HWND::default(), &state, popup, 0, 0),
+                PopupKind::Media => media::render(&ctx, HWND::default(), &state, popup, 0, 0),
+                PopupKind::Overview => overview::render(&ctx, HWND::default(), &state, popup, 0, 0),
+                PopupKind::Cheatsheet => {
+                    cheatsheet::render(&ctx, HWND::default(), &state, popup, 0, 0)
+                }
+                PopupKind::Calendar => {
+                    calendar::render(&ctx, HWND::default(), lang, &state, popup, 0, 0)
+                }
+                PopupKind::Control => control::render(&ctx, HWND::default(), &state, popup, 0, 0),
+                PopupKind::Wallpapers => {
+                    wallpapers::render(&ctx, HWND::default(), &state, &wp_mgr, popup, 0, 0)
+                }
+                PopupKind::Switcher => unreachable!(),
+            };
+
+            if let Ok(mut t) = state.toast.write() {
+                *t = None;
+            }
+            let mut base_popup =
+                make_popup(LayeredSurface::new(&ctx, eff_lw, eff_lh, 96.0).expect("base surf"));
+            render_popup(&mut base_popup);
+
+            state.set_toast(text, is_error, 5000);
+            let mut toast_popup =
+                make_popup(LayeredSurface::new(&ctx, eff_lw, eff_lh, 96.0).expect("toast surf"));
+            render_popup(&mut toast_popup);
+
+            let tr = common::toast_rect(eff_lw as f32, eff_lh as f32);
+            assert!(
+                tr.left >= 0.0
+                    && tr.top > 48.0
+                    && tr.right <= eff_lw as f32
+                    && tr.bottom <= eff_lh as f32,
+                "{label} ({preset}/{lang:?}) toast_rect out of safe bounds: {tr:?}"
+            );
+            if let Some(close_hit) = toast_popup
+                .hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::ClosePopup))
+            {
+                let overlaps_close = tr.left < close_hit.rect.right
+                    && tr.right > close_hit.rect.left
+                    && tr.top < close_hit.rect.bottom
+                    && tr.bottom > close_hit.rect.top;
+                assert!(
+                    !overlaps_close,
+                    "{label} ({preset}/{lang:?}) toast_rect {tr:?} overlaps ClosePopup {:?}",
+                    close_hit.rect
+                );
+            }
+            let last = toast_popup.hits.last().expect("toast hit must be last");
+            assert!(
+                matches!(last.action, HitAction::ConsumeClick)
+                    && (last.rect.left - tr.left).abs() < 0.01
+                    && (last.rect.top - tr.top).abs() < 0.01
+                    && (last.rect.right - tr.right).abs() < 0.01
+                    && (last.rect.bottom - tr.bottom).abs() < 0.01,
+                "{label} ({preset}/{lang:?}) missing trailing ConsumeClick hit"
+            );
+
+            let base_surf = base_popup.surface.as_ref().expect("base surf");
+            let toast_surf = toast_popup.surface.as_ref().expect("toast surf");
+            let tr_l = tr.left.floor() as i32;
+            let tr_t = tr.top.floor() as i32;
+            let tr_r = tr.right.ceil() as i32;
+            let tr_b = tr.bottom.ceil() as i32;
+            let safe_top = safe_top_override.unwrap_or(tr_t - 2);
+            let safe_bot = safe_bot_override.unwrap_or(tr_b + 2);
+            let outside_diffs = diff_count_outside(
+                base_surf,
+                toast_surf,
+                safe_top,
+                safe_bot,
+                (tr_l - 2, tr_r + 2),
+            );
+            assert_eq!(
+                outside_diffs, 0,
+                "{label} ({preset}/{lang:?}) toast bled {outside_diffs}px outside safe region"
+            );
+            let inside_diffs = diff_count_inside(base_surf, toast_surf, tr_l, tr_t, tr_r, tr_b);
+            assert!(
+                inside_diffs > 50,
+                "{label} ({preset}/{lang:?}) toast did not paint visibly ({inside_diffs}px diff)"
+            );
+
+            let accent_px = toast_surf.pixel_bgra(tr_l + 5, (tr_t + tr_b) / 2);
+            if is_error {
+                assert!(
+                    accent_px[2] as i32 > accent_px[0] as i32 + 20,
+                    "{label} ({preset}/{lang:?}) error accent bar expected redder, got BGRA={accent_px:?}"
+                );
+            } else {
+                assert!(
+                    accent_px[1] as i32 > accent_px[2] as i32 + 10
+                        || accent_px[0] as i32 > accent_px[2] as i32 + 10,
+                    "{label} ({preset}/{lang:?}) ok accent bar expected teal, got BGRA={accent_px:?}"
+                );
+            }
+        }
+    }
+
+    crate::core::theme::apply_preset("frost");
+}
+
+#[test]
+fn control_clear_audio_selection_resets_recording_en_vi_frost_and_liquid_glass() {
+    use crate::core::state::AudioDevice;
+    use crate::core::theme;
+    use crate::ui::HitRect;
+
+    let _guard = THEME_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = D2DContext::new(theme::FONT_FAMILY).expect("d2d ctx");
+
+    let sample_slider_row = |surf: &LayeredSurface, hit: &HitRect| -> Vec<[u8; 4]> {
+        let cy = ((hit.rect.top + hit.rect.bottom) * 0.5).round() as i32;
+        let x0 = hit.rect.left.round() as i32 + 4;
+        let x1 = (hit.rect.right.round() as i32).saturating_sub(4);
+        (x0..x1)
+            .step_by(6)
+            .map(|x| surf.pixel_bgra(x, cy))
+            .collect()
+    };
+
+    for (preset, lw, lh) in [("frost", 344, 540), ("liquid-glass", 356, 564)] {
+        theme::apply_preset(preset);
+        for lang in [Lang::En, Lang::Vi] {
+            let state = populated_state(lang);
+            if let Ok(mut audio) = state.audio.write() {
+                audio.playback = vec![AudioDevice {
+                    id: "out-default".into(),
+                    name: "Speakers".into(),
+                    volume: 55,
+                    is_muted: false,
+                    is_default: true,
+                }];
+                audio.recording = vec![
+                    AudioDevice {
+                        id: "in-a".into(),
+                        name: "Old Mic".into(),
+                        volume: 10,
+                        is_muted: true,
+                        is_default: false,
+                    },
+                    AudioDevice {
+                        id: "in-b".into(),
+                        name: "New USB Mic".into(),
+                        volume: 92,
+                        is_muted: false,
+                        is_default: true,
+                    },
+                ];
+            }
+
+            let mut popup = PopupState {
+                kind: Some(PopupKind::Control),
+                surface: Some(LayeredSurface::new(&ctx, lw, lh, 96.0).expect("ctrl surf")),
+                control_tab: ControlTab::Controls,
+                selected_out_id: "out-stale".into(),
+                selected_in_id: "in-a".into(),
+                ..Default::default()
+            };
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            let in_hit_stale = popup
+                .hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::Slider(SliderKind::RecordingVol, _)))
+                .cloned()
+                .expect("recording slider hit");
+            let stale_in_px =
+                sample_slider_row(popup.surface.as_ref().expect("surf"), &in_hit_stale);
+
+            // Switch to Mixer and reset — stale IDs must still clear cleanly.
+            popup.control_tab = ControlTab::Mixer;
+            popup.clear_control_audio_selection();
+            assert!(popup.selected_out_id.is_empty());
+            assert!(popup.selected_in_id.is_empty());
+            popup.hits.clear();
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+
+            // Switch back to Controls and confirm recording slider now tracks default `in-b`.
+            popup.control_tab = ControlTab::Controls;
+            popup.hits.clear();
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+            let in_hit_reset = popup
+                .hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::Slider(SliderKind::RecordingVol, _)))
+                .cloned()
+                .expect("recording slider hit after reset");
+            let reset_in_px =
+                sample_slider_row(popup.surface.as_ref().expect("surf"), &in_hit_reset);
+            assert_ne!(
+                stale_in_px, reset_in_px,
+                "preset={preset} lang={lang:?}: recording slider must reset from old mic A to default B"
+            );
+
+            let mut fresh = PopupState {
+                kind: Some(PopupKind::Control),
+                surface: Some(LayeredSurface::new(&ctx, lw, lh, 96.0).expect("fresh surf")),
+                control_tab: ControlTab::Controls,
+                ..Default::default()
+            };
+            crate::ui::popups::control::render(&ctx, HWND::default(), &state, &mut fresh, 0, 0);
+            let fresh_in_px =
+                sample_slider_row(fresh.surface.as_ref().expect("surf"), &in_hit_reset);
+            assert_eq!(
+                reset_in_px, fresh_in_px,
+                "preset={preset} lang={lang:?}: reset Control Center recording slider must match fresh default"
+            );
+        }
+    }
+
+    theme::apply_preset("frost");
+}
