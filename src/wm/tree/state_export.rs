@@ -98,6 +98,13 @@ impl WmTree {
             .map(|(k, v)| (k.clone(), (v.hwnd, v.visible)))
             .collect();
 
+        let sticky_hwnds = self
+            .windows
+            .iter()
+            .filter(|(_, w)| w.sticky)
+            .map(|(&h, _)| h)
+            .collect();
+
         WmState {
             connected: true,
             paused: self.paused,
@@ -109,6 +116,7 @@ impl WmTree {
             on_desk: self.is_focused_monitor_on_desk(),
             marks: self.marks.clone(),
             named_scratchpads,
+            sticky_hwnds,
         }
     }
 }
@@ -152,5 +160,10 @@ mod tests {
         let win = &exported.monitors[0].workspaces[0].windows[0];
         assert_eq!(win.handle, 101);
         assert_eq!(win.pid, 4321);
+        assert!(exported.sticky_hwnds.is_empty());
+
+        assert!(tree.set_window_sticky(101, true, &WmConfig::default()));
+        let exported = tree.to_wm_state();
+        assert!(exported.sticky_hwnds.contains(&101));
     }
 }

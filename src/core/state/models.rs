@@ -62,6 +62,8 @@ pub struct WmState {
     pub marks: std::collections::BTreeMap<char, isize>,
     /// Named scratchpads (`name` -> (HWND, visible)).
     pub named_scratchpads: std::collections::BTreeMap<String, (Option<isize>, bool)>,
+    /// Window handles currently pinned across workspaces on their monitor.
+    pub sticky_hwnds: std::collections::BTreeSet<isize>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -74,13 +76,20 @@ pub struct SwitcherEntry {
     pub workspace_name: String,
     pub is_displayed: bool,
     pub is_minimized: bool,
+    pub is_sticky: bool,
+    pub on_focused_monitor: bool,
 }
 
 /// Lists every window across all monitors and workspaces (empty desk workspaces are
 /// skipped), MRU windows first, then the rest in monitor/workspace order.
 pub fn build_switcher_entries(wm: &WmState) -> Vec<SwitcherEntry> {
+    let focused_mon_idx = wm
+        .monitors
+        .iter()
+        .position(|m| m.has_focus || m.workspaces.iter().any(|w| w.has_focus));
     let mut all: Vec<SwitcherEntry> = Vec::new();
-    for mon in &wm.monitors {
+    for (midx, mon) in wm.monitors.iter().enumerate() {
+        let on_focused_monitor = focused_mon_idx == Some(midx);
         for ws in &mon.workspaces {
             let workspace_label = ws.display_name.as_deref().unwrap_or(&ws.name).to_string();
             for w in &ws.windows {
@@ -93,6 +102,8 @@ pub fn build_switcher_entries(wm: &WmState) -> Vec<SwitcherEntry> {
                     workspace_name: ws.name.clone(),
                     is_displayed: ws.is_displayed,
                     is_minimized: w.is_minimized,
+                    is_sticky: wm.sticky_hwnds.contains(&w.handle),
+                    on_focused_monitor,
                 });
             }
         }

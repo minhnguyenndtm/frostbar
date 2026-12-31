@@ -607,21 +607,23 @@ impl UiShell {
     pub fn switcher_step(&mut self, reverse: bool, mon: MonitorInfo) {
         let just_opened = self.popup.kind != Some(PopupKind::Switcher);
         if just_opened {
-            let has_windows = self
-                .svc
-                .state
-                .wm
-                .read()
-                .map(|g| g.total_windows() > 0)
-                .unwrap_or(false);
-            if !has_windows {
+            let ws_alt_tab = self.svc.state.config_snapshot().wm.workspace_alt_tab;
+            let scope = self.svc.state.wm.read().ok().and_then(|g| {
+                let entries = crate::core::state::build_switcher_entries(&g);
+                let focused_ws = g.focused_workspace_name();
+                alt_tab_switcher_scope(&entries, g.on_desk, ws_alt_tab, focused_ws.as_deref())
+            });
+            let Some(ws_only) = scope else {
+                self.svc.state.set_switcher_active(false);
                 return;
-            }
-            self.open_popup_inner(PopupKind::Switcher, mon, Some(reverse));
+            };
+            self.open_popup_inner(PopupKind::Switcher, mon, Some((reverse, ws_only)));
             if self.popup.kind != Some(PopupKind::Switcher) {
+                self.svc.state.set_switcher_active(false);
                 return;
             }
-            if crate::ui::popups::switcher::filtered_indices(&self.popup).is_empty() {
+            let after_len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
+            if after_len == 0 || (ws_only && after_len < 2) {
                 self.close_popup();
             }
             return;
@@ -666,6 +668,24 @@ impl UiShell {
 
 pub(crate) fn should_commit_switcher(kind: Option<PopupKind>) -> bool {
     kind == Some(PopupKind::Switcher)
+}
+
+/// Returns `Some(workspace_only)` when Alt+Tab should open the switcher, or `None`
+/// to skip opening (0 windows on `0 Desk`, or <= 1 matching window on a normal workspace).
+pub(crate) fn alt_tab_switcher_scope(
+    entries: &[crate::core::state::SwitcherEntry],
+    on_desk: bool,
+    workspace_alt_tab: bool,
+    focused_ws: Option<&str>,
+) -> Option<bool> {
+    if !on_desk && workspace_alt_tab {
+        let ws = focused_ws?;
+        let count =
+            crate::ui::popups::switcher::filter_switcher_entries(entries, "", Some(ws)).len();
+        (count >= 2).then_some(true)
+    } else {
+        (!entries.is_empty()).then_some(false)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -798,5 +818,114 @@ mod tests {
         assert!(saved.contains("notepad.exe"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn alt_tab_scope_filters_workspace_min_sticky_and_skips_single_window() {
+        use crate::core::state::{
+            build_switcher_entries, WmMonitor, WmState, WmWindow, WmWorkspace,
+        };
+
+        let win = |h: isize, title: &str, is_minimized: bool| WmWindow {
+            id: h.to_string(),
+            handle: h,
+            title: title.into(),
+            process_name: "app.exe".into(),
+            is_minimized,
+            ..Default::default()
+        };
+
+        let mut wm = WmState {
+            mru_hwnds: vec![3, 1, 2, 4, 5],
+            monitors: vec![
+                WmMonitor {
+                    id: "m1".into(),
+                    has_focus: true,
+                    workspaces: vec![
+                        WmWorkspace {
+                            name: "1".into(),
+                            has_focus: true,
+                            is_displayed: true,
+                            windows: vec![win(1, "active", false)],
+                            ..Default::default()
+                        },
+                        WmWorkspace {
+                            name: "2".into(),
+                            windows: vec![win(2, "ws2-hidden", false)],
+                            ..Default::default()
+                        },
+                    ],
+                    ..Default::default()
+                },
+                WmMonitor {
+                    id: "m2".into(),
+                    workspaces: vec![WmWorkspace {
+                        name: "3".into(),
+                        is_displayed: true,
+                        windows: vec![win(5, "other-mon-sticky", false)],
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        wm.sticky_hwnds.insert(5);
+
+        // Only 1 window on focused WS 1 (plus hidden WS 2 and sticky on unfocused m2): do not open.
+        let entries = build_switcher_entries(&wm);
+        assert_eq!(
+            alt_tab_switcher_scope(&entries, false, true, Some("1")),
+            None
+        );
+        assert_eq!(alt_tab_switcher_scope(&entries, false, true, None), None);
+        // 0 Desk still shows all windows across workspaces/monitors.
+        assert_eq!(
+            alt_tab_switcher_scope(&entries, true, true, None),
+            Some(false)
+        );
+        assert_eq!(
+            alt_tab_switcher_scope(&entries, true, false, None),
+            Some(false)
+        );
+        assert_eq!(alt_tab_switcher_scope(&[], true, true, None), None);
+        assert_eq!(alt_tab_switcher_scope(&[], true, false, None), None);
+
+        // Adding a minimized window on WS 1 yields 2 entries (active + minimized) -> opens workspace-only.
+        wm.monitors[0].workspaces[0]
+            .windows
+            .push(win(4, "ws1-min", true));
+        let entries = build_switcher_entries(&wm);
+        assert_eq!(
+            alt_tab_switcher_scope(&entries, false, true, Some("1")),
+            Some(true)
+        );
+        let idx = crate::ui::popups::switcher::filter_switcher_entries(&entries, "", Some("1"));
+        assert_eq!(
+            idx.iter().map(|&i| entries[i].hwnd).collect::<Vec<_>>(),
+            vec![1, 4]
+        );
+
+        // Adding a sticky window owned by WS 2 on focused monitor m1 includes it in MRU order.
+        wm.monitors[0].workspaces[1]
+            .windows
+            .push(win(3, "ws2-sticky-m1", false));
+        wm.sticky_hwnds.insert(3);
+        let entries = build_switcher_entries(&wm);
+        assert_eq!(
+            alt_tab_switcher_scope(&entries, false, true, Some("1")),
+            Some(true)
+        );
+        let idx = crate::ui::popups::switcher::filter_switcher_entries(&entries, "", Some("1"));
+        assert_eq!(
+            idx.iter().map(|&i| entries[i].hwnd).collect::<Vec<_>>(),
+            vec![3, 1, 4]
+        );
+        // 0 Desk returns every window across all workspaces/monitors in MRU order.
+        let all_idx = crate::ui::popups::switcher::filter_switcher_entries(&entries, "", None);
+        assert_eq!(
+            all_idx.iter().map(|&i| entries[i].hwnd).collect::<Vec<_>>(),
+            vec![3, 1, 2, 4, 5]
+        );
     }
 }

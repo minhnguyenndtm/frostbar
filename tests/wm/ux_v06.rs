@@ -495,6 +495,7 @@ fn popup_switcher_render_offscreen_covers_empty_single_many_and_unicode() {
                 workspace_name: format!("{}", (i % 6) + 1),
                 is_displayed: i % 3 == 0,
                 is_minimized: i % 5 == 0,
+                ..Default::default()
             })
             .collect();
         for sel in [0usize, 10, 19, 999] {
@@ -544,6 +545,7 @@ fn switcher_filter_keys_and_workspace_alt_tab_behavior() {
             workspace_name: "1".into(),
             is_displayed: true,
             is_minimized: false,
+            ..Default::default()
         },
         SwitcherEntry {
             hwnd: 2,
@@ -554,6 +556,7 @@ fn switcher_filter_keys_and_workspace_alt_tab_behavior() {
             workspace_name: "2".into(),
             is_displayed: false,
             is_minimized: false,
+            ..Default::default()
         },
     ];
     assert_eq!(filter_switcher_entries(&entries, "", None), vec![0, 1]);

@@ -85,9 +85,10 @@ pub fn filter_switcher_entries(
         .enumerate()
         .filter(|(_, e)| {
             if let Some(ws) = ws_only {
-                if !e.workspace_name.eq_ignore_ascii_case(ws)
-                    && !e.workspace_label.eq_ignore_ascii_case(ws)
-                {
+                let in_ws = e.workspace_name.eq_ignore_ascii_case(ws)
+                    || e.workspace_label.eq_ignore_ascii_case(ws);
+                let sticky_here = e.is_sticky && e.on_focused_monitor;
+                if !in_ws && !sticky_here {
                     return false;
                 }
             }
@@ -955,6 +956,7 @@ mod tests {
                 workspace_name: "1".into(),
                 is_displayed: true,
                 is_minimized: false,
+                ..Default::default()
             }],
             hover_pt: Some((120.0, LIST_TOP + 12.0)),
             ..Default::default()
@@ -969,5 +971,99 @@ mod tests {
         let cy = (close_hit.rect.top + close_hit.rect.bottom) * 0.5;
         let top = hit_test(&popup.hits, cx, cy).expect("hit at close button center");
         assert!(matches!(top.action, HitAction::SwitcherCloseWindow(4242)));
+    }
+
+    #[test]
+    fn alt_tab_workspace_scope_renders_min_and_sticky_in_en_vi_and_themes() {
+        let ctx = D2DContext::new("Segoe UI").expect("D2D context");
+        let state = AppState::new(Config::default());
+        let entries = vec![
+            SwitcherEntry {
+                hwnd: 1,
+                win_id: "1".into(),
+                process_name: "code.exe".into(),
+                title: "Main editor".into(),
+                workspace_label: "1".into(),
+                workspace_name: "1".into(),
+                is_displayed: true,
+                on_focused_monitor: true,
+                ..Default::default()
+            },
+            SwitcherEntry {
+                hwnd: 2,
+                win_id: "2".into(),
+                process_name: "notepad.exe".into(),
+                title: "Minimized doc".into(),
+                workspace_label: "1".into(),
+                workspace_name: "1".into(),
+                is_displayed: true,
+                is_minimized: true,
+                on_focused_monitor: true,
+                ..Default::default()
+            },
+            SwitcherEntry {
+                hwnd: 3,
+                win_id: "3".into(),
+                process_name: "calc.exe".into(),
+                title: "Sticky calculator".into(),
+                workspace_label: "2".into(),
+                workspace_name: "2".into(),
+                is_sticky: true,
+                on_focused_monitor: true,
+                ..Default::default()
+            },
+            SwitcherEntry {
+                hwnd: 4,
+                win_id: "4".into(),
+                process_name: "chrome.exe".into(),
+                title: "Hidden WS2 browser".into(),
+                workspace_label: "2".into(),
+                workspace_name: "2".into(),
+                on_focused_monitor: true,
+                ..Default::default()
+            },
+            SwitcherEntry {
+                hwnd: 5,
+                win_id: "5".into(),
+                process_name: "slack.exe".into(),
+                title: "Other monitor sticky".into(),
+                workspace_label: "3".into(),
+                workspace_name: "3".into(),
+                is_sticky: true,
+                on_focused_monitor: false,
+                ..Default::default()
+            },
+        ];
+
+        assert_eq!(filter_switcher_entries(&entries, "", Some("1")), [0, 1, 2]);
+        assert_eq!(filter_switcher_entries(&entries, "", None), [0, 1, 2, 3, 4]);
+
+        for preset in ["frost", "liquid-glass"] {
+            theme::apply_preset(preset);
+            for lang in [Lang::En, Lang::Vi] {
+                state.set_lang(lang);
+                let mut popup = PopupState {
+                    surface: LayeredSurface::new(&ctx, 760, 440, 96.0).ok(),
+                    switcher_entries: entries.clone(),
+                    switcher_focused_ws: Some("1".into()),
+                    switcher_workspace_only: true,
+                    switcher_alt_mode: true,
+                    switcher_selected: 1,
+                    ..Default::default()
+                };
+                render(&ctx, HWND::default(), &state, &mut popup, 0, 0);
+                let win_hits: Vec<_> = popup
+                    .hits
+                    .iter()
+                    .filter(|h| matches!(h.action, HitAction::FocusWindow(_)))
+                    .collect();
+                assert_eq!(win_hits.len(), 3, "preset={preset} lang={lang:?}");
+                assert!(
+                    popup.ime_caret_rect.is_none(),
+                    "Alt+Tab mode must hide filter input box"
+                );
+            }
+        }
+        theme::apply_preset("frost");
     }
 }

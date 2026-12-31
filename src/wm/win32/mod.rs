@@ -391,6 +391,7 @@ pub fn spawn(state: Arc<AppState>) -> BuiltinWmSender {
                 hk_resize,
                 hk_paused,
                 state.active_popup_flag(),
+                state.switcher_active_flag(),
                 initial_km,
             );
             guard.hk_handle = Some(hk_handle.clone());

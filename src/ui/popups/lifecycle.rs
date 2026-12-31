@@ -270,7 +270,7 @@ impl UiShell {
         &mut self,
         kind: PopupKind,
         mon: MonitorInfo,
-        switcher_alt_reverse: Option<bool>,
+        switcher_alt: Option<(bool, bool)>,
     ) {
         // Click-to-toggle bounce guard (250ms); skip for keyboard-driven Alt+Tab switcher.
         if kind != PopupKind::Switcher {
@@ -455,14 +455,19 @@ impl UiShell {
                     .ok()
                     .and_then(|g| g.focused_workspace_name());
                 self.popup.switcher_selected = 0;
-                if let Some(reverse) = switcher_alt_reverse {
-                    // Set Alt+Tab mode and initial selection before the first render to avoid flashing the filter box.
+                if let Some((reverse, ws_only)) = switcher_alt {
+                    // Set Alt+Tab mode, scope, and initial selection before the first render to avoid flashing the filter box.
                     self.popup.switcher_alt_mode = true;
+                    self.popup.switcher_workspace_only = ws_only;
                     let len = crate::ui::popups::switcher::filtered_indices(&self.popup).len();
                     let on_desk = self.svc.state.wm.read().map(|g| g.on_desk).unwrap_or(true);
                     self.popup.switcher_selected =
                         crate::ui::popups::palette_switcher::next_switcher_index_ext(
-                            0, len, reverse, true, !on_desk,
+                            0,
+                            len,
+                            reverse,
+                            true,
+                            ws_only || !on_desk,
                         );
                 }
             }
@@ -643,6 +648,9 @@ impl UiShell {
                 if let Ok(mut s) = self.svc.state.sysinfo.write() {
                     s.disks.clear();
                 }
+            }
+            if kind == PopupKind::Switcher {
+                self.svc.state.set_switcher_active(false);
             }
             self.popup.last_closed = Some((kind, Instant::now()));
         }

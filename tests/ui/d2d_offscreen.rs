@@ -322,6 +322,7 @@ fn popup_switcher_renders_hits_in_en_and_vi() {
                 workspace_name: "1".into(),
                 is_displayed: true,
                 is_minimized: false,
+                ..Default::default()
             },
             frostbar::core::state::SwitcherEntry {
                 hwnd: 2,
@@ -332,6 +333,7 @@ fn popup_switcher_renders_hits_in_en_and_vi() {
                 workspace_name: "2".into(),
                 is_displayed: false,
                 is_minimized: true,
+                ..Default::default()
             },
         ];
         popup.switcher_selected = 1;

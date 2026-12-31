@@ -3260,6 +3260,7 @@ fn switcher_popup_footer_hint_renders_en_vi_frost_and_liquid_glass() {
             workspace_name: format!("{}", (i % 3) + 1),
             is_displayed: i % 2 == 0,
             is_minimized: i % 4 == 0,
+            ..Default::default()
         })
         .collect();
 
@@ -3735,6 +3736,7 @@ fn palette_clipboard_switcher_preserve_manual_scroll_when_unfollowed() {
                 workspace_name: "1".into(),
                 is_displayed: true,
                 is_minimized: false,
+                ..Default::default()
             })
             .collect(),
         switcher_selected: 0,

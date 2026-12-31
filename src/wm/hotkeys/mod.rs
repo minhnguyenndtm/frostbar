@@ -153,6 +153,7 @@ pub fn spawn(
     resize_mode: Arc<AtomicBool>,
     paused: Arc<AtomicBool>,
     active_popup: Arc<AtomicU8>,
+    switcher_active: Arc<AtomicBool>,
     initial_keymap: CustomKeymap,
 ) -> HotkeyHandle {
     let thread_id = Arc::new(AtomicU32::new(0));
@@ -162,7 +163,6 @@ pub fn spawn(
     let on_desk = Arc::new(AtomicBool::new(false));
     let workspace_alt_tab = Arc::new(AtomicBool::new(false));
     let clipboard_win_v = Arc::new(AtomicBool::new(false));
-    let switcher_active = Arc::new(AtomicBool::new(false));
     let ipc_hwnd = Arc::new(AtomicIsize::new(0));
     let merge_mode = Arc::new(AtomicBool::new(false));
     let mark_mode = Arc::new(AtomicU8::new(0));
@@ -170,7 +170,6 @@ pub fn spawn(
     let on_desk_clone = on_desk.clone();
     let workspace_alt_tab_clone = workspace_alt_tab.clone();
     let clipboard_win_v_clone = clipboard_win_v.clone();
-    let switcher_active_clone = switcher_active.clone();
     let ipc_hwnd_clone = ipc_hwnd.clone();
     let merge_mode_clone = merge_mode.clone();
     let mark_mode_clone = mark_mode.clone();
@@ -193,7 +192,7 @@ pub fn spawn(
                 on_desk: on_desk_clone,
                 workspace_alt_tab: workspace_alt_tab_clone,
                 clipboard_win_v: clipboard_win_v_clone,
-                switcher_active: switcher_active_clone,
+                switcher_active,
                 ipc_hwnd: ipc_hwnd_clone,
                 merge_mode: merge_mode_clone,
                 mark_mode: mark_mode_clone,

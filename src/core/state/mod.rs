@@ -72,6 +72,7 @@ pub struct AppState {
     pub config: RwLock<Config>,
     lang: AtomicU8, // 0 = En, 1 = Vi
     active_popup: Arc<AtomicU8>,
+    switcher_active: Arc<AtomicBool>,
     try_mode: AtomicBool,
     fullscreen_paused: AtomicBool,
     pub ipc_hwnd: AtomicU64,
@@ -107,6 +108,7 @@ impl AppState {
             config: RwLock::new(config),
             lang: AtomicU8::new(lang_code),
             active_popup: Arc::new(AtomicU8::new(POPUP_NONE)),
+            switcher_active: Arc::new(AtomicBool::new(false)),
             try_mode: AtomicBool::new(false),
             fullscreen_paused: AtomicBool::new(false),
             ipc_hwnd: AtomicU64::new(0),
@@ -163,6 +165,18 @@ impl AppState {
 
     pub fn active_popup_flag(&self) -> Arc<AtomicU8> {
         self.active_popup.clone()
+    }
+
+    pub fn set_switcher_active(&self, active: bool) {
+        self.switcher_active.store(active, Ordering::Release);
+    }
+
+    pub fn switcher_active(&self) -> bool {
+        self.switcher_active.load(Ordering::Acquire)
+    }
+
+    pub fn switcher_active_flag(&self) -> Arc<AtomicBool> {
+        self.switcher_active.clone()
     }
 
     pub fn is_control_popup_open(&self) -> bool {
