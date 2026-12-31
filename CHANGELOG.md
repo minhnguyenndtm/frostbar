@@ -1,8 +1,19 @@
 # Changelog
 
-## [Unreleased]
+## v0.10.0 — 2026-12-31
+
+Major desktop shell polish & capability release (0 new Cargo crates, GNU release `~4.05 MiB` under the raised `8 MiB` CI budget) introducing Apple Liquid Glass (Tahoe 26), 4 new Direct2D popups (12 total), interactive bar app icons with live DWM hover previews, 2-column window switcher, watchdog `--guard`/`--restore`, Mic/Camera privacy indicators, Command Palette Wave 1, Smooth Pro Waves 1–3B (GPU monitor, Bluetooth battery, smart auto-hide `dodge`, Windows theme sync, context rules), Global Mic Mute, WCAG 2.1 AA / Win32 focus & clipboard hardening, and `718` passing tests (`1` ignored benchmark).
 
 ### Added
+- **Global Mic Mute (`src/services/audio/`, `src/ui/bar/`, `src/ui/osd.rs`, `src/wm/hotkeys/`, `src/services/ipc.rs`, `src/core/palette/commands.rs`)**:
+  - Event-driven CoreAudio `eCapture` notification callback for the default recording device.
+  - Default `Ctrl+Alt+M` hotkey (overridable/unbindable in `wm.keybindings`, shown in Cheatsheet), Palette `> tat mic` / `> mic mute`, and IPC `audio-toggle-mic-mute` plus `audio.mic_muted` / `audio.default_mic` in `query --json`.
+  - Clickable Mic bar indicator (left-click toggles mute, right-click opens Windows Privacy settings; stays visible with `MIC_OFF` icon while muted) and non-activating `OsdPayload::MicMute` Direct2D OSD pill.
+- **Smooth Pro Waves 1–3B (`src/services/gpu.rs`, `src/services/bluetooth.rs`, `src/core/diagnostics.rs`, `src/core/config.rs`, `src/ui/`)**:
+  - **Wave 1**: Hover `×` close button on Alt+Tab Switcher cards, configurable `bar_middle_click: "close" | "new_window"`, persistent `media_preferred_app` with `Auto` chip, and `> diagnostics` / `frostbar cmd diagnostics`.
+  - **Wave 2**: Smart Auto-Hide `bar_autohide_mode: "always" | "dodge"`, `theme_schedule.mode: "hours" | "windows"` (`AppsUseLightTheme` + `ImmersiveColorSet`), and opt-in `context_rules` (`battery_calm`, `pause_on_fullscreen`).
+  - **Wave 3A (GPU Monitor)**: Zero-crate PerfLib V2 / DXGI / `D3DKMT*` sampler (`System` popup 3 tabs: `CPU & RAM | GPU | Storage`), opt-in `bar_modules.gpu` pill, Quick Settings toggle, and IPC `gpus`.
+  - **Wave 3B (Bluetooth Battery)**: Dynamic `cfgmgr32.dll` device classifier & battery strip in Control Center, opt-in `bar_modules.bluetooth_battery` pill, Quick Settings toggle, and IPC `bluetooth_devices`.
 - **Command Palette Wave 1 (`src/core/calc.rs`, `src/core/palette/`, `src/core/config.rs`, `src/services/actions/`, `src/surface/{font,draw}.rs`, `src/ui/popups/{palette,palette_switcher}.rs`, `src/app/popup_proc.rs`)**:
   - Upgraded inline calculator with `sqrt`, `abs`, `sin`, `cos`, `tan`, `log`, `ln`, `round`, `floor`, `ceil`, `pow`, `root`, `logn`, constants `pi`/`e`, radices `0x`/`0b`/`0o` with `hex`/`bin` preview, and auto-calc in `All` mode (never shadows plain workspace numbers `1..6`).
   - Added direct URL / `localhost` launch, `%ENV%`/`~` expansion with 1-level directory autocomplete (up to 20 items), `shell:*`, UTF-8 web search via `?`/`??`, and web search fallback when `All` mode has no matches (default Google `https://www.google.com/search?q={query}`).
@@ -10,15 +21,6 @@
   - Extended `PaletteConfig` (`#[serde(default)]`) with `search_url`, `bookmarks`, single-pass `aliases`, and `custom_commands` (supporting `admin: true`).
   - Added secondary hotkeys: `Ctrl+Shift+Enter` (Run as Admin), `Ctrl+O` (Open file location), `Ctrl+C` (Copy value/path/URL/command), and `Delete`/`Ctrl+W` (Close selected window or delete clipboard entry).
   - Added DirectWrite `match_indices` highlighting (bold + accent, Vietnamese & surrogate-pair safe, grayscale AA preserved), lazy `18×18` app/file icons for visible rows (cleared in `close_popup()`), and atomic `palette_frecency.json` (`<=200` entries).
-
-### Fixed
-- Fixed Command Palette mode pill label contrast on `liquid-glass` Light by using `th.prominent_text` (`src/ui/popups/palette.rs`).
-
-## v0.10.0 — 2026-12-29
-
-Major desktop shell polish & capability release (0 new Cargo crates, GNU release `~3.83 MiB` under the raised `8 MiB` CI budget) introducing Apple Liquid Glass (Tahoe 26), 4 new Direct2D popups (12 total), interactive bar app icons with live DWM hover previews, 2-column window switcher, watchdog `--guard`/`--restore`, Mic/Camera privacy indicators, and runtime performance optimizations.
-
-### Added
 - **Apple Liquid Glass (WWDC 2025 / macOS Tahoe 26) & Scheduled Themes (`src/core/theme/`, `src/surface/capture.rs`, `src/surface/lens/`, `src/surface/effects/`)**: added `liquid-glass` preset with `glass_variant` (`regular` | `clear` | `tinted`), `glass_appearance` (`auto` | `light` | `dark`), hybrid backdrop capture with DRM guard, O(1) 3-pass box blur + SDF bevel refraction, adaptive surface tone guard, Bento Control Center, day/night `theme_schedule` on `TIMER_CLOCK`, and opt-in `software_render` (WARP) with auto-fallback.
 - **4 New Direct2D Popups on Shared `FrostBarPopup` (12 total)**:
   - **Quick Settings (`Alt+,`)** with live config toggles.
@@ -33,7 +35,7 @@ Major desktop shell polish & capability release (0 new Cargo crates, GNU release
   - **Mic & Camera Privacy Indicators** on the bar via `ConsentStore` (opening `ms-settings:privacy-*` on click) + IPC `privacy` query field.
 - **Bar, Productivity & WM Power-Ups**:
   - Configurable `bar_modules` visibility toggles, opt-in Smart Bar Auto-hide (`bar_autohide`), **Pomodoro** & **Custom Info Pill** (`B036`), Cursor Color Eyedropper (`Alt+Shift+C` / `> color`).
-  - **System popup 2 tabs** (`CPU & RAM` | `Storage` above live-filtered open windows), Calendar daily notes/event pins & keyboard nav, Wallpaper slideshow, Network speed & Battery ETA tooltips, and full keyboard navigation across popups (`F1–F55`).
+  - **System popup 3 tabs** (`CPU & RAM` | `GPU` | `Storage` above live-filtered open windows), Calendar daily notes/event pins & keyboard nav, Wallpaper slideshow, Network speed & Battery ETA tooltips, and full keyboard navigation across popups (`F1–F55`).
   - Workspace Startup App Profiles (`wm.startup_apps`), Workspace Layout Snapshots (`save-layout`/`load-layout`), Window Opacity (`Alt+Shift+O`) & Always-on-Top (`Alt+Shift+I`), Floating Window Snap Presets, Cross-Monitor Swap/Move (`swap-monitors`/`move-workspace-to-monitor`), and opt-in Focus-Follows-Mouse & Alt+Drag Move/Resize.
   - **Liquid Glass Frost Tile** branding logo (`docs/assets/logo.{svg,png}`, `assets/frostbar.ico`) and pure-Rust COFF `.rsrc` PE icon embedder (`build.rs`).
 
@@ -41,9 +43,12 @@ Major desktop shell polish & capability release (0 new Cargo crates, GNU release
 - Runtime optimizations: event-driven CoreAudio COM callbacks (`0 ms` idle), `bar::render_viz_only` partial repaint (`3.8×` lower CPU during playback), `FrostBarBorder` 4s lazy scratch eviction, row-major Liquid Glass blur/refract (`-55%` Wallpapers open time), DirectWrite text layout/measure cache, and fat LTO.
 - Raised CI release binary size guard from `4 MiB` to `8 MiB` (`.github/workflows/ci.yml`).
 - Replaced dashed previous-workspace border with a glowing rounded bottom indicator bar.
-- Split oversized production modules and WM/UI test suites into smaller submodules and expanded the suite to `666` tests (with `1` ignored live benchmark).
+- Split oversized production modules and WM/UI test suites into smaller submodules and expanded the suite to `718` tests (with `1` ignored live benchmark).
 
 ### Fixed
+- **Win32 focus, popup, clipboard & SendInput hardening**: restored previous foreground focus when actively closing all 12 popups, auto-pasted from `Palette @`, suppressed Win11 `CloseClipboard()` echo sequence jumps (`begin`/`finish_self_clipboard_write`), retried transient clipboard open failures (`3×5ms`), enforced `SW_SHOWNOACTIVATE` + `MA_NOACTIVATE` on `FrostBar`, killed `TIMER_POPUP_FOCUS_RECHECK` cleanly, and tagged injected `send_win_a`/`send_media_key` inputs with `FROSTBAR_INJECTED_TAG`.
+- **Real UWP / packaged app icons**: extracted real PNG logos from `AppxManifest.xml` (tone-aware unplated assets, `CoreWindow` child lookup) and deferred `ApplicationFrameHost.exe` caching until `CoreWindow` attaches.
+- **WCAG 2.1 AA, High Contrast & `cycle-015` UI/IME audit fixes**: unified `single_line_input_layout` and `set_ime_anchor` across 8 inputs, enforced AA contrast across themes including `liquid-glass` Light/Dark and Command Palette mode pills (`th.prominent_text`), fixed `bottom_luma` selection for bottom bars, hardened `HoverPreview` autohide & `raise_topmost`, added popup tooltips, rounded wallpaper thumbnails, and cleaned dead code.
 - Eliminated Named Pipe IPC reconnect race at `--release` speed (`B038`) and exported per-window `has_notification`.
 - Prevented Liquid Glass blue wallpaper backdrop bleed over dark windows and removed redundant Control Center hint footer.
 - Coupled `clipboard_win_v` with `clipboard_history` in `Config::normalize()`, `sync_flags()`, and `patch_config_json()`.
