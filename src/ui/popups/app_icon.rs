@@ -572,11 +572,19 @@ enum IconExtractResult {
     Missing,
 }
 
-fn is_application_frame_host_path(path: &str) -> bool {
+pub fn is_application_frame_host_path(path: &str) -> bool {
     Path::new(path)
         .file_name()
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.eq_ignore_ascii_case("applicationframehost.exe"))
+}
+
+/// Returns `true` for executables inside a restricted `Program Files\WindowsApps` package dir
+/// (excluding launchable `%LOCALAPPDATA%\Microsoft\WindowsApps` execution aliases).
+pub fn is_windows_apps_package_path(path: &str) -> bool {
+    let lower = path.replace('/', "\\").to_ascii_lowercase();
+    lower.contains("\\program files\\windowsapps\\")
+        || lower.contains("\\program files (x86)\\windowsapps\\")
 }
 
 fn extract_window_icon_bgra_status(hwnd_raw: isize, size: u32) -> IconExtractResult {
@@ -769,6 +777,22 @@ mod tests {
             r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe"
         ));
         assert!(!is_application_frame_host_path("CalculatorApp.exe"));
+    }
+
+    #[test]
+    fn is_windows_apps_package_path_distinguishes_package_dir_from_alias() {
+        assert!(is_windows_apps_package_path(
+            r"C:\Program Files\WindowsApps\Microsoft.WindowsCalculator_11.0_x64__8wekyb3d8bbwe\CalculatorApp.exe"
+        ));
+        assert!(is_windows_apps_package_path(
+            "D:/Program Files (x86)/WindowsApps/Pkg/App.exe"
+        ));
+        assert!(!is_windows_apps_package_path(
+            r"C:\Users\demo\AppData\Local\Microsoft\WindowsApps\wt.exe"
+        ));
+        assert!(!is_windows_apps_package_path(
+            r"C:\Windows\System32\notepad.exe"
+        ));
     }
 
     #[test]

@@ -502,12 +502,23 @@ impl UiShell {
         }
     }
 
+    fn window_process_name(&self, win_hwnd: isize) -> Option<String> {
+        self.svc.state.wm.read().ok().and_then(|wm| {
+            wm.monitors
+                .iter()
+                .flat_map(|m| &m.workspaces)
+                .flat_map(|ws| &ws.windows)
+                .find(|w| w.handle == win_hwnd)
+                .map(|w| w.process_name.clone())
+        })
+    }
+
     pub fn launch_new_window_for_hwnd(&mut self, win_hwnd: isize) {
         let Some(exe) = crate::ui::popups::app_icon::query_window_exe_path(win_hwnd) else {
             return;
         };
-        let lower = exe.to_ascii_lowercase();
-        if lower.ends_with("\\applicationframehost.exe") || lower == "applicationframehost.exe" {
+        let proc_name = self.window_process_name(win_hwnd).unwrap_or_default();
+        if is_uwp_host_or_package(&proc_name, Some(&exe)) {
             return;
         }
         self.svc
@@ -534,33 +545,35 @@ impl UiShell {
     }
 
     pub fn pin_window_to_bar(&mut self, win_hwnd: isize) {
-        let proc_name = self.svc.state.wm.read().ok().and_then(|wm| {
-            wm.monitors
-                .iter()
-                .flat_map(|m| &m.workspaces)
-                .flat_map(|ws| &ws.windows)
-                .find(|w| w.handle == win_hwnd)
-                .map(|w| w.process_name.clone())
-        });
-        let Some(proc_name) = proc_name.filter(|p| !p.trim().is_empty()) else {
+        let Some(proc_name) = self
+            .window_process_name(win_hwnd)
+            .filter(|p| !p.trim().is_empty())
+        else {
             return;
+        };
+        let exe_path = crate::ui::popups::app_icon::query_window_exe_path(win_hwnd);
+        let pin = match resolve_pin_entry(&proc_name, exe_path.as_deref()) {
+            Ok(pin) => pin,
+            Err(PinRejectReason::UnsupportedUwp) => {
+                self.svc.state.set_toast(
+                    pin_uwp_unsupported_toast(self.svc.state.lang()),
+                    true,
+                    2400,
+                );
+                return;
+            }
+            Err(PinRejectReason::EmptyProcess) => return,
         };
         let mut pins = self.svc.state.config_snapshot().pinned_apps;
         if pins
             .iter()
-            .any(|p| crate::core::config::process_stem_eq(&p.process, &proc_name))
+            .any(|p| crate::core::config::process_stem_eq(&p.process, &pin.process))
             || pins.len() >= crate::core::config::MAX_PINNED_APPS
         {
             return;
         }
-        let command = crate::ui::popups::app_icon::query_window_exe_path(win_hwnd)
-            .unwrap_or_else(|| proc_name.clone());
-        let label = crate::core::config::normalize_process_stem(&proc_name);
-        pins.push(crate::core::config::PinnedAppConfig {
-            process: proc_name,
-            command,
-            label: label.clone(),
-        });
+        let label = pin.label.clone();
+        pins.push(pin);
         if let Ok(val) = serde_json::to_value(&pins) {
             self.pending_reload_toast = Some(crate::core::i18n::format_pinned_toast(
                 self.svc.state.lang(),
@@ -819,6 +832,52 @@ fn bar_autohide_toast(lang: crate::core::i18n::Lang, enabled: bool) -> &'static 
     }
 }
 
+fn pin_uwp_unsupported_toast(lang: crate::core::i18n::Lang) -> &'static str {
+    match lang {
+        crate::core::i18n::Lang::Vi => "Không thể ghim ứng dụng UWP này",
+        crate::core::i18n::Lang::En => "Cannot pin this UWP app",
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum PinRejectReason {
+    EmptyProcess,
+    UnsupportedUwp,
+}
+
+fn is_uwp_host_or_package(proc_name: &str, exe_path: Option<&str>) -> bool {
+    if crate::core::config::normalize_process_stem(proc_name) == "applicationframehost" {
+        return true;
+    }
+    exe_path.is_some_and(|exe| {
+        crate::ui::popups::app_icon::is_application_frame_host_path(exe)
+            || crate::ui::popups::app_icon::is_windows_apps_package_path(exe)
+    })
+}
+
+fn resolve_pin_entry(
+    proc_name: &str,
+    exe_path: Option<&str>,
+) -> Result<crate::core::config::PinnedAppConfig, PinRejectReason> {
+    if proc_name.trim().is_empty() {
+        return Err(PinRejectReason::EmptyProcess);
+    }
+    if is_uwp_host_or_package(proc_name, exe_path) {
+        return Err(PinRejectReason::UnsupportedUwp);
+    }
+    let command = exe_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(proc_name)
+        .to_string();
+    let label = crate::core::config::normalize_process_stem(proc_name);
+    Ok(crate::core::config::PinnedAppConfig {
+        process: proc_name.to_string(),
+        command,
+        label,
+    })
+}
+
 enum PatchConfigOutcome {
     Memory(Box<crate::core::config::Config>),
     Disk,
@@ -865,6 +924,100 @@ mod tests {
         assert_eq!(bar_autohide_toast(Lang::En, false), "Bar auto-hide: OFF");
         assert_eq!(bar_autohide_toast(Lang::Vi, true), "Tự ẩn thanh bar: Bật");
         assert_eq!(bar_autohide_toast(Lang::Vi, false), "Tự ẩn thanh bar: Tắt");
+    }
+
+    #[test]
+    fn pin_uwp_unsupported_toast_en_and_vi() {
+        assert_eq!(
+            pin_uwp_unsupported_toast(Lang::En),
+            "Cannot pin this UWP app"
+        );
+        assert_eq!(
+            pin_uwp_unsupported_toast(Lang::Vi),
+            "Không thể ghim ứng dụng UWP này"
+        );
+    }
+
+    #[test]
+    fn resolve_pin_entry_distinguishes_win32_alias_and_uwp() {
+        // Normal Win32 window pins with resolved exe path and lowercase stem label.
+        let win32 = resolve_pin_entry("Notepad.exe", Some(r"C:\Windows\System32\notepad.exe"))
+            .expect("Win32 app should be pinnable");
+        assert_eq!(win32.process, "Notepad.exe");
+        assert_eq!(win32.command, r"C:\Windows\System32\notepad.exe");
+        assert_eq!(win32.label, "notepad");
+
+        // Win32 window without exe path (e.g. elevated/UIPI) falls back to process name.
+        let no_exe = resolve_pin_entry("regedit", None).expect("fallback should pin");
+        assert_eq!(no_exe.command, "regedit");
+        assert_eq!(no_exe.label, "regedit");
+
+        // App Execution Alias in %LOCALAPPDATA%\Microsoft\WindowsApps stays pinnable.
+        let alias = resolve_pin_entry(
+            "wt",
+            Some(r"C:\Users\demo\AppData\Local\Microsoft\WindowsApps\wt.exe"),
+        )
+        .expect("App Execution Alias should be pinnable");
+        assert_eq!(
+            alias.command,
+            r"C:\Users\demo\AppData\Local\Microsoft\WindowsApps\wt.exe"
+        );
+
+        // UWP / ApplicationFrameHost variants are rejected instead of colliding on host name.
+        assert_eq!(
+            resolve_pin_entry(
+                "ApplicationFrameHost",
+                Some(r"C:\Windows\System32\ApplicationFrameHost.exe")
+            ),
+            Err(PinRejectReason::UnsupportedUwp)
+        );
+        assert_eq!(
+            resolve_pin_entry(
+                "ApplicationFrameHost.exe",
+                Some(r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe")
+            ),
+            Err(PinRejectReason::UnsupportedUwp)
+        );
+        assert_eq!(
+            resolve_pin_entry("ApplicationFrameHost", None),
+            Err(PinRejectReason::UnsupportedUwp)
+        );
+        assert_eq!(
+            resolve_pin_entry(
+                "CalculatorApp",
+                Some(
+                    r"C:\Program Files\WindowsApps\Microsoft.WindowsCalculator_11.0\CalculatorApp.exe"
+                )
+            ),
+            Err(PinRejectReason::UnsupportedUwp)
+        );
+        assert_eq!(
+            resolve_pin_entry(
+                "OtherHost",
+                Some(r"C:\WINDOWS\system32\ApplicationFrameHost.exe")
+            ),
+            Err(PinRejectReason::UnsupportedUwp)
+        );
+        assert_eq!(
+            resolve_pin_entry("   ", None),
+            Err(PinRejectReason::EmptyProcess)
+        );
+
+        // launch_new_window_for_hwnd shares the exact same predicate.
+        assert!(is_uwp_host_or_package(
+            "ApplicationFrameHost",
+            Some(r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe")
+        ));
+        assert!(is_uwp_host_or_package(
+            "CalculatorApp",
+            Some(
+                r"C:\Program Files\WindowsApps\Microsoft.WindowsCalculator_11.0\CalculatorApp.exe"
+            )
+        ));
+        assert!(!is_uwp_host_or_package(
+            "notepad",
+            Some(r"C:\Windows\System32\notepad.exe")
+        ));
     }
 
     #[test]
