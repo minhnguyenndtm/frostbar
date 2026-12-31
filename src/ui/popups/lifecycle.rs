@@ -253,11 +253,11 @@ impl UiShell {
         };
         let x = x.clamp(
             mon.left + edge_pad,
-            (mon.right - pw - edge_pad).max(mon.left),
+            (mon.right - pw - edge_pad).max(mon.left + edge_pad),
         );
         let y = y.clamp(
             mon.top + edge_pad,
-            (mon.bottom - ph - edge_pad).max(mon.top),
+            (mon.bottom - ph - edge_pad).max(mon.top + edge_pad),
         );
         (x, y, lw, lh, pw, ph)
     }
@@ -824,9 +824,10 @@ impl UiShell {
             );
             let _ = windows::Win32::Graphics::Dwm::DwmFlush();
         }
-        if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
-            if let Some(surf) = self.popup.surface.as_ref() {
-                surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
+        if let Some(surf) = self.popup.surface.as_ref() {
+            match crate::surface::capture_screen_rect(x, y, pw, ph) {
+                Some(cap) => surf.set_captured_backdrop(Some(std::sync::Arc::new(cap))),
+                None => surf.invalidate_captured_backdrop(),
             }
         }
         unsafe {

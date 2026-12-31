@@ -31,6 +31,10 @@ fn hex_color_formats_whitespace_and_rejections() {
         "#GGGGGG",
         "#12x456",
         "#123456789",
+        "#aééa",
+        "#aéééa",
+        "#+a0000",
+        "#+a000000",
     ] {
         assert!(parse_hex_color(invalid).is_none(), "accepted {invalid:?}");
     }

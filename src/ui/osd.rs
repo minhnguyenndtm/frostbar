@@ -518,12 +518,11 @@ impl OsdWindow {
                     let _ = windows::Win32::Graphics::Dwm::DwmFlush();
                 }
             }
-            if let Some(cap) = crate::surface::capture_screen_rect(x, y, pw, ph) {
-                if !cap.suspected_drm_black {
+            match crate::surface::capture_screen_rect(x, y, pw, ph) {
+                Some(cap) if !cap.suspected_drm_black => {
                     surf.set_captured_backdrop(Some(std::sync::Arc::new(cap)));
-                } else {
-                    surf.invalidate_captured_backdrop();
                 }
+                _ => surf.invalidate_captured_backdrop(),
             }
         }
         let osd_is_light = if is_glass {

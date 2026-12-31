@@ -199,19 +199,12 @@ impl HoverPreviewWindow {
             return;
         }
 
-        let box_phys = hover_preview_box_phys(card_x, card_y, safe_dpi);
-        let live_ok = if p.is_minimized {
-            thumb.hide();
-            false
-        } else {
-            thumb.sync(p.hwnd, box_phys, 0, 255)
-        };
-
         if self.surface.is_none() {
             self.surface =
                 LayeredSurface::new(ctx, HOVER_PREVIEW_W, HOVER_PREVIEW_H, safe_dpi).ok();
         }
         let Some(surf) = self.surface.as_mut() else {
+            thumb.hide();
             return;
         };
         if surf.width != HOVER_PREVIEW_W
@@ -220,6 +213,14 @@ impl HoverPreviewWindow {
         {
             let _ = surf.resize(HOVER_PREVIEW_W, HOVER_PREVIEW_H, safe_dpi);
         }
+
+        let box_phys = hover_preview_box_phys(card_x, card_y, safe_dpi);
+        let live_ok = if p.is_minimized {
+            thumb.hide();
+            false
+        } else {
+            thumb.sync(p.hwnd, box_phys, 0, 255)
+        };
 
         let region = if th.liquid_glass {
             ScreenRegion::from_phys_rect(

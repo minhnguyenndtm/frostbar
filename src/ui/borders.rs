@@ -32,6 +32,9 @@ pub const BORDER_SCRATCH_IDLE_EVICT: Duration = Duration::from_secs(4);
 /// Parses `#RRGGBB` or `#RRGGBBAA` into a Direct2D color.
 pub fn parse_hex_color(input: &str) -> Option<D2D1_COLOR_F> {
     let hex = input.trim().strip_prefix('#').unwrap_or(input.trim());
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
     match hex.len() {
         6 => {
             let r = u8::from_str_radix(&hex[0..2], 16).ok()?;

@@ -105,6 +105,36 @@ fn popup_dims_clamps_wallpapers_on_small_and_high_dpi_monitor() {
         assert!(py > small.top);
         assert!(px >= small.left - 100);
     }
+
+    // Ultra-small / high-DPI monitor where popup exceeds physical bounds must not panic on clamp.
+    let tiny = MonitorInfo {
+        device_name: r"\\.\DISPLAY_TINY".into(),
+        left: -200,
+        top: -150,
+        right: 0,
+        bottom: 0,
+        is_primary: false,
+        dpi: 192.0,
+    };
+    let edge_pad = (8.0 * tiny.scale()).round() as i32;
+    for kind in [
+        PopupKind::Calendar,
+        PopupKind::Control,
+        PopupKind::System,
+        PopupKind::Wallpapers,
+        PopupKind::Palette,
+        PopupKind::Switcher,
+        PopupKind::Media,
+        PopupKind::Cheatsheet,
+        PopupKind::Notes,
+        PopupKind::Overview,
+        PopupKind::Clipboard,
+        PopupKind::Settings,
+    ] {
+        let (px, py, _, _, _, _) = UiShell::popup_dims_and_pos(kind, &tiny, 6, 32);
+        assert_eq!(px, tiny.left + edge_pad, "kind={kind:?}");
+        assert_eq!(py, tiny.top + edge_pad, "kind={kind:?}");
+    }
 }
 
 #[test]
