@@ -409,15 +409,22 @@ impl UiShell {
             PaletteAction::SaveWindowRule { rule, label } => {
                 let lang = self.svc.state.lang();
                 let path = crate::core::config::Config::config_path();
-                match crate::core::config::Config::upsert_window_rule_file(&path, &rule) {
-                    Ok(updated) => {
-                        let msg = crate::core::i18n::format_rule_saved(lang, &label, updated);
+                match save_window_rule_if_allowed(
+                    self.svc.state.is_try_mode(),
+                    lang,
+                    &path,
+                    &rule,
+                    &label,
+                ) {
+                    SaveWindowRuleOutcome::BlockedTryMode(msg) => {
+                        self.svc.state.set_toast(msg, false, 2400);
+                    }
+                    SaveWindowRuleOutcome::Saved { msg } => {
                         self.pending_reload_toast = Some(msg.clone());
                         self.svc.state.set_toast(msg, false, 2400);
                         self.svc.wm.send_cmd(WmCommand::ReloadConfig);
                     }
-                    Err(err) => {
-                        let msg = crate::core::i18n::format_rule_save_err(lang, &err);
+                    SaveWindowRuleOutcome::Error { msg } => {
                         self.svc.state.set_toast(msg, true, 3200);
                     }
                 }
@@ -661,6 +668,33 @@ pub(crate) fn should_commit_switcher(kind: Option<PopupKind>) -> bool {
     kind == Some(PopupKind::Switcher)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SaveWindowRuleOutcome {
+    BlockedTryMode(String),
+    Saved { msg: String },
+    Error { msg: String },
+}
+
+fn save_window_rule_if_allowed(
+    try_mode: bool,
+    lang: crate::core::i18n::Lang,
+    path: &std::path::Path,
+    rule: &crate::core::config::WindowRule,
+    label: &str,
+) -> SaveWindowRuleOutcome {
+    if try_mode {
+        return SaveWindowRuleOutcome::BlockedTryMode(strings(lang).toast_try_mode.to_string());
+    }
+    match crate::core::config::Config::upsert_window_rule_file(path, rule) {
+        Ok(updated) => SaveWindowRuleOutcome::Saved {
+            msg: crate::core::i18n::format_rule_saved(lang, label, updated),
+        },
+        Err(err) => SaveWindowRuleOutcome::Error {
+            msg: crate::core::i18n::format_rule_save_err(lang, &err),
+        },
+    }
+}
+
 pub(crate) fn palette_action_restores_focus(action: &PaletteAction) -> bool {
     matches!(
         action,
@@ -724,5 +758,45 @@ mod tests {
                 "stale switcher commit must not close {kind:?}"
             );
         }
+    }
+
+    #[test]
+    fn save_window_rule_blocks_disk_write_in_try_mode() {
+        use crate::core::config::WindowRule;
+        use crate::core::i18n::Lang;
+
+        let dir =
+            std::env::temp_dir().join(format!("frostbar-s04-try-mode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let cfg_path = dir.join("config.json");
+        let initial = r#"{"theme":"frost"}"#;
+        std::fs::write(&cfg_path, initial).expect("seed config");
+
+        let rule = WindowRule {
+            process: Some("notepad.exe".into()),
+            action: Some("floating".into()),
+            ..Default::default()
+        };
+
+        for lang in [Lang::En, Lang::Vi] {
+            let out = save_window_rule_if_allowed(true, lang, &cfg_path, &rule, "Floating");
+            assert_eq!(
+                out,
+                SaveWindowRuleOutcome::BlockedTryMode(strings(lang).toast_try_mode.to_string())
+            );
+            assert_eq!(
+                std::fs::read_to_string(&cfg_path).expect("read config"),
+                initial,
+                "config.json must remain untouched in --try mode"
+            );
+        }
+
+        let out = save_window_rule_if_allowed(false, Lang::En, &cfg_path, &rule, "Floating");
+        assert!(matches!(out, SaveWindowRuleOutcome::Saved { .. }));
+        let saved = std::fs::read_to_string(&cfg_path).expect("read saved config");
+        assert!(saved.contains("notepad.exe"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
