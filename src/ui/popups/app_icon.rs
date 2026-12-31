@@ -563,33 +563,66 @@ unsafe fn rasterize_hicon(hicon: HICON, size: u32) -> Option<Vec<u8>> {
     recover_premul_bgra(&on_black, &on_white)
 }
 
-/// Extracts a `size x size` premultiplied BGRA app icon for a live Win32 window.
-/// Returns `None` immediately for synthetic/dead HWNDs or windows without an icon.
-pub fn extract_window_icon_bgra(hwnd_raw: isize, size: u32) -> Option<Vec<u8>> {
+enum IconExtractResult {
+    Ready(Vec<u8>),
+    Deferred,
+    Missing,
+}
+
+fn is_application_frame_host_path(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("applicationframehost.exe"))
+}
+
+fn extract_window_icon_bgra_status(hwnd_raw: isize, size: u32) -> IconExtractResult {
     if hwnd_raw == 0 || size == 0 {
-        return None;
+        return IconExtractResult::Missing;
     }
     let hwnd = HWND(hwnd_raw as _);
     unsafe {
         if !IsWindow(hwnd).as_bool() {
-            return None;
+            return IconExtractResult::Missing;
         }
         if let Some(guard) = query_window_direct_hicon(hwnd) {
-            return rasterize_hicon(guard.hicon, size);
+            return match rasterize_hicon(guard.hicon, size) {
+                Some(bgra) => IconExtractResult::Ready(bgra),
+                None => IconExtractResult::Missing,
+            };
         }
         let target_hwnd = resolve_uwp_child_hwnd(hwnd);
-        let exe_w = process_exe_wide(target_hwnd).or_else(|| process_exe_wide(hwnd))?;
+        let Some(exe_w) = process_exe_wide(target_hwnd).or_else(|| process_exe_wide(hwnd)) else {
+            return IconExtractResult::Missing;
+        };
         let slice = exe_w.strip_suffix(&[0]).unwrap_or(&exe_w);
         let exe_str = String::from_utf16_lossy(slice);
+        if is_application_frame_host_path(&exe_str) {
+            return IconExtractResult::Deferred;
+        }
         if !exe_str.trim().is_empty() {
             if let Some(bgra) =
                 load_appx_icon_bgra(Path::new(&exe_str), size, theme::active().is_light)
             {
-                return Some(bgra);
+                return IconExtractResult::Ready(bgra);
             }
         }
-        let guard = sh_file_icon(&exe_w)?;
-        rasterize_hicon(guard.hicon, size)
+        let Some(guard) = sh_file_icon(&exe_w) else {
+            return IconExtractResult::Missing;
+        };
+        match rasterize_hicon(guard.hicon, size) {
+            Some(bgra) => IconExtractResult::Ready(bgra),
+            None => IconExtractResult::Missing,
+        }
+    }
+}
+
+/// Extracts a `size x size` premultiplied BGRA app icon for a live Win32 window.
+/// Returns `None` immediately for synthetic/dead HWNDs or windows without an icon.
+pub fn extract_window_icon_bgra(hwnd_raw: isize, size: u32) -> Option<Vec<u8>> {
+    match extract_window_icon_bgra_status(hwnd_raw, size) {
+        IconExtractResult::Ready(bgra) => Some(bgra),
+        IconExtractResult::Deferred | IconExtractResult::Missing => None,
     }
 }
 
@@ -598,13 +631,21 @@ fn get_or_load_icon_bmp<'a>(
     surf: &LayeredSurface,
     hwnd_raw: isize,
 ) -> Option<&'a ID2D1Bitmap> {
-    cache
-        .entry(hwnd_raw)
-        .or_insert_with(|| {
-            let bgra = extract_window_icon_bgra(hwnd_raw, ICON_BITMAP_SIZE)?;
-            surf.create_bitmap_bgra(ICON_BITMAP_SIZE, ICON_BITMAP_SIZE, &bgra)
-        })
-        .as_ref()
+    if cache.contains_key(&hwnd_raw) {
+        return cache.get(&hwnd_raw).and_then(|o| o.as_ref());
+    }
+    match extract_window_icon_bgra_status(hwnd_raw, ICON_BITMAP_SIZE) {
+        IconExtractResult::Ready(bgra) => {
+            let bmp = surf.create_bitmap_bgra(ICON_BITMAP_SIZE, ICON_BITMAP_SIZE, &bgra);
+            cache.insert(hwnd_raw, bmp);
+            cache.get(&hwnd_raw).and_then(|o| o.as_ref())
+        }
+        IconExtractResult::Deferred => None,
+        IconExtractResult::Missing => {
+            cache.insert(hwnd_raw, None);
+            None
+        }
+    }
 }
 
 /// Draws the real window icon (cached per surface), falling back to a Nerd Font glyph
@@ -713,6 +754,18 @@ mod tests {
             std::process::id(),
             nanos
         ))
+    }
+
+    #[test]
+    fn is_application_frame_host_path_detects_uwp_host_case_insensitively() {
+        assert!(is_application_frame_host_path(
+            r"C:\WINDOWS\system32\ApplicationFrameHost.exe"
+        ));
+        assert!(is_application_frame_host_path("applicationframehost.exe"));
+        assert!(!is_application_frame_host_path(
+            r"C:\Windows\ImmersiveControlPanel\SystemSettings.exe"
+        ));
+        assert!(!is_application_frame_host_path("CalculatorApp.exe"));
     }
 
     #[test]
