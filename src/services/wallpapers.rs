@@ -287,16 +287,30 @@ pub fn select_next_wallpaper<'a>(
     items.get(next_idx)
 }
 
+const MAX_WALLPAPER_SCAN_DEPTH: usize = 16;
+
 fn scan_dir(root: &Path) -> WallpaperCatalog {
     let mut items = Vec::new();
     let mut folder_set = HashSet::new();
+    let mut visited = HashSet::new();
 
     fn walk(
         root: &Path,
         dir: &Path,
+        depth: usize,
+        visited: &mut HashSet<PathBuf>,
         items: &mut Vec<WallpaperItem>,
         folders: &mut HashSet<String>,
     ) {
+        if depth >= MAX_WALLPAPER_SCAN_DEPTH {
+            return;
+        }
+        let Ok(canon) = std::fs::canonicalize(dir) else {
+            return;
+        };
+        if !visited.insert(canon) {
+            return;
+        }
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
         };
@@ -307,7 +321,7 @@ fn scan_dir(root: &Path) -> WallpaperCatalog {
             }
             let full = ent.path();
             if full.is_dir() {
-                walk(root, &full, items, folders);
+                walk(root, &full, depth + 1, visited, items, folders);
             } else if full.is_file() {
                 let ext = full
                     .extension()
@@ -348,7 +362,7 @@ fn scan_dir(root: &Path) -> WallpaperCatalog {
         }
     }
 
-    walk(root, root, &mut items, &mut folder_set);
+    walk(root, root, 0, &mut visited, &mut items, &mut folder_set);
     items.sort_by(|a, b| a.rel.cmp(&b.rel));
     let mut folders: Vec<String> = folder_set.into_iter().collect();
     folders.sort();
@@ -675,5 +689,23 @@ mod tests {
         assert_eq!(extract_colors_from_rgb(&[]), FROST_FALLBACK);
         let gray: Vec<[u8; 3]> = std::iter::repeat_n([128, 128, 128], 50).collect();
         assert_eq!(extract_colors_from_rgb(&gray), FROST_FALLBACK);
+    }
+
+    #[test]
+    fn scan_dir_respects_max_depth() {
+        let base = std::env::temp_dir().join(format!("frostbar-wp-depth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let mut cur = base.clone();
+        for depth in 0..=MAX_WALLPAPER_SCAN_DEPTH + 2 {
+            cur = cur.join("d");
+            std::fs::create_dir_all(&cur).unwrap();
+            if depth == 0 || depth == MAX_WALLPAPER_SCAN_DEPTH + 1 {
+                std::fs::write(cur.join("w.png"), b"").unwrap();
+            }
+        }
+        let cat = scan_dir(&base);
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(cat.items.len(), 1);
+        assert_eq!(cat.items[0].rel, "d/w.png");
     }
 }

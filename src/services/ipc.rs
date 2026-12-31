@@ -427,7 +427,7 @@ pub fn dispatch_cmd_text(
         let arg = tokens[1];
         let next_vol = if arg.starts_with('+') || arg.starts_with('-') {
             match arg.parse::<i16>() {
-                Ok(delta) => (cur_vol as i16 + delta).clamp(0, 100) as u8,
+                Ok(delta) => (cur_vol as i16).saturating_add(delta).clamp(0, 100) as u8,
                 Err(_) => return json!({ "ok": false, "error": "invalid volume delta" }),
             }
         } else {

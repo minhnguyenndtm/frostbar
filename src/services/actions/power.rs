@@ -53,7 +53,7 @@ pub(super) fn guid_to_string(g: &GUID) -> String {
 
 pub(super) fn parse_guid(s: &str) -> Option<GUID> {
     let clean = s.replace('-', "");
-    if clean.len() != 32 {
+    if clean.len() != 32 || !clean.is_ascii() {
         return None;
     }
     let data1 = u32::from_str_radix(&clean[0..8], 16).ok()?;
@@ -837,16 +837,22 @@ fn build_clipboard_image_parts(
     })
 }
 
+const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+const MAX_CLIPBOARD_IMAGE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
+
 pub(super) fn build_clipboard_image_from_png(png_bytes: Vec<u8>) -> Option<ClipboardImage> {
-    if png_bytes.is_empty() || png_bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+    if png_bytes.is_empty()
+        || png_bytes.len() > MAX_CLIPBOARD_IMAGE_BYTES
+        || !png_bytes.starts_with(PNG_MAGIC)
+    {
         return None;
     }
-    let img = image::load_from_memory_with_format(&png_bytes, image::ImageFormat::Png).ok()?;
-    let (w, h) = (img.width(), img.height());
-    if w == 0 || h == 0 || w > MAX_CLIPBOARD_IMAGE_DIM || h > MAX_CLIPBOARD_IMAGE_DIM {
-        return None;
-    }
-    let rgba = img.to_rgba8();
+    let rgba = crate::surface::decode_image_rgba_bounded(
+        &png_bytes,
+        MAX_CLIPBOARD_IMAGE_DIM,
+        MAX_CLIPBOARD_IMAGE_ALLOC_BYTES,
+    )?;
+    let (w, h) = rgba.dimensions();
     build_clipboard_image_parts(w, h, rgba.as_raw(), png_bytes)
 }
 
@@ -860,10 +866,16 @@ pub(super) fn copy_image_to_clipboard(
     img: &ClipboardImage,
     suppress_echo: Option<&AppState>,
 ) -> bool {
-    let Ok(decoded) = image::load_from_memory_with_format(&img.png, image::ImageFormat::Png) else {
+    if !img.png.starts_with(PNG_MAGIC) {
+        return false;
+    }
+    let Some(rgba) = crate::surface::decode_image_rgba_bounded(
+        &img.png,
+        MAX_CLIPBOARD_IMAGE_DIM,
+        MAX_CLIPBOARD_IMAGE_ALLOC_BYTES,
+    ) else {
         return false;
     };
-    let rgba = decoded.to_rgba8();
     let Some(dib) = build_dib_from_rgba(rgba.width(), rgba.height(), rgba.as_raw()) else {
         return false;
     };

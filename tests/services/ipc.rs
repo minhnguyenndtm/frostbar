@@ -246,3 +246,32 @@ fn ipc_named_pipe_consecutive_burst_has_no_race() {
     let err = send_request_on_pipe(&missing, &IpcRequest::Query { inspect: false }, 40);
     assert!(err.is_err());
 }
+
+#[test]
+fn ipc_volume_delta_saturates_instead_of_overflowing() {
+    let state = AppState::new(Config::default());
+    if let Ok(mut audio) = state.audio.write() {
+        audio.default_playback_id = "out1".into();
+        audio.playback.push(AudioDevice {
+            id: "out1".into(),
+            name: "Speakers".into(),
+            volume: 80,
+            is_muted: false,
+            is_default: true,
+        });
+    }
+    let (builtin, _wm_rx) = BuiltinWmSender::channel_for_test();
+    let wm = WmSender::from_builtin(builtin);
+    let (audio, _audio_rx) = AudioSender::channel_for_test();
+    let (actions, _actions_rx) = ActionSender::channel_for_test();
+
+    let high =
+        frostbar::services::ipc::dispatch_cmd_text("volume +32767", &state, &wm, &audio, &actions);
+    assert_eq!(high["ok"], true);
+    assert_eq!(high["volume"], 100);
+
+    let low =
+        frostbar::services::ipc::dispatch_cmd_text("volume -32768", &state, &wm, &audio, &actions);
+    assert_eq!(low["ok"], true);
+    assert_eq!(low["volume"], 0);
+}

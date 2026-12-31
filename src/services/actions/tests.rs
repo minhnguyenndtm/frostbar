@@ -114,6 +114,9 @@ fn parse_guid_rejects_too_long_input() {
 fn parse_guid_rejects_non_hex_characters() {
     assert!(parse_guid("g70af99c-171d-4f9e-af0d-e63df40c2bc9").is_none());
     assert!(parse_guid("870af99c-171d-4f9e-af0d-e63df40c2bcz").is_none());
+    // 32 UTF-8 bytes of multibyte chars must return None instead of panicking on slicing.
+    assert!(parse_guid("éééééééééééééééé").is_none());
+    assert!(parse_guid("0123456é0123456789abcdef0123456").is_none());
 }
 
 #[test]
@@ -259,6 +262,31 @@ fn clipboard_image_dib_and_png_roundtrip_dedup_and_caps() {
         .filter(|e| !e.pinned && e.kind == ClipboardKind::Image)
         .count();
     assert_eq!(unpinned_imgs, MAX_CLIPBOARD_IMAGES);
+}
+
+#[test]
+fn build_clipboard_image_from_png_rejects_oversized_and_non_png() {
+    let mut wide_png = Vec::new();
+    let img = image::RgbaImage::from_pixel(
+        crate::core::state::MAX_CLIPBOARD_IMAGE_DIM + 1,
+        1,
+        image::Rgba([0, 0, 0, 255]),
+    );
+    img.write_to(
+        &mut std::io::Cursor::new(&mut wide_png),
+        image::ImageFormat::Png,
+    )
+    .expect("encode oversized png");
+    assert!(build_clipboard_image_from_png(wide_png).is_none());
+
+    let mut jpeg_bytes = Vec::new();
+    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(2, 2, image::Rgb([1, 2, 3])))
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpeg_bytes),
+            image::ImageFormat::Jpeg,
+        )
+        .expect("encode jpeg");
+    assert!(build_clipboard_image_from_png(jpeg_bytes).is_none());
 }
 
 #[test]
