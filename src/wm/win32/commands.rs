@@ -262,6 +262,19 @@ impl super::WmRuntime {
                     }
                 }
             }
+            WmCommand::ToggleMicMute => {
+                let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
+                if ipc != 0 {
+                    unsafe {
+                        let _ = PostMessageW(
+                            HWND(ipc as _),
+                            WM_AUDIO_TOGGLE_MIC_MUTE,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
             WmCommand::MediaToggle | WmCommand::MediaNext | WmCommand::MediaPrev => {
                 let ipc = self.state.ipc_hwnd.load(Ordering::Acquire) as usize;
                 if ipc != 0 {

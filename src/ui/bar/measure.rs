@@ -247,6 +247,7 @@ pub(super) fn measure_right(
     sys: &SysInfoState,
     bt_devices: &[crate::core::state::BluetoothDevice],
     audio_def: Option<&AudioDevice>,
+    mic_muted: bool,
     tray_count: usize,
     caffeine_on: bool,
     mods: &BarModulesConfig,
@@ -367,8 +368,9 @@ pub(super) fn measure_right(
     };
 
     let show_actions = mods.quick_actions;
-    let extra_actions =
-        usize::from(caffeine_on) + usize::from(sys.mic_in_use) + usize::from(sys.cam_in_use);
+    let extra_actions = usize::from(caffeine_on)
+        + usize::from(sys.mic_in_use || mic_muted)
+        + usize::from(sys.cam_in_use);
     let action_count = 4.0 + extra_actions as f32;
     let actions_w = if show_actions {
         action_count * 22.0 + (action_count - 1.0) * 3.0

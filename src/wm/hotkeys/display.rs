@@ -246,6 +246,7 @@ pub fn effective_keybindings(cfg: &WmConfig, lang: Lang) -> Vec<KeybindDisplayIt
             "Pick color at cursor (#HEX)",
             "Lấy màu tại con trỏ (#HEX)",
         ),
+        (cat_shell, "Ctrl+Alt+M", "Toggle mic mute", "Tắt/bật micro"),
         (
             cat_shell,
             "Alt+Shift+P",

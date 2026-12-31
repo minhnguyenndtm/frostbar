@@ -394,6 +394,24 @@ fn scheme_a_resize_and_merge_hotkeys_cover_modes() {
     );
     assert_eq!(
         match_hotkey_ext(
+            b'M' as u32,
+            mods(true, false, true),
+            false,
+            false,
+            false,
+            5.0,
+            "wt",
+            None
+        ),
+        Some(WmCommand::ToggleMicMute)
+    );
+    let keys = frostbar::wm::hotkeys::effective_keybindings(
+        &frostbar::core::config::WmConfig::default(),
+        frostbar::core::i18n::Lang::En,
+    );
+    assert!(keys.iter().any(|k| k.combo == "Ctrl+Alt+M"));
+    assert_eq!(
+        match_hotkey_ext(
             b'R' as u32,
             mods(true, false, false),
             true,

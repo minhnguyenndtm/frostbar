@@ -167,6 +167,9 @@ pub struct Strings {
     pub clip_disabled_hint: &'static str,
     pub clip_hint: &'static str,
     pub osd_muted: &'static str,
+    pub osd_mic_muted: &'static str,
+    pub osd_mic_live: &'static str,
+    pub no_mic_device: &'static str,
     pub settings_title: &'static str,
     pub settings_tab_general: &'static str,
     pub settings_tab_bar: &'static str,
@@ -333,6 +336,9 @@ static EN: Strings = Strings {
     clip_disabled_hint: "Disabled — set \"clipboard_history\": true in config.json",
     clip_hint: "Enter/Click Paste · Ctrl+B Pin · Del Remove · Esc Close",
     osd_muted: "Muted",
+    osd_mic_muted: "Mic Muted",
+    osd_mic_live: "Mic Active",
+    no_mic_device: "No microphone found",
     settings_title: "Quick Settings",
     settings_tab_general: "General",
     settings_tab_bar: "Bar Modules",
@@ -497,6 +503,9 @@ static VI: Strings = Strings {
     clip_disabled_hint: "Đang tắt — bật \"clipboard_history\": true trong config.json",
     clip_hint: "Enter/Click Dán · Ctrl+B Ghim · Del Xóa · Esc Đóng",
     osd_muted: "Tắt tiếng",
+    osd_mic_muted: "Đã tắt mic",
+    osd_mic_live: "Đã bật mic",
+    no_mic_device: "Không tìm thấy micro",
     settings_title: "Cài đặt nhanh",
     settings_tab_general: "Chung",
     settings_tab_bar: "Thanh Bar",
@@ -720,6 +729,15 @@ pub fn audio_mute_msg(lang: Lang, muted: bool) -> &'static str {
     }
 }
 
+pub fn audio_mic_mute_msg(lang: Lang, muted: bool) -> &'static str {
+    match (lang, muted) {
+        (Lang::En, true) => "Mic muted",
+        (Lang::En, false) => "Mic unmuted",
+        (Lang::Vi, true) => "Đã tắt micro",
+        (Lang::Vi, false) => "Đã bật lại micro",
+    }
+}
+
 pub fn audio_single_output_msg(lang: Lang) -> &'static str {
     match lang {
         Lang::En => "No other audio output",
@@ -848,6 +866,48 @@ pub fn format_privacy_tooltip(lang: Lang, is_camera: bool, apps: &[String]) -> S
         prefix.to_string()
     } else {
         format!("{prefix}: {}", apps.join(", "))
+    }
+}
+
+pub fn format_mic_bar_tooltip(
+    lang: Lang,
+    mic_in_use: bool,
+    mic_muted: bool,
+    apps: &[String],
+) -> String {
+    match (lang, mic_in_use, mic_muted) {
+        (Lang::En, false, true) => "Mic muted · Click to unmute · Right-click: Privacy".to_string(),
+        (Lang::Vi, false, true) => {
+            "Micro đang tắt · Nhấn để bật · Chuột phải: Quyền riêng tư".to_string()
+        }
+        (Lang::En, true, true) => {
+            if apps.is_empty() {
+                "Mic muted (in use) · Click to unmute · Right-click: Privacy".to_string()
+            } else {
+                format!(
+                    "Mic muted (in use: {}) · Click to unmute · Right-click: Privacy",
+                    apps.join(", ")
+                )
+            }
+        }
+        (Lang::Vi, true, true) => {
+            if apps.is_empty() {
+                "Micro đang tắt (đang dùng) · Nhấn để bật · Chuột phải: Quyền riêng tư".to_string()
+            } else {
+                format!(
+                    "Micro đang tắt (đang dùng: {}) · Nhấn để bật · Chuột phải: Quyền riêng tư",
+                    apps.join(", ")
+                )
+            }
+        }
+        (Lang::En, _, false) => format!(
+            "{} · Click: Mute · Right-click: Privacy",
+            format_privacy_tooltip(lang, false, apps)
+        ),
+        (Lang::Vi, _, false) => format!(
+            "{} · Nhấn: Tắt mic · Chuột phải: Quyền riêng tư",
+            format_privacy_tooltip(lang, false, apps)
+        ),
     }
 }
 

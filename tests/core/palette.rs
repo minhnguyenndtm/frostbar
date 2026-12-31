@@ -438,6 +438,8 @@ fn palette_audio_cycle_and_mute_match_en_and_vi_aliases() {
         (Lang::En, ">mute", WmCommand::ToggleMute),
         (Lang::Vi, ">mute", WmCommand::ToggleMute),
         (Lang::Vi, ">tat tieng", WmCommand::ToggleMute),
+        (Lang::En, ">mic mute", WmCommand::ToggleMicMute),
+        (Lang::Vi, ">tat mic", WmCommand::ToggleMicMute),
     ] {
         let entries = build_entries(q, &st, lang);
         assert!(

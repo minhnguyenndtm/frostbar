@@ -14,6 +14,7 @@ pub(super) struct RightParams<'a> {
     pub s: &'static Strings,
     pub sys: &'a SysInfoState,
     pub audio_def: Option<&'a AudioDevice>,
+    pub mic_muted: bool,
     pub bt_on: Option<bool>,
     pub bt_devices: &'a [crate::core::state::BluetoothDevice],
     pub caffeine_on: bool,
@@ -53,6 +54,7 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
         s,
         sys,
         audio_def,
+        mic_muted,
         bt_on,
         bt_devices,
         caffeine_on,
@@ -157,12 +159,25 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
                 s.caffeine_tip.to_string(),
             ));
         }
-        if sys.mic_in_use {
+        if sys.mic_in_use || mic_muted {
             action_specs.push((
-                icons::MIC,
+                if mic_muted {
+                    icons::MIC_OFF
+                } else {
+                    icons::MIC
+                },
                 HitAction::PrivacyMicInfo,
-                th.accent_warn,
-                crate::core::i18n::format_privacy_tooltip(lang, false, &sys.mic_apps),
+                if mic_muted {
+                    th.accent_danger
+                } else {
+                    th.accent_warn
+                },
+                crate::core::i18n::format_mic_bar_tooltip(
+                    lang,
+                    sys.mic_in_use,
+                    mic_muted,
+                    &sys.mic_apps,
+                ),
             ));
         }
         if sys.cam_in_use {
@@ -184,7 +199,11 @@ pub(super) fn draw_right(bw: &mut BarWindow, p: RightParams<'_>) {
             };
             let hov = is_hover(ar);
             let privacy_dot = match action {
-                HitAction::PrivacyMicInfo => Some(th.accent_warn),
+                HitAction::PrivacyMicInfo if sys.mic_in_use => Some(if mic_muted {
+                    th.accent_danger
+                } else {
+                    th.accent_warn
+                }),
                 HitAction::PrivacyCamInfo => Some(th.accent_danger),
                 _ => None,
             };

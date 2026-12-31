@@ -4,11 +4,11 @@ use std::time::Instant;
 use frostbar::core::config::Config;
 use frostbar::core::i18n::strings;
 use frostbar::core::state::{
-    TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_AUDIO_NEXT_OUTPUT, WM_AUDIO_TOGGLE_MUTE,
-    WM_BRIGHTNESS_CMD, WM_MEDIA_CMD, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD, WM_OPEN_NOTES,
-    WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_SETTINGS, WM_OPEN_SWITCHER, WM_OPEN_WALLPAPERS,
-    WM_PICK_COLOR, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE, WM_SWITCHER_COMMIT,
-    WM_SWITCHER_STEP, WM_SYS_TOGGLE_CMD, WM_TOGGLE_DESKTOP, WM_VOLUME_CMD,
+    TIMER_ANIM, TIMER_BRIGHT, WM_APP_DIRTY, WM_AUDIO_NEXT_OUTPUT, WM_AUDIO_TOGGLE_MIC_MUTE,
+    WM_AUDIO_TOGGLE_MUTE, WM_BRIGHTNESS_CMD, WM_MEDIA_CMD, WM_OPEN_CHEATSHEET, WM_OPEN_CLIPBOARD,
+    WM_OPEN_NOTES, WM_OPEN_OVERVIEW, WM_OPEN_PALETTE, WM_OPEN_SETTINGS, WM_OPEN_SWITCHER,
+    WM_OPEN_WALLPAPERS, WM_PICK_COLOR, WM_RELOAD_CONFIG, WM_SWITCHER_CANCEL, WM_SWITCHER_CLOSE,
+    WM_SWITCHER_COMMIT, WM_SWITCHER_STEP, WM_SYS_TOGGLE_CMD, WM_TOGGLE_DESKTOP, WM_VOLUME_CMD,
 };
 use frostbar::core::theme::ThemePreset;
 use frostbar::services::actions::SysAction;
@@ -100,6 +100,10 @@ pub unsafe extern "system" fn ipc_wnd_proc(
         }
         WM_AUDIO_TOGGLE_MUTE => {
             with_shell(|sh| sh.toggle_default_playback_mute());
+            LRESULT(0)
+        }
+        WM_AUDIO_TOGGLE_MIC_MUTE => {
+            with_shell(|sh| sh.toggle_default_recording_mute());
             LRESULT(0)
         }
         WM_MEDIA_CMD => {

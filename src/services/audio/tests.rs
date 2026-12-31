@@ -144,6 +144,29 @@ fn fast_volume_update_mutates_only_on_change() {
 }
 
 #[test]
+fn fast_recording_update_mutates_only_on_change() {
+    let state = AppState::new(crate::core::config::Config::default());
+    if let Ok(mut g) = state.audio.write() {
+        g.default_recording_id = "{mic-1}".into();
+        g.recording = vec![device("{mic-1}", "Microphone", 80, false, true)];
+    }
+    assert!(!apply_fast_recording_update(&state, 80, false));
+    assert!(apply_fast_recording_update(&state, 80, true));
+    {
+        let g = state.audio.read().unwrap();
+        assert!(g.default_recording().unwrap().is_muted);
+        assert_eq!(g.default_recording().unwrap().volume, 80);
+    }
+    assert!(!apply_fast_recording_update(&state, 80, true));
+    assert!(apply_fast_recording_update(&state, 65, false));
+    {
+        let g = state.audio.read().unwrap();
+        assert_eq!(g.default_recording().unwrap().volume, 65);
+        assert!(!g.default_recording().unwrap().is_muted);
+    }
+}
+
+#[test]
 fn next_audio_output_id_cycles_and_handles_edges() {
     assert_eq!(next_audio_output_id(&[]), None);
     assert_eq!(next_audio_output_id(&[base()]), None);

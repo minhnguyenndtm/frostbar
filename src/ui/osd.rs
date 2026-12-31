@@ -29,6 +29,9 @@ pub enum OsdPayload {
     Brightness {
         pct: u8,
     },
+    MicMute {
+        muted: bool,
+    },
     Media {
         title: String,
         artist: String,
@@ -142,6 +145,39 @@ pub fn draw_osd(ctx: &D2DContext, surf: &LayeredSurface, payload: &OsdPayload, l
             let pct = (*pct).min(100);
             let label = format!("{pct}%");
             draw_meter_osd(ctx, surf, icons::BRIGHT, &label, pct, th.accent_warn);
+        }
+        OsdPayload::MicMute { muted } => {
+            let (icon, accent, label) = if *muted {
+                (icons::MIC_OFF, th.accent_danger, s.osd_mic_muted)
+            } else {
+                (icons::MIC, th.accent_cyan, s.osd_mic_live)
+            };
+            surf.draw_text(
+                ctx,
+                icon,
+                D2D_RECT_F {
+                    left: 12.0,
+                    top: 0.0,
+                    right: 38.0,
+                    bottom: h,
+                },
+                FontKind::Icon15,
+                accent,
+                TextAlign::Center,
+            );
+            surf.draw_text(
+                ctx,
+                label,
+                D2D_RECT_F {
+                    left: 44.0,
+                    top: 0.0,
+                    right: (w - 12.0).max(44.0),
+                    bottom: h,
+                },
+                FontKind::Regular12,
+                th.text_bright,
+                TextAlign::Left,
+            );
         }
         OsdPayload::Media {
             title,

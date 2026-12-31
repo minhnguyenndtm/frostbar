@@ -12,8 +12,8 @@ use windows::Win32::Media::Audio::Endpoints::{
     IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl,
 };
 use windows::Win32::Media::Audio::{
-    eConsole, eMultimedia, eRender, AudioSessionDisconnectReason, AudioSessionState, EDataFlow,
-    ERole, IAudioSessionControl, IAudioSessionEvents, IAudioSessionEvents_Impl,
+    eCapture, eConsole, eMultimedia, eRender, AudioSessionDisconnectReason, AudioSessionState,
+    EDataFlow, ERole, IAudioSessionControl, IAudioSessionEvents, IAudioSessionEvents_Impl,
     IAudioSessionManager2, IAudioSessionNotification, IAudioSessionNotification_Impl,
     IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator,
     AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE,
@@ -35,6 +35,7 @@ pub enum AudioCmd {
     TopologyChanged,
     SessionsChanged,
     EndpointVolumeChanged(u8, bool),
+    RecordingVolumeChanged(u8, bool),
 }
 
 #[derive(Clone)]
@@ -113,6 +114,7 @@ impl IMMNotificationClient_Impl for DeviceNotifyClient_Impl {
 #[implement(IAudioEndpointVolumeCallback)]
 struct VolumeNotifyClient {
     tx: mpsc::Sender<AudioCmd>,
+    is_capture: bool,
 }
 
 impl IAudioEndpointVolumeCallback_Impl for VolumeNotifyClient_Impl {
@@ -121,7 +123,12 @@ impl IAudioEndpointVolumeCallback_Impl for VolumeNotifyClient_Impl {
             let data = unsafe { &*pnotify };
             let vol = (data.fMasterVolume * 100.0).round().clamp(0.0, 100.0) as u8;
             let muted = data.bMuted.as_bool();
-            let _ = self.tx.send(AudioCmd::EndpointVolumeChanged(vol, muted));
+            let cmd = if self.is_capture {
+                AudioCmd::RecordingVolumeChanged(vol, muted)
+            } else {
+                AudioCmd::EndpointVolumeChanged(vol, muted)
+            };
+            let _ = self.tx.send(cmd);
         } else {
             let _ = self.tx.send(AudioCmd::TopologyChanged);
         }
@@ -278,14 +285,16 @@ fn publish_sessions(state: &AppState, sessions: Vec<AppAudioSession>) {
     }
 }
 
-unsafe fn bind_default_playback_callback(
+unsafe fn bind_default_endpoint_callback(
     en: &IMMDeviceEnumerator,
+    flow: EDataFlow,
+    is_capture: bool,
     tx: &mpsc::Sender<AudioCmd>,
     current: &mut Option<BoundEndpoint>,
 ) -> bool {
     let dev = en
-        .GetDefaultAudioEndpoint(eRender, eConsole)
-        .or_else(|_| en.GetDefaultAudioEndpoint(eRender, eMultimedia))
+        .GetDefaultAudioEndpoint(flow, eConsole)
+        .or_else(|_| en.GetDefaultAudioEndpoint(flow, eMultimedia))
         .ok();
     let Some(dev) = dev else {
         *current = None;
@@ -302,13 +311,33 @@ unsafe fn bind_default_playback_callback(
     let Ok(ep): Result<IAudioEndpointVolume, _> = dev.Activate(CLSCTX_ALL, None) else {
         return false;
     };
-    let cb: IAudioEndpointVolumeCallback = VolumeNotifyClient { tx: tx.clone() }.into();
+    let cb: IAudioEndpointVolumeCallback = VolumeNotifyClient {
+        tx: tx.clone(),
+        is_capture,
+    }
+    .into();
     if ep.RegisterControlChangeNotify(&cb).is_ok() {
         *current = Some(BoundEndpoint { id, ep, cb });
         true
     } else {
         false
     }
+}
+
+unsafe fn bind_default_playback_callback(
+    en: &IMMDeviceEnumerator,
+    tx: &mpsc::Sender<AudioCmd>,
+    current: &mut Option<BoundEndpoint>,
+) -> bool {
+    bind_default_endpoint_callback(en, eRender, false, tx, current)
+}
+
+unsafe fn bind_default_recording_callback(
+    en: &IMMDeviceEnumerator,
+    tx: &mpsc::Sender<AudioCmd>,
+    current: &mut Option<BoundEndpoint>,
+) -> bool {
+    bind_default_endpoint_callback(en, eCapture, true, tx, current)
 }
 
 fn apply_fast_volume_update(state: &AppState, vol: u8, muted: bool) -> bool {
@@ -322,6 +351,26 @@ fn apply_fast_volume_update(state: &AppState, vol: u8, muted: bool) -> bool {
         .position(|d| d.is_default || (!target_id.is_empty() && d.id == target_id))
         .or_else(|| (!guard.playback.is_empty()).then_some(0));
     if let Some(d) = idx.and_then(|i| guard.playback.get_mut(i)) {
+        if d.volume != vol || d.is_muted != muted {
+            d.volume = vol;
+            d.is_muted = muted;
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn apply_fast_recording_update(state: &AppState, vol: u8, muted: bool) -> bool {
+    let Ok(mut guard) = state.audio.write() else {
+        return false;
+    };
+    let target_id = guard.default_recording_id.clone();
+    let idx = guard
+        .recording
+        .iter()
+        .position(|d| d.is_default || (!target_id.is_empty() && d.id == target_id))
+        .or_else(|| (!guard.recording.is_empty()).then_some(0));
+    if let Some(d) = idx.and_then(|i| guard.recording.get_mut(i)) {
         if d.volume != vol || d.is_muted != muted {
             d.volume = vol;
             d.is_muted = muted;
@@ -366,6 +415,8 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                 let dev_cb_ok = en.RegisterEndpointNotificationCallback(&dev_cb).is_ok();
                 let mut bound_ep: Option<BoundEndpoint> = None;
                 let mut ep_cb_ok = bind_default_playback_callback(&en, &cb_tx, &mut bound_ep);
+                let mut bound_rec_ep: Option<BoundEndpoint> = None;
+                let _ = bind_default_recording_callback(&en, &cb_tx, &mut bound_rec_ep);
                 let mut bound_mgr: Option<BoundSessionManager> = None;
                 let mut bound_sessions: Vec<BoundSession> = Vec::new();
                 bind_session_manager(&en, &cb_tx, &mut bound_mgr);
@@ -396,6 +447,7 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                     let mut need_rebind = first.is_none() && (!ep_cb_ok || !dev_cb_ok);
                     let mut need_sessions = false;
                     let mut fast_vol: Option<(u8, bool)> = None;
+                    let mut fast_rec_vol: Option<(u8, bool)> = None;
 
                     let mut handle_cmd = |cmd: AudioCmd| match cmd {
                         AudioCmd::SetVolume(id, vol) => {
@@ -433,6 +485,9 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                         AudioCmd::EndpointVolumeChanged(vol, muted) => {
                             fast_vol = Some((vol, muted));
                         }
+                        AudioCmd::RecordingVolumeChanged(vol, muted) => {
+                            fast_rec_vol = Some((vol, muted));
+                        }
                     };
 
                     if let Some(cmd) = first {
@@ -444,6 +499,7 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
 
                     if need_rebind {
                         ep_cb_ok = bind_default_playback_callback(&en, &cb_tx, &mut bound_ep);
+                        let _ = bind_default_recording_callback(&en, &cb_tx, &mut bound_rec_ep);
                         bind_session_manager(&en, &cb_tx, &mut bound_mgr);
                     }
 
@@ -457,6 +513,11 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                                 state.notify(DIRTY_AUDIO);
                             }
                         }
+                        if let Some((vol, muted)) = fast_rec_vol {
+                            if apply_fast_recording_update(&state, vol, muted) {
+                                state.notify(DIRTY_AUDIO);
+                            }
+                        }
                         if need_sessions {
                             let (sessions, ctrls) = com::enum_app_sessions_with_ctrls(&en);
                             rebind_session_events(ctrls, &cb_tx, &mut bound_sessions);
@@ -467,6 +528,7 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
 
                 drop(bound_sessions);
                 drop(bound_mgr);
+                drop(bound_rec_ep);
                 drop(bound_ep);
                 if dev_cb_ok {
                     let _ = en.UnregisterEndpointNotificationCallback(&dev_cb);

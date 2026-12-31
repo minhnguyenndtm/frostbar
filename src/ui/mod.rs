@@ -44,6 +44,7 @@ pub struct UiShell {
     pub last_pos: (i32, i32),
     pub started_at: Instant,
     last_osd_audio: Option<(String, u8, bool)>,
+    last_osd_mic: Option<(String, bool)>,
     last_osd_brightness: Option<u8>,
     last_osd_media: Option<(String, String, bool)>,
     last_schedule_slot: Option<ScheduleSlot>,
@@ -102,6 +103,7 @@ impl UiShell {
             last_pos: (0, 0),
             started_at: Instant::now(),
             last_osd_audio: None,
+            last_osd_mic: None,
             last_osd_brightness: None,
             last_osd_media: None,
             last_schedule_slot: None,
@@ -457,11 +459,21 @@ impl UiShell {
         let mut payload: Option<osd::OsdPayload> = None;
 
         if flags & DIRTY_AUDIO != 0 {
-            let cur = self.svc.state.audio.read().ok().and_then(|a| {
-                a.default_playback()
-                    .map(|d| (d.id.clone(), d.volume, d.is_muted))
-            });
-            if let Some(next) = cur {
+            let (cur_out, cur_mic) = self
+                .svc
+                .state
+                .audio
+                .read()
+                .ok()
+                .map(|a| {
+                    (
+                        a.default_playback()
+                            .map(|d| (d.id.clone(), d.volume, d.is_muted)),
+                        a.default_recording().map(|d| (d.id.clone(), d.is_muted)),
+                    )
+                })
+                .unwrap_or((None, None));
+            if let Some(next) = cur_out {
                 let prev = self.last_osd_audio.replace(next.clone());
                 if !in_grace
                     && cfg.osd.enabled
@@ -472,6 +484,17 @@ impl UiShell {
                         pct: next.1,
                         muted: next.2,
                     });
+                }
+            }
+            if let Some(next) = cur_mic {
+                let prev = self.last_osd_mic.replace(next.clone());
+                if payload.is_none()
+                    && !in_grace
+                    && cfg.osd.enabled
+                    && self.popup.kind != Some(PopupKind::Control)
+                    && prev.is_some_and(|p| p.1 != next.1)
+                {
+                    payload = Some(osd::OsdPayload::MicMute { muted: next.1 });
                 }
             }
         }

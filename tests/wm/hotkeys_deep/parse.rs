@@ -201,6 +201,11 @@ fn wm_command_parse_focus_and_move_variants() {
         WmCommand::parse("focus --recent-workspace"),
         Some(WmCommand::FocusRecentWorkspace)
     );
+    assert_eq!(
+        WmCommand::parse("audio-toggle-mic-mute"),
+        Some(WmCommand::ToggleMicMute)
+    );
+    assert_eq!(WmCommand::parse("audio-toggle-mic-mute extra"), None);
 
     assert_eq!(
         WmCommand::parse("move --direction left"),

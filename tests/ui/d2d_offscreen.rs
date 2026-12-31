@@ -442,6 +442,8 @@ fn osd_pill_renders_offscreen_all_variants_and_clamps_signed_monitors() {
             muted: true,
         },
         OsdPayload::Brightness { pct: 65 },
+        OsdPayload::MicMute { muted: true },
+        OsdPayload::MicMute { muted: false },
         OsdPayload::Media {
             title: "Midnight City".into(),
             artist: "M83".into(),

@@ -1171,6 +1171,13 @@ pub(super) fn push_commands(
             "tat tieng",
             WmCommand::ToggleMute,
         ),
+        (
+            "Audio: Toggle mic mute",
+            "Âm thanh: Tắt/bật micro",
+            "audio-toggle-mic-mute · tat mic",
+            "tat mic",
+            WmCommand::ToggleMicMute,
+        ),
     ] {
         let before = out.len();
         push_command(

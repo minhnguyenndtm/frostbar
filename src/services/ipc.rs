@@ -122,13 +122,20 @@ pub fn build_query_snapshot(state: &AppState, inspect: Option<WindowInspectInfo>
         .read()
         .ok()
         .and_then(|a| {
-            a.default_playback().map(|d| {
-                json!({
-                    "volume": d.volume,
-                    "is_muted": d.is_muted,
-                    "default_device": d.name,
-                })
-            })
+            let playback = a.default_playback();
+            let rec = a.default_recording();
+            if playback.is_none() && rec.is_none() {
+                return None;
+            }
+            let mut obj = serde_json::Map::new();
+            if let Some(d) = playback {
+                obj.insert("volume".into(), json!(d.volume));
+                obj.insert("is_muted".into(), json!(d.is_muted));
+                obj.insert("default_device".into(), json!(d.name));
+            }
+            obj.insert("mic_muted".into(), json!(rec.map(|d| d.is_muted)));
+            obj.insert("default_mic".into(), json!(rec.map(|d| d.name.clone())));
+            Some(Value::Object(obj))
         })
         .unwrap_or(Value::Null);
 

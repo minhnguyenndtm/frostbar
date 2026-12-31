@@ -188,10 +188,15 @@ pub unsafe extern "system" fn bar_wnd_proc(
                                     })
                                 }
                                 HitAction::PrivacyMicInfo => {
+                                    let mic_muted =
+                                        sh.svc.state.audio.read().ok().is_some_and(|a| {
+                                            a.default_recording().is_some_and(|d| d.is_muted)
+                                        });
                                     sh.svc.state.sysinfo.read().ok().map(|s| {
-                                        frostbar::core::i18n::format_privacy_tooltip(
+                                        frostbar::core::i18n::format_mic_bar_tooltip(
                                             sh.svc.state.lang(),
-                                            false,
+                                            s.mic_in_use,
+                                            mic_muted,
                                             &s.mic_apps,
                                         )
                                     })
@@ -366,6 +371,9 @@ pub unsafe extern "system" fn bar_wnd_proc(
                             }
                             HitAction::ToggleBarWindow(win_hwnd) => {
                                 sh.pin_window_to_bar(win_hwnd);
+                            }
+                            HitAction::PrivacyMicInfo => {
+                                sh.handle_action(action, Some(mon), true, false);
                             }
                             _ => {}
                         }

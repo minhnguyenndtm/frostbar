@@ -66,6 +66,26 @@ impl UiShell {
         }
     }
 
+    pub fn toggle_default_recording_mute(&mut self) {
+        let lang = self.svc.state.lang();
+        let target = self
+            .svc
+            .state
+            .audio
+            .read()
+            .ok()
+            .and_then(|a| a.default_recording().map(|d| (d.id.clone(), !d.is_muted)));
+        if let Some((id, mute)) = target {
+            self.svc.audio.set_mute(id, mute);
+            let msg = crate::core::i18n::audio_mic_mute_msg(lang, mute);
+            self.svc.state.set_toast(msg, false, 1500);
+        } else {
+            self.svc
+                .state
+                .set_toast(crate::core::i18n::strings(lang).no_mic_device, true, 1500);
+        }
+    }
+
     pub fn handle_action(
         &mut self,
         action: HitAction,
@@ -132,9 +152,13 @@ impl UiShell {
             }
             HitAction::NetworkInfo | HitAction::BatteryInfo | HitAction::TryModeInfo => {}
             HitAction::PrivacyMicInfo => {
-                self.svc
-                    .actions
-                    .send(SysAction::OpenPrivacySettings { camera: false });
+                if is_right {
+                    self.svc
+                        .actions
+                        .send(SysAction::OpenPrivacySettings { camera: false });
+                } else {
+                    self.toggle_default_recording_mute();
+                }
             }
             HitAction::PrivacyCamInfo => {
                 self.svc

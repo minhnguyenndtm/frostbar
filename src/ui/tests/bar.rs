@@ -1574,6 +1574,11 @@ fn bar_renders_privacy_mic_and_cam_indicators_when_active() {
     theme::apply_preset("frost");
 
     let state = populated_state(Lang::Vi);
+    if let Ok(mut a) = state.audio.write() {
+        for d in &mut a.recording {
+            d.is_muted = false;
+        }
+    }
     let mut bw_idle = offscreen_bar(&ctx);
     bar::render(&ctx, &state, &mut bw_idle);
     assert!(!bw_idle.hits.iter().any(|h| matches!(
@@ -1601,4 +1606,29 @@ fn bar_renders_privacy_mic_and_cam_indicators_when_active() {
         .expect("cam privacy hit");
     assert!(mic_hit.tooltip.as_deref().unwrap_or("").contains("Discord"));
     assert!(cam_hit.tooltip.as_deref().unwrap_or("").contains("OBS"));
+
+    // Mic muted indicator stays visible even when no app is actively using the mic.
+    let muted_state = populated_state(Lang::En);
+    if let Ok(mut a) = muted_state.audio.write() {
+        a.default_recording_id = "{mic-1}".into();
+        a.recording = vec![crate::core::state::AudioDevice {
+            id: "{mic-1}".into(),
+            name: "Mic".into(),
+            volume: 80,
+            is_muted: true,
+            is_default: true,
+        }];
+    }
+    let mut bw_muted = offscreen_bar(&ctx);
+    bar::render(&ctx, &muted_state, &mut bw_muted);
+    let muted_hit = bw_muted
+        .hits
+        .iter()
+        .find(|h| matches!(h.action, HitAction::PrivacyMicInfo))
+        .expect("muted mic hit should remain visible when idle");
+    assert!(muted_hit
+        .tooltip
+        .as_deref()
+        .unwrap_or("")
+        .contains("Mic muted"));
 }

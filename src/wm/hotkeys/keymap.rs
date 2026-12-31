@@ -273,6 +273,9 @@ pub fn match_hotkey_ext(
         return Some(WmCommand::ToggleDesktop);
     }
     if mods.alt && mods.ctrl && !mods.any_win() {
+        if !mods.shift && vk == 0x4D {
+            return Some(WmCommand::ToggleMicMute);
+        }
         let step = if mods.shift {
             (base * 2.0).min(25.0)
         } else {

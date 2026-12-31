@@ -384,11 +384,17 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         .ok()
         .map(|s| s.clone())
         .unwrap_or_default();
-    let (audio_def, audio_sessions) = state
+    let (audio_def, audio_sessions, mic_muted) = state
         .audio
         .read()
         .ok()
-        .map(|a| (a.default_playback().cloned(), a.sessions.clone()))
+        .map(|a| {
+            (
+                a.default_playback().cloned(),
+                a.sessions.clone(),
+                a.default_recording().is_some_and(|d| d.is_muted),
+            )
+        })
         .unwrap_or_default();
     let media = state
         .media
@@ -505,6 +511,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
         &sys,
         &bt_devices,
         audio_def.as_ref(),
+        mic_muted,
         tray_count,
         caffeine_on,
         &mods,
@@ -821,6 +828,7 @@ pub fn render(ctx: &D2DContext, state: &AppState, bw: &mut BarWindow) {
                 s,
                 sys: &sys,
                 audio_def: audio_def.as_ref(),
+                mic_muted,
                 bt_on,
                 bt_devices: &bt_devices,
                 caffeine_on,
