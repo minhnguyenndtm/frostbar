@@ -326,6 +326,7 @@ pub fn enum_monitors() -> Vec<MonitorInfo> {
 pub struct BarWindow {
     pub hwnd: HWND,
     pub monitor: MonitorInfo,
+    // Direct2D bitmap caches MUST be declared before `surface` so Rust drops them first.
     pub(super) tray_bmps: HashMap<String, (u64, ID2D1Bitmap)>,
     pub(super) app_icon_bmps: HashMap<isize, Option<ID2D1Bitmap>>,
     pub(super) app_icon_light: Option<bool>,
@@ -407,6 +408,7 @@ pub struct PopupState {
     pub monitor: Option<MonitorInfo>,
     pub opened_at: Instant,
     pub last_closed: Option<(PopupKind, Instant)>,
+    // Direct2D bitmap caches MUST be declared before `surface` so Rust drops them first.
     pub wp_bmps: HashMap<u64, ID2D1Bitmap>,
     pub media_art_bmp: Option<(u64, ID2D1Bitmap)>,
     pub app_icon_bmps: HashMap<isize, Option<ID2D1Bitmap>>,

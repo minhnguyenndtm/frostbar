@@ -140,7 +140,7 @@ pub(super) fn unhide_persisted(hwnd: isize, pid: u32, creation_time: u64) {
         }
         if creation_time != 0 {
             let cur_ct = process_creation_time(cur_pid);
-            if cur_ct != 0 && cur_ct != creation_time {
+            if cur_ct != creation_time {
                 return;
             }
         }

@@ -274,4 +274,14 @@ fn ipc_volume_delta_saturates_instead_of_overflowing() {
         frostbar::services::ipc::dispatch_cmd_text("volume -32768", &state, &wm, &audio, &actions);
     assert_eq!(low["ok"], true);
     assert_eq!(low["volume"], 0);
+
+    let pct_up =
+        frostbar::services::ipc::dispatch_cmd_text("volume +5%", &state, &wm, &audio, &actions);
+    assert_eq!(pct_up["ok"], true);
+    assert_eq!(pct_up["volume"], 85);
+
+    let pct_abs =
+        frostbar::services::ipc::dispatch_cmd_text("volume 50%", &state, &wm, &audio, &actions);
+    assert_eq!(pct_abs["ok"], true);
+    assert_eq!(pct_abs["volume"], 50);
 }

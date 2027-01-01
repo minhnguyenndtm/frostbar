@@ -424,7 +424,7 @@ pub fn dispatch_cmd_text(
             audio.set_mute(id, next);
             return json!({ "ok": true, "muted": next });
         }
-        let arg = tokens[1];
+        let arg = tokens[1].strip_suffix('%').unwrap_or(tokens[1]);
         let next_vol = if arg.starts_with('+') || arg.starts_with('-') {
             match arg.parse::<i16>() {
                 Ok(delta) => (cur_vol as i16).saturating_add(delta).clamp(0, 100) as u8,

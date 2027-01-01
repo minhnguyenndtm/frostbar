@@ -416,7 +416,7 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                 let mut bound_ep: Option<BoundEndpoint> = None;
                 let mut ep_cb_ok = bind_default_playback_callback(&en, &cb_tx, &mut bound_ep);
                 let mut bound_rec_ep: Option<BoundEndpoint> = None;
-                let _ = bind_default_recording_callback(&en, &cb_tx, &mut bound_rec_ep);
+                let mut rec_cb_ok = bind_default_recording_callback(&en, &cb_tx, &mut bound_rec_ep);
                 let mut bound_mgr: Option<BoundSessionManager> = None;
                 let mut bound_sessions: Vec<BoundSession> = Vec::new();
                 bind_session_manager(&en, &cb_tx, &mut bound_mgr);
@@ -431,7 +431,7 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                     let control_open = state.is_control_popup_open();
                     let wait = if control_open {
                         Duration::from_millis(1000)
-                    } else if dev_cb_ok && ep_cb_ok {
+                    } else if dev_cb_ok && ep_cb_ok && rec_cb_ok {
                         Duration::from_secs(30)
                     } else {
                         Duration::from_millis(500)
@@ -444,7 +444,8 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
                     };
 
                     let mut need_full = first.is_none();
-                    let mut need_rebind = first.is_none() && (!ep_cb_ok || !dev_cb_ok);
+                    let mut need_rebind =
+                        first.is_none() && (!ep_cb_ok || !rec_cb_ok || !dev_cb_ok);
                     let mut need_sessions = false;
                     let mut fast_vol: Option<(u8, bool)> = None;
                     let mut fast_rec_vol: Option<(u8, bool)> = None;
@@ -499,7 +500,7 @@ pub fn spawn(state: Arc<AppState>) -> AudioSender {
 
                     if need_rebind {
                         ep_cb_ok = bind_default_playback_callback(&en, &cb_tx, &mut bound_ep);
-                        let _ = bind_default_recording_callback(&en, &cb_tx, &mut bound_rec_ep);
+                        rec_cb_ok = bind_default_recording_callback(&en, &cb_tx, &mut bound_rec_ep);
                         bind_session_manager(&en, &cb_tx, &mut bound_mgr);
                     }
 

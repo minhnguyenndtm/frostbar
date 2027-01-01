@@ -49,9 +49,16 @@ pub fn spawn_custom_pill_refresh(state: Arc<AppState>, cfg: crate::core::config:
     {
         return;
     }
-    let _ = thread::Builder::new()
+    struct CustomPillGuard;
+    impl Drop for CustomPillGuard {
+        fn drop(&mut self) {
+            CUSTOM_PILL_BUSY.store(false, Ordering::Release);
+        }
+    }
+    let spawned = thread::Builder::new()
         .name("custom-pill".into())
         .spawn(move || {
+            let _guard = CustomPillGuard;
             let raw = if !cfg.file_path.is_empty() {
                 use std::io::Read;
                 std::fs::File::open(&cfg.file_path)
@@ -84,8 +91,10 @@ pub fn spawn_custom_pill_refresh(state: Arc<AppState>, cfg: crate::core::config:
             if changed {
                 state.notify(DIRTY_SYSSTATE);
             }
-            CUSTOM_PILL_BUSY.store(false, Ordering::Release);
         });
+    if spawned.is_err() {
+        CUSTOM_PILL_BUSY.store(false, Ordering::Release);
+    }
 }
 
 pub enum ClipboardWritePayload {

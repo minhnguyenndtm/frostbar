@@ -16,7 +16,9 @@ pub(crate) fn write_file_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("frostbar");
-    let tmp = parent.join(format!("{name}.{}.tmp", std::process::id()));
+    static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = parent.join(format!("{name}.{}.{seq}.tmp", std::process::id()));
     let write_result = (|| -> std::io::Result<()> {
         use std::io::Write;
         let mut f = std::fs::File::create(&tmp)?;

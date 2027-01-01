@@ -168,15 +168,47 @@ pub(super) fn spawn_shell_exec(command: String) {
 }
 
 pub(super) fn split_command_line(cmd: &str) -> (String, String) {
+    let cmd = cmd.trim();
     if let Some(rest) = cmd.strip_prefix('"') {
         if let Some(end) = rest.find('"') {
             return (rest[..end].to_string(), rest[end + 1..].trim().to_string());
         }
     }
-    match cmd.split_once(char::is_whitespace) {
-        Some((exe, args)) => (exe.to_string(), args.trim().to_string()),
-        None => (cmd.to_string(), String::new()),
+    if let Some((exe, args)) = cmd.split_once(char::is_whitespace) {
+        if !cmd.starts_with(r"\\") && !has_exe_extension(exe) {
+            // Handle unquoted paths with spaces like `C:\Program Files\App\app.exe --flag`.
+            let lower = cmd.to_ascii_lowercase();
+            let mut best: Option<usize> = None;
+            for ext in [".exe", ".bat", ".cmd", ".com", ".lnk"] {
+                let mut offset = 0;
+                while let Some(pos) = lower[offset..].find(ext) {
+                    let end = offset + pos + ext.len();
+                    let at_boundary = cmd
+                        .as_bytes()
+                        .get(end)
+                        .is_none_or(|b| b.is_ascii_whitespace());
+                    if at_boundary {
+                        best = Some(best.map_or(end, |cur| cur.min(end)));
+                        break;
+                    }
+                    offset = end;
+                }
+            }
+            if let Some(end) = best {
+                return (cmd[..end].to_string(), cmd[end..].trim().to_string());
+            }
+        }
+        (exe.to_string(), args.trim().to_string())
+    } else {
+        (cmd.to_string(), String::new())
     }
+}
+
+fn has_exe_extension(s: &str) -> bool {
+    let lower = s.to_ascii_lowercase();
+    [".exe", ".bat", ".cmd", ".com", ".lnk"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
 }
 
 /// Returns `true` when Windows auto-activates an off-workspace window as a fallback

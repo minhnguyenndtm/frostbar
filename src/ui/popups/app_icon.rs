@@ -3,8 +3,8 @@ use std::ffi::c_void;
 use std::mem::size_of;
 use std::path::{Component, Path, PathBuf};
 
-use windows::core::{w, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, WPARAM};
+use windows::core::{w, GUID, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, BOOL, ERROR_SUCCESS, HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::{
@@ -12,8 +12,15 @@ use windows::Win32::Graphics::Gdi::{
     BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC,
 };
 use windows::Win32::Storage::FileSystem::{SearchPathW, FILE_FLAGS_AND_ATTRIBUTES};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+    REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Shell::PropertiesSystem::{
+    IPropertyStore, SHGetPropertyStoreForWindow, PROPERTYKEY,
 };
 use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -380,23 +387,22 @@ pub fn pick_best_appx_logo_file(
     fallback.is_file().then_some(fallback)
 }
 
-/// Loads and premultiplies a packaged UWP/MSIX app icon from its `AppxManifest.xml`.
-pub fn load_appx_icon_bgra(
-    exe_path: &Path,
+fn load_appx_icon_from_root(
+    pkg_root: &Path,
     size: u32,
     prefer_light_surface: bool,
 ) -> Option<Vec<u8>> {
     if size == 0 {
         return None;
     }
-    let (pkg_root, manifest_path) = find_appx_manifest(exe_path)?;
+    let manifest_path = pkg_root.join("AppxManifest.xml");
     let meta = std::fs::metadata(&manifest_path).ok()?;
     if meta.len() > 256 * 1024 {
         return None;
     }
     let xml = std::fs::read_to_string(&manifest_path).ok()?;
     let rel_logo = parse_appx_logo_rel_path(&xml)?;
-    let logo_path = pick_best_appx_logo_file(&pkg_root, &rel_logo, prefer_light_surface)?;
+    let logo_path = pick_best_appx_logo_file(pkg_root, &rel_logo, prefer_light_surface)?;
     if std::fs::metadata(&logo_path).ok()?.len() > 4 * 1024 * 1024 {
         return None;
     }
@@ -416,6 +422,146 @@ pub fn load_appx_icon_bgra(
     let oy = i64::from((size - dst_h) / 2);
     image::imageops::overlay(&mut canvas, &resized, ox, oy);
     Some(crate::surface::rgba_to_premul_bgra(canvas.as_raw()))
+}
+
+/// Loads and premultiplies a packaged UWP/MSIX app icon from its `AppxManifest.xml`.
+pub fn load_appx_icon_bgra(
+    exe_path: &Path,
+    size: u32,
+    prefer_light_surface: bool,
+) -> Option<Vec<u8>> {
+    if size == 0 {
+        return None;
+    }
+    let (pkg_root, _) = find_appx_manifest(exe_path)?;
+    load_appx_icon_from_root(&pkg_root, size, prefer_light_surface)
+}
+
+/// Splits an MSIX AppUserModelID (`<name>_<publisher_id>!<app_id>`) into `(name, publisher_id)`.
+pub fn parse_aumid_package_family(aumid: &str) -> Option<(&str, &str)> {
+    let (pfn, app_id) = aumid.trim().split_once('!')?;
+    if pfn.is_empty() || app_id.is_empty() {
+        return None;
+    }
+    let (name, pub_id) = pfn.rsplit_once('_')?;
+    if name.is_empty() || pub_id.is_empty() {
+        return None;
+    }
+    Some((name, pub_id))
+}
+
+/// Matches a package full-name registry key (`<name>_<ver>_<arch>_<res>_<pub_id>`) to a family.
+pub fn matches_package_family(subkey: &str, name: &str, pub_id: &str) -> bool {
+    if subkey.len() <= name.len() + pub_id.len() + 2 {
+        return false;
+    }
+    let sub_l = subkey.to_ascii_lowercase();
+    let name_prefix = format!("{}_", name.to_ascii_lowercase());
+    let pub_suffix = format!("_{}", pub_id.to_ascii_lowercase());
+    sub_l.starts_with(&name_prefix) && sub_l.ends_with(&pub_suffix)
+}
+
+fn is_browser_pwa_host(path: &str) -> bool {
+    let Some(file) = Path::new(path).file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    matches!(
+        file.to_ascii_lowercase().as_str(),
+        "msedge.exe" | "chrome.exe" | "brave.exe" | "browser.exe" | "vivaldi.exe"
+    )
+}
+
+unsafe fn query_window_aumid(hwnd: HWND) -> Option<String> {
+    const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
+        fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3),
+        pid: 5,
+    };
+    let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
+    let pv = store.GetValue(&PKEY_APP_USER_MODEL_ID).ok()?;
+    let s = pv.to_string();
+    let trimmed = s.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn find_appx_package_root_by_aumid(aumid: &str) -> Option<PathBuf> {
+    let (name, pub_id) = parse_aumid_package_family(aumid)?;
+    unsafe {
+        let mut hkey = HKEY::default();
+        let path = w!(
+            "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages"
+        );
+        if RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ, &mut hkey) != ERROR_SUCCESS {
+            return None;
+        }
+        let mut idx = 0u32;
+        let mut found: Option<PathBuf> = None;
+        let mut name_buf = [0u16; 260];
+        loop {
+            let mut name_len = name_buf.len() as u32;
+            let rc = RegEnumKeyExW(
+                hkey,
+                idx,
+                PWSTR(name_buf.as_mut_ptr()),
+                &mut name_len,
+                None,
+                PWSTR::null(),
+                None,
+                None,
+            );
+            if rc != ERROR_SUCCESS {
+                break;
+            }
+            idx += 1;
+            let subkey = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+            if !matches_package_family(&subkey, name, pub_id) {
+                continue;
+            }
+            let mut sub_hkey = HKEY::default();
+            let sub_w = wide_null(&subkey);
+            if RegOpenKeyExW(hkey, PCWSTR(sub_w.as_ptr()), 0, KEY_READ, &mut sub_hkey)
+                != ERROR_SUCCESS
+            {
+                continue;
+            }
+            let mut val_type = REG_VALUE_TYPE::default();
+            let mut val_buf = vec![0u8; 1024];
+            let mut val_len = val_buf.len() as u32;
+            let qrc = RegQueryValueExW(
+                sub_hkey,
+                w!("PackageRootFolder"),
+                None,
+                Some(&mut val_type),
+                Some(val_buf.as_mut_ptr()),
+                Some(&mut val_len),
+            );
+            let _ = RegCloseKey(sub_hkey);
+            if qrc == ERROR_SUCCESS && matches!(val_type, REG_SZ | REG_EXPAND_SZ) && val_len >= 2 {
+                let units = (val_len as usize) / 2;
+                let u16s: Vec<u16> = val_buf[..units * 2]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                let root_str = String::from_utf16_lossy(&u16s);
+                let root_str = root_str.trim_end_matches('\0').trim();
+                if !root_str.is_empty() {
+                    let candidate = PathBuf::from(root_str);
+                    if candidate.is_dir() {
+                        found = Some(candidate);
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = RegCloseKey(hkey);
+        found
+    }
+}
+
+fn load_appx_icon_for_aumid(aumid: &str, size: u32, prefer_light_surface: bool) -> Option<Vec<u8>> {
+    let pkg_root = find_appx_package_root_by_aumid(aumid)?;
+    load_appx_icon_from_root(&pkg_root, size, prefer_light_surface)
 }
 
 fn wide_null(s: &str) -> Vec<u16> {
@@ -596,27 +742,43 @@ fn extract_window_icon_bgra_status(hwnd_raw: isize, size: u32) -> IconExtractRes
         if !IsWindow(hwnd).as_bool() {
             return IconExtractResult::Missing;
         }
+        let target_hwnd = resolve_uwp_child_hwnd(hwnd);
+        let exe_w_opt = process_exe_wide(target_hwnd).or_else(|| process_exe_wide(hwnd));
+        let exe_str = exe_w_opt
+            .as_deref()
+            .map(|w| String::from_utf16_lossy(w.strip_suffix(&[0]).unwrap_or(w)))
+            .unwrap_or_default();
+        let prefer_light = theme::active().is_light;
+        // Edge/Chromium MSIX PWAs run inside the browser exe whose WM_GETICON may be the
+        // browser icon; prefer the window's packaged AUMID manifest icon first.
+        if is_browser_pwa_host(&exe_str) {
+            if let Some(bgra) = query_window_aumid(hwnd)
+                .and_then(|id| load_appx_icon_for_aumid(&id, size, prefer_light))
+            {
+                return IconExtractResult::Ready(bgra);
+            }
+        }
+        if is_application_frame_host_path(&exe_str) {
+            return IconExtractResult::Deferred;
+        }
         if let Some(guard) = query_window_direct_hicon(hwnd) {
             return match rasterize_hicon(guard.hicon, size) {
                 Some(bgra) => IconExtractResult::Ready(bgra),
                 None => IconExtractResult::Missing,
             };
         }
-        let target_hwnd = resolve_uwp_child_hwnd(hwnd);
-        let Some(exe_w) = process_exe_wide(target_hwnd).or_else(|| process_exe_wide(hwnd)) else {
+        let Some(exe_w) = exe_w_opt else {
             return IconExtractResult::Missing;
         };
-        let slice = exe_w.strip_suffix(&[0]).unwrap_or(&exe_w);
-        let exe_str = String::from_utf16_lossy(slice);
-        if is_application_frame_host_path(&exe_str) {
-            return IconExtractResult::Deferred;
-        }
         if !exe_str.trim().is_empty() {
-            if let Some(bgra) =
-                load_appx_icon_bgra(Path::new(&exe_str), size, theme::active().is_light)
-            {
+            if let Some(bgra) = load_appx_icon_bgra(Path::new(&exe_str), size, prefer_light) {
                 return IconExtractResult::Ready(bgra);
             }
+        }
+        if let Some(bgra) = query_window_aumid(hwnd)
+            .and_then(|id| load_appx_icon_for_aumid(&id, size, prefer_light))
+        {
+            return IconExtractResult::Ready(bgra);
         }
         let Some(guard) = sh_file_icon(&exe_w) else {
             return IconExtractResult::Missing;
@@ -888,5 +1050,42 @@ mod tests {
                 "expected visible pixels in SystemSettings icon"
             );
         }
+    }
+
+    #[test]
+    fn aumid_package_family_parsing_and_matching() {
+        assert_eq!(
+            parse_aumid_package_family("github.com-8B11BEB2_2t1n1bqhyggy0!App"),
+            Some(("github.com-8B11BEB2", "2t1n1bqhyggy0"))
+        );
+        assert_eq!(parse_aumid_package_family("MSEdge"), None);
+        assert_eq!(parse_aumid_package_family("NoPubId!App"), None);
+        assert_eq!(parse_aumid_package_family("Pkg_Pub!"), None);
+
+        assert!(matches_package_family(
+            "github.com-8B11BEB2_1.0.0.0_neutral__2t1n1bqhyggy0",
+            "github.com-8B11BEB2",
+            "2t1n1bqhyggy0"
+        ));
+        assert!(matches_package_family(
+            "GITHUB.COM-8B11BEB2_2.0.0.0_x64__2T1N1BQHYGGY0",
+            "github.com-8B11BEB2",
+            "2t1n1bqhyggy0"
+        ));
+        assert!(!matches_package_family(
+            "github.com-8B11BEB2_2t1n1bqhyggy0",
+            "github.com-8B11BEB2",
+            "2t1n1bqhyggy0"
+        ));
+        assert!(!matches_package_family(
+            "other.app_1.0.0.0_neutral__2t1n1bqhyggy0",
+            "github.com-8B11BEB2",
+            "2t1n1bqhyggy0"
+        ));
+
+        assert!(is_browser_pwa_host(
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+        ));
+        assert!(!is_browser_pwa_host(r"C:\Windows\System32\notepad.exe"));
     }
 }

@@ -218,3 +218,29 @@ fn startup_unhide_recovers_disk_only_ledger_entries_with_empty_ram_set() {
     assert!(!super::ledger::is_hidden_by_us(orphan));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn split_command_line_handles_unquoted_paths_with_spaces() {
+    assert_eq!(
+        super::helpers::split_command_line(r"C:\Program Files\My App\app.exe --flag 1"),
+        (
+            r"C:\Program Files\My App\app.exe".to_string(),
+            "--flag 1".to_string()
+        )
+    );
+    assert_eq!(
+        super::helpers::split_command_line(r#""C:\Program Files\My App\app.exe" --flag"#),
+        (
+            r"C:\Program Files\My App\app.exe".to_string(),
+            "--flag".to_string()
+        )
+    );
+    assert_eq!(
+        super::helpers::split_command_line("notepad.exe foo.txt"),
+        ("notepad.exe".to_string(), "foo.txt".to_string())
+    );
+    assert_eq!(
+        super::helpers::split_command_line(r"\\server\share\tool.exe /q"),
+        (r"\\server\share\tool.exe".to_string(), "/q".to_string())
+    );
+}

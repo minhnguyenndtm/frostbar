@@ -47,7 +47,7 @@ struct BarSysSnapshot {
     cam_in_use: bool,
 }
 
-fn wifi_signal_bucket(sig: u8) -> u8 {
+pub fn wifi_signal_bucket(sig: u8) -> u8 {
     match sig {
         80..=100 => 4,
         65..=79 => 3,

@@ -441,18 +441,18 @@ impl AppState {
                 image: None,
             });
             // Keep pinned entries intact; evict only oldest unpinned beyond cap.
+            let pinned_count = hist.iter().filter(|e| e.pinned).count();
+            let effective_unpinned_cap =
+                unpinned_cap.min(MAX_CLIPBOARD_TOTAL.saturating_sub(pinned_count));
             let mut unpinned_seen = 0usize;
             hist.retain(|e| {
                 if e.pinned {
                     true
                 } else {
                     unpinned_seen += 1;
-                    unpinned_seen <= unpinned_cap
+                    unpinned_seen <= effective_unpinned_cap
                 }
             });
-            if hist.len() > MAX_CLIPBOARD_TOTAL {
-                hist.truncate(MAX_CLIPBOARD_TOTAL);
-            }
             return true;
         }
         false
@@ -502,6 +502,9 @@ impl AppState {
                 kind: ClipboardKind::Image,
                 image: Some(image),
             });
+            let pinned_count = hist.iter().filter(|e| e.pinned).count();
+            let effective_unpinned_cap =
+                unpinned_cap.min(MAX_CLIPBOARD_TOTAL.saturating_sub(pinned_count));
             let mut unpinned_seen = 0usize;
             let mut unpinned_imgs = 0usize;
             let mut unpinned_img_bytes = 0usize;
@@ -510,7 +513,7 @@ impl AppState {
                     return true;
                 }
                 unpinned_seen += 1;
-                if unpinned_seen > unpinned_cap {
+                if unpinned_seen > effective_unpinned_cap {
                     return false;
                 }
                 if e.kind == ClipboardKind::Image {
@@ -528,9 +531,6 @@ impl AppState {
                 }
                 true
             });
-            if hist.len() > MAX_CLIPBOARD_TOTAL {
-                hist.truncate(MAX_CLIPBOARD_TOTAL);
-            }
             return true;
         }
         false

@@ -448,6 +448,17 @@ fn clipboard_parsers_filters_and_ring_buffer_boundaries() {
     assert_eq!(snap.iter().filter(|e| !e.pinned).count(), 5);
     assert!(snap.len() <= MAX_CLIPBOARD_TOTAL);
 
+    // Pinned entry survives eviction even at MAX_CLIPBOARD_TOTAL cap.
+    let full_state = AppState::new(Config::default());
+    assert!(full_state.push_clipboard_entry_kind("old-pin".into(), ClipboardKind::Text, 50));
+    assert!(full_state.toggle_clipboard_pin("old-pin"));
+    for i in 0..55 {
+        assert!(full_state.push_clipboard_entry_kind(format!("fill-{i}"), ClipboardKind::Text, 50));
+    }
+    let full_snap = full_state.clipboard_entries_snapshot();
+    assert_eq!(full_snap.len(), MAX_CLIPBOARD_TOTAL);
+    assert!(full_snap.iter().any(|e| e.text == "old-pin" && e.pinned));
+
     // Image validation boundaries.
     let make_img = |w, h, len, hash| {
         Arc::new(ClipboardImage {

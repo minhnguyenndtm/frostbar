@@ -329,7 +329,7 @@ pub(super) fn draw_bt_battery(
         .iter()
         .filter_map(|d| d.battery.map(|p| format!("{} · {p}%", d.name)))
         .collect::<Vec<_>>()
-        .join("\n");
+        .join(" · ");
     bw.hits.push(HitRect {
         rect: br,
         action: HitAction::OpenPopup(PopupKind::Control),
@@ -433,11 +433,11 @@ pub(super) fn draw_network(
     let nicon = match sys.net_kind {
         NetworkKind::Ethernet => icons::ETHERNET,
         NetworkKind::Vpn => icons::VPN,
-        NetworkKind::Wifi => match sys.wifi_signal {
-            80..=100 => icons::WIFI_4,
-            65..=79 => icons::WIFI_3,
-            40..=64 => icons::WIFI_2,
-            25..=39 => icons::WIFI_1,
+        NetworkKind::Wifi => match crate::services::sysinfo::wifi_signal_bucket(sys.wifi_signal) {
+            4 => icons::WIFI_4,
+            3 => icons::WIFI_3,
+            2 => icons::WIFI_2,
+            1 => icons::WIFI_1,
             _ => icons::WIFI_0,
         },
         NetworkKind::Offline => icons::WIFI_OFF,
