@@ -91,8 +91,12 @@ pub struct Strings {
     pub sys_no_matches: &'static str,
     pub sys_hint: &'static str,
     pub wp_all: &'static str,
+    pub wp_uploads: &'static str,
+    pub wp_upload_tip: &'static str,
+    pub wp_upload_btn: &'static str,
     pub wp_search_placeholder: &'static str,
     pub wp_empty_hint: &'static str,
+    pub wp_uploads_empty_hint: &'static str,
     pub wp_nav_hint: &'static str,
     pub wp_search_hint: &'static str,
     pub palette_placeholder: &'static str,
@@ -124,6 +128,7 @@ pub struct Strings {
     pub toast_wp_webp_err: &'static str,
     pub toast_wp_png_err: &'static str,
     pub toast_wp_api_err: &'static str,
+    pub toast_wp_upload_err: &'static str,
     pub toast_font_missing: &'static str,
     pub toast_cfg_reloaded: &'static str,
     pub toast_cfg_err: &'static str,
@@ -258,8 +263,12 @@ static EN: Strings = Strings {
     sys_no_matches: "No matching windows",
     sys_hint: "Tab Switch · Type filter · ↑↓ Select · Enter Focus · Esc Clear/Close",
     wp_all: "All",
+    wp_uploads: "Uploads",
+    wp_upload_tip: "Upload images",
+    wp_upload_btn: "Upload Images",
     wp_search_placeholder: "Search wallpapers...",
     wp_empty_hint: "No images found. Add .png, .jpg, or .webp files to:",
+    wp_uploads_empty_hint: "No uploaded images yet. Files are saved to:",
     wp_nav_hint: "/ Search · ↑↓←→ Select · Home/End · Enter Apply · Esc",
     wp_search_hint: "Type to filter · ↑↓←→ Select · Enter Apply · Esc Clear",
     palette_placeholder: "Search apps, > cmd, # ws, $ set, ? web, ! run, = calc, @ clip",
@@ -292,6 +301,7 @@ static EN: Strings = Strings {
     toast_wp_webp_err: "Failed to decode WEBP",
     toast_wp_png_err: "Failed to save PNG",
     toast_wp_api_err: "Windows API failed to set wallpaper",
+    toast_wp_upload_err: "Failed to upload wallpapers",
     toast_font_missing: "Nerd Font not found — install JetBrainsMono NF",
     toast_cfg_reloaded: "Config reloaded",
     toast_cfg_err: "Invalid config.json — kept previous settings",
@@ -427,8 +437,12 @@ static VI: Strings = Strings {
     sys_no_matches: "Không có cửa sổ phù hợp",
     sys_hint: "Tab Đổi · Gõ lọc · ↑↓ Chọn · Enter Mở · Esc",
     wp_all: "Tất cả",
+    wp_uploads: "Tải lên",
+    wp_upload_tip: "Tải ảnh lên",
+    wp_upload_btn: "Tải ảnh lên",
     wp_search_placeholder: "Tìm tên ảnh...",
     wp_empty_hint: "Không tìm thấy ảnh. Hãy thêm .png, .jpg, .webp vào:",
+    wp_uploads_empty_hint: "Chưa có ảnh tải lên. Ảnh sẽ được lưu vào:",
     wp_nav_hint: "/ Tìm · ↑↓←→ Chọn · Home/End · Enter Áp dụng · Esc",
     wp_search_hint: "Gõ để lọc · ↑↓←→ Chọn · Enter Áp dụng · Esc Xóa lọc",
     palette_placeholder: "Tìm app, > lệnh, # ws, $ cài đặt, ? web, ! chạy, = tính, @ clip",
@@ -460,6 +474,7 @@ static VI: Strings = Strings {
     toast_wp_webp_err: "Lỗi đọc WEBP",
     toast_wp_png_err: "Lỗi chuyển PNG",
     toast_wp_api_err: "Windows API không đặt được hình nền",
+    toast_wp_upload_err: "Lỗi tải hình nền lên",
     toast_font_missing: "Thiếu Nerd Font — hãy cài JetBrainsMono NF",
     toast_cfg_reloaded: "Đã tải lại cấu hình",
     toast_cfg_err: "config.json lỗi — giữ cấu hình cũ",
@@ -703,6 +718,14 @@ pub fn format_wp_applied(lang: Lang, name: &str) -> String {
     match lang {
         Lang::En => format!("Wallpaper set: {name}"),
         Lang::Vi => format!("Đã đổi hình nền: {name}"),
+    }
+}
+
+pub fn format_wp_uploaded(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::En if count == 1 => "Uploaded 1 wallpaper".into(),
+        Lang::En => format!("Uploaded {count} wallpapers"),
+        Lang::Vi => format!("Đã tải lên {count} hình nền"),
     }
 }
 

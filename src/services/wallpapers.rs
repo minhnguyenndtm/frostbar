@@ -2,6 +2,7 @@ use std::collections::{HashSet, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, Once, RwLock};
 use std::thread;
 use std::time::UNIX_EPOCH;
@@ -12,12 +13,14 @@ use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ExtendedColorType};
 
-use crate::core::state::{AppState, DIRTY_WALLPAPERS};
+use crate::core::i18n::{format_wp_uploaded, strings};
+use crate::core::state::{AppState, DIRTY_TOAST, DIRTY_WALLPAPERS};
 use crate::surface::rgba_to_premul_bgra;
 
 pub const THUMB_W: u32 = 256;
 pub const THUMB_H: u32 = 144;
 pub const MAX_RAM_THUMBS: usize = 36;
+pub const UPLOADS_FOLDER: &str = "Uploads";
 
 #[derive(Clone, Debug)]
 pub struct WallpaperItem {
@@ -97,6 +100,8 @@ pub struct WallpaperManager {
     job_tx: mpsc::Sender<WallpaperItem>,
     job_rx: Mutex<Option<mpsc::Receiver<WallpaperItem>>>,
     workers_once: Once,
+    upload_dialog_open: AtomicBool,
+    upload_switch_tab: AtomicBool,
     state: Arc<AppState>,
 }
 
@@ -121,6 +126,8 @@ impl WallpaperManager {
             job_tx,
             job_rx: Mutex::new(Some(job_rx)),
             workers_once: Once::new(),
+            upload_dialog_open: AtomicBool::new(false),
+            upload_switch_tab: AtomicBool::new(false),
             state,
         })
     }
@@ -160,11 +167,62 @@ impl WallpaperManager {
         });
     }
 
+    pub fn root_path(&self) -> PathBuf {
+        self.root.read().map(|r| r.clone()).unwrap_or_default()
+    }
+
+    pub fn uploads_dir(&self) -> PathBuf {
+        self.root_path().join(UPLOADS_FOLDER)
+    }
+
     pub fn root_display(&self) -> String {
-        self.root
-            .read()
-            .map(|r| r.to_string_lossy().to_string())
-            .unwrap_or_default()
+        self.root_path().to_string_lossy().to_string()
+    }
+
+    pub fn is_upload_dialog_open(&self) -> bool {
+        self.upload_dialog_open.load(Ordering::Acquire)
+    }
+
+    pub fn set_upload_dialog_open(&self, open: bool) {
+        self.upload_dialog_open.store(open, Ordering::Release);
+    }
+
+    pub fn mark_upload_switch_tab(&self) {
+        self.upload_switch_tab.store(true, Ordering::Release);
+    }
+
+    pub fn take_upload_switch_tab(&self) -> bool {
+        self.upload_switch_tab.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn upload_files_async(self: &Arc<Self>, sources: Vec<PathBuf>) {
+        if sources.is_empty() {
+            return;
+        }
+        let mgr = Arc::clone(self);
+        let root = self.root_path();
+        let _ = thread::Builder::new()
+            .name("wp-upload".into())
+            .spawn(move || {
+                let lang = mgr.state.lang();
+                match copy_wallpapers_to_uploads(&root, &sources) {
+                    Ok(count) => {
+                        let _ = mgr.scan(true);
+                        mgr.clear_memory_cache();
+                        mgr.mark_upload_switch_tab();
+                        if count > 0 {
+                            mgr.state
+                                .set_toast(format_wp_uploaded(lang, count), false, 3000);
+                        }
+                        mgr.state.notify(DIRTY_WALLPAPERS | DIRTY_TOAST);
+                    }
+                    Err(err) => {
+                        let prefix = strings(lang).toast_wp_upload_err;
+                        mgr.state.set_toast(format!("{prefix}: {err}"), true, 4000);
+                        mgr.state.notify(DIRTY_TOAST);
+                    }
+                }
+            });
     }
 
     pub fn set_root(&self, new_root: PathBuf) -> bool {
@@ -323,13 +381,13 @@ fn scan_dir(root: &Path) -> WallpaperCatalog {
             if full.is_dir() {
                 walk(root, &full, depth + 1, visited, items, folders);
             } else if full.is_file() {
+                if !is_supported_image_ext(&full) {
+                    continue;
+                }
                 let ext = full
                     .extension()
                     .map(|e| e.to_string_lossy().to_ascii_lowercase())
                     .unwrap_or_default();
-                if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
-                    continue;
-                }
                 let rel = full
                     .strip_prefix(root)
                     .unwrap_or(&full)
@@ -658,6 +716,134 @@ fn load_or_build_thumb(thumb_dir: &Path, item: &WallpaperItem) -> Option<ThumbDa
     })
 }
 
+pub fn is_supported_image_ext(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp")
+}
+
+fn unique_dest_path(dir: &Path, src: &Path) -> PathBuf {
+    let name = src
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "wallpaper.png".into());
+    let candidate = dir.join(&name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let stem = src
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "wallpaper".into());
+    let ext = src
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    for i in 1..10_000u32 {
+        let p = dir.join(format!("{stem}-{i}{ext}"));
+        if !p.exists() {
+            return p;
+        }
+    }
+    candidate
+}
+
+/// Copies supported image files into `<root>/Uploads`, avoiding overwrites and self-copies.
+pub fn copy_wallpapers_to_uploads(root: &Path, sources: &[PathBuf]) -> Result<usize, String> {
+    let uploads_dir = root.join(UPLOADS_FOLDER);
+    std::fs::create_dir_all(&uploads_dir).map_err(|e| e.to_string())?;
+    let uploads_canon = std::fs::canonicalize(&uploads_dir).ok();
+    let mut copied = 0usize;
+    let mut last_err: Option<String> = None;
+
+    for src in sources {
+        if !src.is_file() || !is_supported_image_ext(src) {
+            continue;
+        }
+        if let (Some(u_canon), Ok(s_canon)) = (uploads_canon.as_ref(), std::fs::canonicalize(src)) {
+            if s_canon.parent() == Some(u_canon.as_path()) {
+                continue;
+            }
+        }
+        let dst = unique_dest_path(&uploads_dir, src);
+        match std::fs::copy(src, &dst) {
+            Ok(_) => copied += 1,
+            Err(e) => last_err = Some(e.to_string()),
+        }
+    }
+
+    if copied == 0 {
+        if let Some(err) = last_err {
+            return Err(err);
+        }
+    }
+    Ok(copied)
+}
+
+/// Opens a native Windows multi-select image picker modal owned by `owner`.
+/// Must be called on the UI thread outside any `with_shell` borrow.
+pub fn pick_wallpaper_files(
+    owner: windows::Win32::Foundation::HWND,
+) -> Result<Vec<PathBuf>, String> {
+    use windows::core::w;
+    use windows::Win32::Foundation::ERROR_CANCELLED;
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
+        FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
+    };
+
+    unsafe {
+        let hr_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let should_uninit = hr_init.is_ok();
+        let res = (|| -> Result<Vec<PathBuf>, String> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                    .map_err(|e| e.to_string())?;
+            let opts = dialog.GetOptions().map_err(|e| e.to_string())?;
+            dialog
+                .SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)
+                .map_err(|e| e.to_string())?;
+            let filters = [COMDLG_FILTERSPEC {
+                pszName: w!("Images (*.png;*.jpg;*.jpeg;*.webp)"),
+                pszSpec: w!("*.png;*.jpg;*.jpeg;*.webp"),
+            }];
+            let _ = dialog.SetFileTypes(&filters);
+            if let Err(e) = dialog.Show(owner) {
+                if e.code() == ERROR_CANCELLED.to_hresult() {
+                    return Ok(Vec::new());
+                }
+                return Err(e.to_string());
+            }
+            let results = dialog.GetResults().map_err(|e| e.to_string())?;
+            let count = results.GetCount().map_err(|e| e.to_string())?;
+            let mut files = Vec::with_capacity(count as usize);
+            for i in 0..count {
+                let item = results.GetItemAt(i).map_err(|e| e.to_string())?;
+                let pwstr = item
+                    .GetDisplayName(SIGDN_FILESYSPATH)
+                    .map_err(|e| e.to_string())?;
+                let path_str = pwstr.to_string().map_err(|e| e.to_string());
+                CoTaskMemFree(Some(pwstr.0 as *const _));
+                if let Ok(p) = path_str {
+                    files.push(PathBuf::from(p));
+                }
+            }
+            Ok(files)
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        res
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -707,5 +893,51 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(cat.items.len(), 1);
         assert_eq!(cat.items[0].rel, "d/w.png");
+    }
+
+    #[test]
+    fn copy_wallpapers_to_uploads_filters_collides_and_skips_self() {
+        let base = std::env::temp_dir().join(format!("frostbar-wp-upload-{}", std::process::id()));
+        let src_dir = base.join("src");
+        let root_dir = base.join("wallpapers");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&src_dir).unwrap();
+
+        let png = src_dir.join("sky.png");
+        let jpg = src_dir.join("lake.JPG");
+        let txt = src_dir.join("notes.txt");
+        std::fs::write(&png, b"png1").unwrap();
+        std::fs::write(&jpg, b"jpg1").unwrap();
+        std::fs::write(&txt, b"ignore").unwrap();
+
+        let copied = copy_wallpapers_to_uploads(
+            &root_dir,
+            &[png.clone(), jpg.clone(), txt, src_dir.clone()],
+        )
+        .unwrap();
+        assert_eq!(copied, 2);
+
+        let uploads = root_dir.join(UPLOADS_FOLDER);
+        assert!(uploads.join("sky.png").exists());
+        assert!(uploads.join("lake.JPG").exists());
+        assert!(!uploads.join("notes.txt").exists());
+
+        // Second upload of same external file gets a collision suffix.
+        let copied2 = copy_wallpapers_to_uploads(&root_dir, &[png]).unwrap();
+        assert_eq!(copied2, 1);
+        assert!(uploads.join("sky-1.png").exists());
+
+        // Re-selecting a file already in Uploads is skipped (no self-duplication).
+        let already = uploads.join("sky.png");
+        let copied3 = copy_wallpapers_to_uploads(&root_dir, &[already]).unwrap();
+        assert_eq!(copied3, 0);
+        assert!(!uploads.join("sky-2.png").exists());
+
+        let cat = scan_dir(&root_dir);
+        assert!(cat.folders.iter().any(|f| f == UPLOADS_FOLDER));
+        assert_eq!(cat.items.len(), 3);
+        assert!(cat.items.iter().all(|it| it.folder == UPLOADS_FOLDER));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

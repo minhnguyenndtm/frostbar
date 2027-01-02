@@ -4,8 +4,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 
 use crate::core::i18n::{format_load_more, Lang, Strings};
-use crate::core::theme;
-use crate::services::wallpapers::{WallpaperItem, WallpaperManager};
+use crate::core::theme::{self, icons};
+use crate::services::wallpapers::{WallpaperItem, WallpaperManager, UPLOADS_FOLDER};
 use crate::surface::{D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::common::push_hit;
 use crate::ui::{HitAction, PopupState};
@@ -294,11 +294,12 @@ pub(super) fn draw_grid(
 
     surf.push_clip(grid_rect);
     if filtered.is_empty() {
+        let is_uploads_tab = popup.wp_folder == UPLOADS_FOLDER;
         let er = D2D_RECT_F {
             left: grid_rect.left + 20.0,
-            top: grid_rect.top + 80.0,
+            top: grid_rect.top + 68.0,
             right: grid_rect.right - 20.0,
-            bottom: grid_rect.top + 148.0,
+            bottom: grid_rect.top + 178.0,
         };
         if th.liquid_glass {
             surf.draw_glass_control(er, 12.0, GlassControlStyle::Container);
@@ -308,7 +309,11 @@ pub(super) fn draw_grid(
         }
         surf.draw_text(
             ctx,
-            s.wp_empty_hint,
+            if is_uploads_tab {
+                s.wp_uploads_empty_hint
+            } else {
+                s.wp_empty_hint
+            },
             D2D_RECT_F {
                 left: er.left + 12.0,
                 top: er.top + 12.0,
@@ -319,19 +324,65 @@ pub(super) fn draw_grid(
             th.text_muted,
             TextAlign::Center,
         );
+        let dir_label = if is_uploads_tab {
+            wp_mgr.uploads_dir().to_string_lossy().to_string()
+        } else {
+            wp_mgr.root_display()
+        };
         surf.draw_text(
             ctx,
-            &wp_mgr.root_display(),
+            &dir_label,
             D2D_RECT_F {
                 left: er.left + 12.0,
                 top: er.top + 34.0,
                 right: er.right - 12.0,
-                bottom: er.bottom - 12.0,
+                bottom: er.top + 56.0,
             },
             FontKind::Small11,
             th.accent_cyan,
             TextAlign::Center,
         );
+        let btn_label = format!("{}  {}", icons::UPLOAD, s.wp_upload_btn);
+        let btn_w = (ctx.measure_text(&btn_label, FontKind::Small11) + 28.0).clamp(132.0, 240.0);
+        let cx = (er.left + er.right) * 0.5;
+        let btn_r = D2D_RECT_F {
+            left: cx - btn_w * 0.5,
+            top: er.top + 66.0,
+            right: cx + btn_w * 0.5,
+            bottom: er.top + 96.0,
+        };
+        let btn_hov = is_hover(btn_r);
+        if th.liquid_glass {
+            surf.draw_glass_control(
+                btn_r,
+                14.0,
+                if btn_hov {
+                    GlassControlStyle::Hover
+                } else {
+                    GlassControlStyle::Prominent
+                },
+            );
+        } else {
+            surf.fill_rounded_rect(
+                btn_r,
+                8.0,
+                if btn_hov {
+                    th.ws_focused_b
+                } else {
+                    th.ws_focused_a
+                },
+            );
+            surf.stroke_rounded_rect(btn_r, 8.0, th.ws_focused_border, 1.0, None);
+        }
+        surf.draw_text(
+            ctx,
+            &btn_label,
+            btn_r,
+            FontKind::Small11,
+            th.prominent_text,
+            TextAlign::Center,
+        );
+        push_hit(&mut popup.hits, btn_r, HitAction::WpUpload);
     }
     for (idx, item) in filtered.iter().take(shown_count).enumerate() {
         let row = idx / WP_GRID_COLS;

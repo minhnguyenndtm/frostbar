@@ -165,6 +165,7 @@ pub enum HitAction {
     CalDeleteNote(usize),
     // Wallpapers
     WpFocusSearch,
+    WpUpload,
     WpRefresh,
     WpSelectFolder(String),
     WpApply(WallpaperItem),

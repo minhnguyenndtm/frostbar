@@ -62,7 +62,15 @@ pub fn handle_dirty(flags: usize) {
             if kind == PopupKind::Palette && need_popup && (flags & DIRTY_THEME) == 0 {
                 sh.refresh_palette_entries();
             }
-            if need_popup {
+            if kind == PopupKind::Wallpapers && sh.svc.wallpapers.take_upload_switch_tab() {
+                sh.popup.wp_bmps.clear();
+                sh.popup.wp_query.clear();
+                sh.popup.wp_ime_comp.clear();
+                sh.popup.wp_high_surrogate = None;
+                sh.popup.wp_search_focused = false;
+                sh.popup.wp_folder = frostbar::services::wallpapers::UPLOADS_FOLDER.to_string();
+                sh.on_wp_filter_changed();
+            } else if need_popup {
                 sh.render_popup();
             }
         }

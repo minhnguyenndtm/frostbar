@@ -51,6 +51,7 @@ pub const fn bt_device_icon(kind: crate::core::state::BtDeviceKind) -> &'static 
     }
 }
 pub const IMG: &str = "\u{F02EB}";
+pub const UPLOAD: &str = "\u{F0552}";
 pub const TUNE: &str = "\u{F1542}";
 pub const BELL: &str = "\u{F009C}";
 pub const BELL_OFF: &str = "\u{F0A91}";
@@ -123,6 +124,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("BT_GAME", BT_GAME),
     ("BT_PHONE", BT_PHONE),
     ("IMG", IMG),
+    ("UPLOAD", UPLOAD),
     ("TUNE", TUNE),
     ("BELL", BELL),
     ("BELL_OFF", BELL_OFF),

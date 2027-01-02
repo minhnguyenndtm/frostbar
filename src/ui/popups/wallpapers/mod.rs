@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use crate::core::i18n::{format_wp_title, strings};
 use crate::core::state::AppState;
 use crate::core::theme::{self, icons};
-use crate::services::wallpapers::{WallpaperItem, WallpaperManager};
+use crate::services::wallpapers::{WallpaperItem, WallpaperManager, UPLOADS_FOLDER};
 use crate::surface::{rect_contains, D2DContext, FontKind, GlassControlStyle, TextAlign};
 use crate::ui::popups::common::{draw_close_btn, draw_icon_btn, draw_panel, draw_toast, push_hit};
 use crate::ui::{HitAction, PopupState, UiShell};
@@ -76,7 +76,7 @@ pub fn render(
         D2D_RECT_F {
             left: 32.0,
             top: 12.0,
-            right: w - 350.0,
+            right: w - 382.0,
             bottom: 38.0,
         },
         FontKind::Title13,
@@ -96,10 +96,16 @@ pub fn render(
         right: close_r.left - 6.0,
         bottom: 37.0,
     };
-    let search_r = D2D_RECT_F {
-        left: refresh_r.left - 246.0,
+    let upload_r = D2D_RECT_F {
+        left: refresh_r.left - 32.0,
         top: 11.0,
         right: refresh_r.left - 6.0,
+        bottom: 37.0,
+    };
+    let search_r = D2D_RECT_F {
+        left: upload_r.left - 246.0,
+        top: 11.0,
+        right: upload_r.left - 6.0,
         bottom: 37.0,
     };
 
@@ -202,6 +208,18 @@ pub fn render(
         ctx,
         surf,
         &mut popup.hits,
+        upload_r,
+        icons::UPLOAD,
+        is_hover(upload_r),
+        HitAction::WpUpload,
+    );
+    if let Some(last) = popup.hits.last_mut() {
+        last.tooltip = Some(s.wp_upload_tip.into());
+    }
+    draw_icon_btn(
+        ctx,
+        surf,
+        &mut popup.hits,
         refresh_r,
         icons::REFRESH,
         is_hover(refresh_r),
@@ -227,9 +245,17 @@ pub fn render(
         bottom: 78.0,
     };
     popup.wp_folder_strip_rect = Some(strip_r);
-    let mut all_folders: Vec<(String, String)> = Vec::with_capacity(catalog.folders.len() + 1);
+    let mut all_folders: Vec<(String, String)> = Vec::with_capacity(catalog.folders.len() + 2);
     all_folders.push(("__ALL__".to_string(), s.wp_all.to_string()));
-    all_folders.extend(catalog.folders.iter().cloned().map(|f| (f.clone(), f)));
+    all_folders.push((UPLOADS_FOLDER.to_string(), s.wp_uploads.to_string()));
+    all_folders.extend(
+        catalog
+            .folders
+            .iter()
+            .filter(|f| f.as_str() != UPLOADS_FOLDER)
+            .cloned()
+            .map(|f| (f.clone(), f)),
+    );
 
     let widths: Vec<f32> = all_folders
         .iter()

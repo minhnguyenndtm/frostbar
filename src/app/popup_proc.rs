@@ -78,7 +78,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                 let target = HWND(lp.0 as _);
                 if !is_own_process_window(target) {
                     with_shell(|sh| {
-                        if sh.popup.kind.is_some() {
+                        if sh.popup.kind.is_some() && !sh.svc.wallpapers.is_upload_dialog_open() {
                             let elapsed = sh.popup.opened_at.elapsed().as_millis();
                             if elapsed >= 220 {
                                 sh.close_popup();
@@ -106,7 +106,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     let _ = KillTimer(hwnd, TIMER_POPUP_FOCUS_RECHECK);
                 }
                 with_shell(|sh| {
-                    if sh.popup.kind.is_some() {
+                    if sh.popup.kind.is_some() && !sh.svc.wallpapers.is_upload_dialog_open() {
                         let fg = unsafe { GetForegroundWindow() };
                         if fg != hwnd && !is_own_process_window(fg) {
                             sh.close_popup();
@@ -206,6 +206,7 @@ pub unsafe extern "system" fn popup_wnd_proc(
         WM_LBUTTONDOWN => {
             let raw_x = lo_i16(lp);
             let raw_y = hi_i16(lp);
+            let mut open_wp_upload = false;
             with_shell(|sh| {
                 sh.tooltip.hide();
                 let scale = popup_scale(sh);
@@ -257,11 +258,39 @@ pub unsafe extern "system" fn popup_wnd_proc(
                     sh.popup.overview_high_surrogate = None;
                     ime::cancel_composition(hwnd);
                 }
+                if matches!(action, HitAction::WpUpload) {
+                    open_wp_upload = true;
+                    return;
+                }
                 sh.handle_action(action, None, false, false);
                 if sh.popup.kind.is_some() && sh.popup.press_pulse.is_active() {
                     sh.render_popup();
                 }
             });
+            if open_wp_upload {
+                let wp_mgr = with_shell(|sh| sh.svc.wallpapers.clone());
+                if let Some(wp_mgr) = wp_mgr {
+                    if !wp_mgr.is_upload_dialog_open() {
+                        wp_mgr.set_upload_dialog_open(true);
+                        let res = frostbar::services::wallpapers::pick_wallpaper_files(hwnd);
+                        wp_mgr.set_upload_dialog_open(false);
+                        match res {
+                            Ok(files) if !files.is_empty() => wp_mgr.upload_files_async(files),
+                            Err(err) => {
+                                with_shell(|sh| {
+                                    let prefix = frostbar::core::i18n::strings(sh.svc.state.lang())
+                                        .toast_wp_upload_err;
+                                    sh.svc
+                                        .state
+                                        .set_toast(format!("{prefix}: {err}"), true, 4000);
+                                    sh.render_popup();
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
             LRESULT(0)
         }
         WM_MBUTTONDOWN => {

@@ -400,6 +400,9 @@ impl UiShell {
             HitAction::WpFocusSearch => {
                 self.wp_focus_search();
             }
+            HitAction::WpUpload => {
+                // Dispatched outside `with_shell` in `popup_proc.rs` to keep modal dialog re-entrancy safe.
+            }
             HitAction::WpRefresh => {
                 let _ = self.svc.wallpapers.scan(true);
                 self.popup.wp_bmps.clear();

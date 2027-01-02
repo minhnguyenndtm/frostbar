@@ -2540,6 +2540,14 @@ fn wallpapers_popup_renders_keyboard_selection_and_auto_scroll_en_vi_frost_and_l
                 .hits
                 .iter()
                 .any(|h| matches!(h.action, HitAction::WpFocusSearch)));
+            assert!(popup
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::WpUpload)));
+            assert!(popup.hits.iter().any(|h| matches!(
+                &h.action,
+                HitAction::WpSelectFolder(f) if f == crate::services::wallpapers::UPLOADS_FOLDER
+            )));
             let grid_bottom = 540.0 - WP_FOOTER_H - 4.0;
             for h in &popup.hits {
                 if matches!(h.action, HitAction::WpApply(_)) {
