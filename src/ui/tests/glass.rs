@@ -198,6 +198,32 @@ fn liquid_motion_droplet_pointer_and_entrance_settle_smoothly() {
     assert!(!drop.active);
     assert!((drop.x - 90.0).abs() < 0.1);
     assert!((drop.w - 32.0).abs() < 0.1);
+
+    // Coarse busy-GPU frame deltas (e.g. 80ms) must sub-step to the same spring curve as 60fps.
+    let mut drop_fine = LiquidDroplet::default();
+    let mut drop_coarse = LiquidDroplet::default();
+    drop_fine.set_target(10.0, 24.0);
+    drop_coarse.set_target(10.0, 24.0);
+    drop_fine.set_target(90.0, 24.0);
+    drop_coarse.set_target(90.0, 24.0);
+    for _ in 0..6 {
+        drop_fine.step(1.0 / 60.0);
+    }
+    drop_coarse.step(0.10);
+    assert!(
+        (drop_fine.x - drop_coarse.x).abs() < 0.05 && (drop_fine.vx - drop_coarse.vx).abs() < 0.5,
+        "100ms coarse step should match 6x 1/60s sub-steps (fine={}, coarse={})",
+        drop_fine.x,
+        drop_coarse.x
+    );
+    let mut coarse_steps = 0;
+    while drop_coarse.step(0.08) && coarse_steps < 12 {
+        coarse_steps += 1;
+    }
+    assert!(
+        !drop_coarse.active && (drop_coarse.x - 90.0).abs() < 0.1,
+        "droplet should settle cleanly under 80ms frame stalls ({coarse_steps} steps)"
+    );
     let vr = drop
         .render_rect_vertical(10.0, 500.0)
         .expect("vertical droplet rect should be valid");

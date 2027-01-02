@@ -1437,6 +1437,18 @@ fn render_viz_only_works_in_liquid_glass_and_matches_full_render() {
         bar::render_viz_only(&state, &mut bw_fast),
         "render_viz_only should run fast-path under idle liquid-glass"
     );
+    bw_fast.ws_droplet.active = true;
+    assert!(
+        !bar::render_viz_only(&state, &mut bw_fast),
+        "render_viz_only must bail out while ws_droplet is animating"
+    );
+    bw_fast.ws_droplet.active = false;
+    bw_fast.tray_anim.active = true;
+    assert!(
+        !bar::render_viz_only(&state, &mut bw_fast),
+        "render_viz_only must bail out while tray_anim is animating"
+    );
+    bw_fast.tray_anim.active = false;
     bar::render(&ctx, &state, &mut bw_full);
 
     let pad_y = bw_fast.bleed_top.round() as i32;

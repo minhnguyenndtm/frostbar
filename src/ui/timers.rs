@@ -1,5 +1,5 @@
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -69,6 +69,20 @@ impl UiShell {
         self.anim_timer_active
     }
 
+    pub fn is_anim_tick_due(&self) -> bool {
+        self.anim_timer_active && self.last_anim_tick.elapsed() >= Duration::from_millis(14)
+    }
+
+    pub fn is_bright_tick_due(&self) -> bool {
+        self.bright_timer_active && self.last_bright_tick.elapsed() >= Duration::from_millis(80)
+    }
+
+    pub fn has_active_ws_droplet(&self) -> bool {
+        crate::core::theme::active().liquid_glass
+            && !crate::surface::system_reduce_motion()
+            && self.bars.iter().any(|b| b.ws_droplet.active)
+    }
+
     pub fn needs_bright_timer(&self) -> bool {
         if self.popup.pending_brightness.is_some()
             || self.popup.notes_dirty
@@ -105,6 +119,7 @@ impl UiShell {
                 let _ = SetTimer(HWND(ipc as usize as _), TIMER_BRIGHT, 80, None);
             }
             self.bright_timer_active = true;
+            self.last_bright_tick = Instant::now();
         }
     }
 
@@ -121,13 +136,15 @@ impl UiShell {
         self.bright_timer_active = false;
     }
 
-    pub fn tick_bright_timer(&mut self) {
+    pub fn tick_bright_timer(&mut self) -> bool {
+        self.last_bright_tick = Instant::now();
         self.flush_pending_brightness(false);
         self.flush_pending_notes(false);
         self.tick_bar_autohide();
-        self.tick_media_marquee();
+        let all_bars_redrawn = self.tick_media_marquee();
         self.osd.hide_if_expired();
         self.ensure_bright_timer();
+        all_bars_redrawn
     }
 
     pub fn set_bar_autohide(&mut self, enabled: bool) {
@@ -336,12 +353,13 @@ impl UiShell {
 
     /// Steps all active Liquid Glass animations (viscous workspace droplet, pointer spotlight,
     /// and popup/OSD flow entrance) and stops the timer automatically when settled (0% idle CPU).
-    pub fn tick_animations(&mut self) {
+    /// Returns `true` when every visible bar was redrawn during this tick.
+    pub fn tick_animations(&mut self) -> bool {
         let now = Instant::now();
         let dt = now
             .saturating_duration_since(self.last_anim_tick)
             .as_secs_f32()
-            .clamp(0.001, 0.05);
+            .clamp(0.001, 0.25);
         self.last_anim_tick = now;
 
         if crate::surface::system_reduce_motion() {
@@ -365,7 +383,7 @@ impl UiShell {
             self.popup.tab_droplet.clear();
             self.popup.list_droplet.clear();
             self.stop_anim_timer();
-            return;
+            return false;
         }
 
         let liquid = crate::core::theme::active().liquid_glass;
@@ -463,6 +481,12 @@ impl UiShell {
                 redraw_bars.push(bw.hwnd);
             }
         }
+        let visible_bars = self
+            .bars
+            .iter()
+            .filter(|b| b.autohide_visible || b.autohide_shown)
+            .count();
+        let all_bars_redrawn = visible_bars > 0 && redraw_bars.len() >= visible_bars;
         for hwnd in redraw_bars {
             if let Some(bw) = self.bars.iter_mut().find(|b| b.hwnd == hwnd) {
                 bar::render(&self.ctx, &self.svc.state, bw);
@@ -514,11 +538,12 @@ impl UiShell {
         if !self.has_active_animations() {
             self.stop_anim_timer();
         }
+        all_bars_redrawn
     }
 
     /// Advances the media marquee only while media is playing and the title
     /// overflows its allotted width; re-renders only the affected bars.
-    pub fn tick_media_marquee(&mut self) {
+    pub fn tick_media_marquee(&mut self) -> bool {
         let playing = self
             .svc
             .state
@@ -527,10 +552,14 @@ impl UiShell {
             .ok()
             .is_some_and(|m| m.is_playing);
         if !playing {
-            return;
+            return false;
         }
+        let mut visible_bars = 0usize;
         let mut redraw = Vec::new();
         for bw in &mut self.bars {
+            if bw.autohide_visible || bw.autohide_shown {
+                visible_bars += 1;
+            }
             if !bw.media_marquee_overflows {
                 continue;
             }
@@ -541,9 +570,11 @@ impl UiShell {
             }
             redraw.push(bw.hwnd);
         }
+        let all_bars_redrawn = visible_bars > 0 && redraw.len() >= visible_bars;
         for hwnd in redraw {
             self.render_bar_for_hwnd(hwnd);
         }
+        all_bars_redrawn
     }
 
     pub fn set_last_schedule_slot(&mut self, slot: Option<ScheduleSlot>) {

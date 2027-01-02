@@ -46,7 +46,24 @@ pub fn handle_dirty(flags: usize) {
             | DIRTY_VIZ
             | DIRTY_THEME;
         if flags == DIRTY_VIZ {
-            sh.render_all_bars_viz_only();
+            if sh.has_active_ws_droplet() {
+                // Yield dual-monitor GPU budget to the active workspace droplet (~220ms) and
+                // pump animations directly so posted DIRTY_VIZ messages never starve WM_TIMER.
+                if sh.is_anim_tick_due() {
+                    let _ = sh.tick_animations();
+                }
+                return;
+            }
+            let mut all_bars_redrawn = false;
+            if sh.is_anim_tick_due() {
+                all_bars_redrawn |= sh.tick_animations();
+            }
+            if sh.is_bright_tick_due() {
+                all_bars_redrawn |= sh.tick_bright_timer();
+            }
+            if !all_bars_redrawn {
+                sh.render_all_bars_viz_only();
+            }
             return;
         }
         if flags & bar_flags != 0 {

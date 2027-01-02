@@ -761,7 +761,33 @@ pub fn hit_test(hits: &[HitRect], x: f32, y: f32) -> Option<&HitRect> {
     hits.iter().rev().find(|h| rect_contains(h.rect, x, y))
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_LOCAL_TIME: std::cell::Cell<Option<windows::Win32::Foundation::SYSTEMTIME>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn with_fixed_local_time<R>(
+    st: windows::Win32::Foundation::SYSTEMTIME,
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Guard(Option<windows::Win32::Foundation::SYSTEMTIME>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            TEST_LOCAL_TIME.with(|c| c.set(self.0));
+        }
+    }
+    let prev = TEST_LOCAL_TIME.with(|c| c.replace(Some(st)));
+    let _guard = Guard(prev);
+    f()
+}
+
 pub fn local_systemtime() -> windows::Win32::Foundation::SYSTEMTIME {
+    #[cfg(test)]
+    if let Some(st) = TEST_LOCAL_TIME.with(|c| c.get()) {
+        return st;
+    }
     unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }
 }
 

@@ -58,6 +58,7 @@ pub struct UiShell {
     anim_timer_active: bool,
     bright_timer_active: bool,
     last_anim_tick: Instant,
+    last_bright_tick: Instant,
     dodge_rects: Vec<[i32; 4]>,
     dodge_rects_at: Option<Instant>,
 }
@@ -123,6 +124,7 @@ impl UiShell {
             anim_timer_active: false,
             bright_timer_active: false,
             last_anim_tick: Instant::now(),
+            last_bright_tick: Instant::now(),
             dodge_rects: Vec::new(),
             dodge_rects_at: None,
         };

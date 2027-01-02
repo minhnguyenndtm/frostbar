@@ -4536,17 +4536,22 @@ fn popup_toast_pixel_bounds_no_bleed_and_accent_en_vi_frost_and_liquid_glass() {
                 PopupKind::Switcher => unreachable!(),
             };
 
-            if let Ok(mut t) = state.toast.write() {
-                *t = None;
-            }
-            let mut base_popup =
-                make_popup(LayeredSurface::new(&ctx, eff_lw, eff_lh, 96.0).expect("base surf"));
-            render_popup(&mut base_popup);
+            let fixed_now = crate::ui::local_systemtime();
+            let (base_popup, toast_popup) = crate::ui::with_fixed_local_time(fixed_now, || {
+                if let Ok(mut t) = state.toast.write() {
+                    *t = None;
+                }
+                let mut base_popup =
+                    make_popup(LayeredSurface::new(&ctx, eff_lw, eff_lh, 96.0).expect("base surf"));
+                render_popup(&mut base_popup);
 
-            state.set_toast(text, is_error, 5000);
-            let mut toast_popup =
-                make_popup(LayeredSurface::new(&ctx, eff_lw, eff_lh, 96.0).expect("toast surf"));
-            render_popup(&mut toast_popup);
+                state.set_toast(text, is_error, 5000);
+                let mut toast_popup = make_popup(
+                    LayeredSurface::new(&ctx, eff_lw, eff_lh, 96.0).expect("toast surf"),
+                );
+                render_popup(&mut toast_popup);
+                (base_popup, toast_popup)
+            });
 
             let tr = common::toast_rect(eff_lw as f32, eff_lh as f32);
             assert!(

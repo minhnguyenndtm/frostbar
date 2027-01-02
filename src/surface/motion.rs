@@ -231,34 +231,40 @@ impl LiquidDroplet {
         if !self.visible || !self.active {
             return false;
         }
-        let dt = dt.clamp(0.001, 0.05);
+        // Sub-step in <= 1/60s slices so busy-GPU stalls keep identical spring timing and stability.
+        const MAX_SUB_DT: f32 = 1.0 / 60.0;
+        let mut rem = dt.clamp(0.001, 0.25);
         // Apple elastic fluid curve: brisker, gently buoyant droplet settle.
         let (omega, zeta) = (12.5f32, 0.80f32);
         let k = omega * omega;
         let c = 2.0 * zeta * omega;
 
-        let ax = (self.target_x - self.x) * k - self.vx * c;
-        self.vx += ax * dt;
-        self.x += self.vx * dt;
+        while rem > 1e-6 {
+            let h = rem.min(MAX_SUB_DT);
+            rem -= h;
 
-        let aw = (self.target_w - self.w) * k - self.vw * c;
-        self.vw += aw * dt;
-        self.w += self.vw * dt;
+            let ax = (self.target_x - self.x) * k - self.vx * c;
+            self.vx += ax * h;
+            self.x += self.vx * h;
 
-        let done = (self.target_x - self.x).abs() < 0.08
-            && self.vx.abs() < 0.20
-            && (self.target_w - self.w).abs() < 0.08
-            && self.vw.abs() < 0.20;
-        if done {
-            self.x = self.target_x;
-            self.w = self.target_w;
-            self.vx = 0.0;
-            self.vw = 0.0;
-            self.active = false;
-            false
-        } else {
-            true
+            let aw = (self.target_w - self.w) * k - self.vw * c;
+            self.vw += aw * h;
+            self.w += self.vw * h;
+
+            let done = (self.target_x - self.x).abs() < 0.08
+                && self.vx.abs() < 0.20
+                && (self.target_w - self.w).abs() < 0.08
+                && self.vw.abs() < 0.20;
+            if done {
+                self.x = self.target_x;
+                self.w = self.target_w;
+                self.vx = 0.0;
+                self.vw = 0.0;
+                self.active = false;
+                return false;
+            }
         }
+        true
     }
 
     /// Compute the droplet rect with subtle trailing liquid stretch and vertical neck pinch.

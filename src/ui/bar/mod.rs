@@ -876,6 +876,8 @@ pub fn render_viz_only(state: &AppState, bw: &mut BarWindow) -> bool {
     if bw.dock_hover.is_active()
         || bw.hover_pt.is_some()
         || bw.drag.is_some()
+        || bw.ws_droplet.active
+        || bw.tray_anim.active
         || bw.glass_pointer.active
         || bw.glass_pointer.glass_pointer().is_some()
         || bw.hover_droplet.active
