@@ -1,308 +1,62 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
-    <!-- Authentic Apple macOS continuous squircle (440x440 centered at 256,256; ~22.4% corner curvature) -->
-    <clipPath id="squircleClip">
-      <path d="M 136 36 L 376 36 C 438 36 476 74 476 136 L 476 376 C 476 438 438 476 376 476 L 136 476 C 74 476 36 438 36 376 L 36 136 C 36 74 74 36 136 36 Z"/>
+    <clipPath id="outerClipB">
+      <rect x="28" y="28" width="456" height="456" rx="92"/>
     </clipPath>
-
-    <clipPath id="activeTileClip">
-      <rect x="80" y="156" width="184" height="272" rx="30"/>
+    <clipPath id="activeClipB">
+      <rect x="72" y="140" width="204" height="300" rx="20"/>
     </clipPath>
-
-    <clipPath id="topRightTileClip">
-      <rect x="282" y="156" width="150" height="138" rx="26"/>
+    <clipPath id="topRightClipB">
+      <rect x="296" y="140" width="144" height="160" rx="20"/>
     </clipPath>
-
-    <clipPath id="botRightTileClip">
-      <rect x="282" y="312" width="150" height="116" rx="26"/>
+    <clipPath id="botRightClipB">
+      <rect x="296" y="320" width="144" height="120" rx="20"/>
     </clipPath>
-
-    <!-- Soft ambient drop shadow safely inside the 36px margin -->
-    <filter id="iconShadow" x="-15%" y="-15%" width="130%" height="130%">
-      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#020612" flood-opacity="0.48"/>
-    </filter>
-
-    <!-- Luminous Frost Midnight outer glow for active tile -->
-    <filter id="activeGlow" x="-22%" y="-22%" width="144%" height="144%">
-      <feGaussianBlur stdDeviation="8" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-
-    <!-- Gentle crystalline bloom for the frost prism -->
-    <filter id="crystalGlow" x="-35%" y="-35%" width="170%" height="170%">
-      <feGaussianBlur stdDeviation="5.5" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-
-    <!-- Deep Frost Midnight base -->
-    <linearGradient id="bgBase" x1="56" y1="36" x2="456" y2="476" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#142950"/>
-      <stop offset="44%" stop-color="#0B152A"/>
-      <stop offset="100%" stop-color="#060B16"/>
+    <linearGradient id="bgB" x1="256" y1="28" x2="256" y2="484" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f1011"/>
+      <stop offset="35%" stop-color="#050507"/>
+      <stop offset="100%" stop-color="#010102"/>
     </linearGradient>
-
-    <!-- Seamless internal atmospheric aurora behind glass layers -->
-    <radialGradient id="auroraSky" cx="156" cy="200" r="250" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.50"/>
-      <stop offset="45%" stop-color="#0284C7" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#0B1220" stop-opacity="0"/>
-    </radialGradient>
-
-    <radialGradient id="auroraIndigo" cx="390" cy="392" r="235" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.46"/>
-      <stop offset="50%" stop-color="#4F46E5" stop-opacity="0.15"/>
-      <stop offset="100%" stop-color="#0B1220" stop-opacity="0"/>
-    </radialGradient>
-
-    <radialGradient id="auroraTeal" cx="128" cy="422" r="185" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.28"/>
-      <stop offset="58%" stop-color="#0D9488" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#0B1220" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Seamless top-edge Liquid Glass light wash (zero visible arc seam) -->
-    <radialGradient id="topGlassDome" cx="256" cy="18" r="270" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F0F9FF" stop-opacity="0.28"/>
-      <stop offset="40%" stop-color="#BAE6FD" stop-opacity="0.09"/>
-      <stop offset="78%" stop-color="#7DCFFF" stop-opacity="0.01"/>
-      <stop offset="100%" stop-color="#7DCFFF" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Outer squircle Liquid Glass rim bezel -->
-    <linearGradient id="outerRim" x1="60" y1="40" x2="452" y2="472" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F8FAFC" stop-opacity="0.82"/>
-      <stop offset="26%" stop-color="#7DCFFF" stop-opacity="0.46"/>
-      <stop offset="60%" stop-color="#38BDF8" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.56"/>
+    <linearGradient id="activeB" x1="174" y1="140" x2="174" y2="440" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5e6ad2"/>
+      <stop offset="100%" stop-color="#454fa8"/>
     </linearGradient>
-
-    <!-- 3-island floating bar frosted glass -->
-    <linearGradient id="islandFill" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#F0F9FF" stop-opacity="0.24"/>
-      <stop offset="55%" stop-color="#7DCFFF" stop-opacity="0.11"/>
-      <stop offset="100%" stop-color="#0B1220" stop-opacity="0.20"/>
-    </linearGradient>
-
-    <linearGradient id="islandStroke" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F0F9FF" stop-opacity="0.72"/>
-      <stop offset="48%" stop-color="#7DCFFF" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.45"/>
-    </linearGradient>
-
-    <!-- Active workspace pill & visualizer accent -->
-    <linearGradient id="accentPill" x1="92" y1="103" x2="148" y2="125" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#93E0FF"/>
-      <stop offset="52%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#818CF8"/>
-    </linearGradient>
-
-    <linearGradient id="vizGrad" x1="258" y1="101" x2="310" y2="127" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7DCFFF"/>
-      <stop offset="55%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#2DD4BF"/>
-    </linearGradient>
-
-    <!-- Left primary active Liquid Glass tile -->
-    <linearGradient id="activeTileFill" x1="80" y1="156" x2="264" y2="428" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F0F9FF" stop-opacity="0.34"/>
-      <stop offset="32%" stop-color="#38BDF8" stop-opacity="0.21"/>
-      <stop offset="72%" stop-color="#60A5FA" stop-opacity="0.13"/>
-      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.24"/>
-    </linearGradient>
-
-    <!-- Smooth radial specular top-left lens reflection (zero polygonal seam) -->
-    <radialGradient id="activeLensHighlight" cx="116" cy="186" r="175" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.34"/>
-      <stop offset="42%" stop-color="#E0F2FE" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#7DCFFF" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Smooth radial lower-right refractive bounce (replaces solid ellipse) -->
-    <radialGradient id="activeBounceGlow" cx="242" cy="412" r="118" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.42"/>
-      <stop offset="52%" stop-color="#6366F1" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#818CF8" stop-opacity="0"/>
-    </radialGradient>
-
-    <linearGradient id="activeTileBorder" x1="80" y1="156" x2="264" y2="428" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.96"/>
-      <stop offset="28%" stop-color="#7DCFFF" stop-opacity="0.95"/>
-      <stop offset="68%" stop-color="#38BDF8" stop-opacity="0.86"/>
-      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.94"/>
-    </linearGradient>
-
-    <!-- Secondary right-top BSP frosted tile -->
-    <linearGradient id="topRightFill" x1="282" y1="156" x2="432" y2="294" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.22"/>
-      <stop offset="52%" stop-color="#7DCFFF" stop-opacity="0.10"/>
-      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.06"/>
-    </linearGradient>
-
-    <radialGradient id="topRightSheen" cx="312" cy="176" r="130" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F0F9FF" stop-opacity="0.22"/>
-      <stop offset="55%" stop-color="#BAE6FD" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#7DCFFF" stop-opacity="0"/>
-    </radialGradient>
-
-    <linearGradient id="topRightBorder" x1="282" y1="156" x2="432" y2="294" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F0F9FF" stop-opacity="0.68"/>
-      <stop offset="48%" stop-color="#7DCFFF" stop-opacity="0.28"/>
-      <stop offset="100%" stop-color="#818CF8" stop-opacity="0.40"/>
-    </linearGradient>
-
-    <!-- Secondary right-bottom BSP frosted tile -->
-    <linearGradient id="botRightFill" x1="282" y1="312" x2="432" y2="428" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#C7D2FE" stop-opacity="0.22"/>
-      <stop offset="52%" stop-color="#818CF8" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0.14"/>
-    </linearGradient>
-
-    <radialGradient id="botRightSheen" cx="314" cy="330" r="120" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.18"/>
-      <stop offset="55%" stop-color="#818CF8" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0"/>
-    </radialGradient>
-
-    <linearGradient id="botRightBorder" x1="282" y1="312" x2="432" y2="428" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#E0F2FE" stop-opacity="0.60"/>
-      <stop offset="48%" stop-color="#818CF8" stop-opacity="0.38"/>
-      <stop offset="100%" stop-color="#2DD4BF" stop-opacity="0.48"/>
-    </linearGradient>
-
-    <!-- Frost crystal luminous prism gradients -->
-    <linearGradient id="crystalStroke" x1="124" y1="238" x2="220" y2="346" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="48%" stop-color="#E0F2FE"/>
-      <stop offset="100%" stop-color="#7DCFFF"/>
-    </linearGradient>
-
-    <linearGradient id="crystalCore" x1="158" y1="274" x2="186" y2="310" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.92"/>
-      <stop offset="55%" stop-color="#BAE6FD" stop-opacity="0.65"/>
-      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.45"/>
+    <linearGradient id="topRimB" x1="88" y1="0" x2="424" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
   </defs>
 
-  <!-- Main Icon Group -->
-  <g filter="url(#iconShadow)">
-    <g clip-path="url(#squircleClip)">
-      <!-- Deep Frost Midnight base -->
-      <rect x="36" y="36" width="440" height="440" fill="url(#bgBase)"/>
-
-      <!-- Layered internal aurora blooms -->
-      <rect x="36" y="36" width="440" height="440" fill="url(#auroraSky)"/>
-      <rect x="36" y="36" width="440" height="440" fill="url(#auroraIndigo)"/>
-      <rect x="36" y="36" width="440" height="440" fill="url(#auroraTeal)"/>
-
-      <!-- Seamless Liquid Glass top dome light -->
-      <rect x="36" y="36" width="440" height="260" fill="url(#topGlassDome)"/>
-
-      <!-- ===================================================== -->
-      <!-- TOP ROW: FLOATING 3-ISLAND STATUS BAR                 -->
-      <!-- ===================================================== -->
-
-      <!-- Left Island: Workspace pills -->
-      <rect x="80" y="92" width="142" height="44" rx="22" fill="url(#islandFill)" stroke="url(#islandStroke)" stroke-width="1.8"/>
-      <line x1="102" y1="94.2" x2="200" y2="94.2" stroke="#F8FAFC" stroke-opacity="0.48" stroke-width="1.2" stroke-linecap="round"/>
-      <rect x="92" y="103" width="52" height="22" rx="11" fill="url(#accentPill)"/>
-      <rect x="100" y="106.2" width="36" height="4.2" rx="2.1" fill="#FFFFFF" fill-opacity="0.46"/>
-      <circle cx="168" cy="114" r="5.5" fill="#E0F2FE" fill-opacity="0.62"/>
-      <circle cx="194" cy="114" r="5.5" fill="#E0F2FE" fill-opacity="0.32"/>
-
-      <!-- Center Island: Audio FFT visualizer pill -->
-      <rect x="236" y="92" width="96" height="44" rx="22" fill="url(#islandFill)" stroke="url(#islandStroke)" stroke-width="1.8"/>
-      <line x1="258" y1="94.2" x2="310" y2="94.2" stroke="#F8FAFC" stroke-opacity="0.46" stroke-width="1.2" stroke-linecap="round"/>
-      <g fill="url(#vizGrad)">
-        <rect x="258" y="109" width="6" height="10" rx="3" fill-opacity="0.82"/>
-        <rect x="269" y="104" width="6" height="20" rx="3" fill-opacity="0.96"/>
-        <rect x="280" y="101" width="6" height="26" rx="3"/>
-        <rect x="291" y="106" width="6" height="16" rx="3" fill-opacity="0.92"/>
-        <rect x="302" y="110" width="6" height="8" rx="3" fill-opacity="0.74"/>
-      </g>
-
-      <!-- Right Island: System status pill -->
-      <rect x="346" y="92" width="86" height="44" rx="22" fill="url(#islandFill)" stroke="url(#islandStroke)" stroke-width="1.8"/>
-      <line x1="366" y1="94.2" x2="412" y2="94.2" stroke="#F8FAFC" stroke-opacity="0.44" stroke-width="1.2" stroke-linecap="round"/>
-      <circle cx="369" cy="114" r="5.8" fill="#2DD4BF"/>
-      <rect x="383" y="109" width="33" height="10" rx="5" fill="#E0F2FE" fill-opacity="0.68"/>
-
-      <!-- ===================================================== -->
-      <!-- MAIN AREA: LIQUID GLASS BSP TILING GRID               -->
-      <!-- ===================================================== -->
-
-      <!-- Left Primary Tile: Active Focused Frost Window -->
-      <rect x="80" y="156" width="184" height="272" rx="30" stroke="#38BDF8" stroke-opacity="0.38" stroke-width="6.5" filter="url(#activeGlow)"/>
-
-      <g clip-path="url(#activeTileClip)">
-        <rect x="80" y="156" width="184" height="272" fill="url(#activeTileFill)"/>
-        <!-- Seamless curved Liquid Glass lens reflection -->
-        <rect x="80" y="156" width="184" height="272" fill="url(#activeLensHighlight)"/>
-        <!-- Seamless lower-right refractive indigo bounce -->
-        <rect x="80" y="156" width="184" height="272" fill="url(#activeBounceGlow)"/>
-        <!-- Top inner specular meniscus catchlight -->
-        <rect x="104" y="159.2" width="136" height="3.2" rx="1.6" fill="#FFFFFF" fill-opacity="0.54"/>
-      </g>
-
-      <!-- Signature Frost Midnight Active Gradient Border -->
-      <rect x="80" y="156" width="184" height="272" rx="30" stroke="url(#activeTileBorder)" stroke-width="3.6"/>
-
-      <!-- Sculpted 6-Point Geometric Frost Crystal Prism at (172, 292) -->
-      <g transform="translate(172, 292)" filter="url(#crystalGlow)">
-        <!-- 3 intersecting crystalline axes with outward-opening frost V-tines -->
-        <g stroke="url(#crystalStroke)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="0" y1="-52" x2="0" y2="52"/>
-          <path d="M -13 -39 L 0 -27 L 13 -39"/>
-          <path d="M -13 39 L 0 27 L 13 39"/>
-
-          <g transform="rotate(60)">
-            <line x1="0" y1="-52" x2="0" y2="52"/>
-            <path d="M -13 -39 L 0 -27 L 13 -39"/>
-            <path d="M -13 39 L 0 27 L 13 39"/>
-          </g>
-
-          <g transform="rotate(-60)">
-            <line x1="0" y1="-52" x2="0" y2="52"/>
-            <path d="M -13 -39 L 0 -27 L 13 -39"/>
-            <path d="M -13 39 L 0 27 L 13 39"/>
-          </g>
-        </g>
-
-        <!-- Luminous frosted glass hexagon prism core -->
-        <polygon points="0,-16 13.86,-8 13.86,8 0,16 -13.86,8 -13.86,-8"
-                 fill="url(#crystalCore)" stroke="#FFFFFF" stroke-width="2.6" stroke-linejoin="round"/>
-      </g>
-
-      <!-- Right Top Tile: Pure Frosted Glass BSP Pane -->
-      <g clip-path="url(#topRightTileClip)">
-        <rect x="282" y="156" width="150" height="138" fill="url(#topRightFill)"/>
-        <rect x="282" y="156" width="150" height="138" fill="url(#topRightSheen)"/>
-        <rect x="304" y="158.6" width="106" height="2.4" rx="1.2" fill="#F8FAFC" fill-opacity="0.40"/>
-        <!-- Minimalist frosted glass window accent pill -->
-        <circle cx="309" cy="184" r="5" fill="#7DCFFF" fill-opacity="0.72"/>
-        <rect x="323" y="179.5" width="52" height="9" rx="4.5" fill="#E0F2FE" fill-opacity="0.28"/>
-      </g>
-      <rect x="282" y="156" width="150" height="138" rx="26" stroke="url(#topRightBorder)" stroke-width="2.2"/>
-
-      <!-- Right Bottom Tile: Pure Frosted Indigo-Teal BSP Pane -->
-      <g clip-path="url(#botRightTileClip)">
-        <rect x="282" y="312" width="150" height="116" fill="url(#botRightFill)"/>
-        <rect x="282" y="312" width="150" height="116" fill="url(#botRightSheen)"/>
-        <rect x="304" y="314.6" width="106" height="2.4" rx="1.2" fill="#E0F2FE" fill-opacity="0.34"/>
-        <!-- Minimalist frosted glass window accent pill -->
-        <circle cx="309" cy="340" r="5" fill="#818CF8" fill-opacity="0.82"/>
-        <rect x="323" y="335.5" width="58" height="9" rx="4.5" fill="#E0F2FE" fill-opacity="0.24"/>
-      </g>
-      <rect x="282" y="312" width="150" height="116" rx="26" stroke="url(#botRightBorder)" stroke-width="2.2"/>
-    </g>
-
-    <!-- Crisp Liquid Glass outer squircle rim bezel -->
-    <path d="M 136 36 L 376 36 C 438 36 476 74 476 136 L 476 376 C 476 438 438 476 376 476 L 136 476 C 74 476 36 438 36 376 L 36 136 C 36 74 74 36 136 36 Z"
-          stroke="url(#outerRim)" stroke-width="2.8"/>
+  <!-- Outer container -->
+  <g clip-path="url(#outerClipB)">
+    <rect x="28" y="28" width="456" height="456" rx="92" fill="url(#bgB)"/>
+    <line x1="88" y1="29.5" x2="424" y2="29.5" stroke="url(#topRimB)" stroke-width="2.5"/>
   </g>
+  <rect x="29.25" y="29.25" width="453.5" height="453.5" rx="90.75" stroke="#23252a" stroke-width="2.5"/>
+
+  <!-- Top status bar -->
+  <rect x="72" y="72" width="368" height="48" rx="14" fill="#141516" stroke="#34343a" stroke-width="2"/>
+  <rect x="86" y="86" width="84" height="20" rx="10" fill="#f7f8f8"/>
+
+  <!-- Left active BSP tile -->
+  <g clip-path="url(#activeClipB)">
+    <rect x="72" y="140" width="204" height="300" rx="20" fill="url(#activeB)"/>
+    <line x1="88" y1="141.5" x2="260" y2="141.5" stroke="#b0b9ff" stroke-opacity="0.65" stroke-width="3"/>
+  </g>
+  <rect x="73.25" y="141.25" width="201.5" height="297.5" rx="18.75" stroke="#828fff" stroke-width="2.5"/>
+
+  <!-- Right top secondary tile -->
+  <g clip-path="url(#topRightClipB)">
+    <rect x="296" y="140" width="144" height="160" rx="20" fill="#191a1b"/>
+    <line x1="312" y1="141.5" x2="424" y2="141.5" stroke="#ffffff" stroke-opacity="0.09" stroke-width="2"/>
+  </g>
+  <rect x="297" y="141" width="142" height="158" rx="19" stroke="#3e3e44" stroke-width="2"/>
+
+  <!-- Right bottom secondary tile -->
+  <g clip-path="url(#botRightClipB)">
+    <rect x="296" y="320" width="144" height="120" rx="20" fill="#141516"/>
+    <line x1="312" y1="321.5" x2="424" y2="321.5" stroke="#ffffff" stroke-opacity="0.05" stroke-width="2"/>
+  </g>
+  <rect x="297" y="321" width="142" height="118" rx="19" stroke="#23252a" stroke-width="2"/>
 </svg>
